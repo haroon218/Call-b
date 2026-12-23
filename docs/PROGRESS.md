@@ -1,0 +1,20 @@
+# Progress (resume point)
+
+Repos: backend `/home/user/call-b` (haroon218/Call-b), frontend + SDK `/home/user/call-f` (haroon218/Call-f). Both push to `main`.
+
+Rules: one item at a time, test for real, tick, commit and push. Send the user screenshots when screens land. Dev stack: `scripts/dev-up.sh`.
+
+- [ ] 1 Schema, RLS, seed, Asterisk realtime from DB
+- [ ] 2 Go API core: auth, roles, permissions, modules, generic resources, audit, WS hub
+- [ ] 3 ARI client + call engine: inbound, internal, outbound, hold, transfers, conference, park, monitor/whisper/barge, recording
+- [ ] 4 Flow engine + simulator
+- [ ] 5 Queues + agent states + callbacks
+- [ ] 6 Auto dialer campaigns
+- [ ] 7 Order confirmation robo calls + Shopify/Woo/API + webhooks
+- [ ] 8 Meta integrations
+- [ ] 9 Angular shell, design system, auth, super admin, roles
+- [ ] 10 Angular: agent desktop + softphone, floor, wallboard
+- [ ] 11 Angular: flow builder
+- [ ] 12 Angular: CRM, telephony, campaigns, robo calls, Meta, reports
+- [ ] 13 Dialer SDK + demo page
+- [ ] 14 End-to-end tests (live calls, browser), security pass, deployment files, docs
