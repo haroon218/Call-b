@@ -511,7 +511,7 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 // ── inbox ──
 
 const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
-	(v.kind='comment' OR v.last_inbound_at>now()-interval '24 hours') IS TRUE AS can_reply FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
+	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
 
 func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
 	q := r.URL.Query()

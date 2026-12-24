@@ -144,6 +144,7 @@ type Call struct {
 	queuedAt   time.Time
 	user       int64 // agent
 	peerUser   int64 // other colleague on an internal call
+	peerName   string
 	agent      *Leg
 	bridge     string
 	connected  time.Time
@@ -327,12 +328,31 @@ func (e *Engine) show(c *Call) {
 	if ended {
 		return
 	}
-	v := e.view(c)
 	for _, u := range []int64{user, peer} {
 		if u != 0 {
-			e.Hub.ToUser(u, "call", v)
+			e.Hub.ToUser(u, "call", e.viewFor(c, u))
 		}
 	}
+}
+
+// viewFor is the call as one of the people on it sees it.
+func (e *Engine) viewFor(c *Call, user int64) View {
+	v := e.view(c)
+	c.mu.Lock()
+	peer, name := c.peerUser, c.peerName
+	c.mu.Unlock()
+	switch {
+	case peer != 0 && user == peer && user != v.User:
+		v.Name, v.Phone, v.Consult = v.UserName, v.From, "peer"
+		if v.Status == "dialing" {
+			v.Status = "ringing"
+		}
+	case peer != 0 && user == v.User:
+		v.Name = name
+	case v.User != 0 && user != v.User: // asked into a colleague's call
+		v.Status, v.Consult, v.ConsultTo = "talking", "guest", v.UserName
+	}
+	return v
 }
 
 // finish closes the call once. It always runs last.

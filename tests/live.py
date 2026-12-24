@@ -236,4 +236,7 @@ if __name__ == "__main__":
         f = globals()["t_" + n]; t = time.time()
         try: f(); print(f"PASS {n:10} {time.time()-t:5.1f}s  {f.__doc__}", flush=True)
         except Exception as e: bad += 1; print(f"FAIL {n:10} {type(e).__name__}: {str(e)[:900]}", flush=True)
-    quiet(); sys.exit(bad > 0)
+    quiet()
+    for e in api("admin", "GET", "/r/extensions")["rows"]: # the browser softphone gets its extensions back
+        if e["number"] in AG.values(): api("admin", "PATCH", f"/r/extensions/{e['id']}", {"kind": "webrtc"})
+    sys.exit(bad > 0)

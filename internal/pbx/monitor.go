@@ -284,29 +284,7 @@ func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number st
 		case <-l.Done():
 			return
 		}
-		c, err := e.newCall(company, "outbound", "click", x.Number, number)
-		if err != nil {
-			e.hangup(l)
-			return
-		}
-		c.mu.Lock()
-		c.user, c.agent = user, l
-		c.mu.Unlock()
-		e.matchContact(c)
-		e.setBusy(user, c.ID, true)
-		c.setStatus(e, "dialing")
-		e.ARI.Post(e.ctx, "/channels/"+l.ID+"/ring", nil)
-		cust, err := e.dialOut(l.ctx, c, number, "", 45)
-		e.ARI.Delete(e.ctx, "/channels/"+l.ID+"/ring", nil)
-		if err != nil {
-			e.Hub.ToUser(user, "notice", map[string]any{"text": err.Error()})
-			e.finish(c, "system")
-			e.setBusy(user, c.ID, false)
-			return
-		}
-		c.cust = cust
-		e.routeAfter(c, e.talk(c, party{leg: l, user: user, ext: x}, x.Record, ""))
-		e.finish(c, "")
+		e.startCall(l, x, number, "click", func(string) string { return "" })
 	})
 	return nil
 }

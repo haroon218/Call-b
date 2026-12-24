@@ -178,9 +178,9 @@ func (e *Engine) Desk(company, user int64) map[string]any {
 	}
 	e.mu.Lock()
 	out["agent"] = e.agentView(a)
-	id := a.call
+	id, rings := a.call, false
 	if id == 0 {
-		id = a.ringing
+		id, rings = a.ringing, true
 	}
 	c := e.calls[id]
 	ps := []*Call{}
@@ -189,7 +189,11 @@ func (e *Engine) Desk(company, user int64) map[string]any {
 	}
 	e.mu.Unlock()
 	if c != nil {
-		out["call"] = e.view(c)
+		v := e.viewFor(c, user)
+		if rings {
+			v.Status = "ringing"
+		}
+		out["call"] = v
 	}
 	vs := []View{}
 	for _, p := range ps {

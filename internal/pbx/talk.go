@@ -84,6 +84,28 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		c.mu.Unlock()
 	}
 	setMembers := func() { c.mu.Lock(); c.members = len(extra); c.mu.Unlock() }
+	// guest tells someone who was asked into this call how it stands for them. An empty status takes it off their screen.
+	guest := func(x *party, status string) {
+		if x.user == 0 {
+			return
+		}
+		if status == "" {
+			e.Hub.ToUser(x.user, "call_end", map[string]any{"id": c.ID, "result": "left"})
+			return
+		}
+		v := e.view(c)
+		v.Status, v.Consult, v.ConsultTo = status, "guest", v.UserName
+		e.Hub.ToUser(x.user, "call", v)
+	}
+	showAll := func() {
+		e.show(c)
+		if consult != nil {
+			guest(consult, map[bool]string{true: "talking", false: "ringing"}[consult.leg.answered.Load()])
+		}
+		for _, x := range extra {
+			guest(x, "talking")
+		}
+	}
 	// cleanup runs once, whatever the reason for leaving.
 	defer func() {
 		if held {
@@ -94,10 +116,12 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		if consult != nil {
 			e.hangup(consult.leg)
 			e.setBusy(consult.user, c.ID, false)
+			guest(consult, "")
 		}
 		for _, x := range extra {
 			e.hangup(x.leg)
 			e.setBusy(x.user, c.ID, false)
+			guest(x, "")
 		}
 		setConsult("", "")
 		if rec != "" {
@@ -170,27 +194,29 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 				c.by("agent")
 				return nil
 			}
-			e.show(c)
+			showAll()
 
 		case <-extraGone:
 			e.setBusy(extra[0].user, c.ID, false)
+			guest(extra[0], "")
 			extra = extra[1:]
 			setMembers()
-			e.show(c)
+			showAll()
 
 		case <-consultUp:
 			add(consult.leg)
 			setConsult("talking", c.consultTo)
 			e.setBusy(consult.user, c.ID, true)
-			e.show(c)
+			showAll()
 
 		case <-consultGone:
 			e.setBusy(consult.user, c.ID, false)
+			guest(consult, "")
 			consult = nil
 			setConsult("", "")
 			setHeld(false)
 			e.Hub.ToUser(p.user, "notice", map[string]any{"text": "They did not answer or hung up. You are back with the caller."})
-			e.show(c)
+			showAll()
 
 		case m := <-c.cmds:
 			var err error
@@ -233,6 +259,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 				if x, err = e.reach(c, m.dest, cid()); err == nil {
 					setHeld(true)
 					consult = x
+					e.setRinging(x.user, c.ID)
 					setConsult("ringing", x.label(m.dest))
 					c.log(e, "consult", map[string]any{"to": x.label(m.dest)})
 				}
@@ -293,7 +320,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 			case m.reply <- err:
 			default:
 			}
-			e.show(c)
+			showAll()
 		}
 	}
 }

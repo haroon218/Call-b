@@ -78,6 +78,11 @@ func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
 		e.ARI.Do(e.ctx, "GET", "/channels/"+l.ID+"/variable", Q{"variable": "PJSIP_HEADER(read," + n + ")"}, nil, &v)
 		return v.Value
 	}
+	e.startCall(l, x, dialed, "manual", hdr)
+}
+
+// startCall connects the phone l of extension x with whatever was dialed: a parked call, a colleague, a queue or a number outside.
+func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(string) string) {
 	if m := parkRe.FindStringSubmatch(dialed); m != nil {
 		slot := int(atoi(m[1]))
 		e.mu.Lock()
@@ -103,7 +108,7 @@ func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
 	if other != nil || qid != 0 {
 		dir = "internal"
 	}
-	c, err := e.newCall(x.Company, dir, "manual", x.Number, dialed)
+	c, err := e.newCall(x.Company, dir, source, x.Number, dialed)
 	if err != nil {
 		e.hangup(l)
 		return
@@ -134,10 +139,11 @@ func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
 			return
 		}
 		c.mu.Lock()
-		c.name, c.peerUser = x.Name, other.User
+		c.name, c.peerUser, c.peerName = x.Name, other.User, other.Name
 		c.mu.Unlock()
 		e.setBusy(x.User, c.ID, true)
-		e.show(c)
+		e.setRinging(other.User, c.ID)
+		c.setStatus(e, "dialing")
 		p := e.ring(l.ctx, c, []*party{{user: other.User, ext: other}}, other.Ring)
 		if p == nil {
 			if l.Alive() && other.Voicemail {
@@ -147,15 +153,13 @@ func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
 				c.mu.Unlock()
 				e.voicemail(c, other, flow.Prompt{})
 			}
+			e.setBusy(other.User, c.ID, false)
 			fail(other.Name + " did not answer.")
 			return
 		}
 		c.cust = p.leg
 		if e.connectCaller(c, l) {
 			e.setBusy(other.User, c.ID, true)
-			c.mu.Lock()
-			c.name = other.Name
-			c.mu.Unlock()
 			e.routeAfter(c, e.talk(c, me, x.Record, ""))
 			e.setBusy(other.User, c.ID, false)
 		}
@@ -199,6 +203,7 @@ func (e *Engine) connectCaller(c *Call, l *Leg) bool {
 		return false
 	}
 	l.markUp()
+	e.ARI.Delete(e.ctx, "/channels/"+l.ID+"/ring", nil)
 	c.mu.Lock()
 	c.answeredAt = time.Now()
 	c.mu.Unlock()

@@ -310,6 +310,16 @@ func (e *Engine) setBusy(user, call int64, on bool) {
 	e.settle(a)
 }
 
+// setRinging marks someone whose phone rings for a consultation, so no other call reaches them. setBusy ends it.
+func (e *Engine) setRinging(user, call int64) {
+	if a := e.agent(user); user != 0 && a != nil {
+		e.mu.Lock()
+		a.ringing = call
+		e.settle(a)
+		e.mu.Unlock()
+	}
+}
+
 // doneTalking frees the agent and starts wrap-up for queue and campaign calls.
 func (e *Engine) doneTalking(user int64, c *Call) {
 	if user == 0 {

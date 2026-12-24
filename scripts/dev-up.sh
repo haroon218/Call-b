@@ -24,7 +24,7 @@ SOUNDS_DIR=$root/run/sounds
 RECORDINGS_DIR=$root/run/spool/recording
 SEED_PASSWORD=$(r)Aa1
 META_GRAPH_URL=http://127.0.0.1:9100
-STATIC_DIR=$root/../call-f/dist/switchyard/browser
+STATIC_DIR=$root/../call-f/dist/call-f/browser
 ENV
 fi
 set -a; . run/dev.env; set +a
