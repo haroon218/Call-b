@@ -130,6 +130,11 @@ func (res *Resource) selectSQL() string {
 				tbl = ref.Table
 			}
 			c = append(c, f.sql()+" AS "+f.Name, fmt.Sprintf("(SELECT r.%s FROM %s r WHERE r.id=%s) AS %s_label", label, tbl, f.sql(), f.Name))
+		case "ints":
+			c = append(c, f.sql()+" AS "+f.Name)
+			if ref := resources[f.Ref]; f.List && ref != nil {
+				c = append(c, fmt.Sprintf("ARRAY(SELECT r.name FROM %s r WHERE r.id=ANY(%s) ORDER BY r.name) AS %s_names", ref.Table, f.sql(), f.Name))
+			}
 		default:
 			c = append(c, f.sql()+" AS "+f.Name)
 		}

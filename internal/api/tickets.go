@@ -785,15 +785,16 @@ func (s *Server) ticketPerson(ctx context.Context, tx pgx.Tx, team int64) (who i
 	if err = tx.QueryRow(ctx, "SELECT how,present,max_open,last_id,people FROM ticket_teams WHERE id=$1 FOR UPDATE", team).Scan(&how, &present, &most, &last, &people); err != nil || how == "none" {
 		return 0, false, err
 	}
-	rows, err := tx.Query(ctx, "SELECT u.id,(SELECT count(*) FROM tickets t WHERE t.assignee_id=u.id AND t.status IN ('open','hold') AND t.merged_into IS NULL)::int FROM users u WHERE u.id=ANY($1) AND u.status='active'", people)
+	rows, err := tx.Query(ctx, "SELECT u.id,(SELECT count(*) FROM tickets t WHERE t.assignee_id=u.id AND t.status IN ('open','hold') AND t.merged_into IS NULL)::int,EXISTS (SELECT 1 FROM leaves v WHERE v.user_id=u.id AND v.state='approved' AND v.starts_at<=now() AND v.ends_at>now()) FROM users u WHERE u.id=ANY($1) AND u.status='active'", people)
 	if err != nil {
 		return
 	}
 	open := map[int64]int{}
 	var id int64
 	var n int
-	if _, err = pgx.ForEachRow(rows, []any{&id, &n}, func() error {
-		if (most == 0 || n < most) && (!present || s.Hub.Online(id)) {
+	var away bool
+	if _, err = pgx.ForEachRow(rows, []any{&id, &n, &away}, func() error {
+		if !away && (most == 0 || n < most) && (!present || s.Hub.Online(id)) {
 			open[id] = n
 		}
 		return nil

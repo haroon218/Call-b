@@ -370,7 +370,7 @@ func (s *Server) calendarRead(ctx context.Context, id int64) string {
 // busy says when people have no time, between from and to. except is a meeting that is about to move.
 func busy(ctx context.Context, q db.Querier, users []int64, from, to time.Time, except int64) (map[int64][]hours.Span, error) {
 	rows, err := q.Query(ctx, `SELECT u.id,x.a,x.b FROM users u JOIN LATERAL (SELECT starts_at AS a,ends_at AS b FROM meetings m WHERE (m.user_id=u.id OR u.id=ANY(m.others)) AND m.company_id=u.company_id AND m.status='planned' AND m.starts_at<$3 AND m.ends_at>$2 AND m.id<>$4
-		UNION ALL SELECT starts_at,ends_at FROM busy_times b WHERE b.user_id=u.id AND b.starts_at<$3 AND b.ends_at>$2) x ON true WHERE u.id=ANY($1)`, users, from, to, except)
+		UNION ALL SELECT starts_at,ends_at FROM busy_times b WHERE b.user_id=u.id AND b.starts_at<$3 AND b.ends_at>$2 UNION ALL SELECT starts_at,ends_at FROM leaves l WHERE l.user_id=u.id AND l.state='approved' AND l.starts_at<$3 AND l.ends_at>$2) x ON true WHERE u.id=ANY($1)`, users, from, to, except)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +416,11 @@ func (s *Server) calendar(r *http.Request, id *Ident) (any, error) {
 		if out["busy"], err = db.List(ctx, tx, `SELECT b.id,CASE WHEN b.user_id=$4 THEN b.title ELSE '' END AS title,b.starts_at,b.ends_at,b.user_id,u.name AS person FROM busy_times b JOIN users u ON u.id=b.user_id WHERE b.starts_at<$2 AND b.ends_at>$1 AND ($3::bigint=0 OR b.user_id=$3) ORDER BY b.starts_at LIMIT 2000`, from, to, who, id.User); err != nil {
 			return
 		}
-		out["shifts"], err = db.List(ctx, tx, `SELECT x.id,x.starts_at,x.ends_at,x.user_id,u.name AS person FROM shifts x JOIN users u ON u.id=x.user_id WHERE x.starts_at<$2 AND x.ends_at>$1 AND x.user_id=$3 ORDER BY x.starts_at LIMIT 200`, from, to, who)
+		out["shifts"], err = db.List(ctx, tx, `SELECT x.id,x.starts_at,x.ends_at,x.user_id,u.name AS person FROM shifts x JOIN users u ON u.id=x.user_id WHERE NOT x.draft AND x.starts_at<$2 AND x.ends_at>$1 AND x.user_id=$3 ORDER BY x.starts_at LIMIT 200`, from, to, who)
+		if err != nil {
+			return
+		}
+		out["leaves"], err = db.List(ctx, tx, `SELECT l.id,CASE WHEN k.private AND l.user_id<>$4 THEN 'Away' ELSE coalesce(k.name,'Away') END AS title,l.starts_at,l.ends_at,l.whole,l.user_id,u.name AS person FROM leaves l JOIN users u ON u.id=l.user_id LEFT JOIN leave_kinds k ON k.id=l.kind_id WHERE l.state='approved' AND l.starts_at<$2 AND l.ends_at>$1 AND ($3::bigint=0 OR l.user_id=$3) ORDER BY l.starts_at LIMIT 500`, from, to, who, id.User)
 		return
 	})
 	return out, err
@@ -537,6 +541,16 @@ func (s *Server) meetingRoutes() {
 				e.URL = s.Cfg.PublicURL + "/contacts/" + itoa(contact)
 			}
 			list = append(list, e)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if rows, err = s.DB.Sys.Query(r.Context(), `SELECT 'shift-'||x.id,'Shift',x.note,x.starts_at,x.ends_at FROM shifts x WHERE x.company_id=$2 AND x.user_id=$1 AND NOT x.draft AND x.starts_at>now()-interval '60 days' UNION ALL
+			SELECT 'leave-'||l.id,coalesce(k.name,'Leave'),'',l.starts_at,l.ends_at FROM leaves l LEFT JOIN leave_kinds k ON k.id=l.kind_id WHERE l.company_id=$2 AND l.user_id=$1 AND l.state='approved' AND l.ends_at>now()-interval '60 days' ORDER BY 4 LIMIT 1000`, atoi(n), company); err != nil {
+			return err
+		}
+		if _, err = pgx.ForEachRow(rows, []any{&code, &title, &place, &a, &b}, func() error {
+			list = append(list, ics.Event{UID: code + "@switchyard", Title: title, Text: place, From: a, To: b})
 			return nil
 		}); err != nil {
 			return err

@@ -264,6 +264,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedPhoneAI(ctx, d, co); err != nil {
 		return fmt.Errorf("demo AI calls: %w", err)
 	}
+	if err = seedPlan(ctx, d, co); err != nil {
+		return err
+	}
 	if err = seedCallTexts(ctx, d, co); err != nil {
 		return fmt.Errorf("demo calls in writing: %w", err)
 	}

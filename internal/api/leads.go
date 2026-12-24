@@ -227,7 +227,7 @@ func (s *Server) leadPerson(ctx context.Context, tx pgx.Tx, ru *leadRule, contac
 	for _, p := range ru.People {
 		ids = append(ids, p.User)
 	}
-	rows, err := tx.Query(ctx, "SELECT u.id,(SELECT count(*) FROM contacts k WHERE k.owner_id=u.id AND k.status IN ('new','contacted')) FROM users u WHERE u.id=ANY($1) AND u.status='active' AND NOT ($2 AND EXISTS (SELECT 1 FROM lead_log l WHERE l.contact_id=$3 AND l.user_id=u.id AND l.at>now()-interval '30 days'))", ids, others, contact)
+	rows, err := tx.Query(ctx, "SELECT u.id,(SELECT count(*) FROM contacts k WHERE k.owner_id=u.id AND k.status IN ('new','contacted')) FROM users u WHERE u.id=ANY($1) AND u.status='active' AND NOT EXISTS (SELECT 1 FROM leaves v WHERE v.user_id=u.id AND v.state='approved' AND v.starts_at<=now() AND v.ends_at>now()) AND NOT ($2 AND EXISTS (SELECT 1 FROM lead_log l WHERE l.contact_id=$3 AND l.user_id=u.id AND l.at>now()-interval '30 days'))", ids, others, contact)
 	if err != nil {
 		return 0, err
 	}

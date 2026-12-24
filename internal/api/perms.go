@@ -32,7 +32,7 @@ const speechMod = "ai+reports"
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
 		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
-		{Key: "settings.edit", Label: "Change company settings"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}}},
+		{Key: "settings.edit", Label: "Change company settings"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
 		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}}},
@@ -71,6 +71,9 @@ var Menu = []MenuItem{
 	{"desk", "Agent desk", "headset", "/desk", "Work", "calls|dialer", "agent.use"},
 	{"tasks", "Tasks", "check", "/tasks", "Work", "crm", "contacts.view"},
 	{"calendar", "Calendar", "calendar", "/calendar", "Work", "crm", "contacts.view"},
+	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", Core, ""},
+	{"boards", "Leaderboards", "star", "/leaderboards", "Work", Core, ""},
+	{"alerts", "Alerts", "bell", "/alerts", "Work", "calls|dialer|meta", "floor.view|meta.edit"},
 
 	{"floor", "Live floor", "activity", "/floor", "Call centre", "calls|dialer", "floor.view"},
 	{"switchboard", "Switchboard", "swap", "/switchboard", "Call centre", "calls", "floor.view"},
@@ -218,7 +221,14 @@ var Menu = []MenuItem{
 
 	{"people", "People", "users", "/people", "Team", Core, "users.view"},
 	{"roles", "Roles", "shield", "/roles", "Team", Core, "roles.edit"},
-	{"shifts", "Shifts", "calendar", "/shifts", "Team", Core, "users.view"},
+	{"shifts", "Week plan", "calendar", "/shifts", "Team", Core, "users.view"},
+	{"forecast", "Staff forecast", "activity", "/staff-forecast", "Team", "calls", "plan.edit"},
+	{"leave", "Leave and swaps", "check", "/leave", "Team", Core, "plan.edit"},
+	{"shift-kinds", "Shift types", "clock", "/shift-types", "Team", Core, "plan.edit"},
+	{"leave-kinds", "Leave types", "list", "/leave-types", "Team", Core, "plan.edit"},
+	{"plan-days", "Special days", "flag", "/special-days", "Team", "calls", "plan.edit"},
+	{"plan-setup", "Planning settings", "gear", "/planning-settings", "Team", Core, "plan.edit"},
+	{"board-setup", "Leaderboard setup", "star", "/leaderboard-setup", "Team", Core, "settings.edit"},
 	{"breaks", "Breaks", "pause", "/breaks", "Team", "calls|dialer", "settings.edit"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "calls|dialer", "reports.view"},
 
@@ -232,6 +242,7 @@ var Menu = []MenuItem{
 	{"api-guide", "API guide", "book", "/api-guide", "Integrations", Core, "api.edit"},
 
 	{"settings", "Company settings", "gear", "/settings", "Company", Core, "settings.edit"},
+	{"alert-rules", "Alert rules", "bell", "/alert-rules", "Company", "calls|dialer|meta|telephony", "settings.edit"},
 	{"mail", "Mail server", "mail", "/mail-server", "Company", Core, "settings.edit"},
 	{"emails", "Sent emails", "send", "/sent-emails", "Company", Core, "settings.edit"},
 	{"billing", "Balance and usage", "card", "/billing", "Company", Core, "billing.view"},
@@ -278,6 +289,6 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "plan.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
 	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
 }

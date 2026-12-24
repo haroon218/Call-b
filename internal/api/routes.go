@@ -12,6 +12,10 @@ func (s *Server) changed(resource string, company int64) {
 	if s.PBX != nil {
 		s.PBX.Changed(resource, company)
 	}
+	if resource == "plan" || resource == "leaves" || resource == "shifts" { // everybody has a schedule
+		s.Hub.ToPerm(company, "", "changed", M{"res": "plan"})
+		return
+	}
 	if watched[resource] && s.Hub != nil {
 		s.Hub.ToPerm(company, resources[resource].View, "changed", M{"res": resource})
 	}
@@ -73,6 +77,9 @@ func (s *Server) routes() {
 	s.bookingRoutes()
 	s.ticketRoutes()
 	s.callTextRoutes()
+	s.planRoutes()
+	s.boardRoutes()
+	s.alertRoutes()
 	s.viewRoutes()
 	h("GET /api/deals/{id}/moves", "deals.view", s.dealMoves)
 	h("GET /api/organizations/{id}/view", "contacts.view", s.organization)

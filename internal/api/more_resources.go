@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/haroon218/call-b/internal/flow"
 )
@@ -192,17 +191,6 @@ func moreResources() {
 			}
 			return knownDirections(h)
 		}})
-	define(&Resource{Name: "shifts", Label: "Shifts", One: "shift", Table: "shifts", View: "", Edit: "floor.control", Order: "t.starts_at DESC", Empty: "Plan who works when.",
-		Before: func(h *hook) error {
-			a, e1 := time.Parse(time.RFC3339, h.str("starts_at"))
-			b, e2 := time.Parse(time.RFC3339, h.str("ends_at"))
-			if e1 == nil && e2 == nil && !b.After(a) {
-				return badField("ends_at", "The end must be after the start.")
-			}
-			return nil
-		},
-		Extra:  `(SELECT round(100*least(1,coalesce(sum(extract(epoch FROM least(coalesce(l.ended_at,now()),t.ends_at)-greatest(l.started_at,t.starts_at))),0)/greatest(1,extract(epoch FROM least(now(),t.ends_at)-t.starts_at)))) FROM agent_state_log l WHERE l.user_id=t.user_id AND l.state NOT IN ('offline','break') AND l.started_at<t.ends_at AND coalesce(l.ended_at,now())>t.starts_at AND t.starts_at<now()) AS adherence`,
-		Fields: []Field{f("user_id", "Person", "ref").To("users").R().L(), f("starts_at", "Starts", "ts").R().L(), f("ends_at", "Ends", "ts").R().L(), f("adherence", "Worked so far (%)", "virtual").RO().L(), f("note", "Note", "text").L()}})
 
 	// Columns added after the first version of a table.
 	add := func(res string, fs ...Field) { resources[res].Fields = append(resources[res].Fields, fs...) }

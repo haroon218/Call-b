@@ -1029,7 +1029,7 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 			props := M{"subject": str("short title in English"), "details": str("what happened, in English")}
 			var kinds []string
 			if s.DB.Sys.QueryRow(ctx, "SELECT array_agg(name ORDER BY position,name) FROM ticket_kinds WHERE company_id=$1 AND enabled", g.Company).Scan(&kinds); len(kinds) > 0 {
-				props["category"] = M{"type": "string", "enum": kinds, "description": "what it is about"}
+				props["category"] = M{"type": "string", "enum": append(kinds, "Something else"), "description": "what it is about"}
 			}
 			if w.c != nil && w.c.contact != nil {
 				l = append(l, ai.Tool{Name: "my_tickets", About: "Shows the support tickets that this customer already has, and how far they are. Use it before you open another one for the same problem.", Props: M{}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
@@ -1115,6 +1115,7 @@ func (w *agentWork) once(_ context.Context, fn func() error) ([]ai.Part, error) 
 		return text("This was already done."), nil
 	}
 	if err := fn(); err != nil {
+		slog.Warn("AI could not save", "conversation", w.c.id, "err", err)
 		return nil, errors.New("this could not be saved")
 	}
 	w.saved = true

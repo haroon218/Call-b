@@ -56,6 +56,8 @@ type Server struct {
 	phrases   phrases
 	voices    sync.Map // the voices of each service, for a few minutes
 
+	alertSince map[alertKey]time.Time // since when something is not normal; only alertTick uses it
+
 	PBX *pbx.Engine
 	Out *outhttp.Client // for addresses that customers typed in
 	// OrderDecided runs the follow-up of a result that a person set by hand.

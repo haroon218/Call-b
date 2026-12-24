@@ -142,7 +142,7 @@ def think(b):
     if "parcel" in ask and "track_parcel" in tools and not {"track_parcel", "delivery_day"} & set(turn): return use("track_parcel", number=(re.findall(r"\d+", ask) or ["1"])[0])
     m = re.search(r"my name is (\w+)", ask)
     if m and "save_details" in tools and "save_details" not in turn: return use("save_details", name=m[1].title(), phone="", email="", city="", note="")
-    if "complain" in ask and "open_ticket" in tools and "open_ticket" not in turn: return use("open_ticket", subject="Complaint", details=txt[-1])
+    if "complain" in ask and "open_ticket" in tools and "open_ticket" not in turn: return use("open_ticket", subject="Complaint", details=txt[-1], **({"category": "Damaged or broken" if "broken" in ask else "Something else"} if any(t["name"] == "open_ticket" and "category" in t["input_schema"]["properties"] for t in b["tools"]) else {}))
     if "how much" in ask and "show_products" in tools and "show_products" not in turn: return use("show_products", search=ask, text="Have a look:")
     if turn and turn[-1] in ("find_orders", "track_parcel", "delivery_day", "show_products"):
         t = res[-1]["content"]; t = t if isinstance(t, str) else " ".join(x.get("text", "") for x in t)

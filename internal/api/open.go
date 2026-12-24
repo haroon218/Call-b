@@ -810,7 +810,7 @@ func openResources() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("data", "Data", "enum").E(keys...).R().L(), f("days", "Of the last (days)", "int").D(90).B(1, 730).L(),
 			f("personal", "With names, numbers and texts", "bool").D(false).L().H("Everyone who has the address can read the data. Leave this off if numbers are enough."), f("enabled", "On", "bool").D(true).L()},
 		Before: func(h *hook) error {
-			if d := dataSetOf(h.str("data")); d != nil && !slices.ContainsFunc(strings.Split(d.Module, "|"), func(m string) bool { return h.ID.Modules[m] }) {
+			if d := dataSetOf(h.str("data")); d != nil && !h.ID.moduleOn(d.Module) {
 				return badField("data", "This needs a module that your company does not have.")
 			}
 			return nil

@@ -78,6 +78,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 3*time.Second, s.boxWake, s.boxTick)
 	go s.loop(ctx, 4*time.Second, s.textWake, s.textTick)
 	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
+	go s.loop(ctx, 20*time.Second, nil, s.planTick)
+	go s.loop(ctx, 5*time.Second, nil, s.alertTick)
 	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
 	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)

@@ -186,6 +186,27 @@ Sources: [Zendesk answer times](https://support.zendesk.com/hc/en-us/articles/44
 
 Sources: [Google contact center insights](https://docs.cloud.google.com/contact-center/insights/docs/features) · [Dialpad](https://www.dialpad.com/features/conversation-intelligence/) · [IBM on conversation intelligence](https://www.ibm.com/think/topics/conversation-intelligence) · [AssemblyAI in contact centers](https://www.assemblyai.com/blog/conversation-intelligence-in-contact-centers) · [EvaluAgent](https://www.evaluagent.com/auto-quality-assurance/) · [AmplifAI](https://www.amplifai.com/solutions/contact-center-quality-management-auto-qa) · [mistakes of automatic scoring](https://kaizo.com/blog/auto-qa-mistakes/) · [Retell scorecard](https://www.retellai.com/da/learn/voice-agent-qa-scorecard-for-evaluating-call-quality-and-reliability) · [one channel for each speaker](https://docs.medallia.com/voci/audio-capture/audio-data-and-accuracy/single-channel-mono-and-channel-separated-audio)
 
+## Planning, leaderboards and alerts
+
+| Feature | Where |
+|---|---|
+| Calls expected for every half hour, from the last weeks (newer weeks count more, special days are taken out) | Staff forecast |
+| People needed (Erlang C): goal, most busy time, planned people who are not there, growth | Staff forecast, Planning settings |
+| How right the last forecast was, for all queues together and for each one | Staff forecast |
+| Week and day plan next to what the calls need; drag to another person or day; drafts that only planners see | Week plan |
+| Suggested shifts that respect leave, rest, hours in a week and other shifts; copy a week | Week plan |
+| Who should be here now, and who is late | Week plan, Day |
+| Shift types with breaks and weekdays | Shift types |
+| Ask for leave in days or hours; days per year, notice, weekdays that count; private reasons read “Away” | My schedule, Leave and swaps, Leave types |
+| A planner sees touched shifts, others away and days left before answering, and says why | Leave and swaps |
+| Give a shift away, ask one colleague, swap two shifts, take a free one; with or without a planner’s yes | My schedule, Leave and swaps |
+| People on leave get no leads, no tickets and no booked meetings; shifts and leave in the calendar and in the calendar feed | Everywhere |
+| Points for calls, scores, chats, tickets, deals, meetings and tasks; a day, a week, a month or own dates; goal, prize; all names, the first three or only oneself | Leaderboards |
+| Twelve things to watch, with limit, how long, queues, opening hours, people, email and repeats; somebody takes care of it | Alerts, Alert rules |
+| Shifts, late, missed and days of leave | Attendance report |
+
+A company with only the CRM has the plan, leave, swaps and leaderboards too, without the forecast. Tests: `tests/planning.py`, `internal/staff` and `tests/planning.cjs` in the frontend.
+
 ## Sources
 [Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·
@@ -204,3 +225,5 @@ Sources: [Google contact center insights](https://docs.cloud.google.com/contact-
 [FTC telemarketing rule](https://www.govinfo.gov/content/pkg/FR-2004-11-17/pdf/04-25470.pdf) ·
 [Meta campaigns](https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/manage-campaigns) ·
 [Meta webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint)
+
+Planning, leaderboards and alerts: [Genesys workforce management](https://help.genesys.cloud/?p=60233) and [for agents](https://help.genesys.cloud/articles/about-workforce-management-for-agents/), [Dialpad WFM](https://www.dialpad.com/features/workforce-management-software/), [Erlang C, Grypp](https://grypp.io/tools/erlang-c-staffing-calculator/), [Erlang C, Lorikeet](https://www.lorikeetcx.ai/articles/call-center-staffing-erlang-c-2026), [Twilio Flex alerts](https://static0.twilio.com/docs/flex/admin-guide/setup/alerts/alerts-contact-center-metrics), [Vonage real time](https://vbctraining.vonage.com/contact-center-supervisors-and-admins-real-time/), [NICE real-time analytics](https://www.nice.com/glossary/real-time-analytics-for-contact-centers), [Plecto gamification](https://www.plecto.com/blog/customer-service/5-ways-call-center-gamification-improves-customer-service/), [Sariio](https://sariio.ai/insights/does-gamification-work-in-call-centres), [HiveDesk](https://www.hivedesk.com/blog/workforce-management/challenges-employee-shift-scheduling).
