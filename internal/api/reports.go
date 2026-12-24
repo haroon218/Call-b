@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "payments": "meta|crm", "parcels": "meta|crm|robocall", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "payments": "meta|crm", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -72,6 +72,8 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		chatSalesReport(sp, one, list, grid)
 	case "whatsapp":
 		whatsappReport(sp, one, list)
+	case "whatsapp-calls":
+		waCallReport(sp, one, list)
 	case "parcels":
 		parcelReport(sp, one, list)
 	case "payments":

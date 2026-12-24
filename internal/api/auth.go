@@ -46,10 +46,14 @@ func (id *Ident) Can(perm string) bool {
 	return perm == "" || id.Super && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
 }
 
-// moduleOn says whether the company has a module. For "calls|dialer" one of them is enough.
+// moduleOn says whether the company has a module. For "calls|dialer" one of them is enough, for "meta+calls" both are needed.
 func (id *Ident) moduleOn(m string) bool {
 	for _, x := range strings.Split(m, "|") {
-		if x == Core || id.Modules[x] {
+		all := true
+		for _, y := range strings.Split(x, "+") {
+			all = all && (y == Core || id.Modules[y])
+		}
+		if all {
 			return true
 		}
 	}

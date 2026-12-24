@@ -29,7 +29,7 @@ func (s *Server) companyPage(r *http.Request, _ *Ident) (any, error) {
 		WHERE u.company_id=$1 AND u.client_id IS NULL ORDER BY u.status='active' DESC,u.name`)
 	q("roles", "SELECT id,name,'agent.use'=ANY(permissions) AS can_call FROM roles WHERE company_id=$1 ORDER BY id")
 	q("numbers", "SELECT n.id,n.number,n.label,n.dest_type,t.name AS trunk FROM numbers n LEFT JOIN trunks t ON t.id=n.trunk_id WHERE n.company_id=$1 ORDER BY n.number")
-	q("trunks", "SELECT t.id,t.name,t.company_id IS NOT NULL AS own,t.enabled FROM trunks t WHERE t.company_id=$1 OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies c WHERE c.trunk_id=t.id AND c.company_id=$1)) ORDER BY t.name")
+	q("trunks", "SELECT t.id,t.name,t.company_id IS NOT NULL AS own,t.enabled FROM trunks t WHERE t.kind='sip' AND (t.company_id=$1 OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies c WHERE c.trunk_id=t.id AND c.company_id=$1))) ORDER BY t.name")
 	if err == nil {
 		out["money"], err = db.One(ctx, s.DB.Sys, "SELECT billing_on,balance::float8,billing_currency AS currency,(SELECT name FROM rate_decks d WHERE d.id=c.price_deck_id) AS prices FROM companies c WHERE id=$1", n)
 	}

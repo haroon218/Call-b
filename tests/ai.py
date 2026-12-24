@@ -63,12 +63,12 @@ def t_knowledge():
 def t_try():
     global g
     g = api("admin", "POST", "/r/ai_agents", {"name": "Nora", "enabled": True, "about": "Northwind Living sells furniture in Pakistan.", "instructions": "Be helpful.", "wait_seconds": 1, "account_ids": [int(acc["whatsapp"][0]), int(acc["facebook"][0])], "folders": ["Shop"], "intro": "Hi, I am Nora, the automated assistant.", "can_ticket": True, "max_answers": 6})["id"]
-    api("admin", "POST", "/r/ai_actions", {"name": "track_parcel", "description": "Says when a parcel arrives.", "url": S + "/track/{{number}}", "headers": "X-Key: abc123", "inputs": [{"name": "number", "about": "parcel number"}]})
+    api("admin", "POST", "/r/ai_actions", {"name": "delivery_day", "description": "Says when a parcel arrives.", "url": S + "/track/{{number}}", "headers": "X-Key: abc123", "inputs": [{"name": "number", "about": "parcel number"}]})
     for bad in ({"name": "find_orders"}, {"name": "A b"}, {"name": "x1", "url": "http://{{host}}/x"}): assert api("admin", "POST", "/r/ai_actions", {"name": "zz", "description": "d", "url": "https://x.test", **bad}, ok=False)[0] == 400, bad
     t = lambda *m: api("admin", "POST", f"/ai/agents/{g}/try", {"messages": [{"me": i % 2 == 0, "text": x} for i, x in enumerate(m)]})
     r = t("How long are returns possible?"); assert "14 days" in r["text"] and r["sources"][0]["id"] == art, r
     r = t("What is the internal discount code for staff?"); assert "ZIGZAG" not in json.dumps(r), "only the folders of the agent"
-    r = t("Where is parcel 77?"); assert "Friday" in r["text"] and Site.seen[-1] == ("/track/77", "abc123") and r["steps"][0]["tool"] == "track_parcel", r
+    r = t("Where is parcel 77?"); assert "Friday" in r["text"] and Site.seen[-1] == ("/track/77", "abc123") and r["steps"][0]["tool"] == "delivery_day", r
     r = t("I want to talk to a person"); assert r["handed"] and r["summary"], r
     n = int(sql("SELECT count(*) FROM tickets WHERE company_id=1")); t("I want to complain about my chair"); assert int(sql("SELECT count(*) FROM tickets WHERE company_id=1")) == n, "a test changes nothing"
     r = t("Can I rent an elephant?"); assert "do not know" in r["text"] and not int(sql("SELECT count(*) FROM ai_questions WHERE company_id=1")), r

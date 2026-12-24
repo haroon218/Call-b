@@ -151,6 +151,10 @@ var Menu = []MenuItem{
 	{"chat-products", "Meta catalogue", "tag", "/chat-products", "WhatsApp", "meta", "inbox.view"},
 	{"r-whatsapp", "WhatsApp report", "chart", "/reports/whatsapp", "WhatsApp", "meta", "reports.view"},
 
+	{"wa-calls", "Call numbers", "phone", "/whatsapp-calls", "WhatsApp calls", "meta+calls", "meta.edit"},
+	{"call-permissions", "Call permissions", "shield", "/call-permissions", "WhatsApp calls", "meta+calls", "inbox.view"},
+	{"r-wa-calls", "WhatsApp call report", "chart", "/reports/whatsapp-calls", "WhatsApp calls", "meta+calls", "reports.view"},
+
 	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "meta", "meta.edit"},
 	{"sequences", "Message series", "list", "/message-series", "Marketing", "meta", "meta.edit"},
 	{"segments", "Customer groups", "users", "/customer-groups", "Marketing", "meta", "meta.edit"},

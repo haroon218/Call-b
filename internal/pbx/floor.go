@@ -17,6 +17,7 @@ type WaitView struct {
 	Ringing  bool      `json:"ringing"`
 	Only     int64     `json:"for_user"` // kept for this agent
 	Contact  int64     `json:"contact_id"`
+	Via      string    `json:"via"`
 }
 
 // Member is one agent's place in a queue.
@@ -138,7 +139,7 @@ func (e *Engine) Floor(ctx context.Context, company int64) (*Floor, error) {
 		slices.SortFunc(v.Members, func(a, b Member) int { return cmp.Or(a.Level-b.Level, int(a.User-b.User)) })
 		for _, n := range rank(q.waiting) {
 			n.c.mu.Lock()
-			v.Waiting = append(v.Waiting, WaitView{Call: n.c.ID, From: n.c.Outside(), Name: n.c.name, Since: n.since, Priority: n.priority, Ringing: n.offering, Only: n.only, Contact: n.c.contact})
+			v.Waiting = append(v.Waiting, WaitView{Call: n.c.ID, From: n.c.Outside(), Name: n.c.name, Since: n.since, Priority: n.priority, Ringing: n.offering, Only: n.only, Contact: n.c.contact, Via: n.c.via()})
 			n.c.mu.Unlock()
 		}
 		f.Queues = append(f.Queues, v)

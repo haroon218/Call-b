@@ -216,7 +216,7 @@ func (s *Server) missed(r *http.Request, id *Ident) (any, error) {
 	}
 	var rows json.RawMessage
 	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		rows, err = db.List(r.Context(), tx, `WITH m AS (SELECT from_number AS phone,count(*) AS n,max(started_at) AS last_at,max(id) AS call_id,max(contact_id) AS contact_id FROM calls WHERE direction='inbound' AND connected_at IS NULL AND ended_at IS NOT NULL AND result NOT IN ('blocked','answered') AND from_number<>'anonymous' AND started_at>now()-make_interval(days=>$1) GROUP BY 1)
+		rows, err = db.List(r.Context(), tx, `WITH m AS (SELECT from_number AS phone,count(*) AS n,max(started_at) AS last_at,max(id) AS call_id,max(contact_id) AS contact_id,(array_agg(CASE WHEN via='whatsapp' THEN conversation_id END ORDER BY id DESC))[1] AS conversation_id FROM calls WHERE direction='inbound' AND connected_at IS NULL AND ended_at IS NOT NULL AND result NOT IN ('blocked','answered') AND from_number<>'anonymous' AND started_at>now()-make_interval(days=>$1) GROUP BY 1)
 			SELECT m.*,k.name,(SELECT q.name FROM calls c JOIN queues q ON q.id=c.queue_id WHERE c.id=m.call_id) AS queue,(SELECT result FROM calls c WHERE c.id=m.call_id) AS result,
 			(SELECT min(c.started_at) FROM calls c WHERE c.started_at>m.last_at AND c.connected_at IS NOT NULL AND (c.to_number=m.phone OR c.from_number=m.phone OR (m.contact_id IS NOT NULL AND c.contact_id=m.contact_id))) AS spoken_at,
 			(SELECT min(b.due_at) FROM callbacks b WHERE b.phone=m.phone AND b.status='pending') AS planned_at

@@ -165,6 +165,7 @@ type Call struct {
 	onConnect       func()
 	onEnd           func(c *Call)
 	priority        int
+	wa              *WACall       // the call runs over WhatsApp
 	keepSince       time.Time     // waiting time to carry into the next queue
 	left            bool          // the agent hung up while the caller stays, for a survey
 	starter         int64         // the colleague who made an internal call into a queue, group or room
@@ -218,6 +219,7 @@ func (e *Engine) newCall(company int64, dir, source, from, to string) (*Call, er
 	if err = e.DB.Sys.QueryRow(e.ctx, "INSERT INTO calls(company_id,direction,source,from_number,to_number) VALUES($1,$2,$3,$4,$5) RETURNING id", company, dir, source, from, to).Scan(&c.ID); err != nil {
 		return nil, err
 	}
+	c.Vars["channel"] = "phone"
 	c.Vars["call_id"], c.Vars["caller"], c.Vars["dialed"], c.Vars["phone"] = fmt.Sprint(c.ID), from, to, c.Outside()
 	e.mu.Lock()
 	e.calls[c.ID] = c
@@ -329,6 +331,8 @@ type View struct {
 	RoomName  string            `json:"room,omitempty"`
 	Monitors  []int64           `json:"monitors"`
 	Vars      map[string]string `json:"vars"`
+	Via       string            `json:"via"` // phone or whatsapp
+	Chat      int64             `json:"conversation_id,omitempty"`
 }
 
 func (e *Engine) view(c *Call) View {
@@ -343,7 +347,10 @@ func (e *Engine) view(c *Call) View {
 		un = a.Name
 	}
 	v := View{ID: c.ID, Dir: c.Dir, Source: c.Source, From: c.From, To: c.To, Phone: c.Outside(), Name: c.name, Contact: c.contact, Status: c.status, Queue: c.queue, QueueName: qn, User: c.user, UserName: un,
-		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub}
+		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub, Via: "phone"}
+	if c.wa != nil {
+		v.Via, v.Chat = "whatsapp", c.wa.Conv
+	}
 	if !c.queuedAt.IsZero() {
 		t := c.queuedAt
 		v.Queued = &t
@@ -468,7 +475,14 @@ func (e *Engine) finish(c *Call, by string) {
 	if c.Dir == "outbound" && res == "answered" { // whoever was promised a call has had it now
 		e.DB.Sys.Exec(e.ctx, "UPDATE callbacks SET status='done', done_at=now() WHERE company_id=$1 AND phone=ANY($2) AND status='pending' AND due_at<now()+interval '1 hour'", c.Company, []string{c.To, Norm(c.To, c.co.Country)})
 	}
-	e.Emit(c.Company, "call.ended", map[string]any{"id": c.ID, "direction": c.Dir, "from": c.From, "to": c.To, "result": res, "talk_seconds": talk, "user_id": user, "campaign_id": c.Campaign, "order_id": c.Order})
+	out := map[string]any{"id": c.ID, "direction": c.Dir, "from": c.From, "to": c.To, "result": res, "talk_seconds": talk, "user_id": user, "campaign_id": c.Campaign, "order_id": c.Order}
+	if c.wa != nil {
+		out["via"], out["conversation_id"] = "whatsapp", c.wa.Conv
+		if e.WAEnded != nil {
+			e.WAEnded(c.ID, c.wa, c.Dir, res, talk, user)
+		}
+	}
+	e.Emit(c.Company, "call.ended", out)
 }
 
 func (e *Engine) answer(c *Call, l *Leg) error {
@@ -485,6 +499,9 @@ func (e *Engine) answer(c *Call, l *Leg) error {
 		c.answeredAt = time.Now()
 	}
 	c.mu.Unlock()
+	if c.wa != nil && l == c.cust {
+		l.settleSound()
+	}
 	if first {
 		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
 		e.Emit(c.Company, "call.answered", map[string]any{"id": c.ID, "from": c.From, "to": c.To})

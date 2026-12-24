@@ -141,6 +141,7 @@ func (e *Engine) RunHealth(ctx context.Context) *Health {
 	r.trunks(ctx, h, up)
 	r.phones(ctx, h)
 	r.numbers(ctx)
+	r.whatsapp(ctx)
 	r.queues(ctx)
 	r.calls(ctx, h)
 	r.money(ctx)
@@ -438,7 +439,7 @@ func (r *report) trunks(ctx context.Context, h *Health, up bool) {
 		(SELECT max(answered_at) FROM calls k WHERE k.trunk_id=t.id AND k.started_at>now()-interval '30 days'),
 		(SELECT avg(mos)::float8 FROM call_quality q WHERE q.trunk_id=t.id AND q.at>now()-interval '1 day'),
 		(SELECT hangup_cause FROM calls k WHERE k.trunk_id=t.id AND k.result='failed' ORDER BY k.id DESC LIMIT 1)
-		FROM trunks t LEFT JOIN companies c ON c.id=t.company_id ORDER BY t.company_id NULLS FIRST,t.name`)
+		FROM trunks t LEFT JOIN companies c ON c.id=t.company_id WHERE t.kind='sip' ORDER BY t.company_id NULLS FIRST,t.name`)
 	if err != nil {
 		slog.Error("health trunks", "err", err)
 		return
@@ -606,7 +607,7 @@ func (r *report) numbers(ctx context.Context) {
 	each(ctx, e, `SELECT c.id,c.name,string_agg(n.number,', ' ORDER BY n.number),count(*) FROM numbers n JOIN companies c ON c.id=n.company_id WHERE n.trunk_id IS NULL GROUP BY 1,2`, func(id int64, co, s string, k int) {
 		r.co(id, co, area, fmt.Sprintf("notrunk:%d", id), "warn", plural(k, "number belongs", "numbers belong")+" to no carrier", cut(s), "Choose the carrier that delivers this number.", "/numbers", "/platform/numbers")
 	})
-	each(ctx, e, `SELECT c.id,c.name,'',0 FROM companies c WHERE c.status<>'suspended' AND c.modules && ARRAY['calls','dialer','robocall'] AND NOT EXISTS (SELECT 1 FROM trunks t WHERE t.enabled AND (t.company_id=c.id OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies tc WHERE tc.trunk_id=t.id AND tc.company_id=c.id))))`, func(id int64, co, _ string, _ int) {
+	each(ctx, e, `SELECT c.id,c.name,'',0 FROM companies c WHERE c.status<>'suspended' AND c.modules && ARRAY['calls','dialer','robocall'] AND NOT EXISTS (SELECT 1 FROM trunks t WHERE t.enabled AND t.kind='sip' AND (t.company_id=c.id OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies tc WHERE tc.trunk_id=t.id AND tc.company_id=c.id))))`, func(id int64, co, _ string, _ int) {
 		r.co(id, co, area, fmt.Sprintf("noout:%d", id), "bad", "No carrier for calls to the outside", "Only calls between colleagues work.", "Add a trunk, or ask your provider for a shared one.", "/trunks", "/platform/trunks")
 	})
 	each(ctx, e, `SELECT c.id,c.name,string_agg(r.name,', '),count(*) FROM outbound_routes r JOIN companies c ON c.id=r.company_id JOIN trunks t ON t.id=r.trunk_id WHERE r.enabled AND NOT t.enabled GROUP BY 1,2`, func(id int64, co, s string, k int) {
@@ -967,4 +968,40 @@ func causeHint(cause int) string {
 		return "The two sides share no codec. Turn on ulaw and alaw."
 	}
 	return ""
+}
+
+// whatsapp looks at the encrypted line and the WhatsApp numbers that use it.
+func (r *report) whatsapp(ctx context.Context) {
+	e, area := r.e, "WhatsApp calls"
+	var lines int
+	var loaded bool
+	var until *time.Time
+	var problem string
+	if e.DB.Sys.QueryRow(ctx, "SELECT (SELECT count(*) FROM wa_lines WHERE enabled),loaded_at IS NOT NULL,not_after,problem FROM sip_tls").Scan(&lines, &loaded, &until, &problem) != nil {
+		return
+	}
+	level := map[bool]string{true: "bad", false: "info"}[lines > 0]
+	switch {
+	case !loaded || until == nil:
+		r.add(area, "watls", level, "The encrypted phone line is not ready", problem, "Meta calls over an encrypted line only. Open the page Encrypted line and give it a certificate.", "/platform/phone-line")
+	case time.Now().After(*until):
+		r.add(area, "watls", level, "The certificate of the encrypted line has expired", "It was valid until "+until.Format("2 January 2006")+". Meta refuses to call.", "Renew the certificate. It is loaded by itself within a minute.", "/platform/phone-line")
+	case time.Until(*until) < 14*24*time.Hour:
+		r.add(area, "watls", map[bool]string{true: "warn", false: "info"}[lines > 0], "The certificate of the encrypted line ends soon", "Valid until "+until.Format("2 January 2006")+".", "The web server should have renewed it by now. Look at its log, or add a new certificate.", "/platform/phone-line")
+	default:
+		r.add(area, "watls", "ok", "The encrypted phone line works", "The certificate is valid until "+until.Format("2 January 2006")+".", "", "")
+	}
+	each(ctx, e, `SELECT c.id,c.name,string_agg('+'||w.number||': '||w.problem,', '),count(*) FROM wa_lines w JOIN companies c ON c.id=w.company_id WHERE w.enabled AND w.state='problem' GROUP BY 1,2`, func(id int64, co, s string, k int) {
+		r.co(id, co, area, fmt.Sprintf("waline:%d", id), "bad", plural(k, "WhatsApp number takes", "WhatsApp numbers take")+" no calls", cut(s), "Open the number and press Check. The reason from Meta is shown there.", "/whatsapp-calls", "/platform/phone-line")
+	})
+	each(ctx, e, `SELECT c.id,c.name,'',count(*) FROM calls k JOIN companies c ON c.id=k.company_id WHERE k.via='whatsapp' AND k.result='not_reached' AND k.started_at>now()-interval '1 day' GROUP BY 1,2`, func(id int64, co, _ string, k int) {
+		r.co(id, co, area, fmt.Sprintf("walost:%d", id), "bad", plural(k, "WhatsApp call", "WhatsApp calls")+" did not reach the phone system", "In the last day. Meta told us about them, but could not connect.", "Test the encrypted line. The port "+tlsPort(e.Cfg.SIPTLSBind)+" (TCP) must be open to the internet.", "/calls", "/platform/phone-line")
+	})
+}
+
+func tlsPort(bind string) string {
+	if i := strings.LastIndex(bind, ":"); i >= 0 {
+		return bind[i+1:]
+	}
+	return "5061"
 }

@@ -271,7 +271,7 @@ func (s *Server) publicRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		return nil, s.pbxErr(s.PBX.ClickToCall(r.Context(), k.Company, u, cleanNumber(in.Number)))
+		return nil, s.pbxErr(s.PBX.ClickToCall(r.Context(), k.Company, u, cleanNumber(in.Number), 0))
 	})
 	s.v1("GET /v1/calls/{id}", "calls", func(r *http.Request, k *apiKey) (any, error) {
 		n, err := pathID(r, "id")

@@ -23,6 +23,9 @@ x-env: &env
   TURN_SERVER: ${TURN_SERVER:-}
   TURN_USER: ${TURN_USER:-}
   TURN_PASSWORD: ${TURN_PASSWORD:-}
+  SIP_DOMAIN: ${SIP_DOMAIN:-}
+  SIP_TLS_BIND: 0.0.0.0:${SIP_TLS_PORT:-5061}
+  SIP_CERT_FROM: /certs
 x-common: &common
   restart: unless-stopped
   security_opt: ["no-new-privileges:true"]
@@ -57,7 +60,7 @@ services:
     build: *build
     network_mode: host
     environment: *env
-    volumes: ["media:/data"]
+    volumes: ["media:/data", "certs:/certs:ro"]
     healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${HTTP_PORT:-8080}/healthz"], interval: 10s, timeout: 4s, start_period: 40s, retries: 5 }
     depends_on: { migrate: { condition: service_completed_successfully } }
   caddy:
@@ -67,4 +70,22 @@ services:
     environment: { DOMAIN: "${DOMAIN}", HTTP_PORT: "${HTTP_PORT:-8080}" }
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
     depends_on: [server]
-volumes: { db: {}, media: {}, caddy: {} }
+  # Gives the certificate of the phone line, and nothing else, to the server: WhatsApp calls arrive over an encrypted line.
+  certs:
+    <<: *common
+    image: caddy:2
+    network_mode: none
+    environment: { DOMAIN: "${SIP_DOMAIN:-${DOMAIN}}" }
+    volumes: ["caddy:/data:ro", "certs:/certs"]
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while :; do
+          for f in $$(find /data/caddy/certificates -type f \( -name "$$DOMAIN.crt" -o -name "$$DOMAIN.key" \) 2>/dev/null); do
+            t="/certs/$$(basename "$$f")"
+            cmp -s "$$f" "$$t" || { cp "$$f" "$$t.new" && chown 10001 "$$t.new" && chmod 600 "$$t.new" && mv "$$t.new" "$$t"; }
+          done
+          sleep 300
+        done
+    depends_on: [caddy]
+volumes: { db: {}, media: {}, caddy: {}, certs: {} }

@@ -89,6 +89,7 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | AI | Test chat, open questions, sources of each answer, summary, translation, limits and prices for each company | ✅ |
 | Payments | Links to pay in the chat, from the CRM or the API: card services, any other service without new code, bank transfer with receipt; orders can wait for the money | ✅ |
 | Parcels | Where every parcel is, from any courier without new code; the AI tells customers, messages on the way, quick help when a delivery failed, a report for each courier | ✅ |
+| WhatsApp calls | Customers call from WhatsApp into the same queues as phone calls; call back with permission, call buttons and links, missed calls in the chat, opening hours, a report | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
 | WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |
 | Chat sales | Shops: Shopify, WooCommerce, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |

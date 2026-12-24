@@ -272,9 +272,10 @@ type tplButton struct {
 	Text  string `json:"text"`
 	URL   string `json:"url,omitempty"`
 	Phone string `json:"phone_number,omitempty"`
-	Code  string `json:"code,omitempty"`    // of a coupon
-	Form  int64  `json:"form_id,omitempty"` // of chat_forms
-	Track bool   `json:"track,omitempty"`   // the link goes through us, so clicks are counted
+	Code  string `json:"code,omitempty"`        // of a coupon
+	Form  int64  `json:"form_id,omitempty"`     // of chat_forms
+	Track bool   `json:"track,omitempty"`       // the link goes through us, so clicks are counted
+	Mins  int    `json:"ttl_minutes,omitempty"` // how long a WhatsApp call button works
 }
 
 func (s *Server) template(ctx context.Context, company, id int64) (*tpl, error) {
@@ -356,7 +357,9 @@ func (s *Server) templateSync(r *http.Request, id *Ident) (any, error) {
 			case "FOOTER":
 				foot = c.Text
 			case "BUTTONS":
-				btn = c.Buttons
+				btn = append(btn, c.Buttons...)
+			case "CALL_PERMISSION_REQUEST":
+				btn = append(btn, tplButton{Type: "CALL_PERMISSION", Text: "Allow calls"})
 			}
 		}
 		if t.Rejected == "NONE" {
@@ -551,7 +554,7 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 // ── inbox ──
 
 const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.labels,v.blocked,(SELECT name FROM short_links l WHERE l.id=v.link_id) AS link,k.marketing_off_at IS NOT NULL AS no_offers,v.snoozed_until,v.rating,v.created_at,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
-	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply,CASE WHEN v.kind='dm' THEN v.last_inbound_at+CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END END AS reply_until FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
+	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply,a.channel='whatsapp' AND EXISTS(SELECT 1 FROM wa_lines w WHERE w.account_id=a.id AND w.state='on') AS takes_calls,CASE WHEN v.kind='dm' THEN v.last_inbound_at+CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END END AS reply_until FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
 
 func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
 	q := r.URL.Query()
@@ -731,7 +734,10 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 		ReplyTo  int64    `json:"reply_to"`
 		Products []int64  `json:"product_ids"`
 		Form     int64    `json:"form_id"`
-		Saved    int64    `json:"saved_id"` // counts how often a saved reply is used
+		Call     string   `json:"call_text"`    // the words on a button that calls us over WhatsApp
+		CallMins int      `json:"call_minutes"` // how long it works
+		CallRef  string   `json:"call_ref"`     // comes back with the call
+		Saved    int64    `json:"saved_id"`     // counts how often a saved reply is used
 	}
 	if err = body(r, &in); err != nil {
 		return nil, err
@@ -763,6 +769,9 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 	ctx := r.Context()
 	if in.Saved != 0 {
 		s.DB.Sys.Exec(ctx, "UPDATE saved_replies SET used=used+1 WHERE id=$1 AND company_id=$2", in.Saved, id.Company)
+	}
+	if c.kind == "dm" && in.Call != "" {
+		return nil, metaErr(s.sendCallButton(ctx, a, c, in.Text, in.Call, in.CallMins, in.CallRef, id.User))
 	}
 	if c.kind == "dm" && (len(in.Buttons) > 0 || in.LinkURL != "" || in.File != 0) {
 		x := content{Text: in.Text, Buttons: in.Buttons}
@@ -1277,8 +1286,8 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	if mkind == "reaction" || mkind == "order" && !selling {
 		return nil
 	}
-	if mkind == "form" {
-		return nil // the thank you text went out already
+	if mkind == "form" || mkind == "call_answer" {
+		return nil // the thank you text went out already, and an answer about calls needs none
 	}
 	payload, _ := media["payload"].(string)
 	s.route(ctx, a, conv, text, isNew || ext != "" && about["ad"] != nil || media["ref"] != nil)
@@ -1315,6 +1324,8 @@ func (s *Server) metaChange(ctx context.Context, via *metaAccount, object, entry
 	switch object + "/" + field {
 	case "whatsapp_business_account/messages":
 		return s.waMessages(ctx, via, raw)
+	case "whatsapp_business_account/calls":
+		return s.waCallEvent(ctx, via, raw)
 	case "whatsapp_business_account/message_template_status_update":
 		var v struct {
 			Event, Reason string
@@ -1448,6 +1459,12 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 				Form   struct {
 					Answers string `json:"response_json"`
 				} `json:"nfm_reply"`
+				Permit *struct {
+					Response string
+					Forever  bool   `json:"is_permanent"`
+					Until    any    `json:"expiration_timestamp"`
+					Source   string `json:"response_source"`
+				} `json:"call_permission_reply"`
 			}
 			Image, Audio, Video, Document, Sticker *file
 			Location                               *struct {
@@ -1559,6 +1576,10 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 			if m.Interactive.Form.Answers != "" {
 				kind, media = "form", M{}
 				text, form, answers = s.answered(ctx, a, m.Interactive.Form.Answers)
+			}
+			if p := m.Interactive.Permit; p != nil { // may we call this customer?
+				kind = "call_answer"
+				text, media = s.permitReply(ctx, a, peer, p.Response, p.Source, p.Forever, p.Until)
 			}
 		case "order":
 			if m.Order != nil {

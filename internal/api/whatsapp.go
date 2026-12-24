@@ -20,8 +20,8 @@ import (
 
 func whatsappResources() {
 	define(&Resource{Name: "chat_links", Module: "meta", Label: "Chat links", One: "chat link", Table: "short_links", View: "meta.edit", Edit: "meta.edit", Search: []string{"name", "text"}, Order: "t.id DESC", Where: "t.kind='chat'", Empty: "A link or QR code that opens a chat with you. You see how many people used it.",
-		Extra:  "t.code,t.clicks,t.clicked_at,t.created_at,(SELECT channel FROM meta_accounts a WHERE a.id=t.account_id) AS channel,(SELECT count(*) FROM conversations v WHERE v.link_id=t.id) AS chats",
-		Fields: []Field{f("name", "Name", "text").R().L().H("Where you use it, for example Shop window or Flyer March."), f("account_id", "Account", "ref").To("meta_accounts").R().O().L(), f("text", "First message", "text").L().H("WhatsApp only: the customer finds this text already written.")},
+		Extra:  "t.code,t.clicks,t.calls,t.clicked_at,t.created_at,(SELECT channel FROM meta_accounts a WHERE a.id=t.account_id) AS channel,(SELECT count(*) FROM conversations v WHERE v.link_id=t.id) AS chats",
+		Fields: []Field{f("name", "Name", "text").R().L().H("Where you use it, for example Shop window or Flyer March."), f("account_id", "Account", "ref").To("meta_accounts").R().O().L(), f("text", "First message", "text").L().H("WhatsApp only: the customer finds this text already written."), f("opens", "Opens", "enum").E("chat", "call").D("chat").L().H("A call link works for WhatsApp numbers that take calls.")},
 		Before: func(h *hook) error {
 			if !h.New {
 				return nil
@@ -29,6 +29,12 @@ func whatsappResources() {
 			var ch string
 			if err := h.Tx.QueryRow(h.R.Context(), "SELECT channel FROM meta_accounts WHERE id=$1::text::bigint", fmt.Sprint(h.Vals["account_id"])).Scan(&ch); err != nil || ch == "ads" {
 				return badField("account_id", "Choose a WhatsApp number, Facebook page or Instagram account.")
+			}
+			if h.str("opens") == "call" {
+				var on bool
+				if h.Tx.QueryRow(h.R.Context(), "SELECT enabled FROM wa_lines WHERE account_id=$1::text::bigint", fmt.Sprint(h.Vals["account_id"])).Scan(&on); !on {
+					return badField("opens", "Switch on calls for this number first, on the page Call numbers.")
+				}
 			}
 			return nil
 		}})
@@ -432,13 +438,19 @@ func chatURL(channel, external, code, text string, info M) string {
 
 // follow counts a click and sends the visitor on.
 func (s *Server) follow(w http.ResponseWriter, r *http.Request) error {
-	var kind, to, text, channel, external, code string
+	var kind, to, text, channel, external, code, opens string
 	var info M
-	err := s.DB.Sys.QueryRow(r.Context(), "SELECT l.kind,l.url,l.text,l.code,coalesce(a.channel,''),coalesce(a.external_id,''),coalesce(a.info,'{}') FROM short_links l LEFT JOIN meta_accounts a ON a.id=l.account_id WHERE l.code=$1", r.PathValue("code")).Scan(&kind, &to, &text, &code, &channel, &external, &info)
+	err := s.DB.Sys.QueryRow(r.Context(), "SELECT l.opens,l.kind,l.url,l.text,l.code,coalesce(a.channel,''),coalesce(a.external_id,''),coalesce(a.info,'{}') FROM short_links l LEFT JOIN meta_accounts a ON a.id=l.account_id WHERE l.code=$1", r.PathValue("code")).Scan(&opens, &kind, &to, &text, &code, &channel, &external, &info)
 	if err != nil {
 		return notFound()
 	}
-	if kind == "chat" {
+	if opens == "call" && channel == "whatsapp" {
+		to = strings.Split(strings.Replace(chatURL(channel, external, code, "", info), "wa.me/", "wa.me/call/", 1), "?")[0]
+		if to == "" {
+			return conflict("This link does not work yet. The account must be checked first.")
+		}
+		to += "?biz_payload=" + code
+	} else if kind == "chat" {
 		if to = chatURL(channel, external, code, text, info); to == "" {
 			return conflict("This link does not work yet. The account must be checked first.")
 		}

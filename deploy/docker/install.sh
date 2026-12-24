@@ -32,7 +32,7 @@ fi
 [ -d "${FRONTEND_DIR:-../../../Call-f}" ] || { [ -d ../../../call-f ] && export FRONTEND_DIR=../../../call-f; } || { echo "Clone the frontend next to this repository, or set FRONTEND_DIR."; exit 1; }
 docker compose build
 docker compose up -d --wait db server asterisk
-docker compose up -d caddy
+docker compose up -d caddy certs
 if [ -n "$first" ]; then
   read -rp "Your name: " name; read -rp "Your email: " mail; read -rsp "Password (at least 10 characters): " pw; echo
   ADMIN_PASSWORD="$pw" docker compose run --rm -e ADMIN_PASSWORD server super "$name" "$mail"

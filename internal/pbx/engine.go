@@ -39,6 +39,10 @@ type Engine struct {
 	// OnOrder runs after an order got its result: write-back to the shop, webhooks, WhatsApp.
 	OnOrder func(order int64, by string)
 
+	// WAArrived finds or makes the chat of a WhatsApp caller. WAEnded writes the call into that chat.
+	WAArrived func(w *WACall)
+	WAEnded   func(call int64, w *WACall, dir, result string, talk int, user int64)
+
 	ctx     context.Context
 	online  atomic.Bool
 	mu      sync.Mutex // guards the maps and all agent fields
@@ -362,6 +366,21 @@ func (e *Engine) liveCalls(company int64) (n int) {
 		}
 	}
 	return
+}
+
+// EndCalls ends every call of a company that is about to be deleted.
+func (e *Engine) EndCalls(company int64) {
+	e.mu.Lock()
+	list := []*Call{}
+	for _, c := range e.calls {
+		if c.Company == company {
+			list = append(list, c)
+		}
+	}
+	e.mu.Unlock()
+	for _, c := range list {
+		e.finish(c, "system")
+	}
 }
 
 func atoi(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }

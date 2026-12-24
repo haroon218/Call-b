@@ -22,7 +22,23 @@ for i, c in enumerate(list(camps)):
         "insights": {"data": [{"spend": str(9000 * j + 700 * i), "impressions": str(21000 * j), "clicks": str(400 + 90 * j), "actions": [{"action_type": "lead" if i == 0 else "onsite_conversion.messaging_conversation_started_7d", "value": str(18 - 7 * j + i)}]}]}}
 auds = {"6601": {"id": "6601", "name": "Website visitors, 30 days", "subtype": "WEBSITE", "approximate_count_lower_bound": 5200, "approximate_count_upper_bound": 6100, "delivery_status": {"code": 200, "description": "This audience is ready for use."}, "operation_status": {"code": 200, "description": "Normal"}}}
 lforms = {"66": {"id": "66", "name": "Sofa offer", "status": "ACTIVE", "questions": [{"key": "full_name", "type": "FULL_NAME", "label": "Full name"}, {"key": "phone_number", "type": "PHONE", "label": "Phone"}, {"key": "sofa_size", "type": "CUSTOM", "label": "Sofa size?", "options": [{"key": "a", "value": "2 seats"}, {"key": "b", "value": "3 seats"}]}], "privacy_policy_url": "https://northwind.example/privacy"}}
+calling, permits = {}, {}  # settings of each number; who may be called: peer -> no_permission, temporary or permanent
 class Bad(Exception): pass
+def settings(b):
+    """Refuses what Meta refuses in the settings for calls."""
+    if b["status"] not in ("ENABLED", "DISABLED"): raise Bad("status")
+    if b["status"] == "DISABLED": return
+    h = b["call_hours"]; s = b["sip"]; v = b["voicemail"]
+    if b["srtp_key_exchange_protocol"] != "SDES" or s["status"] != "ENABLED" or len(s["servers"]) != 1 or not re.match(r"^[a-z0-9.-]+$", s["servers"][0]["hostname"]) or not isinstance(s["servers"][0]["port"], int): raise Bad("Invalid SIP server")
+    if any(not re.match(r"^[A-Z]{2}$", x) for x in b["call_icons"]["restrict_to_user_countries"]): raise Bad("Invalid country")
+    if h["status"] == "ENABLED":
+        days = {}
+        for x in h["weekly_operating_hours"]:
+            if not x["open_time"] < x["close_time"] <= "2359" or len(x["open_time"]) != 4: raise Bad("open_time must be before close_time")
+            days.setdefault(x["day_of_week"], []).append((x["open_time"], x["close_time"]))
+        if not days or any(len(l) > 2 or sorted(l)[0][1] >= sorted(l)[-1][0] and len(l) == 2 for l in days.values()): raise Bad("Weekly hours overlap or are more than two")
+        if len(h["holiday_schedule"]) > 20: raise Bad("Too many holidays")
+    if v["status"] == "ENABLED" and (v["audio"]["default"]["announcement_preset"] not in ("STANDARD", "REGRET", "BUSY") or not 0 <= v["audio"]["default"]["timeout_seconds"] <= 30): raise Bad("voicemail")
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -34,6 +50,7 @@ class H(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); js = {}
         if "json" in (self.headers.get("Content-Type") or ""): js = json.loads(raw or b"{}")
         if u.path == "/_log": return self.out(200, log)
+        if u.path == "/_permit": permits.update(js); return self.out(200, {})
         if u.path == "/_fail": fail.update(js); return self.out(200, {})
         m = re.match(r"^/v\d+\.\d+/(.*)$", u.path)
         if u.path.startswith("/voice/"):  # a customer says something; ids that end in 0 give a broken file
@@ -71,6 +88,8 @@ class H(http.server.BaseHTTPRequestHandler):
         have = {g["retailer_id"] for g in goods}
         if k == "product" and (a["catalog_id"] != "6000001" or a["product_retailer_id"] not in have): raise Bad("product")
         if k == "product_list" and (a["catalog_id"] != "6000001" or not i["header"]["text"] or any(x["product_retailer_id"] not in have for z in a["sections"] for x in z["product_items"])): raise Bad("products")
+        if k == "voice_call" and (a["name"] != "voice_call" or not 1 <= len(a["parameters"]["display_text"]) <= 20 or not 1 <= a["parameters"]["ttl_minutes"] <= 43200): raise Bad("voice_call")
+        if k == "call_permission_request" and a != {"name": "call_permission_request"}: raise Bad("call_permission_request")
         if k == "cta_url" and not a["parameters"]["url"].startswith("http"): raise Bad("url")
     def review(self, comps, card=False):
         for c in comps:
@@ -82,7 +101,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 for x in c["cards"]: self.review(x["components"], True)
             if t == "BUTTONS":
                 for x in c["buttons"]:
-                    if x["type"] not in ("QUICK_REPLY", "URL", "PHONE_NUMBER", "COPY_CODE", "FLOW", "CATALOG"): raise Bad("button type")
+                    if x["type"] not in ("QUICK_REPLY", "URL", "PHONE_NUMBER", "COPY_CODE", "FLOW", "CATALOG", "VOICE_CALL"): raise Bad("button type")
                     if x["type"] == "URL" and ("{{" in x["url"]) != ("example" in x): raise Bad("Button example")
                     if x["type"] == "FLOW" and x["flow_id"] not in flows: raise Bad("flow")
                     if set(x) & {"track", "form_id", "code"}: raise Bad("Unexpected key")
@@ -102,6 +121,16 @@ class H(http.server.BaseHTTPRequestHandler):
             if me == "GET": return {"data": [profile]}
             if b.get("messaging_product") != "whatsapp" or b.get("profile_picture_handle", "") not in handles | {""}: raise Bad("Invalid parameter")
             profile.update({k: v for k, v in b.items() if k != "profile_picture_handle"}); return {"success": True}
+        if a[-1] == "settings":
+            if me == "POST": settings(b["calling"]); calling[a[0]] = b["calling"]; return {"success": True}
+            c = json.loads(json.dumps(calling.get(a[0], {"status": "DISABLED"})))
+            if q.get("include_sip_credentials") == "true":
+                for x in c.get("sip", {}).get("servers", []): x["sip_user_password"] = "meta-made-this-" + a[0]
+            return {"calling": c}
+        if a[-1] == "call_permissions":
+            st = permits.get(q.get("user_wa_id") or q["recipient"], "no_permission"); p = {"status": st}
+            if st == "temporary": p["expiration_time"] = int(time.time()) + 6 * 86400
+            return {"messaging_product": "whatsapp", "permission": p, "actions": [{"action_name": "send_call_permission_request", "can_perform_action": st == "no_permission", "limits": []}, {"action_name": "start_call", "can_perform_action": st != "no_permission", "limits": []}]}
         if a[-1] == "block_users":
             for x in b["block_users"]: (blocked.add if me == "POST" else blocked.discard)(x["user"])
             return {"messaging_product": "whatsapp"}

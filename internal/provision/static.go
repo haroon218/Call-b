@@ -44,7 +44,7 @@ func staticSections(c *config.Config) []section {
 		{"extensions.conf", "from-trunk", stasis("trunk")},
 		{"extensions.conf", "from-extension", stasis("extension")},
 		{"extensions.conf", "amd", []kv{{"exten", "s,1,AMD()"}, {"exten", "s,n,Stasis(" + App + ",amd,${AMDSTATUS})"}, {"exten", "s,n,Hangup()"}}},
-		{"pjsip.conf", "global", []kv{{"type", "global"}, {"user_agent", "Switchyard"}, {"endpoint_identifier_order", "ip,username"}, {"unidentified_request_count", "5"}, {"unidentified_request_period", "5"}, {"unidentified_request_prune_interval", "30"}}},
+		{"pjsip.conf", "global", []kv{{"type", "global"}, {"user_agent", "Switchyard"}, {"endpoint_identifier_order", "ip,username,auth_username"}, {"unidentified_request_count", "5"}, {"unidentified_request_period", "5"}, {"unidentified_request_prune_interval", "30"}}},
 		{"pjsip.conf", "system", []kv{{"type", "system"}, {"timer_t1", "500"}, {"timer_b", "32000"}, {"threadpool_initial_size", "5"}}},
 	}
 	if c.StunServer != "" {

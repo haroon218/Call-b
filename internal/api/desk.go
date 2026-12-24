@@ -156,7 +156,7 @@ func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
 		if out["campaigns"], err = db.List(ctx, tx, "SELECT c.id,c.name,c.mode,c.script FROM campaigns c WHERE c.status='running' AND c.mode<>'broadcast' AND (c.queue_id IS NULL OR EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=c.queue_id AND m.user_id=$1)) ORDER BY c.name", id.User); err != nil {
 			return
 		}
-		out["recent"], err = db.List(ctx, tx, `SELECT c.id,c.direction,c.from_number,c.to_number,c.result,c.started_at,c.talk_seconds,c.contact_id,k.name,c.disposition_id FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.agent_id=$1 AND c.ended_at IS NOT NULL ORDER BY c.id DESC LIMIT 15`, id.User)
+		out["recent"], err = db.List(ctx, tx, `SELECT c.id,c.direction,c.from_number,c.to_number,c.result,c.started_at,c.talk_seconds,c.contact_id,coalesce(k.name,(SELECT nullif(v.peer_name,'') FROM conversations v WHERE v.id=c.conversation_id)) AS name,c.via,c.conversation_id,c.disposition_id FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.agent_id=$1 AND c.ended_at IS NOT NULL ORDER BY c.id DESC LIMIT 15`, id.User)
 		return
 	})
 	return out, err
@@ -252,11 +252,22 @@ func (s *Server) monitor(r *http.Request, id *Ident) (any, error) {
 }
 
 func (s *Server) dial(r *http.Request, id *Ident) (any, error) {
-	var in struct{ Number string }
+	var in struct {
+		Number string
+		Chat   int64 `json:"conversation_id"` // over WhatsApp, to the person of this chat
+	}
 	if err := body(r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.pbxErr(s.PBX.ClickToCall(r.Context(), id.Company, id.User, cleanNumber(in.Number)))
+	if in.Chat != 0 {
+		if !id.moduleOn("meta+calls") || !id.Can("inbox.view") {
+			return nil, forbidden()
+		}
+		if err := s.mayCall(r.Context(), id.Company, in.Chat); err != nil {
+			return nil, err
+		}
+	}
+	return nil, s.pbxErr(s.PBX.ClickToCall(r.Context(), id.Company, id.User, cleanNumber(in.Number), in.Chat))
 }
 
 func cleanNumber(n string) string {
@@ -387,7 +398,7 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 	if !id.Can("calls.view") { // agents see their own calls
 		w = append(w, "c.agent_id="+arg(id.User))
 	}
-	for k, col := range map[string]string{"direction": "c.direction", "result": "c.result", "queue": "c.queue_id::text", "agent": "c.agent_id::text", "campaign": "c.campaign_id::text", "contact": "c.contact_id::text", "source": "c.source", "disposition": "c.disposition_id::text"} {
+	for k, col := range map[string]string{"direction": "c.direction", "result": "c.result", "queue": "c.queue_id::text", "agent": "c.agent_id::text", "campaign": "c.campaign_id::text", "contact": "c.contact_id::text", "source": "c.source", "via": "c.via", "disposition": "c.disposition_id::text"} {
 		if v := q.Get(k); v != "" {
 			w = append(w, col+"="+arg(v))
 		}
@@ -410,7 +421,7 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 		if err = tx.QueryRow(r.Context(), "SELECT count(*)"+where, args...).Scan(&total); err != nil {
 			return
 		}
-		rows, err = db.List(r.Context(), tx, `SELECT c.id,c.direction,c.source,c.from_number,c.to_number,c.result,c.status,c.started_at,c.wait_seconds,c.talk_seconds,c.contact_id,k.name AS contact,c.agent_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,
+		rows, err = db.List(r.Context(), tx, `SELECT c.id,c.direction,c.source,c.via,c.conversation_id,c.from_number,c.to_number,c.result,c.status,c.started_at,c.wait_seconds,c.talk_seconds,c.contact_id,k.name AS contact,c.agent_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,
 			(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,c.tags,(SELECT count(*) FROM recordings x WHERE x.call_id=c.id) AS recordings,(SELECT max(score) FROM qa_reviews x WHERE x.call_id=c.id) AS score`+where+" ORDER BY c.id DESC LIMIT 50 OFFSET "+strconv.Itoa((page-1)*50), args...)
 		return
 	})

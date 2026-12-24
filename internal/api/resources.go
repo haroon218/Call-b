@@ -323,9 +323,9 @@ func init() {
 		return provision.Remove(h.R.Context(), h.S.DB.Sys, provision.TrunkEndpoint(h.Row))
 	}
 	trunkDone := func(h *hook) error { return provision.Trunk(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }
-	define(&Resource{Name: "trunks", Module: "telephony", Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Empty: "Connect a SIP provider to make and receive outside calls.",
+	define(&Resource{Name: "trunks", Module: "telephony", Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Where: "t.kind='sip'", Empty: "Connect a SIP provider to make and receive outside calls.",
 		Extra: "(t.company_id IS NULL) AS shared, t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
-	define(&Resource{Name: "shared_trunks", Label: "Carriers", One: "carrier", Table: "trunks", Platform: true, Where: "t.company_id IS NULL", Search: []string{"name", "host"}, Order: "t.name", Empty: "Add the SIP provider that carries the calls of your companies.",
+	define(&Resource{Name: "shared_trunks", Label: "Carriers", One: "carrier", Table: "trunks", Platform: true, Where: "t.company_id IS NULL AND t.kind='sip'", Search: []string{"name", "host"}, Order: "t.name", Empty: "Add the SIP provider that carries the calls of your companies.",
 		Extra: "t.endpoint_id,(SELECT count(*) FROM numbers n WHERE n.trunk_id=t.id) AS numbers,(SELECT count(*) FROM trunk_companies c WHERE c.trunk_id=t.id) AS companies", Fields: append(slices.Clone(trunkFields), f("everyone", "Every company may use it", "bool").D(true).L().H("Off: only the companies you choose on the page of this carrier.")), Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
 
 	define(&Resource{Name: "prefixes", Label: "Prefixes", One: "rule", Table: "prefixes", Platform: true, Search: []string{"prefix", "name"}, Order: "t.prefix,t.priority", Empty: "Choose a carrier for the first digits of a number, or close a destination.",
@@ -602,6 +602,9 @@ func init() {
 			if live > 0 {
 				return conflict("Suspend the company first. Deleting removes all of its data.")
 			}
+			if h.S.PBX != nil {
+				h.S.PBX.EndCalls(h.Row)
+			}
 			rows, err := h.Tx.Query(h.R.Context(), "SELECT endpoint_id FROM extensions WHERE company_id=$1 AND endpoint_id IS NOT NULL UNION SELECT endpoint_id FROM trunks WHERE company_id=$1 AND endpoint_id IS NOT NULL", h.Row)
 			if err != nil {
 				return err
@@ -615,7 +618,7 @@ func init() {
 			rows.Close()
 			for _, e := range eps {
 				for _, t := range []string{"ps_endpoints", "ps_auths", "ps_aors", "ps_registrations", "ps_endpoint_id_ips"} {
-					if _, err := h.Tx.Exec(h.R.Context(), "DELETE FROM "+t+" WHERE id=$1", e); err != nil {
+					if _, err := h.Tx.Exec(h.R.Context(), "DELETE FROM "+t+" WHERE id IN ($1::text,$1::text||'-out')", e); err != nil {
 						return err
 					}
 				}
@@ -637,6 +640,7 @@ func init() {
 	billingResources()
 	clientResources()
 	whatsappResources()
+	waCallResources()
 	richResources()
 	shopResources()
 	serviceResources()
@@ -657,7 +661,7 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}

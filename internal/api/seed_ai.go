@@ -107,6 +107,7 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 		}
 	}
 	seedWhatsApp(co, wa, contacts, names, ins, run)
+	seedWaCalls(co, wa, ins, run)
 	seedSelling(co, g, contacts, ins, run)
 	seedMarketing(co, wa, contacts, ins, run)
 	seedAds(co, contacts, run)
@@ -145,6 +146,18 @@ func seedWhatsApp(co, wa int64, contacts []int64, names []string, ins func(strin
 	}
 	run("UPDATE contacts SET marketing_on_at=created_at,marketing_on_from='Checkout in the shop' WHERE company_id=$1 AND marketing_off_at IS NULL AND id%3>0", co)
 	run(`INSERT INTO wa_templates(company_id,account_id,name,language,category,body,examples,buttons,offer,status) VALUES($1,$2,'eid_offer','en_US','MARKETING','Hi {{1}}, 20% off all lamps until the clock runs out.','{Sana}','[{"type":"COPY_CODE","code":"LAMPS20"},{"type":"URL","text":"Shop lamps","url":"https://northwind.example.com/lamps","track":true}]','{"text":"20% off lamps","hours":48}','APPROVED')`, co, wa)
+}
+
+// seedWaCalls makes some calls of the last weeks WhatsApp calls, and shows who allows them. The number itself stays switched off, because only Meta can bring real calls.
+func seedWaCalls(co, wa int64, ins func(string, ...any) int64, run func(string, ...any)) {
+	t := ins("INSERT INTO trunks(company_id,name,kind,host,enabled) VALUES($1,'WhatsApp +922135550100','whatsapp','wa.meta.vc',false)", co)
+	run(`INSERT INTO wa_lines(company_id,account_id,trunk_id,number,enabled,dest_type,dest_id,max_channels,missed_text,per_minute,currency) SELECT $1,$2,$3,'922135550100',false,'queue',(SELECT id FROM queues WHERE company_id=$1 ORDER BY id LIMIT 1),10,'Sorry we missed your call. How can we help you?',0.0112,'USD'`, co, wa, t)
+	run(`UPDATE calls c SET via='whatsapp',trunk_id=$3,conversation_id=v.id FROM conversations v WHERE c.company_id=$1 AND v.account_id=$2 AND v.kind='dm' AND v.contact_id=c.contact_id AND c.source IN ('trunk','manual') AND c.id%3=0`, co, wa, t)
+	run(`INSERT INTO messages(company_id,conversation_id,direction,kind,body,external_id,media,created_at)
+		SELECT x.company_id,x.conversation_id,CASE x.direction WHEN 'inbound' THEN 'in' ELSE 'out' END,'call',CASE WHEN x.connected_at IS NULL THEN 'Missed WhatsApp call' ELSE 'WhatsApp call' END,'call:'||x.id,jsonb_build_object('call_id',x.id,'result',x.result,'answered',x.connected_at IS NOT NULL,'seconds',x.talk_seconds),x.started_at
+		FROM (SELECT DISTINCT ON (conversation_id) * FROM calls WHERE company_id=$1 AND via='whatsapp' ORDER BY conversation_id,id DESC) x`, co)
+	run(`INSERT INTO wa_permissions(company_id,account_id,peer,status,until,asked_at,answered_at,asks) SELECT $1,$2,v.peer_id,s.st,CASE s.st WHEN 'temporary' THEN now()+interval '5 days' END,now()-make_interval(hours=>(v.n*7)::int),CASE WHEN s.st<>'asked' THEN now()-make_interval(hours=>(v.n*7-1)::int) END,1
+		FROM (SELECT peer_id,row_number() OVER (ORDER BY id) AS n FROM conversations WHERE account_id=$2 AND kind='dm' LIMIT 9) v CROSS JOIN LATERAL (SELECT (ARRAY['temporary','permanent','asked','temporary','refused'])[1+v.n%5] AS st) s ON CONFLICT DO NOTHING`, co, wa)
 }
 
 // seedMarketing adds customer groups, a finished broadcast with a test of two templates, a message series and the sales they brought.

@@ -75,7 +75,7 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 	eng := pbx.New(cfg, d, h, box)
 	srv.PBX = eng
 	eng.Emit, eng.SendTemplate, eng.HTTP, eng.OnOrder = srv.Emit, srv.SendTemplate, srv.Out.Do, func(o int64, by string) { srv.OrderDecided(o, by) }
-	h.OnUser = eng.OnlineChanged
+	h.OnUser, eng.WAArrived, eng.WAEnded = eng.OnlineChanged, srv.WAArrived, srv.WAEnded
 	if err = eng.Start(ctx); err != nil {
 		return err
 	}

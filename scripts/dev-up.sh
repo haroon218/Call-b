@@ -26,6 +26,14 @@ SEED_PASSWORD=$(r)Aa1
 META_GRAPH_URL=http://127.0.0.1:9100
 AI_BASE_URL=http://127.0.0.1:9200
 STATIC_DIR=$root/../call-f/dist/call-f/browser
+# The stand-in for Meta that calls over an encrypted line (tests/world/up.sh)
+SIP_DOMAIN=phone.switchyard.test
+SIP_TLS_BIND=127.0.0.1:5061
+SIP_CERT_FROM=$root/run/world/tls/caddy
+SIP_CA_FILE=$root/run/world/tls/ca.crt
+SIP_CERT_DIR=$root/run/tls
+WHATSAPP_SIP_HOST=wa.meta.test
+WHATSAPP_SIP_VIA=127.0.0.4
 ENV
 fi
 set -a; . run/dev.env; set +a

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # A second Asterisk that plays the outside world: the carrier with its customers (127.0.0.2:5080) and three desk phones (127.0.0.3:5090).
+# It also plays Meta (127.0.0.4:5061, TLS): WhatsApp calls to and from our number, with encrypted sound and our own test authority for certificates.
 # Usage: up.sh <password of the desk phones>. Tests only; the product itself never uses config files like these.
 set -euo pipefail
 cd "$(dirname "$0")/../.."; root=$PWD/run/world; mkdir -p "$root"/{etc,run,spool,log,data}; pw=$1
@@ -37,9 +38,23 @@ noload=>res_phoneprov.so
 noload=>cel_pgsql.so
 noload=>cdr_pgsql.so
 X
+t="$root/tls"; mkdir -p "$t/caddy/certificates/test"
+if [ ! -f "$t/ca.pem" ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj '/CN=Switchyard test authority' -keyout "$t/ca.key" -out "$t/ca.pem" 2>/dev/null
+  for d in phone.switchyard.test wa.meta.test; do
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$d" -keyout "$t/$d.key" -out "$t/$d.csr" 2>/dev/null
+    openssl x509 -req -in "$t/$d.csr" -CA "$t/ca.pem" -CAkey "$t/ca.key" -CAcreateserial -days 90 -extfile <(echo "subjectAltName=DNS:$d$([ $d = wa.meta.test ] && echo ,IP:127.0.0.4)") -out "$t/$d.crt" 2>/dev/null
+  done
+  mkdir -p "$t/caddy/certificates/test/phone.switchyard.test"; cp "$t"/phone.switchyard.test.{crt,key} "$t/caddy/certificates/test/phone.switchyard.test/" # where Caddy keeps them
+fi
+grep -q wa.meta.test /etc/hosts || printf '127.0.0.4 wa.meta.test\n127.0.0.1 phone.switchyard.test\n' >> /etc/hosts
+wn=922135550100; wpw=meta-made-this-1000001
 printf '[general]\n[logfiles]\nmessages=>notice,warning,error,verbose\n' > $c/logger.conf
 printf '[general]\nrtpstart=30000\nrtpend=31000\n' > $c/rtp.conf
 { cat <<X
+[global]
+type=global
+endpoint_identifier_order=username,ip,anonymous
 [carrier]
 type=transport
 protocol=udp
@@ -63,6 +78,58 @@ contact=sip:127.0.0.1:5060
 type=identify
 endpoint=pbx
 match=127.0.0.1
+X
+cat <<X
+[meta]
+type=transport
+protocol=tls
+bind=127.0.0.4:5061
+cert_file=$t/wa.meta.test.crt
+priv_key_file=$t/wa.meta.test.key
+ca_list_file=$t/ca.pem
+method=tlsv1_2
+verify_server=yes
+[+$wn]
+type=endpoint
+transport=meta
+context=wa-customers
+disallow=all
+allow=opus
+media_encryption=sdes
+rtcp_mux=yes
+direct_media=no
+auth=wa-in
+outbound_auth=wa-out
+aors=+$wn
+from_domain=wa.meta.test
+[wa-in]
+type=auth
+username=$wn
+password=$wpw
+realm=wa.meta.test
+[wa-out]
+type=auth
+username=$wn
+password=$wpw
+realm=asterisk
+[wa-bad]
+type=auth
+username=$wn
+password=not-the-password
+realm=asterisk
+[wa-stranger]
+type=endpoint
+transport=meta
+context=wa-customers
+disallow=all
+allow=opus
+media_encryption=sdes
+outbound_auth=wa-bad
+aors=+$wn
+from_domain=wa.meta.test
+[+$wn]
+type=aor
+contact=sip:+$wn@phone.switchyard.test:5061\;transport=tls
 X
 for n in 101 102 103; do cat <<X
 [r$n]
@@ -96,6 +163,32 @@ contact=sip:127.0.0.1:5060
 X
 done; } > $c/pjsip.conf
 cat > $c/extensions.conf <<'X'
+; Customers whom we call over WhatsApp. The last digits say what they do: 41 declines, 42 does not answer, 40 did not allow calls.
+[wa-customers]
+exten => _+X.,1,NoOp(WhatsApp call for ${EXTEN})
+ same => n,Goto(${EXTEN:-2},1)
+exten => 40,1,Hangup(21)
+exten => 41,1,Hangup(17)
+exten => 42,1,Ringing()
+ same => n,Wait(100)
+exten => _XX,1,Ringing()
+ same => n,Wait(1)
+ same => n,Answer()
+ same => n,Playback(hello)
+ same => n,Playback(tt-monkeys)
+ same => n,Wait(60)
+; What Meta adds to a call from a customer.
+[wa-headers]
+exten => add,1,Set(PJSIP_HEADER(add,x-wa-meta-wacid)=${WACID})
+ same => n,Set(PJSIP_HEADER(add,x-wa-meta-phone-number-id)=1000001)
+ same => n,ExecIf($["${WAUSER}"!=""]?Set(PJSIP_HEADER(add,x-wa-meta-user-id)=${WAUSER}))
+ same => n,ExecIf($["${WANAME}"!=""]?Set(PJSIP_HEADER(add,x-wa-meta-username)=${WANAME}))
+ same => n,ExecIf($["${WAREF}"!=""]?Set(PJSIP_HEADER(add,x-wa-meta-cta-payload)=${WAREF}))
+ same => n,Return()
+[wa-call]
+exten => _.,1,Set(CALLERID(num)=${WAFROM})
+ same => n,Dial(PJSIP/${WAVIA},60,b(wa-headers^add^1))
+ same => n,Hangup()
 ; Calls that reach a customer. The last digits say what that customer does.
 [customers]
 exten => _age[n]tXXX,1,Answer()

@@ -44,7 +44,7 @@ func init() {
 		}})
 	define(&Resource{Name: "ai_actions", Label: "AI actions", One: "action", Table: "ai_actions", Module: "ai", View: "ai.edit", Edit: "ai.edit", Order: "t.name", Empty: "Let the AI ask your own systems, for example for the delivery date of a parcel.",
 		Extra: "t.runs,t.last_at,t.last_error",
-		Fields: []Field{f("name", "Name", "text").R().L().H("Small letters, digits and _, for example track_parcel"), f("description", "What it does and when to use it", "long").R().L().H("The AI reads this to decide. Say what it gives back."), f("method", "Method", "enum").E("GET", "POST", "PUT", "PATCH").D("GET"),
+		Fields: []Field{f("name", "Name", "text").R().L().H("Small letters, digits and _, for example delivery_days"), f("description", "What it does and when to use it", "long").R().L().H("The AI reads this to decide. Say what it gives back."), f("method", "Method", "enum").E("GET", "POST", "PUT", "PATCH").D("GET"),
 			f("url", "Address", "text").R().H("Use {{name}} for a value, for example https://api.example.com/parcels/{{number}}. {{customer_phone}} and {{customer_name}} are always known."), f("headers", "Headers", "secret").H("One per line, for example Authorization: Bearer abc"), f("body", "Body", "long").H("JSON with {{values}}, for POST, PUT and PATCH"),
 			f("inputs", "Values to ask for", "json").D([]any{}), f("enabled", "On", "bool").D(true).L()},
 		Before: func(h *hook) error {

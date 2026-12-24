@@ -127,13 +127,21 @@ func templateRules(h *hook) error {
 				if x.Form == 0 {
 					return badField("buttons", "Choose the form that the button opens.")
 				}
+			case "VOICE_CALL":
+				if x.Mins != 0 && (x.Mins < 1 || x.Mins > 43200) {
+					return badField("buttons", "A call button works for 1 minute to 30 days.")
+				}
+			case "CALL_PERMISSION":
+				if len(b) > 1 {
+					return badField("buttons", "A template that asks for permission to call has no other buttons.")
+				}
 			case "QUICK_REPLY", "CATALOG":
 			default:
 				return badField("buttons", "This kind of button does not exist.")
 			}
 		}
-		if len(b) > 10 || n["URL"] > 2 || n["PHONE_NUMBER"] > 1 || n["COPY_CODE"] > 1 || n["FLOW"] > 1 {
-			return badField("buttons", "Meta allows 10 buttons, with at most 2 links, 1 phone number, 1 coupon code and 1 form.")
+		if len(b) > 10 || n["URL"] > 2 || n["PHONE_NUMBER"] > 1 || n["COPY_CODE"] > 1 || n["FLOW"] > 1 || n["VOICE_CALL"] > 1 {
+			return badField("buttons", "Meta allows 10 buttons, with at most 2 links, 1 phone number, 1 coupon code, 1 WhatsApp call and 1 form.")
 		}
 	}
 	if k := h.str("header_kind"); k != "" && k != "text" && (h.New || h.Vals["header_file"] != nil) && h.Vals["header_file"] == nil {
@@ -239,7 +247,9 @@ func (s *Server) review(ctx context.Context, a *metaAccount, t *tpl) ([]M, error
 	if t.Footer != "" && t.Offer.Text == "" {
 		out = append(out, M{"type": "FOOTER", "text": t.Footer})
 	}
-	if len(t.Buttons) > 0 {
+	if len(t.Buttons) == 1 && t.Buttons[0].Type == "CALL_PERMISSION" {
+		out = append(out, M{"type": "call_permission_request"})
+	} else if len(t.Buttons) > 0 {
 		l := []M{}
 		for _, x := range t.Buttons {
 			m := M{"type": x.Type, "text": x.Text}
@@ -248,6 +258,10 @@ func (s *Server) review(ctx context.Context, a *metaAccount, t *tpl) ([]M, error
 				m["url"] = x.URL
 				if x.Track {
 					m["url"], m["example"] = s.fileLink("{{1}}"), []string{s.fileLink("abc234def")}
+				}
+			case "VOICE_CALL":
+				if x.Mins > 0 {
+					m["ttl_minutes"] = x.Mins
 				}
 			case "PHONE_NUMBER":
 				m["phone_number"] = x.Phone

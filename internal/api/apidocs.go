@@ -103,6 +103,7 @@ func orderSample(status string) M {
 var eventInfo = map[string]eventDoc{
 	"message.received":         {"A customer wrote, or commented on a post.", "meta", M{"message_id": 8840, "conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "kind": "dm", "type": "text", "from": "923005551000", "phone": "923005551000", "name": "Rabia Sheikh", "text": "Where is my parcel?"}},
 	"message.heard":            {"The words of a voice message were written down.", "meta", M{"message_id": 8842, "conversation_id": 312, "text": "Salam, where is my parcel?"}},
+	"whatsapp.call_permission": {"A customer answered if you may call them on WhatsApp.", "meta+calls", M{"phone": "923005551000", "status": "temporary", "until": "2026-08-01T12:00:00Z"}},
 	"message.sent":             {"You wrote to a customer: a person, the AI, a broadcast or another system.", "meta", M{"message_id": 8841, "conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "kind": "dm", "type": "text", "to": "923005551000", "text": "It arrives tomorrow.", "by_person": true}},
 	"message.status":           {"A message was delivered or read, or it failed.", "meta", M{"message_id": 8841, "conversation_id": 312, "status": "read", "error": ""}},
 	"conversation.handed_over": {"The AI gave a conversation to a person.", "meta", M{"conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "from": "923005551000", "name": "Rabia Sheikh", "reason": "The customer asked for a person", "summary": "Wants to change the address of order 1001."}},
@@ -130,7 +131,7 @@ var eventInfo = map[string]eventDoc{
 	"deal.lost":                {"A deal was lost.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "contact_id": 97}},
 	"call.started":             {"A call began.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100"}},
 	"call.answered":            {"Someone picked up.", phoneMods, M{"id": 901, "from": "923005551000", "to": "924235550100"}},
-	"call.ended":               {"A call ended.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100", "result": "answered", "talk_seconds": 84, "user_id": 3, "campaign_id": 0, "order_id": 0}},
+	"call.ended":               {"A call ended.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100", "result": "answered", "talk_seconds": 84, "user_id": 3, "campaign_id": 0, "order_id": 0, "via": "whatsapp", "conversation_id": 312}},
 	"order.confirmed":          {"The customer confirmed the order.", "robocall", orderSample("confirmed")},
 	"order.cancelled":          {"The customer cancelled the order.", "robocall", orderSample("cancelled")},
 	"order.change_requested":   {"The customer wants to change the order.", "robocall", orderSample("change_requested")},

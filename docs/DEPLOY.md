@@ -14,6 +14,7 @@ One server with Docker carries everything: PostgreSQL, Asterisk, the Go server a
 |---|---|
 | 80, 443 TCP | Web app, API, browser phones |
 | 5060 UDP and TCP | Your carrier and desk phones. **Allow only the addresses of your carrier and offices**; scanners try every open SIP port |
+| 5061 TCP | WhatsApp calls from Meta, encrypted. Only when you use them |
 | 10000 to 20000 UDP | Audio |
 
 Keep 5432, 8080 and 8088 closed. They listen on 127.0.0.1 only.
@@ -35,6 +36,12 @@ EXTERNAL_IP=203.0.113.10 LOCAL_NET=10.0.0.0/8 ./install.sh calls.example.com
 1. Platform, Shared trunks: add your carrier. Numbers: add the numbers and give each to a company.
 2. Platform, Companies: create a company. Its administrator gets a one-time password.
 3. The company adds people, extensions, queues and a call flow, and points a number at the flow.
+
+## WhatsApp calls
+
+Meta sends the calls over an encrypted line to `your-domain:5061`. The certificate is the one that Caddy already has for the panel; a small helper copies it, and Asterisk takes a renewed one without a restart. Open port 5061 TCP, then look at Platform, Encrypted line, and press Test the line. For another name set `SIP_DOMAIN` in `.env` and add that name to the `Caddyfile`, or upload your own certificate on that page.
+
+Each company then switches calls on for its number under WhatsApp calls, Call numbers. Meta asks for a business number that may write to 2,000 people a day or more, and an app that is Live with the webhook field `calls`.
 
 ## Agents behind strict firewalls
 

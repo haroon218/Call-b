@@ -17,6 +17,10 @@ import (
 
 // fromTrunk handles a call that arrives from outside.
 func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
+	if !strings.HasPrefix(l.Endpoint, "t") { // the lines of WhatsApp have the name of their number
+		e.fromWhatsApp(l, ch)
+		return
+	}
 	trunk := atoi(strings.TrimPrefix(l.Endpoint, "t"))
 	l.Trunk = trunk
 	dialed := strings.TrimPrefix(exten, "+")
@@ -25,12 +29,33 @@ func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
 	// The number must belong to this trunk, or to another trunk of the same provider.
 	err := e.DB.Sys.QueryRow(e.ctx, `SELECT n.company_id,n.dest_type,n.dest_id FROM numbers n JOIN trunks t ON t.id=n.trunk_id JOIN trunks me ON me.id=$2
 		WHERE n.number=$1 AND n.company_id IS NOT NULL AND (n.trunk_id=me.id OR t.host=me.host) ORDER BY (n.trunk_id=me.id) DESC LIMIT 1`, dialed, trunk).Scan(&company, &typ, &dest)
-	reject := func(code string) { e.ARI.Delete(e.ctx, "/channels/"+l.ID, Q{"reason_code": code}) }
 	if err != nil {
-		reject("1") // unallocated number
+		e.ARI.Delete(e.ctx, "/channels/"+l.ID, Q{"reason_code": "1"}) // unallocated number
 		return
 	}
-	co, err := e.company(*company)
+	from := ch.Caller.Number
+	if !numberRe.MatchString(from) {
+		from = "anonymous"
+	}
+	d := Dest{Type: typ}
+	if dest != nil {
+		d.ID = *dest
+	}
+	e.arrive(l, arrival{company: *company, trunk: trunk, from: from, dialed: dialed, dest: d})
+}
+
+// arrival is a call from outside that found its company.
+type arrival struct {
+	company, trunk int64
+	from, dialed   string
+	dest           Dest
+	wa             *WACall // came over WhatsApp
+}
+
+func (e *Engine) arrive(l *Leg, a arrival) {
+	reject := func(code string) { e.ARI.Delete(e.ctx, "/channels/"+l.ID, Q{"reason_code": code}) }
+	from, dialed := a.from, a.dialed
+	co, err := e.company(a.company)
 	if err != nil || co.Status == "suspended" {
 		reject("21")
 		return
@@ -39,14 +64,10 @@ func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
 		reject("17") // busy
 		return
 	}
-	b, err := e.quote(co.ID, 0, trunk, "calls", "in", dialed)
+	b, err := e.quote(co.ID, 0, a.trunk, "calls", "in", dialed)
 	if err != nil { // an inbound price that the balance cannot pay
 		reject("21")
 		return
-	}
-	from := ch.Caller.Number
-	if !numberRe.MatchString(from) {
-		from = "anonymous"
 	}
 	ban := e.blocked(co, from)
 	if ban == "reject" || ban == "busy" {
@@ -62,10 +83,19 @@ func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
 	b.call = c.ID
 	e.meter(l, b)
 	e.ARI.Post(e.ctx, "/channels/"+l.ID+"/variable", Q{"variable": "CHANNEL(accountcode)", "value": fmt.Sprint(co.ID)})
-	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=$3 WHERE id=$1", c.ID, trunk, l.ID)
-	c.log(e, "arrived", map[string]any{"number": dialed, "from": from})
-	e.matchContact(c)
-	e.Emit(co.ID, "call.started", map[string]any{"id": c.ID, "direction": "inbound", "from": from, "to": dialed})
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=$3 WHERE id=$1", c.ID, a.trunk, l.ID)
+	about := map[string]any{"number": dialed, "from": from}
+	started := map[string]any{"id": c.ID, "direction": "inbound", "from": from, "to": dialed}
+	if a.wa != nil {
+		about["via"], started["via"] = "whatsapp", "whatsapp"
+	}
+	c.log(e, "arrived", about)
+	if a.wa != nil {
+		e.withWhatsApp(c, a.wa)
+	} else {
+		e.matchContact(c)
+	}
+	e.Emit(co.ID, "call.started", started)
 	if ban == "message" {
 		c.log(e, "blocked", nil)
 		c.mu.Lock()
@@ -75,15 +105,11 @@ func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
 		e.finish(c, "system")
 		return
 	}
-	d := Dest{Type: typ}
-	if dest != nil {
-		d.ID = *dest
-	}
-	if typ == "" {
+	if a.dest.Type == "" {
 		e.answer(c, l)
 		e.say(c, "", "This number is not in use yet. Goodbye.")
 	}
-	e.route(c, d)
+	e.route(c, a.dest)
 }
 
 var parkRe = regexp.MustCompile(`^\*?(7[0-9]{2})$`)
@@ -106,6 +132,10 @@ func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
 
 // startCall connects the phone l of extension x with whatever was dialed: a parked call, a colleague, a queue or a number outside.
 func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(string) string) {
+	if chat := atoi(hdr("X-Chat")); chat != 0 { // from a chat: the call goes over WhatsApp
+		e.startWhatsApp(l, x, chat, source)
+		return
+	}
 	if m := parkRe.FindStringSubmatch(dialed); m != nil {
 		slot := int(atoi(m[1]))
 		e.mu.Lock()
@@ -284,7 +314,7 @@ func (e *Engine) lines(company int64, number, caller string) []line {
 		country = co.Country
 	}
 	full := Norm(number, country)
-	const may = " t.enabled AND (t.company_id=$1 OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies tc WHERE tc.trunk_id=t.id AND tc.company_id=$1))) "
+	const may = " t.enabled AND t.kind='sip' AND (t.company_id=$1 OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies tc WHERE tc.trunk_id=t.id AND tc.company_id=$1))) "
 	const how = ",t.max_channels,t.number_format,t.country_code,t.tech_prefix"
 	out := []line{}
 	// from is the number that the rule was written for: as dialed, or with the country code.

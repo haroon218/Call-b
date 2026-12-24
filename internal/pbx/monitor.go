@@ -270,7 +270,8 @@ func (e *Engine) checkDest(company int64, d Dest) error {
 }
 
 // ClickToCall rings the user's own phone first and then dials the number. For desk phones and the API.
-func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number string) error {
+// chat calls the person of a WhatsApp conversation instead of the number.
+func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number string, chat int64) error {
 	if !e.Online() {
 		return ErrOffline
 	}
@@ -278,7 +279,15 @@ func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number st
 	if x == nil || !e.registered(x.Endpoint) {
 		return errors.New("connect your phone first")
 	}
-	if !numberRe.MatchString(number) || len(number) < 3 {
+	if chat != 0 {
+		w, _, err := e.waChat(company, chat)
+		if err != nil {
+			return err
+		}
+		if number = w.Peer; !numberRe.MatchString(number) {
+			number = "0"
+		}
+	} else if !numberRe.MatchString(number) || len(number) < 3 {
 		return errors.New("this is not a valid number")
 	}
 	if a := e.agent(user); a != nil {
@@ -296,7 +305,12 @@ func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number st
 		case <-l.Done():
 			return
 		}
-		e.startCall(l, x, number, "click", func(string) string { return "" })
+		e.startCall(l, x, number, "click", func(h string) string {
+			if h == "X-Chat" && chat != 0 {
+				return fmt.Sprint(chat)
+			}
+			return ""
+		})
 	})
 	return nil
 }
