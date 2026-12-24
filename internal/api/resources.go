@@ -503,7 +503,7 @@ func init() {
 	define(&Resource{Name: "stores", Label: "Stores", One: "store", Table: "stores", View: "orders.view", Edit: "orders.edit", Order: "t.name", Empty: "Connect a shop so that new orders are confirmed by phone.",
 		Extra: "t.public_id, t.last_event_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Platform", "enum").E("shopify", "woocommerce", "custom").R().O().L(), f("base_url", "Shop address", "text").L().H("For example https://my-shop.myshopify.com"), f("webhook_secret", "Webhook secret", "secret").H("Shopify: the signing secret. WooCommerce: the secret you typed there. Empty: we create one."),
-			f("credentials", "API access", "secret").H("Used to write the result back. Shopify: Admin API access token. WooCommerce: consumer_key:consumer_secret."), f("template_id", "Call script", "ref").To("robocall_templates").L(), f("only_cod", "Only cash on delivery", "bool").D(true).L(), f("write_back", "Update the order in the shop", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
+			f("credentials", "API access", "secret").H("Used to write the result back. Shopify: Admin API access token, or client ID:client secret. WooCommerce: consumer_key:consumer_secret."), f("template_id", "Call script", "ref").To("robocall_templates").L(), f("only_cod", "Only cash on delivery", "bool").D(true).L(), f("write_back", "Update the order in the shop", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if h.New && h.str("webhook_secret") == "" {
 				h.Vals["webhook_secret"] = secure.Token(24)
@@ -638,6 +638,8 @@ func init() {
 	clientResources()
 	whatsappResources()
 	richResources()
+	shopResources()
+	serviceResources()
 	growthResources()
 	adsResources()
 	openResources()
@@ -653,7 +655,7 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}

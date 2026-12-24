@@ -61,12 +61,21 @@ func richResources() {
 	define(&Resource{Name: "chat_products", Module: "meta", Label: "Products for chats", One: "product", Table: "chat_products", View: "inbox.view", Edit: "meta.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "retailer_id", "description"}, Order: "t.name", Empty: "Connect your Meta catalogue to send products in chats.",
 		Extra:  "t.image,t.url,t.description",
 		Fields: []Field{f("name", "Name", "text").RO().L(), f("retailer_id", "Product ID", "text").RO().L(), f("price", "Price", "text").RO().L(), f("available", "In stock", "bool").RO().L(), f("account_id", "WhatsApp account", "ref").To("meta_accounts").RO().L()}})
-	define(&Resource{Name: "chat_orders", Module: "meta", Label: "Orders from chats", One: "order", Table: "chat_orders", View: "inbox.view", Edit: "inbox.reply", NoCreate: true, Search: []string{"name", "phone"}, Order: "t.created_at DESC", Empty: "When a customer fills the cart in WhatsApp, the order arrives here.",
-		Extra:  "t.conversation_id,t.contact_id,t.items,t.note",
-		Fields: []Field{f("name", "Customer", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO().L(), f("status", "Status", "enum").E("new", "accepted", "sent", "cancelled").R().L(), f("created_at", "Ordered", "ts").RO().L()},
-		After: func(h *hook) error {
-			if h.Vals["status"] != nil {
-				h.S.Emit(h.ID.Company, "chat.order_changed", M{"order_id": h.Row, "status": h.str("status")})
+	define(&Resource{Name: "chat_orders", Module: "meta", Label: "Orders from chats", One: "order", Table: "chat_orders", View: "inbox.view", Edit: "inbox.reply", NoCreate: true, NoDelete: true, Search: []string{"name", "phone", "external_number", "external_id"}, Order: "t.created_at DESC", Empty: "When a customer orders in a chat, the order arrives here.",
+		Extra:  "t.conversation_id,t.contact_id,t.items,t.note,t.data,t.delivery,t.push,t.push_error,t.push_at,t.external_url,t.tracking,t.tracking_url,t.starts_at,t.cancelled_by,t.robo_id,coalesce(nullif(t.external_number,''),'C'||t.id) AS number,(SELECT status FROM orders o WHERE o.id=t.robo_id) AS call,(SELECT g.name FROM ai_agents g WHERE g.id=t.agent_id) AS agent,(SELECT u.name FROM users u WHERE u.id=t.user_id) AS person,(SELECT s.fields FROM chat_services s WHERE s.id=t.service_id) AS fields",
+		Fields: []Field{f("name", "Customer", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO().L(), f("status", "Status", "enum").E(orderStates...).R().L(), f("kind", "Kind", "enum").E("order", "booking", "lead", "request").RO(), f("service_id", "Service", "ref").To("chat_services").RO().L(), f("shop_id", "Shop", "ref").To("chat_shops").RO().L(), f("push", "In the shop", "text").RO(), f("created_at", "Ordered", "ts").RO().L()},
+		Before: func(h *hook) error {
+			var push string
+			if h.str("status") == "cancelled" && h.Tx.QueryRow(h.R.Context(), "SELECT push FROM chat_orders WHERE id=$1", h.Row).Scan(&push) == nil && push != "" {
+				return bad("The shop has this order too. Cancel it on the page “Orders from chats”.")
+			}
+			return nil
+		},
+		Done: func(h *hook) error {
+			if h.str("status") != "" {
+				if o, err := h.S.chatOrderByID(h.R.Context(), h.Row); err == nil {
+					h.S.moved(h.R.Context(), o, "team")
+				}
 			}
 			return nil
 		}})
@@ -745,10 +754,14 @@ func (s *Server) cart(ctx context.Context, a *metaAccount, items []cartItem) (te
 	return strings.Join(lines, "\n"), rows, amount, currency
 }
 
-func (s *Server) keepOrder(ctx context.Context, a *metaAccount, conv int64, media M, note string) {
+// keepOrder takes a cart from WhatsApp. When an agent can sell these products, the cart becomes a draft and the agent asks for the rest.
+func (s *Server) keepOrder(ctx context.Context, a *metaAccount, conv int64, media M, note string) (goOn bool) {
 	c, err := s.convByID(ctx, conv)
 	if err != nil {
 		return
+	}
+	if s.cartDraft(ctx, a, c, media, note) {
+		return true
 	}
 	items, _ := json.Marshal(media["order"])
 	phone := c.peer
@@ -763,6 +776,7 @@ func (s *Server) keepOrder(ctx context.Context, a *metaAccount, conv int64, medi
 	s.changed("chat_orders", a.Company)
 	s.Hub.ToPerm(a.Company, "inbox.reply", "notice", M{"text": fmt.Sprintf("%s ordered for %v %.2f.", first(c.name, c.peer), media["currency"], media["amount"]), "conversation_id": conv})
 	s.Emit(a.Company, "chat.order", M{"order_id": id, "conversation_id": conv, "contact_id": c.contact, "name": c.name, "phone": phone, "items": media["order"], "amount": media["amount"], "currency": media["currency"], "note": note})
+	return false
 }
 
 // findProducts is the search that the AI uses.

@@ -107,6 +107,7 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 		}
 	}
 	seedWhatsApp(co, wa, contacts, names, ins, run)
+	seedSelling(co, g, contacts, ins, run)
 	seedMarketing(co, wa, contacts, ins, run)
 	seedAds(co, contacts, run)
 	seedSocial(co, people[0], ins, run)
@@ -192,4 +193,51 @@ func seedAds(co int64, contacts []int64, run func(string, ...any)) {
 		}
 		run(`INSERT INTO ad_leads(company_id,account_id,external_id,form,ad,campaign,contact_id,name,phone,email,answers,filled_at) SELECT $1,`+page+`,$3,'66',$4,'Winter sofas: leads',id,name,phone,email,$5,now()-make_interval(hours=>$6) FROM contacts WHERE id=$2 ON CONFLICT DO NOTHING`, co, c, strconv.Itoa(556000+i), []string{"901", "902"}[i%2], js(M{"Sofa size?": []string{"3 seats", "2 seats", "Corner"}[i/3%3]}), 9+i*7)
 	}
+}
+
+// seedSelling adds a shop kept in the panel, an order and a visit that customers can make in a chat, and some that they made.
+func seedSelling(co, agent int64, contacts []int64, ins func(string, ...any) int64, run func(string, ...any)) {
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	shop := ins("INSERT INTO chat_shops(company_id,name,platform,currency,sync_state,delivery) VALUES($1,'Northwind shop','list','PKR','ready',$2)", co, js(M{"price": 900, "free_from": 20000, "days": "5 to 7 days", "elsewhere": true, "areas": []M{{"names": []string{"Lahore", "LHR"}, "price": 500, "days": "2 days"}, {"names": []string{"Karachi", "Islamabad", "Rawalpindi"}, "price": 900, "days": "4 days"}}}))
+	var lamp, cushion int64
+	for i, x := range []struct {
+		name, cat, about string
+		price, stock     int
+		variants         []M
+	}{
+		{"Arc floor lamp", "Lamps", "Brass arm, marble foot, 190 cm high. Takes one E27 bulb.", 18500, 14, nil},
+		{"Cushion pair", "Textiles", "Two cushions, 45 x 45 cm, washable covers.", 4500, 60, []M{{"id": "sand", "name": "Sand", "price": 4500, "available": true, "stock": 34}, {"id": "navy", "name": "Navy", "price": 4500, "available": true, "stock": 26}}},
+		{"Harbor sofa, 3 seats", "Sofas", "Sheesham frame, 215 x 92 cm, removable covers.", 145000, 5, []M{{"id": "grey", "name": "Grey", "price": 145000, "available": true, "stock": 3}, {"id": "green", "name": "Olive", "price": 149000, "available": true, "stock": 2}}},
+		{"Dining table, 6 seats", "Dining", "Solid ash, 180 x 90 cm, oiled.", 98000, 4, nil},
+		{"Dining chair", "Dining", "Solid ash with a woven seat.", 14500, 38, nil},
+		{"Bedside table", "Beds", "Sheesham, one drawer, 45 x 40 x 55 cm.", 21500, 0, nil},
+	} {
+		if x.variants == nil {
+			x.variants = []M{}
+		}
+		id := ins("INSERT INTO shop_items(company_id,shop_id,external_id,name,category,description,price,currency,available,stock,variants) VALUES($1,$2,$3,$4,$5,$6,$7,'PKR',$8,$9,$10)", co, shop, fmt.Sprint("NW-", 100+i), x.name, x.cat, x.about, x.price, x.stock > 0, x.stock, js(x.variants))
+		if i == 0 {
+			lamp = id
+		} else if i == 1 {
+			cushion = id
+		}
+	}
+	order := ins("INSERT INTO chat_services(company_id,name,kind,about,fields,shop_ids,cancel_minutes,remind_minutes,remind_text,updates) VALUES($1,'Order','order','When the customer wants to buy something.',$2,ARRAY[$3::int],60,60,'Hi {{name}}, your order is almost done. Shall I finish it for you?',$4)", co,
+		js([]serviceField{ask("name", "Name", "text", true), ask("phone", "Phone", "phone", true), ask("address", "Address", "text", true), ask("city", "City", "text", true), ask("payment", "Payment", "choice", true, "Cash on delivery", "Bank transfer")}), shop,
+		js([]M{{"status": "sent", "text": "Good news, {{name}}! Your order {{number}} is on its way. {{tracking}}", "template_id": 0}}))
+	visit := ins(`INSERT INTO chat_services(company_id,name,kind,about,fields,schedule_id,slot_minutes,slot_places,cancel_minutes) VALUES($1,'Showroom visit','booking','When the customer wants to see the furniture.',$2,(SELECT id FROM schedules WHERE company_id=$1 ORDER BY id LIMIT 1),30,2,43200)`, co,
+		js([]serviceField{ask("name", "Name", "text", true), ask("phone", "Phone", "phone", true), ask("day", "Day", "date", true), ask("time", "Time", "time", true), ask("", "Interested in", "text", false)}))
+	run("UPDATE ai_agents SET topic='Furniture, lamps and showroom visits',service_ids=ARRAY[$2::int,$3::int],shop_ids=ARRAY[$4::int] WHERE id=$1", agent, order, visit, shop)
+	const from = " SELECT $1,(SELECT id FROM conversations WHERE contact_id=c.id LIMIT 1),c.id,c.name,c.phone_norm,"
+	for i := range min(8, len(contacts)) {
+		c, qty := contacts[(i*5+2)%len(contacts)], 1+i%3
+		run("INSERT INTO chat_orders(company_id,conversation_id,contact_id,name,phone,service_id,agent_id,shop_id,items,amount,currency,delivery,data,status,created_at)"+from+"$3,$4,$5,$6,$7,'PKR',$8,jsonb_build_object('name',c.name,'phone',c.phone_norm,'address','12 Canal View','city','Lahore','payment','Cash on delivery'),$9,now()-make_interval(hours=>$10) FROM contacts c WHERE c.id=$2", co, c, order, agent, shop,
+			js([]M{{"id": "NW-101", "item_id": cushion, "name": "Cushion pair (Sand)", "qty": qty, "price": 4500}}), 4500*qty+500, 500, []string{"new", "accepted", "sent", "done"}[i%4], 5+i*37)
+	}
+	for i := range min(4, len(contacts)) {
+		run(`INSERT INTO chat_orders(company_id,conversation_id,contact_id,name,phone,kind,service_id,agent_id,data,starts_at,status,created_at)`+from+`'booking',$3,$4,jsonb_build_object('name',c.name,'phone',c.phone_norm,'day',to_char(d,'YYYY-MM-DD'),'time',to_char(d,'HH24:MI')),d AT TIME ZONE 'Asia/Karachi',$6,now()-interval '6 hours'
+			FROM contacts c,LATERAL (SELECT date_trunc('day',now())+make_interval(days=>$5,hours=>12+$5) AS d) x WHERE c.id=$2`, co, contacts[(i*7+4)%len(contacts)], visit, agent, i+1, []string{"new", "accepted"}[i%2])
+	}
+	run(`INSERT INTO chat_drafts(company_id,conversation_id,service_id,agent_id,data,items,missing,amount,currency,updated_at) SELECT $1,v.id,$2,$3,jsonb_build_object('name',v.peer_name),$4,'{Address,City}',18500,'PKR',now()-interval '50 minutes' FROM conversations v WHERE v.company_id=$1 AND v.kind='dm' ORDER BY v.id LIMIT 1`, co, order, agent,
+		js([]M{{"item_id": lamp, "shop_id": shop, "id": "NW-100", "name": "Arc floor lamp", "qty": 1, "price": 18500}}))
 }

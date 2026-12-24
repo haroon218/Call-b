@@ -530,6 +530,10 @@ func (s *Server) storeHook(w http.ResponseWriter, r *http.Request) error {
 	if cod && !isCOD {
 		return ok("already paid, no call needed")
 	}
+	var asked bool // an order from a chat that is confirmed by its own call
+	if s.DB.Sys.QueryRow(r.Context(), "SELECT true FROM chat_orders o WHERE o.company_id=$1 AND o.created_at>now()-interval '2 days' AND (o.external_id=$2 OR position('chat, C'||o.id||'\"' in $3)>0 OR position('\"C'||o.id||'\"' in $3)>0) AND EXISTS (SELECT 1 FROM chat_services v WHERE v.id=o.service_id AND v.call_confirm) LIMIT 1", company, o.ID, string(b)).Scan(&asked); asked {
+		return ok("this order from a chat has its own call")
+	}
 	n, _, err := s.intake(r.Context(), company, id, client, o)
 	var e *Err
 	if errors.As(err, &e) { // answering with an error would make the shop switch the webhook off
@@ -647,6 +651,9 @@ func (s *Server) orderDone(order int64, by string) {
 		return
 	}
 	s.Hub.ToPerm(o.company, "orders.view", "order", M{"id": order, "status": o.status})
+	if strings.HasPrefix(o.ext, "chat-") {
+		s.called(ctx, order, o.status)
+	}
 	if o.status == "pending" || o.status == "calling" {
 		return
 	}
@@ -684,6 +691,10 @@ const shopifyVersion = "2026-01"
 func (s *Server) shopifyBack(ctx context.Context, base, token, ext, status string) error {
 	if !regexp.MustCompile(`^[0-9]+$`).MatchString(ext) {
 		return errors.New("the order ID is not from Shopify")
+	}
+	token, err := s.shopifyToken(ctx, base, token)
+	if err != nil {
+		return err
 	}
 	call := func(q string, vars M) error {
 		b, _ := json.Marshal(M{"query": q, "variables": vars})

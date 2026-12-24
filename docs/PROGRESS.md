@@ -3,7 +3,7 @@
 Repos: backend `/home/user/call-b` (haroon218/Call-b), frontend + SDK `/home/user/call-f` (haroon218/Call-f). Both push to `main`.
 
 Rules: one item at a time, test for real, tick, commit and push. Send the user screenshots when screens land. Dev stack: `scripts/dev-up.sh`, rebuild + restart: `scripts/restart.sh`, reset data: `scripts/reset-dev.sh`.
-Tests: `go test ./...`, `tests/live.py` (real SIP calls), `python3 tests/metamock.py &` then `tests/meta.py`, `tests/hooks.py`.
+Tests: `go test ./...`, `tests/live.py` (real SIP calls), `python3 tests/metamock.py &` (also `aimock.py` and `shopmock.py` for AI and shops) then `tests/meta.py`, `tests/hooks.py`.
 
 - [x] 1 Schema, RLS, seed, Asterisk realtime from DB
 - [x] 2 Go API core: auth, roles, permissions, modules, generic resources, audit, WS hub
@@ -56,11 +56,22 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 - [x] 39 A report for each part
 - [x] 40 Meta alone: from platform owner to end customer
 
+Fifth round: selling in chat, for every kind of company, by configuration:
+
+- [x] 41 Shops: Shopify, WooCommerce, any site (`SHOP_API.md`) or a list in the panel; live price and stock
+- [x] 42 Chat services: orders, bookings, leads and requests with your own questions, also questions that depend on an answer; summary with buttons; each order reaches the shop once
+- [x] 43 Several brands on one number: rules by words, ad or link; agents pass chats to each other; actions for each agent
+- [x] 44 After the order: state from the shop, messages to the customer, cancelling in the chat, confirmation by a call, reminders for unfinished orders
+- [x] 45 Ready setups with a check of what is missing; `tests/kinds.py` makes each kind of company from the platform owner to the customer
+
+Not built yet: payment links and courier tracking, voice notes for the AI, WhatsApp calls in queues, AI on phone calls.
+
 ## What was tested, and how
 
 - Real SIP calls between two Asterisk servers (`tests/live.py`, 20 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).
 - Every page of the sidebar for five kinds of sign-in, on a desktop and a phone (`call-f/tests/pages.cjs`); customers, portal, prices, top-ups and forwarding (`money.cjs`).
 - The Meta side: each part through the API (`meta`, `chat`, `ai`, `whatsapp`, `growth`, `ads`, `social`, `open` in `tests/`) and in the browser (same names in `call-f/tests`).
+- Selling in chat: `tests/shops.py` (lost answers of the shop, refused orders, many presses at once, the last free time, real confirmation calls), `tests/kinds.py`, and `call-f/tests/chatsales.cjs` in the browser.
 - One company with only messages, from the platform owner to the customer who writes (`call-f/tests/social-only.cjs`).
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).

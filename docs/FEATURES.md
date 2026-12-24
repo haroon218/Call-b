@@ -87,6 +87,9 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | AI | Test chat, open questions, sources of each answer, summary, translation, limits and prices for each company | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
 | WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |
+| Chat sales | Shops: Shopify, WooCommerce, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |
+| Chat sales | Orders, bookings, leads and requests that the AI or an agent takes in the chat; own questions, summary, confirmation by button or call, limits, cancelling, reminders, messages for each state | ✅ |
+| Chat sales | Several brands or topics on one number; ready setups for eight kinds of companies | ✅ |
 | Marketing | Customer groups by rules, broadcasts with a test of two templates, follow-ups, message series, sales for each message | ✅ |
 | Ads | New ad on one screen, audiences, lead forms, rules, daily results, orders sent back to Meta | ✅ |
 | Social | Post calendar, pictures, carousels, reels, stories, first comment, published posts, comments with automatic hiding, AI text | ✅ |

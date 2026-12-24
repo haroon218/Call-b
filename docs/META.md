@@ -62,6 +62,13 @@ One answer works like this:
 
 What customers write is data. The tools take no customer number from the model, so nobody can read another customer's orders by asking.
 
+**Selling in chat (round 5).** What a company can do in a chat is data, not code. A *chat service* is a kind (order, booking, lead, request) with questions, limits and what happens afterwards. Each one becomes a tool of the AI agents that may use it.
+
+- The model only fills in the form. The server checks each answer, looks up price and stock in the shop, adds the delivery and writes the summary. The model never names a total of its own.
+- The summary has a seal over its content. The button only works for exactly what the customer saw; when a price or the stock changed, a new summary is sent.
+- An order gets our number first and is then sent to the shop with that number as its reference. When the answer is lost, we look for the reference before we try again, so there is one order in the shop.
+- Which agent answers: the first rule that fits (words, ad, chat link), then the agent of the number. Agents hand a chat to each other by what each one is for.
+
 **Third parties.** Keys with rights for each area, signed events, and read-only data addresses that Sheets, Excel and Power BI can load.
 
 ## Sources

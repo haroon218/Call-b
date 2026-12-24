@@ -18,7 +18,6 @@ import (
 
 	"github.com/haroon218/call-b/internal/ai"
 	"github.com/haroon218/call-b/internal/db"
-	"github.com/haroon218/call-b/internal/flow"
 	"github.com/haroon218/call-b/internal/pbx"
 	"github.com/jackc/pgx/v5"
 )
@@ -67,7 +66,7 @@ func init() {
 
 type aiInput struct{ Name, About string }
 
-var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products"}
+var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "pass_to"}
 
 func (s *Server) aiRoutes() {
 	h := s.handle
@@ -373,9 +372,14 @@ type agent struct {
 	HandUser                                                      *int64
 	HandWhen, CompanyName, Zone                                   string
 	Modules                                                       []string
+	Topic                                                         string
+	Shops, Services                                               []int64
+	Actions                                                       bool
+	ActionIDs                                                     []int64
+	Accounts                                                      []int64
 }
 
-const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules
+const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[]
 	FROM ai_agents a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND 'ai'=ANY(c.modules) WHERE `
 
 func (s *Server) agents(ctx context.Context, where string, args ...any) ([]agent, error) {
@@ -386,17 +390,21 @@ func (s *Server) agents(ctx context.Context, where string, args ...any) ([]agent
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[agent])
 }
 
-// agentFor finds the agent that looks after an account at this hour.
-func (s *Server) agentFor(ctx context.Context, company, account int64) *agent {
+// agentsFor lists the agents that look after an account at this hour. The first one answers when no rule says otherwise.
+func (s *Server) agentsFor(ctx context.Context, company, account int64) []agent {
 	l, err := s.agents(ctx, "a.company_id=$1 AND a.enabled AND ($2=ANY(a.account_ids) OR a.account_ids='{}') ORDER BY a.account_ids='{}',a.id", company, account)
 	if err != nil {
 		slog.Error("AI agents", "err", err)
 		return nil
 	}
-	for i := range l {
-		if a := &l[i]; a.Works == "always" || s.isOpen(ctx, company, a.Schedule) == (a.Works == "open") {
-			return a
-		}
+	return slices.DeleteFunc(l, func(a agent) bool {
+		return a.Works != "always" && s.isOpen(ctx, company, a.Schedule) != (a.Works == "open")
+	})
+}
+
+func (s *Server) agentFor(ctx context.Context, company, account int64) *agent {
+	if l := s.agentsFor(ctx, company, account); len(l) > 0 {
+		return &l[0]
 	}
 	return nil
 }
@@ -414,7 +422,7 @@ func (s *Server) isOpen(ctx context.Context, company int64, schedule *int64) boo
 // aiPlan is called when a customer writes. The answer comes a few seconds later, so several short messages get one answer.
 // It says whether the AI will answer.
 func (s *Server) aiPlan(ctx context.Context, a *metaAccount, conv int64) bool {
-	g := s.agentFor(ctx, a.Company, a.ID)
+	g := s.pickAgent(ctx, a, conv)
 	if g == nil {
 		return false
 	}
@@ -486,7 +494,7 @@ func (s *Server) aiAnswer(ctx context.Context, conv, account, agentID int64) err
 	if err != nil {
 		return err
 	}
-	res, err := s.aiRun(ctx, aiJob{company: a.Company, agent: g.ID, conv: conv, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system(a.Channel), Turns: turns, Tools: w.tools(ctx)})
+	res, err := s.aiRun(ctx, aiJob{company: a.Company, agent: g.ID, conv: conv, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system(a.Channel) + s.jobs(ctx, g), Turns: turns, Tools: w.tools(ctx), MaxSteps: g.steps()})
 	// Did something happen while the AI was thinking?
 	var latest int64
 	var state string
@@ -514,6 +522,10 @@ func (s *Server) aiAnswer(ctx context.Context, conv, account, agentID int64) err
 		}
 		return s.handOver(ctx, a, c, g, upper(err.Error())+".", "", g.HandText)
 	}
+	if w.pass != 0 && w.why == "" { // another agent of this number answers the same question
+		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET ai_agent_id=$2,ai_due_at=now(),context=context||jsonb_build_object('passed',extract(epoch FROM now())::bigint) WHERE id=$1", conv, w.pass)
+		return err
+	}
 	src, _ := json.Marshal(w.cited(res.Sources))
 	if g.Mode == "draft" {
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET ai_draft=$2,ai_reason=$3,ai_summary=$4 WHERE id=$1", conv, res.Text, w.why, w.summary)
@@ -523,15 +535,20 @@ func (s *Server) aiAnswer(ctx context.Context, conv, account, agentID int64) err
 	if w.why != "" {
 		return s.handOver(ctx, a, c, g, w.why, w.summary, first(res.Text, g.HandText))
 	}
-	if res.Text == "" {
+	if res.Text == "" && w.ask == nil && !w.spoke {
 		return s.handOver(ctx, a, c, g, "The AI had no answer.", "", g.HandText)
 	}
 	text := res.Text
 	if c.answers == 0 && g.Intro != "" {
-		text = g.Intro + "\n\n" + text
+		text = strings.TrimSpace(g.Intro + "\n\n" + text)
 	}
-	if err = s.aiSay(ctx, a, c, text, src); err != nil {
-		return s.handOver(ctx, a, c, g, "The answer could not be sent. "+err.Error(), "", "")
+	if text != "" {
+		if err = s.aiSay(ctx, a, c, text, src); err != nil {
+			return s.handOver(ctx, a, c, g, "The answer could not be sent. "+err.Error(), "", "")
+		}
+	}
+	if err = w.after(ctx); err != nil {
+		return s.handOver(ctx, a, c, g, "The summary could not be sent. "+err.Error(), "", g.HandText)
 	}
 	_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET ai_answers=ai_answers+1,ai_tries=0 WHERE id=$1", conv)
 	return err
@@ -759,7 +776,7 @@ func (s *Server) about(ctx context.Context, a *metaAccount, g *agent, c *conv) s
 	if ad, ok := c.context["ad"].(map[string]any); ok {
 		t += fmt.Sprintf(" The chat began from the ad %q.", first(fmt.Sprint(ad["headline"]), fmt.Sprint(ad["body"])))
 	}
-	return t
+	return t + s.aboutSales(ctx, g, c)
 }
 
 // picture fetches an image that the customer sent on WhatsApp.
@@ -797,6 +814,13 @@ type agentWork struct {
 	why, summary string
 	steps        []aiStep
 	saved, shown bool
+	pass         int64  // the agent that answers instead
+	ask          *draft // its summary goes out after the text
+	asked        *service
+	spoke        bool   // the customer already got a message
+	passed       bool   // another agent gave this one the conversation
+	mem          *draft // what a test chat remembers
+	card         string // what the customer would see, in the test chat
 }
 
 func (w *agentWork) outcome() string {
@@ -966,6 +990,7 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 			}})
 		}
 	}
+	l = append(l, w.sales(ctx)...)
 	l = append(l, w.actions(ctx)...)
 	for i := range l { // keep a record of every step
 		run, name := l[i].Run, l[i].Name
@@ -1057,11 +1082,14 @@ func (w *agentWork) details(ctx context.Context, in json.RawMessage) ([]ai.Part,
 // actions are requests to the company's own systems.
 func (w *agentWork) actions(ctx context.Context) []ai.Tool {
 	type act struct {
-		ID                                      int64
-		Name, About, Method, URL, Headers, Body string
-		Inputs                                  []aiInput
+		ID                  int64
+		Name, About, Method string
+		Inputs              []aiInput
 	}
-	rows, err := w.s.DB.Sys.Query(ctx, "SELECT id,name,description,method,url,headers_enc,body,inputs FROM ai_actions WHERE company_id=$1 AND enabled ORDER BY id LIMIT 20", w.g.Company)
+	if !w.g.Actions {
+		return nil
+	}
+	rows, err := w.s.DB.Sys.Query(ctx, "SELECT id,name,description,method,inputs FROM ai_actions WHERE company_id=$1 AND enabled AND ($2::bigint[]='{}' OR id=ANY($2)) ORDER BY id LIMIT 20", w.g.Company, w.g.ActionIDs)
 	if err != nil {
 		return nil
 	}
@@ -1091,38 +1119,11 @@ func (w *agentWork) actions(ctx context.Context) []ai.Tool {
 					vals["customer_phone"] = w.c.peer
 				}
 			}
-			inURL, inBody := map[string]string{}, map[string]string{}
-			for k, v := range vals {
-				inURL[k] = strings.ReplaceAll(url.QueryEscape(v), "+", "%20")
-				j, _ := json.Marshal(v)
-				inBody[k] = string(j[1 : len(j)-1])
-			}
-			heads := []flow.Header{}
-			if h, err := w.s.Box.Open(a.Headers); err == nil {
-				for _, x := range strings.Split(h, "\n") {
-					if k, v, ok := strings.Cut(x, ":"); ok {
-						heads = append(heads, flow.Header{Name: strings.TrimSpace(k), Value: strings.TrimSpace(v)})
-					}
-				}
-			}
-			b := ""
-			if a.Method != "GET" {
-				b = flow.Fill(a.Body, inBody)
-			}
-			c, stop := context.WithTimeout(ctx, 15*time.Second)
-			defer stop()
-			code, reply, err := w.s.Out.Do(c, a.Method, flow.Fill(a.URL, inURL), heads, b)
-			msg := ""
+			reply, err := w.s.callAction(ctx, w.g.Company, a.ID, vals, nil)
 			if err != nil {
-				msg = "could not be reached"
-			} else if code < 200 || code > 299 {
-				msg = "answered " + strconv.Itoa(code)
+				return nil, err
 			}
-			w.s.DB.Sys.Exec(ctx, "UPDATE ai_actions SET runs=runs+1,last_at=now(),last_error=$2 WHERE id=$1", a.ID, msg)
-			if msg != "" {
-				return nil, errors.New("the system " + msg)
-			}
-			return text(cutRunes(strings.ToValidUTF8(string(reply), ""), 8000)), nil
+			return text(cutRunes(reply, 8000)), nil
 		}})
 	}
 	return out
@@ -1137,11 +1138,12 @@ func (s *Server) aiTry(r *http.Request, id *Ident) (any, error) {
 	}
 	var in struct {
 		Messages []aiLine `json:"messages"`
+		Draft    *draft   `json:"draft"` // what the test chat remembers
 	}
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
-	return s.aiAsk(r.Context(), id.Company, id.User, n, "test", "This is a test chat with a member of the company who plays a customer.", in.Messages)
+	return s.aiAsk(r.Context(), id.Company, id.User, n, "test", "This is a test chat with a member of the company who plays a customer.", in.Messages, in.Draft)
 }
 
 // ── open questions ──

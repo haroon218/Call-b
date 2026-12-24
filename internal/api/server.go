@@ -29,19 +29,21 @@ import (
 )
 
 type Server struct {
-	Cfg     *config.Config
-	DB      *db.DB
-	Box     *secure.Box
-	Hub     *hub.Hub
-	jwtKey  []byte
-	limits  *limiter
-	idents  sync.Map // user id -> cachedIdent
-	mux     *http.ServeMux
-	wake    chan struct{}
-	kbWake  chan struct{}
-	aiSlots chan struct{}
-	graph   *http.Client
-	origins sync.Map // website -> when its permission was last checked
+	Cfg                 *config.Config
+	DB                  *db.DB
+	Box                 *secure.Box
+	Hub                 *hub.Hub
+	jwtKey              []byte
+	limits              *limiter
+	idents              sync.Map // user id -> cachedIdent
+	mux                 *http.ServeMux
+	wake                chan struct{}
+	kbWake              chan struct{}
+	shopWake, orderWake chan struct{}
+	tokens              sync.Map // access to Shopify shops, by address and key
+	aiSlots             chan struct{}
+	graph               *http.Client
+	origins             sync.Map // website -> when its permission was last checked
 
 	PBX *pbx.Engine
 	Out *outhttp.Client // for addresses that customers typed in
@@ -50,7 +52,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), aiSlots: make(chan struct{}, 8), graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
+	s := &Server{Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), aiSlots: make(chan struct{}, 8), graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
 	s.OrderDecided = func(o int64, by string) { go s.orderDone(o, by) }
 	s.routes()
 	return s

@@ -1245,8 +1245,9 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		data["contact_id"] = contact
 		s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='replied',replied_at=now(),read_at=coalesce(read_at,now()),updated_at=now() WHERE id=(SELECT id FROM wa_recipients WHERE company_id=$1 AND phone=$2 AND status IN ('sent','delivered','read') AND updated_at>now()-interval '3 days' ORDER BY id DESC LIMIT 1)", a.Company, peer)
 	}
+	selling := false
 	if order := media["order"]; order != nil {
-		s.keepOrder(ctx, a, conv, media, strings.TrimSpace(fmt.Sprint(media["note"])))
+		selling = s.keepOrder(ctx, a, conv, media, strings.TrimSpace(fmt.Sprint(media["note"])))
 	}
 	if isNew || media["ref"] != nil {
 		ref, _ := media["ref"].(string)
@@ -1260,13 +1261,19 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		s.autoComment(ctx, a, conv, text, ext, fmt.Sprint(about["post_id"]))
 		return nil
 	}
-	if mkind == "reaction" || mkind == "order" {
+	if mkind == "reaction" || mkind == "order" && !selling {
 		return nil
 	}
 	if mkind == "form" {
 		return nil // the thank you text went out already
 	}
 	payload, _ := media["payload"].(string)
+	s.route(ctx, a, conv, text, isNew || ext != "" && about["ad"] != nil || media["ref"] != nil)
+	if strings.HasPrefix(payload, "svc:") {
+		if c, e := s.convByID(ctx, conv); e == nil && s.pressed(ctx, a, c, payload) {
+			return nil
+		}
+	}
 	if s.autoReply(ctx, a, conv, text, payload, isNew) {
 		return nil
 	}
@@ -1577,7 +1584,7 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 		if m.Context != nil && m.Context.Product != nil {
 			var name string
 			s.DB.Sys.QueryRow(ctx, "SELECT name FROM chat_products WHERE account_id=$1 AND retailer_id=$2", a.ID, m.Context.Product.Retailer).Scan(&name)
-			media["product"] = first(name, m.Context.Product.Retailer)
+			media["product"], media["product_id"] = first(name, m.Context.Product.Retailer), m.Context.Product.Retailer
 		}
 		if m.Referral != nil { // the chat began with a click on an ad
 			about = M{"ad": m.Referral}

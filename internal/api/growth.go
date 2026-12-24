@@ -81,7 +81,7 @@ type segRule struct {
 
 const (
 	// Every sale we know of: orders sent in chats, orders of the shops, and won deals.
-	salesSQL = `(SELECT company_id,contact_id,created_at AS at,amount,currency FROM chat_orders WHERE status<>'cancelled' UNION ALL SELECT company_id,contact_id,created_at,amount,currency FROM orders WHERE status<>'cancelled'
+	salesSQL = `(SELECT company_id,contact_id,created_at AS at,amount,currency FROM chat_orders WHERE status<>'cancelled' AND kind='order' UNION ALL SELECT company_id,contact_id,created_at,amount,currency FROM orders WHERE status<>'cancelled'
 		UNION ALL SELECT d.company_id,d.contact_id,coalesce(d.closed_at,d.created_at),d.amount,d.currency FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.kind='won')`
 	recipientHas = "EXISTS (SELECT 1 FROM wa_recipients x WHERE x.contact_id=k.id AND x.broadcast_id=%s AND %s)"
 )

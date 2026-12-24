@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -68,6 +68,8 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		list("rules", "SELECT r.name,r.kind,count(*) AS n,count(DISTINCT x.conversation_id) AS conversations FROM chat_rule_runs x JOIN chat_rules r ON r.id=x.rule_id WHERE x.at>=$1 AND x.at<$2 GROUP BY r.id ORDER BY 3 DESC LIMIT 10", sp.from, sp.to)
 		list("writers", "SELECT CASE WHEN ai THEN 'AI' WHEN user_id IS NOT NULL THEN 'People' ELSE 'Automatic' END AS name,count(*) AS n FROM messages WHERE direction='out' AND created_at>=$1 AND created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("hours", "SELECT extract(hour FROM created_at AT TIME ZONE $3)::int AS hour,count(*) AS n FROM messages WHERE direction='in' AND created_at>=$1 AND created_at<$2 GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
+	case "chat-sales":
+		chatSalesReport(sp, one, list, grid)
 	case "whatsapp":
 		whatsappReport(sp, one, list)
 	case "lines":

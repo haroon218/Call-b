@@ -271,6 +271,8 @@ func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 			where = append(where, "t."+n+" IS NOT NULL")
 		case v[0] == "me" && f.Kind == "ref":
 			where = append(where, "t."+n+"="+arg(id.User))
+		case f.Kind == "enum" && v[0][0] == '!':
+			where = append(where, "t."+n+"::text <> "+arg(v[0][1:]))
 		case f.Kind == "tags":
 			where = append(where, arg(v[0])+"::text = ANY(t."+n+")")
 		default:

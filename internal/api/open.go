@@ -70,7 +70,7 @@ var dataSets = []dataSet{
 		"social_posts p" + accountOf + "p.account_id AND NOT p.gone", "p.id", "p.posted_at"},
 	{"broadcasts", "Broadcasts", "WhatsApp broadcasts with how many were delivered, read and answered.", "meta", []dataCol{col("id", "b.id"), col("name", "b.name"), col("account", "a.name"), col("template", "(SELECT t.name FROM wa_templates t WHERE t.id=b.template_id)"), col("status", "b.status"), col("people", "(SELECT count(*) FROM wa_recipients x WHERE x.broadcast_id=b.id)"),
 		col("sent", got+"('sent','delivered','read','replied'))"), col("delivered", got+"('delivered','read','replied'))"), col("read", got+"('read','replied'))"), col("replied", got+"('replied'))"), col("failed", got+"('failed'))"), stamp("started_at", "coalesce(b.started_at,b.send_at)"), stamp("created_at", "b.created_at")}, "wa_broadcasts b" + accountOf + "b.account_id", "b.id", "b.created_at"},
-	{"chat_orders", "Orders from chats", "Orders that customers sent in WhatsApp.", "meta", []dataCol{col("id", "o.id"), col("conversation_id", "o.conversation_id"), col("contact_id", "o.contact_id"), pers("name", "o.name"), pers("phone", "o.phone"), col("items", "o.items"), col("amount", "o.amount"), col("currency", "o.currency"), pers("note", "o.note"), col("status", "o.status"), stamp("created_at", "o.created_at")}, "chat_orders o", "o.id", "o.created_at"},
+	{"chat_orders", "Orders from chats", "Orders, bookings and requests that customers made in chats.", "meta", []dataCol{col("id", "o.id"), col("kind", "o.kind"), col("number", "coalesce(nullif(o.external_number,''),'C'||o.id)"), pers("answers", "o.data"), stamp("starts_at", "o.starts_at"), col("delivery", "o.delivery"), col("conversation_id", "o.conversation_id"), col("contact_id", "o.contact_id"), pers("name", "o.name"), pers("phone", "o.phone"), col("items", "o.items"), col("amount", "o.amount"), col("currency", "o.currency"), pers("note", "o.note"), col("status", "o.status"), stamp("created_at", "o.created_at")}, "chat_orders o", "o.id", "o.created_at"},
 	{"form_answers", "Answers to forms", "What customers filled in on your WhatsApp forms.", "meta", []dataCol{col("id", "x.id"), col("form", "f.name"), col("conversation_id", "x.conversation_id"), col("contact_id", "x.contact_id"), pers("answers", "x.answers"), stamp("created_at", "x.created_at")}, "chat_form_answers x JOIN chat_forms f ON f.id=x.form_id", "x.id", "x.created_at"},
 	{"orders", "Confirmed orders", "Orders that we confirm by phone, and what the customer decided.", "robocall", []dataCol{col("id", "o.id"), col("order_id", "o.external_id"), col("number", "o.number"), pers("name", "o.customer_name"), pers("phone", "o.phone"), col("amount", "o.amount"), col("currency", "o.currency"), col("status", "o.status"), col("attempts", "o.attempts"), stamp("decided_at", "o.decided_at"), stamp("created_at", "o.created_at")}, "orders o", "o.id", "o.created_at"},
 	{"calls", "Calls", "Every call with its result and times.", "calls|dialer", []dataCol{col("id", "c.id"), col("direction", "c.direction"), pers("from", "c.from_number"), pers("to", "c.to_number"), col("result", "c.result"), col("queue", "(SELECT q.name FROM queues q WHERE q.id=c.queue_id)"), col("agent", "(SELECT u.name FROM users u WHERE u.id=c.agent_id)"), col("outcome", "(SELECT d.name FROM dispositions d WHERE d.id=c.disposition_id)"), col("wait_seconds", "c.wait_seconds"), col("talk_seconds", "c.talk_seconds"), stamp("started_at", "c.started_at"), stamp("ended_at", "c.ended_at")}, "calls c", "c.id", "c.started_at"},
@@ -333,7 +333,7 @@ func (s *Server) openRoutes() {
 				return nil, conflict("No AI agent is turned on. Turn one on under AI agents.")
 			}
 		}
-		return s.aiAsk(r.Context(), k.Company, 0, in.Agent, "api", "This question comes from the company's own website or software.", in.Messages)
+		return s.aiAsk(r.Context(), k.Company, 0, in.Agent, "api", "This question comes from the company's own website or software.", in.Messages, nil)
 	})
 
 	// ── lists ──
@@ -990,7 +990,7 @@ type aiLine struct {
 	Text string `json:"text"`
 }
 
-func (s *Server) aiAsk(ctx context.Context, company, user, agent int64, purpose, about string, lines []aiLine) (any, error) {
+func (s *Server) aiAsk(ctx context.Context, company, user, agent int64, purpose, about string, lines []aiLine, mem *draft) (any, error) {
 	if len(lines) == 0 || len(lines) > 60 || !lines[len(lines)-1].Me {
 		return nil, badField("text", "Write a message.")
 	}
@@ -1011,18 +1011,31 @@ func (s *Server) aiAsk(ctx context.Context, company, user, agent int64, purpose,
 		return nil, badField("text", "Write a message.")
 	}
 	g := &l[0]
+	if mem != nil {
+		mem.Conv = 0
+		j, _ := json.Marshal(M{"answers": mem.Data, "items": mem.Items})
+		about += fmt.Sprintf(" Not finished yet in this chat, service %d: %s.", mem.Service, cutRunes(string(j), 4000))
+	}
 	if turns, err = s.ground(ctx, g, turns, about); err != nil {
 		return nil, bad(upper(err.Error()) + ".")
 	}
-	w := &agentWork{s: s, g: g, dry: true}
-	res, err := s.aiRun(ctx, aiJob{company: company, agent: agent, user: user, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system(""), Turns: turns, Tools: w.tools(ctx)})
+	w := &agentWork{s: s, g: g, dry: true, mem: mem}
+	res, err := s.aiRun(ctx, aiJob{company: company, agent: agent, user: user, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system("") + s.jobs(ctx, g), Turns: turns, Tools: w.tools(ctx), MaxSteps: g.steps()})
+	if err == nil && w.pass != 0 { // the other agent answers, and passes nobody on
+		if l, e := s.agents(ctx, "a.id=$1 AND a.company_id=$2", w.pass, company); e == nil && len(l) > 0 {
+			steps := w.steps
+			g = &l[0]
+			w = &agentWork{s: s, g: g, dry: true, passed: true, steps: steps, mem: mem}
+			res, err = s.aiRun(ctx, aiJob{company: company, agent: g.ID, user: user, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system("") + s.jobs(ctx, g), Turns: turns, Tools: w.tools(ctx), MaxSteps: g.steps()})
+		}
+	}
 	if err != nil {
 		return nil, aiErr(err)
 	}
 	if w.steps == nil {
 		w.steps = []aiStep{}
 	}
-	return M{"text": res.Text, "sources": w.cited(res.Sources), "steps": w.steps, "handed": w.why, "summary": w.summary}, nil
+	return M{"text": res.Text, "sources": w.cited(res.Sources), "steps": w.steps, "handed": w.why, "summary": w.summary, "card": w.card, "draft": w.mem, "agent": g.Name}, nil
 }
 
 // ── chat tools ──
@@ -1064,6 +1077,10 @@ func chatText(event string, data json.RawMessage) string {
 		return "A customer gave " + v("rating") + " of 5."
 	case "chat.order":
 		return who + " ordered for " + money + "."
+	case "chat.request":
+		return who + " sent “" + v("service") + "”."
+	case "chat.order_failed":
+		return "Order " + v("number") + " of " + who + " is not in the shop. " + v("problem")
 	case "post.published":
 		return "Published on " + v("channel") + ": " + v("text")
 	case "post.failed":

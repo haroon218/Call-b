@@ -72,6 +72,9 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Second, nil, s.aiTick)
 	go s.loop(ctx, 10*time.Second, s.kbWake, s.kbTick)
 	go s.loop(ctx, 5*time.Second, nil, s.postTick)
+	go s.loop(ctx, 10*time.Second, s.shopWake, s.shopTick)
+	go s.loop(ctx, 5*time.Second, s.orderWake, s.pushTick)
+	go s.loop(ctx, 10*time.Second, nil, s.chatOrderTick)
 	go s.loop(ctx, time.Hour, nil, s.socialTick)
 	go s.loop(ctx, time.Hour, nil, s.adsTick)
 	go s.loop(ctx, 5*time.Second, nil, s.audienceTick)
@@ -105,6 +108,7 @@ func (s *Server) cleanup(ctx context.Context) {
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
 		"DELETE FROM api_replies WHERE created_at<now()-interval '2 days'",
+		"DELETE FROM chat_drafts WHERE updated_at<now()-interval '60 days'",
 		"DELETE FROM chat_rule_runs WHERE at<now()-interval '400 days'",
 	} {
 		if _, err := s.DB.Sys.Exec(ctx, q); err != nil {

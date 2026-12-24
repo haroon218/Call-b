@@ -52,6 +52,49 @@ def think(b):
     if any(x["type"] == "image" for x in q["content"]) and not turn: return say("I see your picture.")
     if re.search(r"\b(person|human|agent|angry|insan)\b", ask) and "hand_over" not in turn: return use("hand_over", reason="The customer asks for a person", summary="Asked: " + txt[-1][:150])
     if "hand_over" in turn: return say("A colleague will answer you here.")
+    out = lambda: (lambda t: t if isinstance(t, str) else " ".join(x.get("text", "") for x in t))(res[-1]["content"])
+    svc = {t["name"]: t for t in b.get("tools", []) if re.match(r"^(order|booking|lead|request)_\d+$", t["name"])}
+    if turn and turn[-1] == "pass_to": return [{"type": "text", "text": " "}] if False else []
+    for t in b.get("tools", []):  # another assistant is responsible: words of its topic
+        if t["name"] == "pass_to" and not turn:
+            for part in t["description"].split("The others: ")[1].split(" | "):
+                n, topic = part.split(": ", 1)
+                if words(topic) & words(ask): return use("pass_to", assistant=n)
+    if turn and turn[-1] in svc:
+        t = out()
+        if "Everything is there" in t: return say("Please check this.")
+        pr = re.search(r"Problems: (.*)", t); mi = re.search(r"Still missing: (.*)\. Ask", t)
+        return say(((pr[1] + " ") if pr else "") + ("Please tell me: " + mi[1] + "?" if mi else ""))
+    if turn and turn[-1] in ("my_requests", "cancel_request", "show_pictures") or turn and turn[-1].startswith("free_times"): return say(out())
+    m = re.search(r"cancel (\w+)", ask)
+    if m and "cancel_request" in tools: return use("cancel_request", number=m[1].upper(), reason="")
+    if "where is my" in ask and "my_requests" in tools: return use("my_requests")
+    m = re.search(r"free on ([\d-]+)", ask); ft = [t for t in tools if t.startswith("free_times")]
+    if m and ft: return use(ft[0], day=m[1])
+    given = {k.strip(): v.strip() for k, v in re.findall(r"([\w -]+?)\s*[=:]\s*([^,\n]+)", "\n".join(txt))}  # "city: Lahore, size: M"
+    buy = re.findall(r"(\d+) x ([^,\n]+?)(?: in ([^,\n]+))?(?=,|\n|$)", "\n".join(txt))
+    if buy and any(k.startswith("order") for k in svc):
+        if len([1 for c in turn if c == "find_products"]) < len(buy): return use("find_products", query=buy[len([1 for c in turn if c == "find_products"])][1])
+    if svc and (given or buy):
+        for n, t in svc.items():
+            p = t["input_schema"]["properties"]; f = {k: next((v for g, v in given.items() if "f_" + g.lower().replace(" ", "_") == k or d["description"].lower().startswith(g.lower() + ":")), "") for k, d in p.items() if k != "items"}
+            if not any(f.values()) and not (buy and "items" in p): continue
+            if "items" in p:
+                f["items"] = []; got = [r for m2 in ms for r in m2["content"] if r["type"] == "tool_result"][-len(buy):] if buy else []
+                for (qty, name, opt), r in zip(buy, got):
+                    t2 = r["content"] if isinstance(r["content"], str) else " ".join(x.get("text", "") for x in r["content"])
+                    i = re.search(r"\[id (\d+)\]", t2); o = re.search(re.escape(opt) + r" \[option (\S+?)\]", t2, re.I) if opt else None
+                    if not i: return say("We do not have " + name + ".")
+                    f["items"].append({"item_id": int(i[1]), "option": o[1] if o else opt, "quantity": int(qty)})
+            return use(n, **f)
+    if re.search(r"\b(price|picture|stock|do you have)\b", ask) and "find_products" in tools and "find_products" not in turn: return use("find_products", query=re.sub(r"\b(price|picture|stock|do|you|have|of|the|is|in|a|send|what)\b", " ", ask))
+    if turn and turn[-1] == "find_products":
+        i = re.search(r"\[id (\d+)\]", out())
+        if "picture" in ask and i: return use("show_pictures", ids=[int(i[1])])
+        if i: return say("Here is what I found: " + out()[:600])
+    m = re.search(r"Still open: (.*?)\. (?:Latest|$)|Still open: (.*)", "".join(x["text"] for x in q["content"] if x["type"] == "text" and x["text"].startswith("[Now:")))
+    if m and ask.strip() == "confirm": return say(m[1] or m[2])
+    if "this one" in ask: return say("About: " + " ".join(x["text"] for x in q["content"] if x["type"] == "text" and x["text"].startswith("[Now:"))[:1500])
     if "my order" in ask and "find_orders" in tools and "find_orders" not in turn: return use("find_orders")
     if "parcel" in ask and "track_parcel" in tools and "track_parcel" not in turn: return use("track_parcel", number=(re.findall(r"\d+", ask) or ["1"])[0])
     m = re.search(r"my name is (\w+)", ask)
@@ -95,7 +138,7 @@ class H(http.server.BaseHTTPRequestHandler):
         time.sleep(n.get("wait", 0))
         try: check(b)
         except Bad as e: return err(400, "invalid_request_error", str(e))
-        c = think(b); stop = n.get("stop") or ("tool_use" if c[0]["type"] == "tool_use" else "end_turn"); size = len(json.dumps(b)) // 4
+        c = think(b); stop = n.get("stop") or ("tool_use" if c and c[0]["type"] == "tool_use" else "end_turn"); size = len(json.dumps(b)) // 4
         self.out(200, {"id": f"msg_{seq[0]}", "type": "message", "role": "assistant", "model": b["model"], "content": [] if stop == "refusal" else c, "stop_reason": stop, "stop_sequence": None,
                        "usage": {"input_tokens": size // 3, "output_tokens": len(json.dumps(c)) // 4, "cache_read_input_tokens": size - size // 3, "cache_creation_input_tokens": 0}})
 if __name__ == "__main__": http.server.ThreadingHTTPServer(("127.0.0.1", 9200), H).serve_forever()
