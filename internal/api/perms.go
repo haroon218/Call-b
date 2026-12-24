@@ -26,6 +26,9 @@ type MenuItem struct {
 
 const Core = "core"
 
+// speechMod: calls are written down by the AI, for companies that keep a call history.
+const speechMod = "ai+reports"
+
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
 		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
@@ -83,8 +86,13 @@ var Menu = []MenuItem{
 	{"phonebook", "Phone book", "book", "/phone-book", "Call centre", "calls", "agent.use"},
 	{"blocked", "Blocked callers", "ban", "/blocked", "Call centre", "calls", "queues.view"},
 	{"outcomes", "Call outcomes", "flag", "/outcomes", "Call centre", "calls|dialer", "settings.edit"},
+	{"call_search", "Search in calls", "search", "/call-search", "Call centre", speechMod, "calls.view"},
+	{"call_words", "Words in calls", "tag", "/call-words", "Call centre", speechMod, "calls.view"},
+	{"call_text", "Written calls", "edit", "/written-calls", "Call centre", speechMod, "settings.edit"},
+	{"my_scores", "My scores", "star", "/my-scores", "Call centre", "reports", "agent.use"},
 	{"reviews", "Quality scores", "star", "/quality", "Call centre", "reports", "reports.view"},
 	{"scorecards", "Scorecards", "list", "/scorecards", "Call centre", "reports", "reports.view"},
+	{"r-speech", "Conversation report", "chart", "/reports/speech", "Call centre", speechMod, "reports.view"},
 	{"r-calls", "Call report", "chart", "/reports/calls", "Call centre", "calls", "reports.view"},
 	{"r-queues", "Queue report", "chart", "/reports/queues", "Call centre", "calls", "reports.view"},
 	{"r-agents", "Agent report", "chart", "/reports/agents", "Call centre", "calls", "reports.view"},

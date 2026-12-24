@@ -100,7 +100,7 @@ func (s *Server) voiceRun(ctx context.Context, j aiJob, v *voiceSetup, fn func(a
 	if e := pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
 		var n int64
 		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cost,provider,model_id,own,seconds,call_id) VALUES($1,$2,(SELECT id FROM ai_agents WHERE id=$3),$4,$5,$6,'{}',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id",
-			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), map[bool]string{true: "answered", false: "failed"}[err == nil], time.Since(at).Milliseconds(), msg, price, v.currency, v.m.Model, u.Input, u.Output, cost, v.m.Name, v.m.ID, v.m.Company != nil, secs, null(j.call)).Scan(&n); err != nil {
+			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), map[bool]string{true: "answered", false: "failed"}[err == nil], time.Since(at).Milliseconds(), msg, price, v.currency, v.m.Model, u.Input, u.Output, cost, v.m.Name, v.m.ID, v.m.Company != nil, secs, null(max(j.call, j.about))).Scan(&n); err != nil {
 			return err
 		}
 		if price > 0 {

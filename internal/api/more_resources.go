@@ -3,7 +3,7 @@ package api
 import (
 	"encoding/json"
 	"slices"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/haroon218/call-b/internal/flow"
@@ -93,30 +93,75 @@ func moreResources() {
 			return nil
 		}})
 	define(&Resource{Name: "qa_forms", Module: "reports", Label: "Scorecards", One: "scorecard", Table: "qa_forms", View: "calls.view", Edit: "settings.edit", Order: "t.name", Empty: "List what a good call needs, then score calls with it.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("criteria", "Questions", "json").D([]any{}).H("Each question has a label and the most points it can give."), f("active", "In use", "bool").D(true).L()}})
-	define(&Resource{Name: "qa_reviews", Module: "reports", Label: "Reviews", One: "review", Table: "qa_reviews", View: "calls.view", Edit: "recordings.listen", Empty: "No calls scored yet.",
-		Fields: []Field{f("call_id", "Call", "int").R().O().L(), f("form_id", "Scorecard", "ref").To("qa_forms").R().O().L(), f("agent_id", "Agent", "ref").To("users").RO().L(), f("reviewer_id", "Reviewer", "ref").To("users").RO().L(), f("scores", "Points", "json").D(map[string]any{}), f("score", "Score (%)", "num").RO().L(), f("comment", "Comment", "long"), f("created_at", "Scored", "ts").RO().L()},
+		Extra: "(SELECT count(*) FROM qa_reviews r WHERE r.form_id=t.id AND r.created_at>now()-interval '30 days') AS month,(SELECT round(avg(r.score),1)::float8 FROM qa_reviews r WHERE r.form_id=t.id AND r.created_at>now()-interval '30 days') AS average",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("criteria", "Questions", "json").D([]any{}).H("Say in a few words how to judge a question. People and the AI then give the same points."), f("target", "Good from (%)", "int").D(80).B(0, 100).L(), f("active", "In use", "bool").D(true).L(),
+			f("auto", "The AI scores calls with it", "bool").L().H("Every call that is written down gets a score right away. People can correct it, and agents can say why it is wrong."),
+			f("share", "Share of the calls (%)", "int").D(100).B(1, 100).When("auto=true").H("The AI takes this many of the calls at random."), f("queues", "Only these queues", "ints").To("queues").When("auto=true").H("Leave empty for all calls."),
+			f("directions", "Only these calls", "tags").When("auto=true"), f("min_seconds", "At least this long (seconds)", "int").D(30).B(0, 3600).When("auto=true"),
+			f("people", "Tell when a call is not good", "ints").To("users").H("They hear about every call below the target, and when an agent does not agree with a score."),
+			f("month", "Scores in 30 days", "virtual").RO().L(), f("average", "Average (%)", "virtual").RO().L()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["criteria"].(string); ok {
+				var l []criterion
+				if json.Unmarshal([]byte(v), &l) != nil {
+					return badField("criteria", "The questions are not in the right format.")
+				}
+				if len(l) == 0 || len(l) > 40 {
+					return badField("criteria", "Add between one and 40 questions.")
+				}
+				for i := range l {
+					l[i].Label, l[i].Help = cutRunes(strings.TrimSpace(l[i].Label), 200), cutRunes(strings.TrimSpace(l[i].Help), 600)
+					if l[i].Label == "" {
+						return badField("criteria", "Every question needs a text.")
+					}
+					if l[i].Max < 1 || l[i].Max > 1000 {
+						return badField("criteria", "Every question needs between 1 and 1000 points.")
+					}
+				}
+				b, _ := json.Marshal(l)
+				h.Vals["criteria"] = string(b)
+			} else if h.New {
+				return badField("criteria", "Add at least one question.")
+			}
+			return knownDirections(h)
+		}})
+	define(&Resource{Name: "qa_reviews", Module: "reports", Label: "Reviews", One: "review", Table: "qa_reviews", View: "calls.view", Edit: "recordings.listen", Order: "t.created_at DESC", Empty: "No calls scored yet.",
+		Extra: "(SELECT coalesce((SELECT k.name FROM contacts k WHERE k.id=c.contact_id),CASE c.direction WHEN 'outbound' THEN c.to_number ELSE c.from_number END) FROM calls c WHERE c.id=t.call_id) AS contact",
+		Marks: map[string]string{"check": "t.state<>'done'", "disputed": "t.state='disputed'", "low": "t.score<t.target", "failed": "t.fatal", "changed": "t.ai_score IS NOT NULL AND t.ai_score<>t.score"},
+		Fields: []Field{f("call_id", "Call", "int").R().O().L(), f("form_id", "Scorecard", "ref").To("qa_forms").R().O().L(), f("agent_id", "Agent", "ref").To("users").RO().L(), f("score", "Score (%)", "num").RO().L(), f("state", "State", "enum").E("open", "done", "disputed").RO().L(), f("reviewer_id", "Checked by", "ref").To("users").RO().L(),
+			f("scores", "Points", "json").D(map[string]any{}), f("by_ai", "From the AI", "bool").RO(), f("ai_score", "Score of the AI (%)", "num").RO(), f("fatal", "Failed a question that must not fail", "bool").RO(), f("target", "Good from (%)", "int").RO(),
+			f("comment", "Comment", "long"), f("dispute", "What the agent says", "long").RO(), f("answer", "Answer to the agent", "long"), f("created_at", "Scored", "ts").RO().L()},
 		After: func(h *hook) error {
 			ctx := h.R.Context()
-			var crit []struct {
-				Label string  `json:"label"`
-				Max   float64 `json:"max"`
-			}
-			var scores map[string]float64
+			var crit []criterion
+			var scores map[string]*float64
 			var agent *int64
-			if err := h.Tx.QueryRow(ctx, "SELECT q.criteria,r.scores,(SELECT agent_id FROM calls c WHERE c.id=r.call_id) FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.id=$1", h.Row).Scan(&crit, &scores, &agent); err != nil {
+			var target int
+			var state string
+			if err := h.Tx.QueryRow(ctx, "SELECT CASE WHEN $2 THEN q.criteria ELSE coalesce(r.criteria,q.criteria) END,r.scores,coalesce((SELECT t.user_id FROM call_texts t WHERE t.call_id=r.call_id),(SELECT agent_id FROM calls c WHERE c.id=r.call_id)),CASE WHEN $2 THEN q.target ELSE r.target END,r.state FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.id=$1", h.Row, h.New).Scan(&crit, &scores, &agent, &target, &state); err != nil {
 				return badField("scores", "The points are not in the right format.")
 			}
-			got, all := 0.0, 0.0
-			for i, c := range crit {
-				got += min(max(scores[strconv.Itoa(i)], 0), c.Max)
-				all += c.Max
+			score, fatal, ok := scoreOf(crit, scores)
+			if !ok {
+				return badField("scores", "Give points for at least one question.")
 			}
-			if all == 0 {
-				return badField("form_id", "This scorecard has no questions.")
+			if state == "disputed" && h.str("answer") == "" {
+				return badField("answer", "The agent does not agree. Write an answer.")
 			}
-			_, err := h.Tx.Exec(ctx, "UPDATE qa_reviews SET score=round($2::numeric,2), agent_id=$3, reviewer_id=$4 WHERE id=$1", h.Row, 100*got/all, agent, h.ID.User)
+			if state == "disputed" && agent != nil {
+				h.Out["tell"] = *agent
+			}
+			_, err := h.Tx.Exec(ctx, "UPDATE qa_reviews SET score=round($2::numeric,2),fatal=$3,agent_id=$4,reviewer_id=$5,criteria=$6,target=$7,state='done' WHERE id=$1", h.Row, score, fatal, agent, h.ID.User, crit, target)
 			return err
+		},
+		Done: func(h *hook) error {
+			if u, ok := h.Out["tell"].(int64); ok {
+				var call int64
+				h.S.DB.Sys.QueryRow(h.R.Context(), "SELECT call_id FROM qa_reviews WHERE id=$1", h.Row).Scan(&call)
+				h.S.tellCall(h.R.Context(), h.ID.Company, u, call, h.ID.Name+" answered you about a score")
+				delete(h.Out, "tell")
+			}
+			return nil
 		},
 		Before: func(h *hook) error {
 			if v := h.str("call_id"); v != "" { // checked under row-level security
@@ -126,6 +171,26 @@ func moreResources() {
 				}
 			}
 			return nil
+		}})
+	define(&Resource{Name: "call_words", Module: speechMod, Label: "Words in calls", One: "word group", Table: "call_words", View: "calls.view", Edit: "settings.edit", Order: "t.name", Empty: "Add words such as “cancel” or “refund”, and see each call in which they were said.",
+		Extra: "(SELECT count(*) FROM call_hits h WHERE h.word_id=t.id AND h.at>now()-interval '30 days') AS month,(SELECT max(h.at) FROM call_hits h WHERE h.word_id=t.id) AS last_at",
+		Fields: []Field{f("name", "Name", "text").R().L().H("For example: wants to cancel"), f("words", "Words", "tags").R().L().H("One of them is enough. Whole words and short sentences, in every spelling and language that your customers use."),
+			f("mode", "Mark a call when", "enum").E("said", "missing").D("said").L(), f("side", "Who says it", "enum").E("any", "customer", "agent").D("any").L(),
+			f("queues", "Only these queues", "ints").To("queues"), f("directions", "Only these calls", "tags"), f("tag", "Tag the call", "text").H("The tag is set on every call that is marked."), f("people", "Tell", "ints").To("users").H("They hear about each call right away."), f("active", "In use", "bool").D(true).L(), f("month", "Calls in 30 days", "virtual").RO().L(), f("last_at", "Last time", "virtual").RO()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["words"].(string); ok {
+				var l []string
+				json.Unmarshal([]byte(v), &l)
+				if len(l) == 0 || len(l) > 100 {
+					return badField("words", "Add between one and 100 words.")
+				}
+				for _, w := range l {
+					if plainText(w) == "" || len(w) > 200 {
+						return badField("words", "“"+cutRunes(w, 30)+"” is not a word.")
+					}
+				}
+			}
+			return knownDirections(h)
 		}})
 	define(&Resource{Name: "shifts", Label: "Shifts", One: "shift", Table: "shifts", View: "", Edit: "floor.control", Order: "t.starts_at DESC", Empty: "Plan who works when.",
 		Before: func(h *hook) error {
@@ -167,4 +232,15 @@ func moreResources() {
 		}
 		return nil
 	}
+}
+
+func knownDirections(h *hook) error {
+	var l []string
+	json.Unmarshal([]byte(h.str("directions")), &l)
+	for _, d := range l {
+		if !slices.Contains([]string{"inbound", "outbound", "internal"}, d) {
+			return badField("directions", "Choose from the list.")
+		}
+	}
+	return nil
 }

@@ -121,7 +121,7 @@ func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
 			inbox = "true"
 		}
 		out["items"], err = db.List(ctx, tx, `SELECT * FROM (
-			SELECT 'call' AS type,c.id,c.started_at AS at,c.direction AS a,c.result AS b,coalesce(c.notes,'') AS text,(SELECT name FROM users u WHERE u.id=c.agent_id) AS by,c.talk_seconds AS n FROM calls c WHERE c.contact_id=$1
+			SELECT 'call' AS type,c.id,c.started_at AS at,c.direction AS a,c.result AS b,coalesce(nullif(c.notes,''),(SELECT t.summary FROM call_texts t WHERE t.call_id=c.id),'') AS text,(SELECT name FROM users u WHERE u.id=c.agent_id) AS by,c.talk_seconds AS n FROM calls c WHERE c.contact_id=$1
 			UNION ALL SELECT 'note',t.id,t.created_at,'','',t.body,(SELECT name FROM users u WHERE u.id=t.user_id),0 FROM notes t WHERE t.contact_id=$1
 			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,`+ticketRef+`||' '||t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tickets t WHERE t.merged_into IS NULL AND t.contact_id=$1
 			UNION ALL SELECT 'email',e.id,coalesce(e.sent_at,CASE WHEN e.status='pending' AND e.attempts=0 THEN e.next_attempt_at END,e.created_at),CASE WHEN e.status='pending' AND e.attempts=0 AND e.next_attempt_at>now() THEN 'waiting' ELSE e.status END,e.subject,left(e.body,600),coalesce((SELECT name FROM users u WHERE u.id=e.by_user_id),''),0 FROM emails e WHERE e.contact_id=$1 AND e.kind IN ('personal','bulk','automation','meeting') AND (e.user_id IS NULL)

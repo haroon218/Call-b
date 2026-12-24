@@ -422,7 +422,7 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 			return
 		}
 		rows, err = db.List(r.Context(), tx, `SELECT c.id,c.direction,c.source,c.via,c.conversation_id,c.from_number,c.to_number,c.result,c.status,c.started_at,c.wait_seconds,c.talk_seconds,c.contact_id,k.name AS contact,c.agent_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,
-			(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,c.tags,(SELECT count(*) FROM recordings x WHERE x.call_id=c.id) AS recordings,(SELECT max(score) FROM qa_reviews x WHERE x.call_id=c.id) AS score`+where+" ORDER BY c.id DESC LIMIT 50 OFFSET "+strconv.Itoa((page-1)*50), args...)
+			(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,c.tags,(SELECT count(*) FROM recordings x WHERE x.call_id=c.id) AS recordings,(SELECT max(score) FROM qa_reviews x WHERE x.call_id=c.id) AS score,(SELECT t.mood FROM call_texts t WHERE t.call_id=c.id) AS mood,(SELECT t.summary FROM call_texts t WHERE t.call_id=c.id) AS summary`+where+" ORDER BY c.id DESC LIMIT 50 OFFSET "+strconv.Itoa((page-1)*50), args...)
 		return
 	})
 	return M{"rows": rows, "total": total}, err
@@ -444,16 +444,16 @@ func (s *Server) callGet(r *http.Request, id *Ident) (any, error) {
 		if !id.Can("calls.view") && (agent == nil || *agent != id.User) {
 			return forbidden()
 		}
-		if out["call"], err = db.One(ctx, tx, `SELECT c.*,k.name AS contact,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,(SELECT name FROM campaigns x WHERE x.id=c.campaign_id) AS campaign FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.id=$1`, n); err != nil {
+		if out["call"], err = db.One(ctx, tx, `SELECT c.*,k.name AS contact,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,(SELECT name FROM campaigns x WHERE x.id=c.campaign_id) AS campaign,CASE WHEN $2 THEN x.summary END AS summary,CASE WHEN $2 THEN x.mood END AS mood FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id LEFT JOIN call_texts x ON x.call_id=c.id AND x.state='done' WHERE c.id=$1`, n, s.mayRead(r, id, agent)); err != nil {
 			return
 		}
 		if out["events"], err = db.List(ctx, tx, "SELECT type,detail,at FROM call_events WHERE call_id=$1 ORDER BY id", n); err != nil {
 			return
 		}
-		if out["reviews"], err = db.List(ctx, tx, "SELECT r.*,(SELECT name FROM users u WHERE u.id=r.reviewer_id) AS reviewer,q.name AS form,q.criteria FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.call_id=$1", n); err != nil {
+		if out["reviews"], err = db.List(ctx, tx, "SELECT r.id,r.form_id,r.agent_id,r.reviewer_id,r.scores,r.score,r.comment,r.created_at,r.by_ai,r.state,r.evidence,r.ai_scores,r.ai_score,r.fatal,r.target,r.dispute,r.disputed_at,r.answer,(SELECT name FROM users u WHERE u.id=r.reviewer_id) AS reviewer,(SELECT name FROM users u WHERE u.id=r.agent_id) AS agent,q.name AS form,coalesce(r.criteria,q.criteria) AS criteria FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.call_id=$1 AND ($2 OR NOT r.by_ai OR r.state<>'open') ORDER BY r.id", n, id.Can("calls.view") || s.ownCalls(ctx, id.Company)); err != nil {
 			return
 		}
-		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at FROM recordings WHERE call_id=$1 ORDER BY id", n)
+		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at FROM recordings WHERE call_id=$1 ORDER BY id", n)
 		return
 	})
 	if err != nil {
@@ -479,7 +479,7 @@ func (s *Server) recordingFile(r *http.Request, id *Ident) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !id.Can("recordings.listen") && !(kind == "voicemail" && extUser != nil && *extUser == id.User) {
+	if !id.Can("recordings.listen") && !(kind == "voicemail" && extUser != nil && *extUser == id.User) && !(kind == "call" && agent != nil && *agent == id.User && s.ownCalls(r.Context(), id.Company)) {
 		return "", forbidden()
 	}
 	return filepath.Join(s.Cfg.RecordingsDir, filepath.Clean("/"+path)), nil
@@ -516,6 +516,7 @@ func (s *Server) recordingDelete(r *http.Request, id *Ident) (any, error) {
 	})
 	if err == nil {
 		os.Remove(p)
+		pbx.DropSides(p)
 		s.audit(r, id, "deleted", "recordings", r.PathValue("id"), nil)
 	}
 	return nil, err

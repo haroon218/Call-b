@@ -258,7 +258,8 @@ func (s *Server) aiGate(ctx context.Context, company, agent int64, call ...int64
 
 type aiJob struct {
 	company, agent, conv, user int64
-	call                       int64
+	call                       int64 // of a conversation that is paid by the minute
+	about                      int64 // a call that this is about; it costs what every request costs
 	purpose                    string
 	outcome                    func(*ai.Result) string
 	begin                      func() // a model starts, the first one or the backup
@@ -324,11 +325,11 @@ func (s *Server) aiOnce(ctx context.Context, j aiJob, q ai.Request, c *aiSetup, 
 		ctx := context.WithoutCancel(ctx)
 		var n int64
 		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cache_read,cache_write,cost,provider,model_id,own,backup,call_id) VALUES($1,$2,(SELECT id FROM ai_agents WHERE id=$3),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id",
-			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), outcome, res.Used, time.Since(at).Milliseconds(), msg, price, c.currency, m.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, m.cost(u), m.Name, m.ID, m.Company != nil, backup, null(j.call)).Scan(&n); err != nil {
+			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), outcome, res.Used, time.Since(at).Milliseconds(), msg, price, c.currency, m.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, m.cost(u), m.Name, m.ID, m.Company != nil, backup, null(max(j.call, j.about))).Scan(&n); err != nil {
 			return err
 		}
 		if price > 0 {
-			_, err := pbx.Post(ctx, tx, pbx.Entry{Company: j.company, Kind: "ai", Amount: -price, Reference: "AI " + itoa(n), Note: map[string]string{"answer": "AI answer", "draft": "AI draft"}[j.purpose]})
+			_, err := pbx.Post(ctx, tx, pbx.Entry{Company: j.company, Kind: "ai", Amount: -price, Reference: "AI " + itoa(n), Note: map[string]string{"answer": "AI answer", "draft": "AI draft", "call_note": "AI note about a call", "call_score": "AI score of a call"}[j.purpose]})
 			return err
 		}
 		return nil

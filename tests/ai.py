@@ -5,7 +5,7 @@ from live import api, http_, sql, tokens, wait
 from ready import KEY, ai_ready
 from meta import acc, hook, last, mock, wa
 U = str(int(time.time()))[-7:]
-def aim(path, data=None): return json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9200" + path, json.dumps(data).encode() if data else None, {"Content-Type": "application/json"})).read())
+def aim(path, data=None): return json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9200" + path, json.dumps(data).encode() if data is not None else None, {"Content-Type": "application/json"})).read())
 PAGES = {"/help/": "<html><title>Help</title><nav><a href='/help/zebra.html'>z</a><a href='/other'>o</a>MENUWORD</nav><h1>Welcome</h1><p>This help centre explains everything about our wooden furniture and lamps.</p>",
          "/help/zebra.html": "<html><title>Zebra rugs</title><h2>Washing</h2><p>Zebra rugs may be washed at thirty degrees and must dry lying flat.</p><script>evil()</script>", "/other": "<p>Outside of the help section, never read this page at all please.</p>"}
 class Site(http.server.BaseHTTPRequestHandler):

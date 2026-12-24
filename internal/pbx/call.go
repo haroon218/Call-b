@@ -191,7 +191,9 @@ type Call struct {
 	heldAt     time.Time
 	muted      bool
 	recording  bool
-	consult    string // "", ringing, talking
+	taps       map[string]*Leg // channels that listen to the line of the customer, for recordings
+	write      int8            // 1: this call will be written down, -1: not
+	consult    string          // "", ringing, talking
 	consultTo  string
 	members    int // people in a conference besides the agent and customer
 	slot       int
@@ -443,6 +445,15 @@ func (e *Engine) finish(c *Call, by string) {
 	vars, _ := json.Marshal(c.Vars)
 	res, hb, talk, hold := c.result, c.hangupBy, int(c.talk.Seconds()), int(c.hold.Seconds())
 	c.mu.Unlock()
+	time.AfterFunc(8*time.Second, func() { // the recordings are stored by then
+		c.mu.Lock()
+		taps := c.taps
+		c.taps = nil
+		c.mu.Unlock()
+		for _, l := range taps {
+			e.hangup(l)
+		}
+	})
 	for _, m := range mons {
 		e.hangup(m.leg)
 	}

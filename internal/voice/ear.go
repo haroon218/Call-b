@@ -107,6 +107,9 @@ func (e *Ear) Hear(f []int16, over bool) Event {
 
 func (e *Ear) Speaking() bool { return e.on }
 
+// Len says how much sound of this sentence was kept so far.
+func (e *Ear) Len() int { return len(e.buf) }
+
 // Take gives the sentence that just ended, without most of the silence behind it.
 func (e *Ear) Take() []int16 {
 	b := e.buf

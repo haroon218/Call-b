@@ -76,6 +76,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 4*time.Second, s.leadWake, s.leadTick)
 	go s.loop(ctx, 5*time.Second, s.ticketWake, s.ticketTick)
 	go s.loop(ctx, 3*time.Second, s.boxWake, s.boxTick)
+	go s.loop(ctx, 4*time.Second, s.textWake, s.textTick)
 	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
 	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
@@ -118,6 +119,7 @@ func (s *Server) loop(ctx context.Context, every time.Duration, wake chan struct
 
 func (s *Server) cleanup(ctx context.Context) {
 	s.sweepFiles(ctx)
+	s.textSweep(ctx)
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",

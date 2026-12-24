@@ -1179,6 +1179,9 @@ func (t *phoneTalk) close(ctx context.Context, end pbx.AIEnd) {
 	}); err != nil {
 		slog.Error("AI on the phone", "call", x.ID, "err", err)
 	}
+	if t.asked > 0 {
+		s.keepAICall(ctx, x.Company, t.id)
+	}
 	topic, mood := "", ""
 	if t.asked > 0 {
 		sum, tp, md, err := t.sumUp(ctx)
@@ -1189,6 +1192,7 @@ func (t *phoneTalk) close(ctx context.Context, end pbx.AIEnd) {
 		}
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE ai_calls SET summary=$2,topic=$3,mood=$4,cost=(SELECT coalesce(sum(cost),0) FROM ai_runs WHERE call_id=$5 AND NOT own) WHERE id=$1", t.id, end.Summary, topic, mood, x.ID)
+	s.DB.Sys.Exec(ctx, "UPDATE call_texts SET summary=$2,topic=$3,mood=$4 WHERE call_id=$1 AND state='done' AND summary=''", x.ID, end.Summary, topic, mood)
 	s.Hub.ToPerm(x.Company, "aicalls.view", "ai_call", M{"id": t.id, "call_id": x.ID, "state": "ended"})
 	s.Emit(x.Company, "ai_call.ended", M{"ai_call_id": t.id, "call_id": x.ID, "agent": t.g.Name, "contact_id": null(contact), "phone": waPhone(t.a, t.c), "name": name, "direction": x.Dir, "seconds": secs, "outcome": end.How, "reason": end.Reason, "summary": end.Summary, "topic": topic, "mood": mood})
 }

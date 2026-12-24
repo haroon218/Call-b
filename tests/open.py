@@ -69,7 +69,7 @@ def t_knowledge():
     ok(k, "DELETE", f"/knowledge/{r}"); assert v1(k, "DELETE", f"/knowledge/{r}")[0] == 404 and not ok(k, "POST", "/knowledge/search", {"q": "zebralamp" + U})["results"]; assert v1(k, "PUT", "/knowledge/x", {"title": "", "text": "x"})[0] == 400
 
 def t_data():
-    k = key("data"); sets = ok(k, "GET", "/data")["data"]; assert len(sets) == 17, len(sets)
+    k = key("data"); sets = ok(k, "GET", "/data")["data"]; assert len(sets) == 18, len(sets)
     for s in sets:
         r = ok(k, "GET", f"/data/{s['key']}?limit=2"); assert not r["rows"] or set(r["rows"][0]) == {c["name"] for c in s["columns"]}, s["key"]
         if r["next"]: assert all(x["id"] > r["next"] for x in ok(k, "GET", f"/data/{s['key']}?limit=2&after={r['next']}")["rows"]), s["key"]

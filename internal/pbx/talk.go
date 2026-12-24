@@ -3,8 +3,14 @@ package pbx
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/haroon218/call-b/internal/ari"
 )
 
 type party struct {
@@ -44,14 +50,15 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 	}
 	add(c.cust)
 	add(p.leg)
+	quiet := e.keepMixing(bridge)
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET status='talking', connected_at=coalesce(connected_at,now()), agent_id=coalesce(nullif($2,0),agent_id) WHERE id=$1", c.ID, p.user)
 	c.log(e, "connected", map[string]any{"user_id": p.user, "extension": extNumber(p.ext)})
 	if first && c.onConnect != nil {
 		c.onConnect()
 	}
-	rec := ""
+	var rec *tape
 	if record {
-		rec = e.record(c, bridge)
+		rec = e.tape(c)
 	}
 	e.show(c)
 
@@ -126,9 +133,10 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 			guest(x, "")
 		}
 		setConsult("", "")
-		if rec != "" {
-			e.ARI.Post(e.ctx, "/recordings/live/"+rec+"/stop", nil)
+		if rec != nil {
+			rec.end()
 		}
+		quiet()
 		e.ARI.Delete(e.ctx, "/bridges/"+bridge, nil)
 		c.mu.Lock()
 		c.talk += time.Since(begin)
@@ -188,7 +196,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 				x := consult
 				consult = nil
 				setConsult("", "")
-				c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended"})
+				c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended", "user_id": x.user})
 				promote(x)
 			case len(extra) > 0:
 				x := extra[0]
@@ -281,7 +289,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 					extra = extra[1:]
 					setMembers()
 					setHeld(false)
-					c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended"})
+					c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended", "user_id": x.user})
 					promote(x)
 					break
 				}
@@ -298,15 +306,15 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 					setMembers()
 					c.log(e, "conference", map[string]any{"with": extNumber(x.ext)})
 				} else {
-					c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended"})
+					c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended", "user_id": x.user})
 					promote(x)
 				}
 			case "record":
-				if rec == "" {
-					rec = e.record(c, bridge)
+				if rec == nil {
+					rec = e.tape(c)
 				} else {
-					e.ARI.Post(e.ctx, "/recordings/live/"+rec+"/stop", nil)
-					rec = ""
+					rec.end()
+					rec = nil
 					c.mu.Lock()
 					c.recording = false
 					c.mu.Unlock()
@@ -369,8 +377,8 @@ func extNumber(x *Ext) string {
 
 // record starts a recording of the bridge and stores it when it ends.
 func (e *Engine) record(c *Call, bridge string) string {
-	now := time.Now().UTC()
-	name := fmt.Sprintf("c%d/%s/%d-%d", c.Company, now.Format("2006/01/02"), c.ID, now.UnixMilli())
+	now := time.Now()
+	name := recordName(c, now)
 	ch := e.expect("rec:" + name)
 	if err := e.ARI.Post(e.ctx, "/bridges/"+bridge+"/record", Q{"name": name, "format": "wav", "ifExists": "overwrite"}); err != nil {
 		e.unexpect("rec:" + name)
@@ -379,20 +387,186 @@ func (e *Engine) record(c *Call, bridge string) string {
 	}
 	c.mu.Lock()
 	c.recording = true
-	q := c.queue
+	q, user := c.queue, c.user
 	c.mu.Unlock()
 	go func() {
 		defer e.unexpect("rec:" + name)
 		select {
 		case ev := <-ch:
 			if ev.Type == "RecordingFinished" {
-				e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id) VALUES($1,$2,$3,$4,nullif($5,0))", c.Company, c.ID, filepath.ToSlash(name)+".wav", ev.Recording.Duration, q)
+				e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,user_id) VALUES($1,$2,$3,$4,nullif($5,0),$6,nullif($7,0))", c.Company, c.ID, name+".wav", ev.Recording.Duration, q, now, user)
 			}
 		case <-time.After(12 * time.Hour):
 		case <-e.ctx.Done():
 		}
 	}()
 	return urlName(name)
+}
+
+func recordName(c *Call, at time.Time) string {
+	return fmt.Sprintf("c%d/%s/%d-%d", c.Company, at.UTC().Format("2006/01/02"), c.ID, at.UnixMilli())
+}
+
+// keepMixing adds a silent participant to a bridge. With only two, Asterisk passes sound on directly: those who listen, such as recordings
+// and supervisors, then miss one side now and then, and a recording ends when a phone sends nothing for two seconds.
+func (e *Engine) keepMixing(bridge string) (stop func()) {
+	id := newID("sy-quiet-")
+	if err := e.ARI.Post(e.ctx, "/bridges/"+bridge+"/play/"+id, Q{"media": "tone:0/60000"}); err != nil {
+		return func() {}
+	}
+	return func() { e.ARI.Delete(e.ctx, "/playbacks/"+id, nil) }
+}
+
+// tape records a conversation as the customer hears it. When the call will be written down, both sides are also kept alone.
+type tape struct {
+	stop chan struct{}
+	once sync.Once
+}
+
+func (t *tape) end() {
+	if t != nil {
+		t.once.Do(func() { close(t.stop) })
+	}
+}
+
+func (e *Engine) tape(c *Call) *tape {
+	t := &tape{stop: make(chan struct{})}
+	now := time.Now()
+	name := recordName(c, now)
+	c.mu.Lock()
+	c.recording = true
+	q, user := c.queue, c.user
+	c.mu.Unlock()
+	go func() {
+		all := e.side(c, name, "both", now)
+		if all == nil {
+			c.log(e, "recording_failed", map[string]any{"error": "the phone system refused it"})
+			c.mu.Lock()
+			c.recording = false
+			c.mu.Unlock()
+			return
+		}
+		var in, out *side
+		if e.wantsText(c, q) {
+			in, out = e.side(c, name+"-in", "in", now), e.side(c, name+"-out", "out", now)
+		}
+		select {
+		case <-t.stop:
+		case <-c.cust.ctx.Done():
+		case <-time.After(12 * time.Hour):
+		case <-e.ctx.Done():
+			return
+		}
+		secs, ok := all.done(e)
+		_, one := in.done(e)
+		_, two := out.done(e)
+		both, skew := ok && one && two, []int{0, 0}
+		if both {
+			skew = []int{in.skew - all.skew, out.skew - all.skew}
+		} else if in != nil || out != nil {
+			DropSides(filepath.Join(e.Cfg.RecordingsDir, filepath.FromSlash(name)+".wav"))
+		}
+		if !ok {
+			return
+		}
+		at := now.Add(time.Duration(all.skew) * time.Millisecond)
+		e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,sides,skew,user_id) VALUES($1,$2,$3,$4,nullif($5,0),$6,$7,$8,nullif($9,0))", c.Company, c.ID, name+".wav", secs, q, at, both, skew, user)
+		if both {
+			e.DB.Sys.Exec(e.ctx, "INSERT INTO call_texts(company_id,call_id,queue_id) VALUES($1,$2,nullif($3,0)) ON CONFLICT(call_id) DO UPDATE SET state='waiting',next_at=now(),tries=0,heard=false", c.Company, c.ID, q)
+		}
+	}()
+	return t
+}
+
+// SideFiles are the two files next to a recording: what the customer says, and what they hear.
+func SideFiles(path string) [2]string {
+	p := strings.TrimSuffix(path, ".wav")
+	return [2]string{p + "-in.wav", p + "-out.wav"}
+}
+
+func DropSides(path string) {
+	for _, f := range SideFiles(path) {
+		os.Remove(f)
+	}
+}
+
+// wantsText says whether this call is one that the company wants to have written down. Whether it was long enough is known at its end.
+func (e *Engine) wantsText(c *Call, queue int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.write == 0 { // all parts of a call are kept, or none
+		var share int
+		c.write = -1
+		if e.DB.Sys.QueryRow(e.ctx, "SELECT t.share FROM call_text_setup t JOIN companies co ON co.id=t.company_id WHERE t.company_id=$1 AND t.enabled AND co.modules @> '{ai,reports}' AND $2=ANY(t.directions) AND (t.queues='{}' OR $3=ANY(t.queues))", c.Company, c.Dir, queue).Scan(&share) == nil && rand.IntN(100) < share {
+			c.write = 1
+		}
+	}
+	return c.write > 0
+}
+
+type side struct {
+	end  chan ari.Event
+	name string
+	skew int // milliseconds after the conversation began
+}
+
+// tap listens to the customer's line. It stays for the whole call: one that is opened while another of the same line closes can stay silent.
+func (e *Engine) tap(c *Call, spy string) *Leg {
+	c.mu.Lock()
+	key := spy + c.cust.ID
+	l := c.taps[key]
+	c.mu.Unlock()
+	if l != nil && l.Alive() {
+		return l
+	}
+	l = e.newLeg(newID("sy-snoop-"), "")
+	if err := e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/snoop/"+l.ID, Q{"spy": spy, "whisper": "none", "app": "switchyard", "appArgs": "snoop"}); err != nil {
+		e.dropLeg(l, 0)
+		return nil
+	}
+	select {
+	case <-l.up:
+	case <-time.After(5 * time.Second):
+		e.hangup(l)
+		return nil
+	}
+	c.mu.Lock()
+	if c.taps == nil {
+		c.taps = map[string]*Leg{}
+	}
+	c.taps[key] = l
+	c.mu.Unlock()
+	return l
+}
+
+// side records one direction of the customer's line, or both.
+func (e *Engine) side(c *Call, name, spy string, from time.Time) *side {
+	l := e.tap(c, spy)
+	if l == nil {
+		return nil
+	}
+	s := &side{name: name, end: e.expect("rec:" + name)}
+	if err := e.ARI.Post(e.ctx, "/channels/"+l.ID+"/record", Q{"name": name, "format": "wav", "ifExists": "overwrite"}); err != nil {
+		e.unexpect("rec:" + name)
+		return nil
+	}
+	s.skew = int(time.Since(from).Milliseconds())
+	return s
+}
+
+// done stops it and waits for the file.
+func (s *side) done(e *Engine) (secs int, ok bool) {
+	if s == nil {
+		return
+	}
+	defer e.unexpect("rec:" + s.name)
+	e.ARI.Post(e.ctx, "/recordings/live/"+urlName(s.name)+"/stop", nil)
+	select {
+	case ev := <-s.end:
+		return ev.Recording.Duration, ev.Type == "RecordingFinished"
+	case <-time.After(5 * time.Second):
+		return
+	}
 }
 
 // urlName escapes the slashes of a recording name for use in an ARI path.

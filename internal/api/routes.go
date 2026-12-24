@@ -72,6 +72,7 @@ func (s *Server) routes() {
 	s.meetingRoutes()
 	s.bookingRoutes()
 	s.ticketRoutes()
+	s.callTextRoutes()
 	s.viewRoutes()
 	h("GET /api/deals/{id}/moves", "deals.view", s.dealMoves)
 	h("GET /api/organizations/{id}/view", "contacts.view", s.organization)

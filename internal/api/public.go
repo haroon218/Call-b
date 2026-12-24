@@ -281,6 +281,22 @@ func (s *Server) publicRoutes() {
 		one, err := db.One(r.Context(), s.DB.Sys, "SELECT id,direction,from_number,to_number,status,result,started_at,connected_at,ended_at,wait_seconds,talk_seconds,(SELECT email FROM users u WHERE u.id=c.agent_id) AS agent_email,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS outcome,notes FROM calls c WHERE id=$1 AND company_id=$2", n, k.Company)
 		return M{"call": one}, err
 	})
+	s.v1("GET /v1/calls/{id}/text", "calls", func(r *http.Request, k *apiKey) (any, error) {
+		n, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		var ok bool
+		if err = s.DB.Sys.QueryRow(r.Context(), "SELECT true FROM call_texts WHERE call_id=$1 AND company_id=$2 AND state='done'", n, k.Company).Scan(&ok); err != nil {
+			return nil, err
+		}
+		t, err := s.textEvent(r.Context(), n)
+		if err != nil {
+			return nil, err
+		}
+		l, err := db.List(r.Context(), s.DB.Sys, "SELECT l.at,l.who,(SELECT u.email FROM users u WHERE u.id=l.user_id) AS agent_email,l.ms,l.body AS text FROM call_lines l WHERE l.call_id=$1 ORDER BY l.at,l.id LIMIT 3000", n)
+		return M{"text": t, "lines": l}, err
+	})
 	s.v1("GET /v1/contacts", "contacts", func(r *http.Request, k *apiKey) (any, error) {
 		q := r.URL.Query()
 		var rows json.RawMessage

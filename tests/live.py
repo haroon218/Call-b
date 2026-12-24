@@ -135,11 +135,12 @@ def t_monitor():
     hid = agent("hamza")["user_id"]
     assert api("hamza", "POST", f"/calls/{n}/monitor", {"mode": "listen"}, ok=False)[0] == 403, "an agent must not listen to others"
     api("admin", "PATCH", f"/r/users/{hid}", {"role_id": int(sup)})
+    ears = lambda: pbx("core show channels concise").count("Snoop/"); own = ears() # the recording listens as well
     try:
-        api("hamza", "POST", f"/calls/{n}/monitor", {"mode": "listen"}); wait("the snoop channel", lambda: "Snoop/" in pbx("core show channels"))
+        api("hamza", "POST", f"/calls/{n}/monitor", {"mode": "listen"}); wait("the snoop channel", lambda: ears() > own)
         for m in ("whisper", "barge"): api("hamza", "POST", f"/calls/{n}/monitor", {"mode": m}); time.sleep(1.5)
         assert biggest_bridge() == 4, pbx("bridge show all")
-        api("hamza", "POST", f"/calls/{n}/monitor", {"mode": ""}); wait("monitoring to stop", lambda: "Snoop/" not in pbx("core show channels") and agent("hamza")["state"] != "on_call")
+        api("hamza", "POST", f"/calls/{n}/monitor", {"mode": ""}); wait("monitoring to stop", lambda: ears() == own and agent("hamza")["state"] != "on_call")
         assert view(n)["status"] == "talking", "the customer's call must go on"
     finally: api("admin", "PATCH", f"/r/users/{hid}", {"role_id": int(agt)})
     act("bilal", n, "hangup"); ended(n)

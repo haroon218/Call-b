@@ -2,11 +2,36 @@
 """A stand-in for the Claude API on :9200, and under /oai/v1 for services that speak the format of OpenAI, for development and tests. It checks requests like the real one and follows simple rules:
 the passages it is given are its knowledge, and words of the customer make it use tools. Requests are kept at GET /_log.
 POST /_next {"status":529} or {"stop":"refusal"} or {"wait":3} changes the next answer, {"times":2} the next two."""
-import base64, http.server, json, re, subprocess, threading, time, urllib.parse
+import base64, cmath, struct, http.server, json, re, subprocess, threading, time, urllib.parse
 log, lock, nxt, seq = [], threading.Lock(), [], [0]
-KEY = "sk-ant-dev-key"; OKEY = "sk-other-dev-key"; oai_log, oai_nxt, say, heard = [], [], [], []
+KEY = "sk-ant-dev-key"; OKEY = "sk-other-dev-key"; oai_log, oai_nxt, say, heard = [], [], [], []; tones, broken = {}, []
 class Bad(Exception): pass
 def words(t): return {w for w in re.findall(r"\w+", t.lower()) if len(w) > 3}
+def tone(w):
+    """The text that belongs to the pitch of a sound, set with POST /_tones {"400":"Hello"}. A pause between two tones splits them."""
+    n = len(w) // 2; a = struct.unpack(f"<{n}h", w[:n * 2]); out = []
+    for i in range(0, n - 1600, 1600):
+        p = a[i:i + 1600]
+        if max(p) < 700: continue
+        best = max(tones, key=lambda f: abs(sum(x * cmath.exp(-2j * cmath.pi * float(f) * k / 8000) for k, x in enumerate(p[::2]))))
+        out.append(best)
+    keep = [f for f in dict.fromkeys(out) if out.count(f) >= 4]; return " ".join(tones[f] for f in keep)
+def review(sysm, t):
+    """Scores a call by simple rules: words in quotes of a question must be said by the agent; "When the customer says" makes it depend on the customer."""
+    l = [re.match(r"\[(\d+)\] [\d:]+ (Customer|Agent|Somebody|AI)[^:]*: (.*)", x) for x in t.splitlines()]; l = [m.groups() for m in l if m]; out = []
+    for m in re.finditer(r"\n(\d+)\. (.*) \(0 to ([\d.]+) points\)", sysm):
+        n, q, most = int(m[1]), m[2], float(m[3]); quoted = re.findall("“([^”]+)”", q); cond = quoted.pop(0) if q.startswith("When") else None
+        applies = not cond or any(w == "Customer" and cond.lower() in x.lower() for _, w, x in l)
+        hit = next((int(i) for i, w, x in l if w == "Agent" and quoted and quoted[0].lower() in x.lower()), 0)
+        out.append({"question": n, "why": "It was said." if hit else "It was not said.", "line": hit, "applies": applies, "points": most if hit else 0})
+    return {"answers": out, "comment": "Good start." if any(o["points"] for o in out) else "Follow the steps."}
+def note(s, t):
+    l = [re.match(r"\[(\d+)\] [\d:]+ (Customer|Agent|Somebody|AI)[^:]*: (.*)", x) for x in t.splitlines()]; l = [m.groups() for m in l if m]; low = t.lower()
+    first = next((x for _, w, x in l if w in ("Customer", "Somebody")), "")
+    r = {"summary": "The customer said: " + first, "topic": "Broken lamp" if "broken" in low else "Opening hours", "reason": first, "result": "open" if "tomorrow" in low else "solved", "mood": "unhappy" if "broken" in low else "happy",
+         "next_steps": [{"text": "Send a new lamp tomorrow", "who": "us"}] if "tomorrow" in low else [], "good": "You said hello.", "better": "Say your name."}
+    if "agent_lines" in s["properties"]: r["agent_lines"] = [int(i) for i, w, x in l if "northwind" in x.lower() or "we " in x.lower()]
+    return {k: r[k] for k in s["required"]}
 def check(b):
     if b.get("model") not in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"): raise Bad("model: not found")
     for k in ("temperature", "top_p", "top_k"):
@@ -41,6 +66,8 @@ def think(b):
         if "summarise" in sysm: return say("• " + " / ".join(l.split(": ", 1)[1] for l in t.splitlines() if " Customer: " in l)[:200])
         if "knowledge base of a company" in sysm:
             l = [l.split(": ", 1)[1] for l in t.splitlines() if " Colleague: " in l]; return say(l[-1] if l else "NONE")
+        if "You check the quality of a phone call" in sysm: return say(json.dumps(review(sysm, t)))
+        if "You read what was said in a phone call" in sysm: return say(json.dumps(note(b["output_config"]["format"]["schema"], t)))
         if (b.get("output_config") or {}).get("format"): return say(json.dumps(shape(b["output_config"]["format"]["schema"], t)))
         return say("The connection works.")
     done = [x for m in ms for x in m["content"] if x["type"] == "tool_use"]
@@ -220,7 +247,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if q["model"] == "ear-old" and "languages[]" in q: return err(400, "Unknown parameter: languages")
         if q["model"] == "ear-dev" and "language" in q: return err(400, "Use languages instead of language")
         if w[:4] != b"RIFF" or w[8:12] != b"WAVE" or int.from_bytes(w[22:24], "little") != 1 or int.from_bytes(w[24:28], "little") != 16000: return err(400, "Invalid file format")
-        heard.append(len(w)); self.out(200, {"text": say.pop(0) if say else "Hello"} | ({"usage": {"type": "tokens", "input_tokens": 50, "output_tokens": 10}} if q["model"] == "ear-dev" else {"usage": {"type": "duration", "seconds": len(w) // 32000}}))
+        if broken:
+            if broken[0].get("times", 1) <= 1: b = broken.pop(0)
+            else: b = broken[0]; b["times"] -= 1
+            return err(b["status"], "Overloaded")
+        heard.append(len(w)); self.out(200, {"text": tone(w[44:]) if tones else say.pop(0) if say else "Hello"} | ({"usage": {"type": "tokens", "input_tokens": 50, "output_tokens": 10}} if q["model"] == "ear-dev" else {"usage": {"type": "duration", "seconds": len(w) // 32000}}))
     def wave(self, text): w = subprocess.run(["espeak-ng", "-s", "170", "--stdout", text], capture_output=True).stdout; self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.send_header("Content-Length", str(len(w))); self.end_headers(); self.wfile.write(w)
     def deepgram(self):
         """Listening and speaking in the format of Deepgram, under /dg/v1."""
@@ -250,6 +281,8 @@ class H(http.server.BaseHTTPRequestHandler):
         b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/_next": nxt.clear() if b.get("times") == 0 else nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
         if self.path == "/_say": say[:] = b["text"]; return self.out(200, {})
+        if self.path == "/_tones": tones.clear(); tones.update(b); return self.out(200, {})
+        if self.path == "/_broken": broken[:] = [b] if b.get("status") else []; return self.out(200, {})
         if self.path == "/_oai": oai_nxt.clear() if b.get("times") == 0 else oai_nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
         if self.path == "/oai/v1/chat/completions":
             if self.key() != OKEY: return self.out(401, {"error": {"message": "Incorrect API key provided"}})

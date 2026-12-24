@@ -98,8 +98,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 53 CRM: companies, several pipelines, own fields, lost reasons, stuck deals, saved views
 - [x] 54 CRM: lead rules, change many lines at once, email from the contact, calendar, booking pages, two reports
 - [x] 55 Tickets: from emails (IMAP or forwarded), the support page, calls, chats and the API; one page with the whole conversation; teams, categories, rules, answer times with escalation, joining, ratings, report
-- [ ] 55 Tickets: reply targets, categories, email into tickets, escalation
-- [ ] 56 Calls: transcript, summary, word search and automatic scoring of every call
+- [x] 56 Calls: recorded calls written down by speaker, summed up, searched, marked by words and scored by the AI; agents see their scores and can disagree; conversation report
 - [ ] 57 Calls: staff forecast, leave requests, leaderboard, alerts
 - [ ] 58 Phone system: desk phone setup, intercom and paging, shared desks, line lamps, greetings, how long recordings are kept
 - [ ] 59 Call flows: missing steps, a test without a call, ready examples

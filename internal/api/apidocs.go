@@ -91,6 +91,7 @@ var apiDocs = []apiDoc{
 	{"POST /v1/orders/{id}/cancel", "orders", gPhone, "Stop calling for an order", "", nil, "", `{"ok":true}`},
 	{"POST /v1/calls", "calls", gPhone, "Call with one click", "Rings the agent first, then the customer.", nil, `{"agent_email":"agent@example.com","number":"923005551000"}`, `{"ok":true}`},
 	{"GET /v1/calls/{id}", "calls", gPhone, "Look at a call", "", nil, "", `{"call":{"id":901,"direction":"outbound","result":"answered","talk_seconds":84}}`},
+	{"GET /v1/calls/{id}/text", "calls", gPhone, "Read a call", "What was said, who said it and when, with the summary and the score. It is there when the event call.written arrives.", nil, "", `{"text":{"call_id":901,"summary":"The lamp came broken. Ayesha sends a new one tomorrow.","topic":"broken item","mood":"neutral","result":"open","score":86},"lines":[{"at":"2026-05-04T10:00:03Z","who":"customer","text":"Hello, my lamp is broken."}]}`},
 	{"POST /v1/dialer/token", "dialer", gPhone, "Sign an agent in to the embedded dialer", "Ask for it on your server, never in the browser.", nil, `{"agent_email":"agent@example.com"}`, `{"token":"…","expires_in":3600}`},
 }
 
@@ -152,6 +153,7 @@ var eventInfo = map[string]eventDoc{
 	"call.started":             {"A call began.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100"}},
 	"call.answered":            {"Someone picked up.", phoneMods, M{"id": 901, "from": "923005551000", "to": "924235550100"}},
 	"ai_call.ended":            {"The AI finished a call, with a summary of what was said.", phoneMod, M{"ai_call_id": 41, "call_id": 901, "agent": "Sara", "contact_id": 97, "phone": "923005551000", "name": "Rabia Sheikh", "direction": "inbound", "seconds": 96, "outcome": "done", "reason": "", "summary": "Wanted to know when the lamp arrives. It arrives tomorrow.", "topic": "delivery time", "mood": "happy"}},
+	"call.written":             {"A call was written down, with a summary, the mood, words you look for and the score.", speechMod, M{"call_id": 901, "contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "direction": "inbound", "user_id": 3, "agent": "Ayesha Khan", "queue": "Sales", "seconds": 184, "summary": "The lamp came broken. Ayesha sends a new one tomorrow.", "topic": "broken item", "reason": "The lamp was broken.", "result": "open", "mood": "neutral", "next_steps": []M{{"text": "Send a new lamp tomorrow", "who": "us"}}, "agent_share": 44, "score": 86, "words": []string{"Complaint"}}},
 	"call.ended":               {"A call ended.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100", "result": "answered", "talk_seconds": 84, "user_id": 3, "campaign_id": 0, "order_id": 0, "via": "whatsapp", "conversation_id": 312}},
 	"order.confirmed":          {"The customer confirmed the order.", "robocall", orderSample("confirmed")},
 	"order.cancelled":          {"The customer cancelled the order.", "robocall", orderSample("cancelled")},

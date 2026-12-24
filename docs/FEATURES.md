@@ -169,6 +169,23 @@ Sources: [Dynamics 365 lead distribution](https://learn.microsoft.com/en-us/dyna
 
 Sources: [Zendesk answer times](https://support.zendesk.com/hc/en-us/articles/4408829459866-Defining-SLA-policies) · [how they work](https://support.zendesk.com/hc/en-us/articles/5600997516058-About-SLA-policies-and-how-they-work) · [pausing the clock](https://support.zendesk.com/hc/en-us/articles/4408825745690-Can-I-pause-the-SLA-timer-or-reset-it-under-certain-conditions) · [GitLab support metrics](https://handbook.gitlab.com/handbook/security/customer-support-operations/zendesk/metrics-definitions/) · [Freshdesk ticketing](https://www.freshworks.com/freshdesk/ticketing/) · [emails in the wrong ticket](https://support.zendesk.com/hc/en-us/articles/4408821051034-Why-do-emails-thread-to-the-wrong-ticket) · [Auto-Submitted](https://docs.whmcs.com/troubleshooting/troubleshoot-the-support-system/ticket-replies/auto-submitted-header-errors) · [mail loops](https://community.intercom.com/proactive-support-11/autoresponder-emails-from-customers-creating-ticket-loops-10850) · [numbers in emails](https://community.hubspot.com/t/help-desk-email-channel-should-issue-and-parse-its-own-thread-identifier/157990)
 
+## Written calls
+| Feature | State |
+|---|---|
+| Recorded calls are written down after they end, customer and agent apart, also after a transfer and in a conference; music on hold is left out | ✅ |
+| A page for each call: who talked when, play from any sentence, find a word, summary, next steps that become tasks, tips for the agent | ✅ |
+| Which calls: kinds, queues, a share of them, a shortest length; or one call by hand | ✅ |
+| Search in all calls: words, whole sentences, who said it, mood, result, topic, agent, queue, time | ✅ |
+| Word groups: mark a call when words are said, or when the team forgot to say them; tag it and tell somebody | ✅ |
+| Scorecards for people and for the AI, with a reason and the sentence for each question, and questions that fail the whole call | ✅ |
+| People check and correct the scores of the AI; the report shows how far both are apart | ✅ |
+| Agents see their own calls, scores and tips, can disagree, and get an answer | ✅ |
+| Card and account numbers are hidden before anything is saved or sent to the AI; texts are deleted after the days you choose | ✅ |
+| Report: moods, topics, solved calls, how much agents talk, silence, interruptions, questions, words | ✅ |
+| Also in the API, as the event `call.written`, in the history of the contact, and in the price list for each started minute | ✅ |
+
+Sources: [Google contact center insights](https://docs.cloud.google.com/contact-center/insights/docs/features) · [Dialpad](https://www.dialpad.com/features/conversation-intelligence/) · [IBM on conversation intelligence](https://www.ibm.com/think/topics/conversation-intelligence) · [AssemblyAI in contact centers](https://www.assemblyai.com/blog/conversation-intelligence-in-contact-centers) · [EvaluAgent](https://www.evaluagent.com/auto-quality-assurance/) · [AmplifAI](https://www.amplifai.com/solutions/contact-center-quality-management-auto-qa) · [mistakes of automatic scoring](https://kaizo.com/blog/auto-qa-mistakes/) · [Retell scorecard](https://www.retellai.com/da/learn/voice-agent-qa-scorecard-for-evaluating-call-quality-and-reliability) · [one channel for each speaker](https://docs.medallia.com/voci/audio-capture/audio-data-and-accuracy/single-channel-mono-and-channel-separated-audio)
+
 ## Sources
 [Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·
