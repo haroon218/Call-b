@@ -25,8 +25,8 @@ func rateFields(prefix bool) []Field {
 		fs = append(fs, f("deck_id", "Price list", "ref").To("rate_decks").R().O(), f("direction", "Calls", "enum").E("out", "in").D("out").L().H("out: calls to this number. in: calls that arrive on it."),
 			f("prefix", "Number starts with", "text").L().H("Digits with the country code, for example 923. Empty: every other number. The longest match counts."), f("destination", "Destination", "text").L())
 	}
-	return append(fs, f("per_minute", "Price per minute", "num").D(0).B(0, 1e5).L(), f("connect_fee", "Fee per answered call", "num").D(0).B(0, 1e5).L(),
-		f("first_block", "First block (seconds)", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("Always charged in full once the call is answered."), f("next_block", "Next blocks (seconds)", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("60 and 60 is per minute, 30 and 6 is half a minute and then every 6 seconds, 1 and 1 is per second."))
+	return append(fs, f("per_minute", "Price per minute", "num").D(0).B(0, 1e5).L(), f("connect_fee", "Fee per call", "num").D(0).B(0, 1e5).L(),
+		f("first_block", "First block, s", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("Always charged in full once the call is answered."), f("next_block", "Next blocks, s", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("60 and 60 is per minute, 30 and 6 is half a minute and then every 6 seconds, 1 and 1 is per second."))
 }
 
 func billingResources() {
@@ -300,7 +300,7 @@ func (s *Server) margin(r *http.Request, id *Ident) (any, error) {
 			out[key], err = db.List(ctx, s.DB.Sys, sql, sp.from, sp.to, company)
 		}
 	}
-	if out["totals"], err = db1(ctx, s, "SELECT "+sum+",count(*) FILTER (WHERE NOT x.has_cost) AS no_cost,count(*) FILTER (WHERE NOT x.has_price) AS no_price"+from+w, sp.from, sp.to, company); err != nil {
+	if out["totals"], err = db1(ctx, s, "SELECT "+sum+",count(*) FILTER (WHERE NOT x.has_cost AND x.direction='out') AS no_cost,count(*) FILTER (WHERE NOT x.has_price AND x.direction='out') AS no_price"+from+w, sp.from, sp.to, company); err != nil {
 		return nil, err
 	}
 	list("companies", "SELECT c.id,c.name,c.billing_on,c.billing_currency AS currency,c.balance::float8 AS balance,"+sum+from+w+"GROUP BY c.id ORDER BY profit DESC LIMIT 200")

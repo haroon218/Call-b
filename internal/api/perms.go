@@ -90,8 +90,8 @@ var Menu = []MenuItem{
 	{"r-tickets", "Ticket report", "chart", "/reports/tickets", "Sales", "crm", "reports.view"},
 
 	{"inbox", "Inbox", "inbox", "/inbox", "Messages and ads", "meta", "inbox.view"},
-	{"broadcasts", "WhatsApp broadcasts", "send", "/broadcasts", "Messages and ads", "meta", "meta.edit"},
-	{"templates", "WhatsApp templates", "file", "/templates", "Messages and ads", "meta", "meta.edit"},
+	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Messages and ads", "meta", "meta.edit"},
+	{"templates", "Templates", "file", "/templates", "Messages and ads", "meta", "meta.edit"},
 	{"posts", "Posts", "image", "/posts", "Messages and ads", "meta", "meta.edit"},
 	{"ads", "Ad campaigns", "target", "/ads", "Messages and ads", "meta", "ads.view"},
 	{"accounts", "Connected accounts", "plug", "/accounts", "Messages and ads", "meta", "meta.edit"},

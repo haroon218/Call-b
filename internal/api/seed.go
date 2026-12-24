@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -15,6 +16,10 @@ import (
 )
 
 // Seed makes a demo company for development. All people and numbers in it are invented.
+//
+//go:embed seed_demo.sql
+var demoSQL string
+
 func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, password string) error {
 	var done bool
 	if err := d.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM companies WHERE slug='northwind')").Scan(&done); err != nil || done {
@@ -223,6 +228,14 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	})
 	if err != nil {
 		return err
+	}
+	if err == nil && co == 1 { // the demo company of a fresh system
+		if _, err = d.Sys.Exec(ctx, demoSQL); err != nil {
+			return fmt.Errorf("demo billing: %w", err)
+		}
+		if _, err = d.Sys.Exec(ctx, "INSERT INTO users(company_id,client_id,name,email,password_hash) SELECT 1,id,'Sana from Zari','zari@northwind.test',$1 FROM clients WHERE company_id=1 AND name='Zari Boutique'", hash); err != nil {
+			return err
+		}
 	}
 	for _, x := range exts {
 		if err = provision.Extension(ctx, d.Sys, box, x); err != nil {

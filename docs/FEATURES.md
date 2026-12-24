@@ -18,6 +18,17 @@ order-confirmation apps (sources at the end). Everything below is built (✅). [
 | Shifts and adherence | Genesys | ✅ |
 | Caller survey after the call (steps after a queue or extension run when the agent hangs up) | Talkdesk | ✅ |
 
+Added in the second round: call forwarding (always, busy, no answer, phone not connected; from the dialer or with *72 and *73), ring my mobile as well, do not disturb (*78, *79), ring groups (all together or one after the other), call pickup (*8), personal callbacks with reminder, missed calls that nobody called back, phone book, blocked callers.
+
+## Billing
+
+- A price list for each provider (cost) and for companies (price), by the first digits of the number, incoming and outgoing. CSV import.
+- Each price has a first block and next blocks (60/60, 30/6, 1/1) and a fee for each answered call.
+- A company can have different prices for calls, order confirmation and the dialer, and for calls over its own trunk.
+- Balance, top-up, refund and correction by the platform owner, with a history nobody can change. Credit limit and low-balance warning.
+- When the balance is used up, running calls end, outgoing calls, dialer and order confirmation stop. Waiting orders are called after a top-up.
+- Profit by company, provider, destination and module, in US dollars.
+
 ## Dialer
 | Feature | Seen in | Status |
 |---|---|---|
@@ -49,6 +60,8 @@ order-confirmation apps (sources at the end). Everything below is built (✅). [
 | Tag or status written back to the shop | IVRSolutions, Cashify, Confirmify | ✅ |
 | WhatsApp message with buttons when nobody answers | CODPilot, Konfirm | ✅ |
 | Talk to an agent, change request | not found in the listings: our difference | ✅ |
+
+Companies can confirm orders for customers of their own. Each customer has shops, API keys, result addresses, a call script, a price, a balance, a report and sign-ins to a small portal.
 
 ## Meta
 | Feature | Status |

@@ -21,9 +21,19 @@ Tests: `go test ./...`, `tests/live.py` (real SIP calls), `python3 tests/metamoc
 - [x] 13 Dialer SDK + demo page
 - [x] 14 End-to-end tests (live calls, browser), security pass, load test, deployment files, docs
 
+Second round:
+
+- [x] 15 One page for each sidebar entry, grouped by module; no tabs inside pages. The menu is `Menu` in `internal/api/perms.go`, the routes are in `call-f/src/app/app.routes.ts`.
+- [x] 16 A report for each module: calls, queues, agents, attendance, dialer, orders, customers, sales, tickets, messages, lines
+- [x] 17 Billing: price lists of providers and of the platform, charging by blocks, profit, balances, top-ups; at zero, outgoing calls, the dialer and order confirmation stop
+- [x] 18 Order confirmation for customers of a company: own connection, script, prices, balance, sign-in and portal
+- [x] 19 Call forwarding, ring groups, personal callbacks, missed calls, phone book, blocked callers, call pickup, do not disturb
+- [x] 20 New dialer, call card and agent desk
+
 ## What was tested, and how
 
-- Real SIP calls between two Asterisk servers (`tests/live.py`, 15 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).
+- Real SIP calls between two Asterisk servers (`tests/live.py`, 20 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).
+- Every page of the sidebar for five kinds of sign-in, on a desktop and a phone (`call-f/tests/pages.cjs`); customers, portal, prices, top-ups and forwarding (`money.cjs`).
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.

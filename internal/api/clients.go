@@ -186,7 +186,7 @@ func (s *Server) portalOrders(r *http.Request, id *Ident) (any, error) {
 		if err = tx.QueryRow(r.Context(), "SELECT count(*)"+w, a...).Scan(&total); err != nil {
 			return
 		}
-		rows, err = db.List(r.Context(), tx, "SELECT id,external_id,number,customer_name,phone,amount::float8,currency,status,attempts,hold,decided_at,created_at"+w+fmt.Sprintf("ORDER BY id DESC LIMIT 50 OFFSET %d", (page-1)*50), a...)
+		rows, err = db.List(r.Context(), tx, "SELECT id,external_id,number,customer_name,phone,amount::float8,currency,status,attempts,hold,decided_at,created_at"+w+fmt.Sprintf("ORDER BY created_at DESC,id DESC LIMIT 50 OFFSET %d", (page-1)*50), a...)
 		out["rows"], out["total"] = rows, total
 		return
 	})
