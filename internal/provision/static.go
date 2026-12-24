@@ -1,0 +1,78 @@
+// Package provision writes Asterisk's configuration into the database.
+package provision
+
+import (
+	"context"
+
+	"github.com/haroon218/call-b/internal/config"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const App = "switchyard"
+
+type kv struct{ k, v string }
+type section struct {
+	file, name string
+	vars       []kv
+}
+
+func staticSections(c *config.Config) []section {
+	stasis := func(kind string) []kv {
+		run := "1,Stasis(" + App + "," + kind + ",${EXTEN})"
+		v := []kv{}
+		for _, pat := range []string{"_[+*#0-9a-zA-Z]", "_[+*#0-9a-zA-Z]."} {
+			v = append(v, kv{"exten", pat + "," + run}, kv{"exten", pat + ",n,Hangup()"})
+		}
+		return append(v, kv{"exten", "s," + run}, kv{"exten", "s,n,Hangup()"})
+	}
+	s := []section{
+		{"http.conf", "general", []kv{{"enabled", "yes"}, {"bindaddr", c.AsteriskHTTPBind}, {"bindport", c.AsteriskHTTPPort}, {"enable_static", "no"}}},
+		{"ari.conf", "general", []kv{{"enabled", "yes"}, {"pretty", "no"}}},
+		{"ari.conf", c.ARIUser, []kv{{"type", "user"}, {"read_only", "no"}, {"password", c.ARIPass}, {"password_format", "plain"}}},
+		{"rtp.conf", "general", []kv{{"rtpstart", c.RTPStart}, {"rtpend", c.RTPEnd}, {"strictrtp", "yes"}, {"icesupport", "yes"}}},
+		{"cel.conf", "general", []kv{{"enable", "yes"}, {"apps", "all"}, {"events", "CHAN_START,CHAN_END,ANSWER,HANGUP,BRIDGE_ENTER,BRIDGE_EXIT,BLINDTRANSFER,ATTENDEDTRANSFER,PICKUP,LINKEDID_END,USER_DEFINED,APP_START,APP_END,LOCAL_OPTIMIZE"}, {"dateformat", "%F %T"}}},
+		{"cel_odbc.conf", "switchyard", []kv{{"connection", "asterisk"}, {"table", "cel"}, {"usegmtime", "yes"}, {"allowleapsecond", "no"}}},
+		{"cdr.conf", "general", []kv{{"enable", "yes"}, {"unanswered", "yes"}, {"congestion", "yes"}}},
+		{"cdr_adaptive_odbc.conf", "switchyard", []kv{{"connection", "asterisk"}, {"table", "cdr"}, {"usegmtime", "yes"}}},
+		{"amd.conf", "general", []kv{{"total_analysis_time", "5000"}, {"silence_threshold", "256"}, {"initial_silence", "2500"}, {"greeting", "1500"}, {"after_greeting_silence", "800"}, {"min_word_length", "100"}, {"between_words_silence", "50"}, {"maximum_number_of_words", "3"}}},
+		{"musiconhold.conf", "general", []kv{{"cachertclasses", "no"}}},
+		{"musiconhold.conf", "default", []kv{{"mode", "files"}, {"directory", "moh"}, {"sort", "random"}}},
+		{"extensions.conf", "from-trunk", stasis("trunk")},
+		{"extensions.conf", "from-extension", stasis("extension")},
+		{"extensions.conf", "amd", []kv{{"exten", "s,1,AMD()"}, {"exten", "s,n,Stasis(" + App + ",amd,${AMDSTATUS})"}, {"exten", "s,n,Hangup()"}}},
+		{"pjsip.conf", "global", []kv{{"type", "global"}, {"user_agent", "Switchyard"}, {"endpoint_identifier_order", "ip,username"}, {"unidentified_request_count", "5"}, {"unidentified_request_period", "5"}, {"unidentified_request_prune_interval", "30"}}},
+		{"pjsip.conf", "system", []kv{{"type", "system"}, {"timer_t1", "500"}, {"timer_b", "32000"}, {"threadpool_initial_size", "5"}}},
+	}
+	if c.StunServer != "" {
+		s[3].vars = append(s[3].vars, kv{"stunaddr", c.StunServer})
+	}
+	return s
+}
+
+// Static rewrites the static realtime rows from the current settings. Transports are only created when missing.
+func Static(ctx context.Context, owner string, c *config.Config) error {
+	pool, err := pgxpool.New(ctx, owner)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "DELETE FROM ast_config_static"); err != nil {
+			return err
+		}
+		for i, s := range staticSections(c) {
+			for j, v := range s.vars {
+				// Asterisk reads categories in descending cat_metric order.
+				if _, err := tx.Exec(ctx, "INSERT INTO ast_config_static(cat_metric,var_metric,filename,category,var_name,var_val) VALUES($1,$2,$3,$4,$5,$6)", 500-i, j, s.file, s.name, v.k, v.v); err != nil {
+					return err
+				}
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO ps_transports(id,protocol,bind,external_media_address,external_signaling_address,local_net,allow_reload)
+			VALUES ('transport-udp','udp',$1,nullif($2,''),nullif($2,''),nullif($3,''),'no'),
+			       ('transport-tcp','tcp',$1,nullif($2,''),nullif($2,''),nullif($3,''),'no'),
+			       ('transport-ws','ws',$1,nullif($2,''),nullif($2,''),nullif($3,''),'no') ON CONFLICT DO NOTHING`, c.SIPBind, c.ExternalIP, c.LocalNet)
+		return err
+	})
+}

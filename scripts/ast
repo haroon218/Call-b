@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Run an Asterisk CLI command against the dev instance: scripts/ast 'pjsip show endpoints'
+exec asterisk -C "$(cd "$(dirname "$0")/.." && pwd)/run/etc/asterisk.conf" -rx "$*"

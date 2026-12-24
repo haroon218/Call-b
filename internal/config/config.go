@@ -1,0 +1,69 @@
+// Package config reads settings from the environment.
+package config
+
+import (
+	"encoding/base64"
+	"errors"
+	"os"
+	"strings"
+)
+
+type Config struct {
+	Addr, PublicURL                            string
+	OwnerDB, AppDB, SysDB, AstDB               string
+	SecretKey                                  []byte
+	ARIURL, ARIUser, ARIPass                   string
+	AsteriskHTTPBind                           string
+	AsteriskHTTPPort                           string
+	SIPBind, ExternalIP, LocalNet              string
+	RTPStart, RTPEnd                           string
+	SoundsDir, RecordingsDir                   string
+	GraphURL, GraphVersion                     string
+	AllowPrivateHTTP                           bool
+	CORSOrigins                                []string
+	CookieSecure                               bool
+	TTSCommand                                 string
+	StaticDir                                  string
+	StunServer, TurnServer, TurnUser, TurnPass string
+	TrustProxy                                 bool
+}
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func Load() (*Config, error) {
+	c := &Config{
+		Addr: env("ADDR", ":8080"), PublicURL: strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
+		OwnerDB: os.Getenv("DB_OWNER_URL"), AppDB: os.Getenv("DB_APP_URL"), SysDB: os.Getenv("DB_SYS_URL"), AstDB: os.Getenv("DB_ASTERISK_URL"),
+		ARIURL: strings.TrimRight(env("ARI_URL", "http://127.0.0.1:8088"), "/"), ARIUser: env("ARI_USER", "switchyard"), ARIPass: os.Getenv("ARI_PASSWORD"),
+		AsteriskHTTPBind: env("ASTERISK_HTTP_BIND", "127.0.0.1"), AsteriskHTTPPort: env("ASTERISK_HTTP_PORT", "8088"),
+		SIPBind: env("SIP_BIND", "0.0.0.0:5060"), ExternalIP: os.Getenv("EXTERNAL_IP"), LocalNet: os.Getenv("LOCAL_NET"),
+		RTPStart: env("RTP_START", "10000"), RTPEnd: env("RTP_END", "20000"),
+		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
+		GraphURL: strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v24.0"),
+		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",
+		TTSCommand: env("TTS_COMMAND", "espeak-ng -v {lang} -s 150 -w {out} --stdin"), StaticDir: os.Getenv("STATIC_DIR"),
+		StunServer: os.Getenv("STUN_SERVER"), TurnServer: os.Getenv("TURN_SERVER"), TurnUser: os.Getenv("TURN_USER"), TurnPass: os.Getenv("TURN_PASSWORD"),
+		TrustProxy: os.Getenv("TRUST_PROXY") == "1",
+	}
+	for _, o := range strings.Split(os.Getenv("CORS_ORIGINS"), ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			c.CORSOrigins = append(c.CORSOrigins, o)
+		}
+	}
+	key, err := base64.StdEncoding.DecodeString(os.Getenv("SECRET_KEY"))
+	if err != nil || len(key) < 32 {
+		return nil, errors.New("SECRET_KEY must be at least 32 random bytes in base64 (openssl rand -base64 32)")
+	}
+	c.SecretKey = key
+	for k, v := range map[string]string{"DB_OWNER_URL": c.OwnerDB, "DB_APP_URL": c.AppDB, "DB_SYS_URL": c.SysDB, "DB_ASTERISK_URL": c.AstDB, "ARI_PASSWORD": c.ARIPass} {
+		if v == "" {
+			return nil, errors.New(k + " is required")
+		}
+	}
+	return c, nil
+}

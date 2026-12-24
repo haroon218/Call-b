@@ -11,7 +11,7 @@ Rules: one item at a time, test for real, tick, commit and push. Send the user s
 - [ ] 5 Queues + agent states + callbacks
 - [ ] 6 Auto dialer campaigns
 - [ ] 7 Order confirmation robo calls + Shopify/Woo/API + webhooks
-- [ ] 8 Meta integrations
+- [ ] 8 Meta: WhatsApp (templates, broadcasts, inbox), Messenger, Instagram (DM + comments), Ads campaigns + insights, Lead Ads
 - [ ] 9 Angular shell, design system, auth, super admin, roles
 - [ ] 10 Angular: agent desktop + softphone, floor, wallboard
 - [ ] 11 Angular: flow builder

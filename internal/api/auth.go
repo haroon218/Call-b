@@ -1,0 +1,429 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/haroon218/call-b/internal/secure"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	accessTTL  = 10 * time.Minute
+	refreshTTL = 14 * 24 * time.Hour
+	cookieName = "sy_refresh"
+)
+
+// Ident is who is calling and what they may do.
+type Ident struct {
+	User, Company, Role int64
+	Name, Email         string
+	Super               bool
+	Perms               map[string]bool
+	Modules             map[string]bool
+	MustChange          bool
+	at                  time.Time
+}
+
+var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
+
+func (id *Ident) Can(perm string) bool {
+	return perm == "" || id.Super && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
+}
+func (id *Ident) moduleOn(m string) bool { return m == Core || id.Modules[m] }
+
+func (id *Ident) allow(perm string) error {
+	if id.MustChange && perm != "self" {
+		return &Err{403, "must_change_password", "Choose a new password first.", ""}
+	}
+	switch perm {
+	case "self":
+		return nil
+	case "super":
+		if id.Super {
+			return nil
+		}
+		return forbidden()
+	}
+	if id.Company == 0 {
+		return &Err{403, "no_company", "Open a company first.", ""}
+	}
+	if !id.Can(perm) {
+		return forbidden()
+	}
+	return nil
+}
+
+func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
+	if v, ok := s.idents.Load(user); ok && time.Since(v.(*Ident).at) < 5*time.Second {
+		c := *v.(*Ident)
+		return &c, nil
+	}
+	id := &Ident{User: user, at: time.Now()}
+	var company, role *int64
+	var perms, mods []string
+	var status string
+	var cstatus *string
+	var trialOver bool
+	err := s.DB.Sys.QueryRow(ctx, `SELECT u.name,u.email,u.is_super,u.company_id,u.role_id,u.status,u.must_change_password,coalesce(r.permissions,'{}'),coalesce(c.modules,'{}'),c.status,
+		coalesce(c.status='trial' AND c.trial_ends_at<now(),false) FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
+		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &trialOver)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errAuth
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status != "active" {
+		return nil, errAuth
+	}
+	if cstatus != nil && *cstatus == "suspended" {
+		return nil, &Err{401, "suspended", "This company account is suspended. Contact your provider.", ""}
+	}
+	if trialOver {
+		return nil, &Err{401, "trial_over", "The trial has ended. Contact your provider to continue.", ""}
+	}
+	if company != nil {
+		id.Company = *company
+	}
+	if role != nil {
+		id.Role = *role
+	}
+	id.Perms, id.Modules = set(perms), set(mods)
+	s.idents.Store(user, id)
+	c := *id
+	return &c, nil
+}
+
+func set(v []string) map[string]bool {
+	m := map[string]bool{}
+	for _, x := range v {
+		m[x] = true
+	}
+	return m
+}
+
+func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, error) {
+	var claims jwt.RegisteredClaims
+	_, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return s.jwtKey, nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
+	if err != nil {
+		return nil, errAuth
+	}
+	uid, _ := strconv.ParseInt(claims.Subject, 10, 64)
+	id, err := s.loadIdent(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	if id.Super && actAs != "" {
+		cid, _ := strconv.ParseInt(actAs, 10, 64)
+		var mods []string
+		if err = s.DB.Sys.QueryRow(ctx, "SELECT modules FROM companies WHERE id=$1", cid).Scan(&mods); err != nil {
+			return nil, notFound()
+		}
+		id.Company, id.Modules = cid, set(mods)
+	}
+	return id, nil
+}
+
+func (s *Server) identify(r *http.Request) (*Ident, error) {
+	t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return nil, errAuth
+	}
+	return s.identToken(r.Context(), t, r.Header.Get("X-Company"))
+}
+
+func (s *Server) accessToken(user int64) string {
+	t, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: strconv.FormatInt(user, 10),
+		IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(accessTTL))}).SignedString(s.jwtKey)
+	return t
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, v string, age time.Duration) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: v, Path: "/api/auth", HttpOnly: true, Secure: s.Cfg.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: int(age.Seconds())})
+}
+
+func (s *Server) newSession(ctx context.Context, w http.ResponseWriter, r *http.Request, user int64, family string) error {
+	tok := secure.Token(32)
+	if family == "" {
+		if err := s.DB.Sys.QueryRow(ctx, "SELECT gen_random_uuid()::text").Scan(&family); err != nil {
+			return err
+		}
+	}
+	ua := r.UserAgent()
+	if len(ua) > 200 {
+		ua = ua[:200]
+	}
+	_, err := s.DB.Sys.Exec(ctx, "INSERT INTO sessions(user_id,family,token_hash,expires_at,ip,user_agent) VALUES($1,$2::text::uuid,$3,$4,$5,$6)", user, family, secure.SHA(tok), time.Now().Add(refreshTTL), s.ip(r), ua)
+	if err == nil {
+		s.setCookie(w, tok, refreshTTL)
+	}
+	return err
+}
+
+var dummyHash = secure.HashPassword("not-a-real-password")
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Email, Password, Code string }
+	if err := body(r, &in); err != nil {
+		return err
+	}
+	if !s.limits.ok("login:"+s.ip(r), 30, 5*time.Minute) {
+		return &Err{429, "slow_down", "Too many attempts. Wait a few minutes and try again.", ""}
+	}
+	ctx := r.Context()
+	var uid, last int64
+	var hash, status string
+	var sec *string
+	var totp bool
+	var locked *time.Time
+	err := s.DB.Sys.QueryRow(ctx, "SELECT id,password_hash,status,totp_secret,totp_enabled,totp_last_step,locked_until FROM users WHERE lower(email)=lower($1)", strings.TrimSpace(in.Email)).Scan(&uid, &hash, &status, &sec, &totp, &last, &locked)
+	wrong := &Err{401, "wrong_login", "The email or password is not right.", ""}
+	if errors.Is(err, pgx.ErrNoRows) {
+		secure.CheckPassword(dummyHash, in.Password) // same time as a real check
+		return wrong
+	}
+	if err != nil {
+		return err
+	}
+	if locked != nil && locked.After(time.Now()) {
+		secure.CheckPassword(dummyHash, in.Password)
+		return wrong
+	}
+	fail := func(e *Err) error {
+		s.DB.Sys.Exec(ctx, "UPDATE users SET failed_logins=failed_logins+1, locked_until=CASE WHEN failed_logins+1>=8 THEN now()+interval '15 minutes' END WHERE id=$1", uid)
+		return e
+	}
+	if !secure.CheckPassword(hash, in.Password) || status != "active" {
+		return fail(wrong)
+	}
+	if totp {
+		if in.Code == "" {
+			return &Err{401, "code_needed", "Enter the 6-digit code from your authenticator app.", "code"}
+		}
+		plain, err := s.Box.Open(*sec)
+		if err != nil {
+			return err
+		}
+		step := secure.CheckTOTP(plain, in.Code, time.Now(), last)
+		if step == 0 {
+			return fail(&Err{401, "wrong_code", "That code is not right or was already used.", "code"})
+		}
+		s.DB.Sys.Exec(ctx, "UPDATE users SET totp_last_step=$2 WHERE id=$1", uid, step)
+	}
+	id, err := s.loadIdent(ctx, uid)
+	if err != nil {
+		return err
+	}
+	s.DB.Sys.Exec(ctx, "UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=now() WHERE id=$1", uid)
+	if err = s.newSession(ctx, w, r, uid, ""); err != nil {
+		return err
+	}
+	s.audit(r, id, "login", "user", uid, nil)
+	writeJSON(w, 200, M{"access": s.accessToken(uid)})
+	return nil
+}
+
+func (s *Server) refresh(w http.ResponseWriter, r *http.Request) error {
+	if r.Header.Get("X-Requested-With") == "" {
+		return errAuth
+	}
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return errAuth
+	}
+	ctx := r.Context()
+	var sid, uid int64
+	var family string
+	var used, revoked *time.Time
+	var exp time.Time
+	err = s.DB.Sys.QueryRow(ctx, "SELECT id,user_id,family::text,used_at,revoked_at,expires_at FROM sessions WHERE token_hash=$1", secure.SHA(c.Value)).Scan(&sid, &uid, &family, &used, &revoked, &exp)
+	if err != nil || revoked != nil || exp.Before(time.Now()) {
+		return errAuth
+	}
+	if used != nil {
+		// Two tabs may refresh at the same moment. Later reuse means the cookie was copied: end the whole session.
+		if time.Since(*used) > 20*time.Second {
+			s.DB.Sys.Exec(ctx, "UPDATE sessions SET revoked_at=now() WHERE family=$1::text::uuid", family)
+			return errAuth
+		}
+		if _, err = s.loadIdent(ctx, uid); err != nil {
+			return err
+		}
+		writeJSON(w, 200, M{"access": s.accessToken(uid)})
+		return nil
+	}
+	if _, err = s.loadIdent(ctx, uid); err != nil {
+		return err
+	}
+	tag, err := s.DB.Sys.Exec(ctx, "UPDATE sessions SET used_at=now() WHERE id=$1 AND used_at IS NULL", sid)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		if err = s.newSession(ctx, w, r, uid, family); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, 200, M{"access": s.accessToken(uid)})
+	return nil
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
+	if c, err := r.Cookie(cookieName); err == nil {
+		s.DB.Sys.Exec(r.Context(), "UPDATE sessions SET revoked_at=now() WHERE family=(SELECT family FROM sessions WHERE token_hash=$1)", secure.SHA(c.Value))
+	}
+	s.setCookie(w, "", -time.Hour)
+	writeJSON(w, 200, M{"ok": true})
+	return nil
+}
+
+func (s *Server) dropUser(ctx context.Context, user int64) {
+	s.idents.Delete(user)
+	s.DB.Sys.Exec(ctx, "UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user)
+}
+
+func (s *Server) me(r *http.Request, id *Ident) (any, error) {
+	ctx := r.Context()
+	out := M{"id": id.User, "name": id.Name, "email": id.Email, "super": id.Super, "must_change_password": id.MustChange, "perms": []string{}, "menu": []MenuItem{}, "company": nil}
+	var prefs json.RawMessage
+	var totp bool
+	if err := s.DB.Sys.QueryRow(ctx, "SELECT prefs,totp_enabled FROM users WHERE id=$1", id.User).Scan(&prefs, &totp); err != nil {
+		return nil, err
+	}
+	out["prefs"], out["totp"] = prefs, totp
+	if id.Company == 0 {
+		return out, nil
+	}
+	co, err := db1(ctx, s, "SELECT id,name,slug,timezone,country_code,modules,settings FROM companies WHERE id=$1", id.Company)
+	if err != nil {
+		return nil, err
+	}
+	out["company"] = co
+	var side struct{ Order, Hidden []string }
+	if id.Role != 0 {
+		var raw json.RawMessage
+		if s.DB.Sys.QueryRow(ctx, "SELECT sidebar FROM roles WHERE id=$1", id.Role).Scan(&raw) == nil {
+			json.Unmarshal(raw, &side)
+		}
+	}
+	perms := []string{}
+	for _, p := range AllPerms() {
+		if id.Can(p) {
+			perms = append(perms, p)
+		}
+	}
+	hidden := set(side.Hidden)
+	menu := []MenuItem{}
+	add := func(m MenuItem) {
+		if !hidden[m.Key] && id.moduleOn(m.Module) && id.Can(m.Perm) {
+			menu = append(menu, m)
+			hidden[m.Key] = true
+		}
+	}
+	for _, k := range side.Order {
+		for _, m := range Menu {
+			if m.Key == k {
+				add(m)
+			}
+		}
+	}
+	for _, m := range Menu {
+		add(m)
+	}
+	out["perms"], out["menu"] = perms, menu
+	var ext json.RawMessage
+	if s.DB.Sys.QueryRow(ctx, "SELECT json_build_object('number',number,'kind',kind) FROM extensions WHERE user_id=$1 AND enabled", id.User).Scan(&ext) == nil {
+		out["extension"] = ext
+	}
+	return out, nil
+}
+
+func (s *Server) changePassword(r *http.Request, id *Ident) (any, error) {
+	var in struct{ Current, Next string }
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	if !s.limits.ok("pw:"+strconv.FormatInt(id.User, 10), 10, 10*time.Minute) {
+		return nil, &Err{429, "slow_down", "Too many attempts. Wait a few minutes and try again.", ""}
+	}
+	var hash string
+	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT password_hash FROM users WHERE id=$1", id.User).Scan(&hash); err != nil {
+		return nil, err
+	}
+	if !secure.CheckPassword(hash, in.Current) {
+		return nil, badField("current", "The current password is not right.")
+	}
+	if p := secure.PasswordProblem(in.Next); p != "" {
+		return nil, badField("next", p)
+	}
+	if in.Next == in.Current {
+		return nil, badField("next", "Choose a password you have not used here.")
+	}
+	if _, err := s.DB.Sys.Exec(r.Context(), "UPDATE users SET password_hash=$2, must_change_password=false WHERE id=$1", id.User, secure.HashPassword(in.Next)); err != nil {
+		return nil, err
+	}
+	s.dropUser(r.Context(), id.User) // signs out every device
+	s.audit(r, id, "password_changed", "user", id.User, nil)
+	return nil, nil
+}
+
+func (s *Server) totpStart(r *http.Request, id *Ident) (any, error) {
+	sec := secure.NewTOTPSecret()
+	tag, err := s.DB.Sys.Exec(r.Context(), "UPDATE users SET totp_secret=$2 WHERE id=$1 AND NOT totp_enabled", id.User, s.Box.Seal(sec))
+	if err == nil && tag.RowsAffected() == 0 {
+		err = conflict("Two-step sign-in is already on.")
+	}
+	return M{"secret": sec, "uri": "otpauth://totp/Switchyard:" + id.Email + "?secret=" + sec + "&issuer=Switchyard"}, err
+}
+
+func (s *Server) totpSet(r *http.Request, id *Ident) (any, error) {
+	var in struct {
+		Code string
+		On   bool
+	}
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	if !s.limits.ok("totp:"+strconv.FormatInt(id.User, 10), 10, 10*time.Minute) {
+		return nil, &Err{429, "slow_down", "Too many attempts. Wait a few minutes and try again.", ""}
+	}
+	var sec *string
+	var last int64
+	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT totp_secret,totp_last_step FROM users WHERE id=$1", id.User).Scan(&sec, &last); err != nil {
+		return nil, err
+	}
+	if sec == nil {
+		return nil, bad("Start the setup first.")
+	}
+	plain, err := s.Box.Open(*sec)
+	if err != nil {
+		return nil, err
+	}
+	step := secure.CheckTOTP(plain, in.Code, time.Now(), last)
+	if step == 0 {
+		return nil, badField("code", "That code is not right.")
+	}
+	_, err = s.DB.Sys.Exec(r.Context(), "UPDATE users SET totp_enabled=$2, totp_last_step=$3, totp_secret=CASE WHEN $2 THEN totp_secret END WHERE id=$1", id.User, in.On, step)
+	s.audit(r, id, map[bool]string{true: "two_step_on", false: "two_step_off"}[in.On], "user", id.User, nil)
+	return nil, err
+}
+
+func (s *Server) savePrefs(r *http.Request, id *Ident) (any, error) {
+	var in map[string]any
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(in)
+	if len(b) > 8000 {
+		return nil, bad("Too many preferences.")
+	}
+	_, err := s.DB.Sys.Exec(r.Context(), "UPDATE users SET prefs=prefs||$2 WHERE id=$1", id.User, b)
+	return nil, err
+}

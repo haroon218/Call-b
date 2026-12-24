@@ -1,0 +1,299 @@
+// Package api is the HTTP layer.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/haroon218/call-b/internal/config"
+	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/hub"
+	"github.com/haroon218/call-b/internal/secure"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+type Server struct {
+	Cfg    *config.Config
+	DB     *db.DB
+	Box    *secure.Box
+	Hub    *hub.Hub
+	jwtKey []byte
+	limits *limiter
+	idents sync.Map // user id -> cachedIdent
+	mux    *http.ServeMux
+}
+
+func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
+	s := &Server{Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux()}
+	s.routes()
+	return s
+}
+
+// Err is an error that is safe to show to the user.
+type Err struct {
+	Status  int    `json:"-"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Field   string `json:"field,omitempty"`
+}
+
+func (e *Err) Error() string { return e.Message }
+
+func bad(msg string) *Err             { return &Err{400, "invalid", msg, ""} }
+func badField(field, msg string) *Err { return &Err{400, "invalid", msg, field} }
+func forbidden() *Err                 { return &Err{403, "forbidden", "Your role does not allow this.", ""} }
+func notFound() *Err                  { return &Err{404, "not_found", "This item does not exist or was deleted.", ""} }
+func conflict(msg string) *Err        { return &Err{409, "conflict", msg, ""} }
+
+type M = map[string]any
+type handler func(r *http.Request, id *Ident) (any, error)
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	var e *Err
+	if errors.As(err, &e) {
+		writeJSON(w, e.Status, M{"error": e})
+		return
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "23505":
+			writeJSON(w, 409, M{"error": conflict("This already exists. Use a different name or number.")})
+			return
+		case "23503":
+			writeJSON(w, 409, M{"error": conflict("Something else still uses this item, so it cannot be removed.")})
+			return
+		case "23514", "22P02", "22007", "22008", "22003", "23502":
+			writeJSON(w, 400, M{"error": bad("One of the values is not allowed.")})
+			return
+		}
+	}
+	if db.NotFound(err) {
+		writeJSON(w, 404, M{"error": notFound()})
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeJSON(w, 500, M{"error": &Err{Code: "internal", Message: "Something went wrong on the server. Try again."}})
+}
+
+// handle registers a route. perm "" = any signed-in company user, "super" = platform admin, "self" = any signed-in user.
+func (s *Server) handle(pattern, perm string, h handler) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		id, err := s.identify(r)
+		if err == nil {
+			err = id.allow(perm)
+		}
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		v, err := h(r, id)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if f, ok := v.(fileReply); ok {
+			f(w, r)
+			return
+		}
+		if v == nil {
+			v = M{"ok": true}
+		}
+		writeJSON(w, 200, v)
+	})
+}
+
+type fileReply func(http.ResponseWriter, *http.Request)
+
+func (s *Server) public(pattern string, h func(w http.ResponseWriter, r *http.Request) error) {
+	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		if err := h(w, r); err != nil {
+			writeErr(w, r, err)
+		}
+	})
+}
+
+func body(r *http.Request, v any) error {
+	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 2<<20))
+	if err != nil {
+		return &Err{413, "too_large", "The request is too large.", ""}
+	}
+	if len(b) == 0 {
+		b = []byte("{}")
+	}
+	if json.Unmarshal(b, v) != nil {
+		return bad("The request is not valid JSON.")
+	}
+	return nil
+}
+
+func pathID(r *http.Request, name string) (int64, error) {
+	n, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil {
+		return 0, notFound()
+	}
+	return n, nil
+}
+
+func (s *Server) ip(r *http.Request) string {
+	if s.Cfg.TrustProxy {
+		if v := r.Header.Get("X-Real-IP"); net.ParseIP(v) != nil {
+			return v
+		}
+	}
+	h, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return h
+}
+
+func (s *Server) audit(r *http.Request, id *Ident, action, entity string, entityID any, detail any) {
+	d, _ := json.Marshal(detail)
+	if detail == nil {
+		d = []byte("{}")
+	}
+	var company *int64
+	if id.Company != 0 {
+		company = &id.Company
+	}
+	_, err := s.DB.Sys.Exec(context.WithoutCancel(r.Context()), "INSERT INTO audit_logs(company_id,user_id,user_name,action,entity,entity_id,detail,ip) VALUES($1,$2,$3,$4,$5,$6::text,$7,$8)",
+		company, id.User, id.Name, action, entity, toText(entityID), d, s.ip(r))
+	if err != nil {
+		slog.Error("audit", "err", err)
+	}
+}
+
+func toText(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case int64:
+		return strconv.FormatInt(x, 10)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func (s *Server) tenant(r *http.Request, id *Ident, fn func(pgx.Tx) error) error {
+	return s.DB.Tenant(r.Context(), id.Company, fn)
+}
+
+func (s *Server) Handler() http.Handler {
+	static := s.static()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if p := recover(); p != nil && p != http.ErrAbortHandler {
+				slog.Error("panic", "path", r.URL.Path, "err", p, "stack", string(debug.Stack()))
+				writeJSON(w, 500, M{"error": &Err{Code: "internal", Message: "Something went wrong on the server. Try again."}})
+			}
+		}()
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if s.Cfg.CookieSecure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && strings.HasPrefix(r.URL.Path, "/api/") && slices.Contains(s.Cfg.CORSOrigins, origin) {
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Credentials", "true")
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Company, X-Requested-With")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE")
+			h.Set("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(204)
+				return
+			}
+		}
+		p := r.URL.Path
+		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || p == "/sip-ws" || p == "/healthz" {
+			s.mux.ServeHTTP(w, r)
+			return
+		}
+		static.ServeHTTP(w, r)
+	})
+}
+
+// static serves the built Angular app, with index.html for client-side routes.
+func (s *Server) static() http.Handler {
+	fs := http.Dir(s.Cfg.StaticDir)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Cfg.StaticDir == "" {
+			http.NotFound(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+		p := filepath.Clean("/" + r.URL.Path)
+		if st, err := os.Stat(filepath.Join(s.Cfg.StaticDir, p)); err != nil || st.IsDir() {
+			if strings.HasPrefix(p, "/sdk/") {
+				http.NotFound(w, r)
+				return
+			}
+			h.Set("Cache-Control", "no-cache")
+			http.ServeFile(w, r, filepath.Join(s.Cfg.StaticDir, "index.html"))
+			return
+		}
+		if !strings.HasPrefix(p, "/sdk/") && p != "/index.html" {
+			h.Set("Cache-Control", "public, max-age=86400")
+		}
+		http.FileServer(fs).ServeHTTP(w, r)
+	})
+}
+
+// limiter is a small fixed-window rate limiter.
+type limiter struct {
+	mu sync.Mutex
+	m  map[string]*window
+}
+type window struct {
+	n     int
+	until time.Time
+}
+
+func newLimiter() *limiter { return &limiter{m: map[string]*window{}} }
+
+func (l *limiter) ok(key string, max int, per time.Duration) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if len(l.m) > 20000 {
+		for k, w := range l.m {
+			if now.After(w.until) {
+				delete(l.m, k)
+			}
+		}
+	}
+	w := l.m[key]
+	if w == nil || now.After(w.until) {
+		w = &window{until: now.Add(per)}
+		l.m[key] = w
+	}
+	w.n++
+	return w.n <= max
+}

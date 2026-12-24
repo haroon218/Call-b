@@ -1,0 +1,101 @@
+// Package hub sends live events to connected browsers.
+package hub
+
+import (
+	"encoding/json"
+	"sync"
+)
+
+type Client struct {
+	Company, User int64
+	Can           func(perm string) bool
+	Out           chan []byte
+	Close         func()
+}
+
+type Event struct {
+	Type string `json:"type"`
+	Data any    `json:"data"`
+}
+
+type Hub struct {
+	mu      sync.RWMutex
+	clients map[*Client]struct{}
+	// OnUser runs when a user's first tab connects (true) or last tab disconnects (false).
+	OnUser func(company, user int64, online bool)
+}
+
+func New() *Hub { return &Hub{clients: map[*Client]struct{}{}} }
+
+func (h *Hub) count(user int64) (n int) {
+	for c := range h.clients {
+		if c.User == user {
+			n++
+		}
+	}
+	return
+}
+
+func (h *Hub) Add(c *Client) {
+	h.mu.Lock()
+	first := h.count(c.User) == 0
+	h.clients[c] = struct{}{}
+	h.mu.Unlock()
+	if first && h.OnUser != nil {
+		h.OnUser(c.Company, c.User, true)
+	}
+}
+
+func (h *Hub) Remove(c *Client) {
+	h.mu.Lock()
+	_, ok := h.clients[c]
+	delete(h.clients, c)
+	last := ok && h.count(c.User) == 0
+	h.mu.Unlock()
+	if last && h.OnUser != nil {
+		h.OnUser(c.Company, c.User, false)
+	}
+}
+
+func (h *Hub) Online(user int64) bool { h.mu.RLock(); defer h.mu.RUnlock(); return h.count(user) > 0 }
+
+func (h *Hub) send(match func(*Client) bool, e Event) {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if !match(c) {
+			continue
+		}
+		select {
+		case c.Out <- b:
+		default: // too slow: drop the connection, the browser reconnects and reloads
+			go c.Close()
+		}
+	}
+}
+
+// ToUser sends to all tabs of one user.
+func (h *Hub) ToUser(user int64, typ string, data any) {
+	h.send(func(c *Client) bool { return c.User == user }, Event{typ, data})
+}
+
+// ToPerm sends to everyone in the company who holds perm.
+func (h *Hub) ToPerm(company int64, perm, typ string, data any) {
+	h.send(func(c *Client) bool { return c.Company == company && c.Can(perm) }, Event{typ, data})
+}
+
+// HasPerm says whether anyone online in the company would receive such an event.
+func (h *Hub) HasPerm(company int64, perm string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if c.Company == company && c.Can(perm) {
+			return true
+		}
+	}
+	return false
+}

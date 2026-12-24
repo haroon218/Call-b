@@ -49,7 +49,11 @@ used: queues live in our engine, so strategies, skills, priorities and live posi
 8. **Supervisor floor**: live queues, agents, calls; listen, whisper, barge, take over, force state. Wallboard.
 9. **Dialer**: preview, progressive, power, predictive (abandon cap), voice broadcast; CSV lists, DNC, windows, retries, AMD.
 10. **Order confirmation robo calls**: Shopify, WooCommerce, REST API; press-key actions, retries, talk to agent, write-back.
-11. **Meta**: WhatsApp accounts, templates, campaigns, shared inbox; Messenger, Instagram; Lead Ads → contact → call.
+11. **Meta**
+    - WhatsApp: numbers, templates (create, submit, sync status), broadcasts with delivery/read counts, 24-hour window handling, buttons and replies.
+    - Messenger and Instagram: direct messages, comments (reply, private reply) in the same shared inbox.
+    - Ads (Marketing API): ad accounts, Facebook/Instagram campaigns, status and budget changes, daily results (spend, reach, clicks, leads).
+    - Lead Ads: form lead → contact → optional automatic call through a dialer campaign.
 12. **Reports**: calls, queues, agents, campaigns, orders, CEL viewer, recordings, voicemail.
 13. **Dialer SDK**: TypeScript package + embeddable widget: click-to-call, softphone, events.
 
