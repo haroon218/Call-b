@@ -105,6 +105,10 @@ var Menu = []MenuItem{
 	{"r-tickets", "Ticket report", "chart", "/reports/tickets", "Sales", "crm", "reports.view"},
 
 	{"inbox", "Inbox", "inbox", "/inbox", "Messages", "meta", "inbox.view"},
+	{"rules", "Automatic answers", "bolt", "/automatic-answers", "Messages", "meta", "meta.edit"},
+	{"chat-setup", "Chat setup", "gear", "/chat-setup", "Messages", "meta", "meta.edit"},
+	{"saved", "Saved replies", "book", "/saved-replies", "Messages", "meta", "inbox.reply"},
+	{"labels", "Labels", "tag", "/labels", "Messages", "meta", "meta.edit"},
 	{"accounts", "Connected accounts", "plug", "/accounts", "Messages", "meta", "meta.edit"},
 	{"r-messages", "Message report", "chart", "/reports/messages", "Messages", "meta", "reports.view"},
 

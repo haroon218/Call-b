@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ type Config struct {
 	AsteriskHTTPPort                           string
 	SIPBind, ExternalIP, LocalNet              string
 	RTPStart, RTPEnd                           string
-	SoundsDir, RecordingsDir                   string
+	SoundsDir, RecordingsDir, MediaDir         string
 	GraphURL, GraphVersion                     string
 	AIURL, AIKey                               string
 	AllowPrivateHTTP                           bool
@@ -44,7 +45,7 @@ func Load() (*Config, error) {
 		AsteriskHTTPBind: env("ASTERISK_HTTP_BIND", "127.0.0.1"), AsteriskHTTPPort: env("ASTERISK_HTTP_PORT", "8088"),
 		SIPBind: env("SIP_BIND", "0.0.0.0:5060"), ExternalIP: os.Getenv("EXTERNAL_IP"), LocalNet: os.Getenv("LOCAL_NET"),
 		RTPStart: env("RTP_START", "10000"), RTPEnd: env("RTP_END", "20000"),
-		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
+		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), MediaDir: env("MEDIA_DIR", filepath.Join(filepath.Dir(env("SOUNDS_DIR", "/var/lib/switchyard/sounds")), "media")), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
 		GraphURL: strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v25.0"),
 		AIURL: os.Getenv("AI_BASE_URL"), AIKey: os.Getenv("ANTHROPIC_API_KEY"),
 		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",

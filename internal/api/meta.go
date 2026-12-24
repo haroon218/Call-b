@@ -9,11 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"net/url"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -500,7 +497,7 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 		last = string(r[:160])
 	}
 	if dir == "in" {
-		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),last_inbound_at=now(),unread=unread+1,status='open' WHERE id=$1", conv, last)
+		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),last_inbound_at=now(),unread=unread+1,status='open',snoozed_until=NULL,closed_at=NULL WHERE id=$1", conv, last)
 	} else {
 		// When a person writes, the AI leaves the conversation to them.
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),unread=CASE WHEN $3 OR ai_state<>'handed' THEN 0 ELSE unread END,ai_state=CASE WHEN $3 AND ai_state='on' THEN 'off' ELSE ai_state END,ai_due_at=CASE WHEN $3 THEN NULL ELSE ai_due_at END,ai_draft=CASE WHEN $3 THEN '' ELSE ai_draft END WHERE id=$1", conv, last, user != nil)
@@ -511,8 +508,8 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 
 // ── inbox ──
 
-const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
-	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
+const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.labels,v.snoozed_until,v.rating,v.created_at,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
+	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply,CASE WHEN v.kind='dm' THEN v.last_inbound_at+CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END END AS reply_until FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
 
 func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
 	q := r.URL.Query()
@@ -522,8 +519,8 @@ func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
 		if q.Get("mine") != "" {
 			who = id.User
 		}
-		rows, err = db.List(r.Context(), tx, convCols+` WHERE ($1='' OR a.channel=$1) AND v.status=$2 AND ($3=0 OR v.assignee_id=$3) AND ($4='' OR v.peer_name ILIKE '%'||$4||'%' OR v.peer_id LIKE '%'||$4||'%' OR k.name ILIKE '%'||$4||'%') AND ($5='' OR v.kind=$5) ORDER BY v.last_at DESC LIMIT 100`,
-			q.Get("channel"), first(q.Get("status"), "open"), who, q.Get("q"), q.Get("kind"))
+		rows, err = db.List(r.Context(), tx, convCols+` WHERE ($1='' OR a.channel=$1) AND v.status=$2 AND ($3=0 OR v.assignee_id=$3) AND CASE $6 WHEN 'later' THEN v.snoozed_until>now() WHEN 'free' THEN v.assignee_id IS NULL AND v.snoozed_until IS NULL AND v.ai_state<>'on' WHEN 'ai' THEN v.ai_state='on' ELSE $2='closed' OR coalesce(v.snoozed_until,'-infinity')<=now() END AND ($7=0 OR $7::int=ANY(v.labels)) AND ($4='' OR v.peer_name ILIKE '%'||$4||'%' OR v.peer_id LIKE '%'||$4||'%' OR k.name ILIKE '%'||$4||'%') AND ($5='' OR v.kind=$5) ORDER BY v.last_at DESC LIMIT 100`,
+			q.Get("channel"), first(q.Get("status"), "open"), who, q.Get("q"), q.Get("kind"), q.Get("show"), atoi(q.Get("label")))
 		if err == nil {
 			counts, err = db.List(r.Context(), tx, "SELECT a.channel,sum(v.unread) AS unread FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.status='open' GROUP BY 1")
 		}
@@ -542,7 +539,7 @@ func (s *Server) conversation(r *http.Request, id *Ident) (any, error) {
 		if out["conversation"], err = db.One(r.Context(), tx, convCols+" WHERE v.id=$1", n); err != nil {
 			return
 		}
-		if out["messages"], err = db.List(r.Context(), tx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.status,m.error,m.media,m.ai,m.sources,m.created_at,(SELECT name FROM users u WHERE u.id=m.user_id) AS by FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT 200) x ORDER BY id", n); err != nil {
+		if out["messages"], err = db.List(r.Context(), tx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.status,m.error,m.media,m.ai,m.sources,m.created_at,(SELECT left(x.body,120) FROM messages x WHERE x.id=m.reply_to) AS quote,(SELECT name FROM users u WHERE u.id=m.user_id) AS by FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT 200) x ORDER BY id", n); err != nil {
 			return
 		}
 		_, err = tx.Exec(r.Context(), "UPDATE conversations SET unread=0 WHERE id=$1", n)
@@ -560,10 +557,44 @@ func (s *Server) conversationSet(r *http.Request, id *Ident) (any, error) {
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
+	closed, given := false, int64(0)
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if v, ok := in["status"].(string); ok {
-			if _, err := tx.Exec(ctx, "UPDATE conversations SET status=$2,ai_state=CASE WHEN $2='closed' THEN '' ELSE ai_state END,ai_due_at=CASE WHEN $2='closed' THEN NULL ELSE ai_due_at END,ai_reason=CASE WHEN $2='closed' THEN '' ELSE ai_reason END WHERE id=$1", n, v); err != nil {
+			if v != "open" && v != "closed" {
+				return badField("status", "Choose open or closed.")
+			}
+			closed = v == "closed"
+			if _, err := tx.Exec(ctx, "UPDATE conversations SET status=$2,snoozed_until=NULL,closed_at=CASE WHEN $2='closed' THEN now() END,ai_state=CASE WHEN $2='closed' THEN '' ELSE ai_state END,ai_due_at=CASE WHEN $2='closed' THEN NULL ELSE ai_due_at END,ai_reason=CASE WHEN $2='closed' THEN '' ELSE ai_reason END WHERE id=$1", n, v); err != nil {
+				return err
+			}
+		}
+		if v, ok := in["labels"].([]any); ok {
+			l := []int32{}
+			for _, x := range v {
+				if f, ok := x.(float64); ok {
+					l = append(l, int32(f))
+				}
+			}
+			if _, err := tx.Exec(ctx, "UPDATE conversations SET labels=ARRAY(SELECT id::int FROM chat_labels WHERE id=ANY($2::int[]) ORDER BY name) WHERE id=$1", n, l); err != nil {
+				return err
+			}
+		}
+		if v, has := in["snooze"]; has {
+			var at *time.Time
+			if t, ok := v.(string); ok {
+				x, err := time.Parse(time.RFC3339, t)
+				if err != nil || x.Before(time.Now()) || time.Until(x) > 366*24*time.Hour {
+					return badField("snooze", "Choose a time in the future.")
+				}
+				at = &x
+			}
+			if _, err := tx.Exec(ctx, "UPDATE conversations SET snoozed_until=$2,unread=0 WHERE id=$1", n, at); err != nil {
+				return err
+			}
+		}
+		if v, ok := in["unread"].(bool); ok && v {
+			if _, err := tx.Exec(ctx, "UPDATE conversations SET unread=greatest(unread,1) WHERE id=$1", n); err != nil {
 				return err
 			}
 		}
@@ -583,11 +614,24 @@ func (s *Server) conversationSet(r *http.Request, id *Ident) (any, error) {
 			if _, err := tx.Exec(ctx, "UPDATE conversations SET "+key+"=$2 WHERE id=$1", n, to); err != nil {
 				return err
 			}
+			if u, ok := to.(int64); ok && key == "assignee_id" && u != id.User {
+				given = u
+			}
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if closed {
+		s.askRating(r.Context(), n)
+		s.Emit(id.Company, "conversation.closed", M{"conversation_id": n, "user_id": id.User})
+	}
+	if given != 0 {
+		s.Hub.ToUser(given, "notice", M{"text": id.Name + " gave you a conversation.", "conversation_id": n})
+	}
 	s.Hub.ToPerm(id.Company, "inbox.view", "inbox", M{"id": n})
-	return nil, err
+	return nil, nil
 }
 
 type conv struct {
@@ -638,6 +682,12 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 		Template int64    `json:"template_id"`
 		Vars     []string `json:"vars"`
 		Private  bool     `json:"private"` // answer a comment with a direct message
+		Buttons  []string `json:"buttons"`
+		LinkText string   `json:"link_text"`
+		LinkURL  string   `json:"link_url"`
+		File     int64    `json:"file_id"`
+		ReplyTo  int64    `json:"reply_to"`
+		Saved    int64    `json:"saved_id"` // counts how often a saved reply is used
 	}
 	if err = body(r, &in); err != nil {
 		return nil, err
@@ -657,10 +707,34 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 		}
 		return nil, s.addMessage(r.Context(), a.Company, c.id, "out", "template", t.fill(in.Vars), ext, M{}, id.User)
 	}
-	if in.Text == "" || len([]rune(in.Text)) > 4000 {
+	if in.Text == "" && in.File == 0 || len([]rune(in.Text)) > 4000 {
 		return nil, badField("text", "Write a message of at most 4000 characters.")
 	}
 	ctx := r.Context()
+	if in.Saved != 0 {
+		s.DB.Sys.Exec(ctx, "UPDATE saved_replies SET used=used+1 WHERE id=$1 AND company_id=$2", in.Saved, id.Company)
+	}
+	if c.kind == "dm" && (len(in.Buttons) > 0 || in.LinkURL != "" || in.File != 0) {
+		x := content{Text: in.Text, Buttons: in.Buttons}
+		if err = buttonsOK(in.Buttons); err != nil {
+			return nil, err
+		}
+		if (len(in.Buttons) > 0 || in.LinkURL != "") && (in.Text == "" || len([]rune(in.Text)) > 1000) {
+			return nil, badField("text", "Write a message of at most 1000 characters.")
+		}
+		if in.LinkURL != "" {
+			if u, err := url.Parse(in.LinkURL); err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || strings.TrimSpace(in.LinkText) == "" || len([]rune(in.LinkText)) > 20 || len(in.Buttons) > 0 {
+				return nil, badField("link_url", "A link needs an address and up to 20 characters for its button.")
+			}
+			x.Link = [2]string{in.LinkText, in.LinkURL}
+		}
+		if in.File != 0 {
+			if x.File, err = s.fileOf(ctx, id.Company, in.File); err != nil {
+				return nil, badField("file_id", "This file no longer exists.")
+			}
+		}
+		return nil, metaErr(s.post(ctx, a, c, x, "", id.User))
+	}
 	var ext string
 	if c.kind == "comment" {
 		var out sent
@@ -671,10 +745,21 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 		}
 		ext = out.id()
 	} else {
-		ext, err = s.sendText(ctx, a, c, in.Text, true)
+		var about string
+		if in.ReplyTo != 0 {
+			s.DB.Sys.QueryRow(ctx, "SELECT coalesce(external_id,'') FROM messages WHERE id=$1 AND conversation_id=$2", in.ReplyTo, c.id).Scan(&about)
+		}
+		if a.Channel == "whatsapp" && about != "" {
+			ext, err = s.say(ctx, a, c, M{"type": "text", "text": M{"body": in.Text}, "context": M{"message_id": about}}, true)
+		} else {
+			ext, err = s.sendText(ctx, a, c, in.Text, true)
+		}
 	}
 	if err != nil {
 		return nil, metaErr(err)
+	}
+	if in.ReplyTo != 0 && c.kind == "dm" {
+		defer s.DB.Sys.Exec(ctx, "UPDATE messages SET reply_to=$3 WHERE company_id=$1 AND external_id=$2", a.Company, ext, in.ReplyTo)
 	}
 	kind := "text"
 	if c.kind == "comment" && in.Private {
@@ -737,69 +822,26 @@ type upload struct {
 	typ  string
 }
 
-// replyMedia sends a file on WhatsApp.
+// replyMedia sends a file. Meta fetches it from our address.
 func (s *Server) replyMedia(r *http.Request, id *Ident) (any, error) {
 	c, a, err := s.loadConv(r, id)
 	if err != nil {
 		return nil, err
 	}
-	if a.Channel != "whatsapp" {
-		return nil, bad("Files can be sent on WhatsApp only.")
+	if c.kind != "dm" {
+		return nil, bad("A comment can be answered with text only.")
 	}
 	if _, err = c.window(a.Channel, true); err != nil {
 		return nil, err
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, 17<<20)
-	f, head, err := r.FormFile("file")
-	if err != nil {
-		return nil, badField("file", "Choose a file of at most 16 MB.")
-	}
-	defer r.MultipartForm.RemoveAll()
-	defer f.Close()
-	b, err := io.ReadAll(f)
+	f, err := s.takeFile(r, id, false)
 	if err != nil {
 		return nil, err
 	}
-	mime := head.Header.Get("Content-Type")
-	if mime == "" || mime == "application/octet-stream" {
-		mime = http.DetectContentType(b)
+	if a.Channel == "instagram" && f.kind() == "document" && f.Mime != "application/pdf" {
+		return nil, badField("file", "Instagram takes pictures, videos, audio and PDF.")
 	}
-	kind := "document"
-	for _, k := range []string{"image", "audio", "video"} {
-		if strings.HasPrefix(mime, k+"/") {
-			kind = k
-		}
-	}
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	mw.WriteField("messaging_product", "whatsapp")
-	mw.WriteField("type", mime)
-	name := strings.Map(func(c rune) rune {
-		if c == '"' || c < 32 {
-			return '_'
-		}
-		return c
-	}, filepath.Base(head.Filename))
-	p, _ := mw.CreatePart(textproto.MIMEHeader{"Content-Disposition": {`form-data; name="file"; filename="` + name + `"`}, "Content-Type": {mime}})
-	p.Write(b)
-	mw.Close()
-	var up struct{ ID string }
-	if err = s.g(r.Context(), a.Token, "POST", a.External+"/media", nil, &upload{&buf, mw.FormDataContentType()}, &up); err != nil {
-		return nil, metaErr(err)
-	}
-	m := M{"id": up.ID}
-	caption := r.FormValue("caption")
-	if kind != "audio" && caption != "" {
-		m["caption"] = caption
-	}
-	if kind == "document" {
-		m["filename"] = name
-	}
-	var out sent
-	if err = s.g(r.Context(), a.Token, "POST", a.External+"/messages", nil, M{"messaging_product": "whatsapp", "to": c.peer, "type": kind, kind: m}, &out); err != nil {
-		return nil, metaErr(err)
-	}
-	return nil, s.addMessage(r.Context(), a.Company, c.id, "out", kind, caption, out.id(), M{"id": up.ID, "mime": mime, "name": name}, id.User)
+	return nil, metaErr(s.post(r.Context(), a, c, content{Text: strings.TrimSpace(r.FormValue("caption")), File: f}, "", id.User))
 }
 
 // media passes a WhatsApp file through, because Meta wants the token for every download.
@@ -925,9 +967,10 @@ type metaEvent struct {
 			Sender    struct{ ID string } `json:"sender"`
 			Recipient struct{ ID string } `json:"recipient"`
 			Message   *struct {
-				MID         string `json:"mid"`
-				Text        string `json:"text"`
-				Echo        bool   `json:"is_echo"`
+				MID         string                    `json:"mid"`
+				Text        string                    `json:"text"`
+				Echo        bool                      `json:"is_echo"`
+				Quick       *struct{ Payload string } `json:"quick_reply"`
 				Attachments []struct {
 					Type    string
 					Payload struct{ URL, Title string }
@@ -1017,11 +1060,15 @@ func (s *Server) metaHandle(ctx context.Context, via *metaAccount, ev *metaEvent
 					x := m.Message.Attachments[0]
 					kind, media = first(x.Type, "file"), M{"url": x.Payload.URL, "name": x.Payload.Title}
 				}
+				if m.Message.Quick != nil {
+					kind, media["payload"] = "button", m.Message.Quick.Payload
+				}
 				if m.Message.Echo { // sent from Meta's own inbox
 					dir, peer = "out", m.Recipient.ID
 				}
 			case m.Postback != nil:
 				text, mid, kind = first(m.Postback.Title, m.Postback.Payload), m.Postback.MID, "button"
+				media["payload"] = m.Postback.Payload
 			default:
 				continue
 			}
@@ -1055,7 +1102,8 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		b, _ := json.Marshal(about)
 		s.DB.Sys.Exec(ctx, "UPDATE conversations SET context=context||$2 WHERE id=$1", conv, b)
 	}
-	var seen bool
+	var seen, isNew, quiet bool // quiet: the conversation was closed, so it needs somebody again
+	s.DB.Sys.QueryRow(ctx, "SELECT last_inbound_at IS NULL,last_inbound_at IS NULL OR status='closed' FROM conversations WHERE id=$1", conv).Scan(&isNew, &quiet)
 	if ext != "" {
 		s.DB.Sys.QueryRow(ctx, "SELECT true FROM messages WHERE company_id=$1 AND external_id=$2", a.Company, ext).Scan(&seen)
 	}
@@ -1078,8 +1126,19 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='replied',updated_at=now() WHERE id=(SELECT id FROM wa_recipients WHERE company_id=$1 AND phone=$2 AND status IN ('sent','delivered','read') AND updated_at>now()-interval '3 days' ORDER BY id DESC LIMIT 1)", a.Company, peer)
 	}
 	s.Emit(a.Company, "message.received", data)
-	if kind == "dm" && mkind != "reaction" {
-		s.aiPlan(ctx, a, conv)
+	if kind == "comment" {
+		s.autoComment(ctx, a, conv, text, ext, fmt.Sprint(about["post_id"]))
+		return nil
+	}
+	if mkind == "reaction" {
+		return nil
+	}
+	payload, _ := media["payload"].(string)
+	if s.autoReply(ctx, a, conv, text, payload, isNew) {
+		return nil
+	}
+	if !s.aiPlan(ctx, a, conv) && quiet {
+		s.assign(ctx, a, conv)
 	}
 	return nil
 }
@@ -1221,6 +1280,7 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 			}
 		case "interactive":
 			text, kind = first(m.Interactive.Button.Title, m.Interactive.List.Title), "button"
+			media["payload"] = first(m.Interactive.Button.ID, m.Interactive.List.ID)
 		case "location":
 			if m.Location != nil {
 				text = first(m.Location.Name, m.Location.Address, fmt.Sprintf("%f, %f", m.Location.Latitude, m.Location.Longitude))

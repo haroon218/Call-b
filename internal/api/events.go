@@ -91,10 +91,12 @@ func (s *Server) loop(ctx context.Context, every time.Duration, wake chan struct
 }
 
 func (s *Server) cleanup(ctx context.Context) {
+	s.sweepFiles(ctx)
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
+		"DELETE FROM chat_rule_runs WHERE at<now()-interval '400 days'",
 	} {
 		if _, err := s.DB.Sys.Exec(ctx, q); err != nil {
 			slog.Error("cleanup", "err", err)

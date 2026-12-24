@@ -412,16 +412,19 @@ func (s *Server) isOpen(ctx context.Context, company int64, schedule *int64) boo
 }
 
 // aiPlan is called when a customer writes. The answer comes a few seconds later, so several short messages get one answer.
-func (s *Server) aiPlan(ctx context.Context, a *metaAccount, conv int64) {
+// It says whether the AI will answer.
+func (s *Server) aiPlan(ctx context.Context, a *metaAccount, conv int64) bool {
 	g := s.agentFor(ctx, a.Company, a.ID)
 	if g == nil {
-		return
+		return false
 	}
-	if _, err := s.DB.Sys.Exec(ctx, `UPDATE conversations v SET ai_agent_id=$2,ai_due_at=now()+make_interval(secs=>$3),ai_tries=0,ai_draft='',ai_state=CASE WHEN $4 THEN '' ELSE 'on' END,
+	t, err := s.DB.Sys.Exec(ctx, `UPDATE conversations v SET ai_agent_id=$2,ai_due_at=now()+make_interval(secs=>$3),ai_tries=0,ai_draft='',ai_state=CASE WHEN $4 THEN '' ELSE 'on' END,
 		ai_answers=CASE WHEN (SELECT max(created_at) FROM messages m WHERE m.conversation_id=v.id AND m.ai) >= now()-interval '24 hours' THEN ai_answers ELSE 0 END
-		WHERE id=$1 AND ($4 OR ai_state='on' OR ai_state='' AND assignee_id IS NULL)`, conv, g.ID, g.Wait, g.Mode == "draft"); err != nil {
+		WHERE id=$1 AND ($4 OR ai_state='on' OR ai_state='' AND assignee_id IS NULL)`, conv, g.ID, g.Wait, g.Mode == "draft")
+	if err != nil {
 		slog.Error("AI plan", "err", err)
 	}
+	return err == nil && t.RowsAffected() > 0 && g.Mode == "answer"
 }
 
 // aiTick answers the conversations that are due.
@@ -578,6 +581,7 @@ func (s *Server) handOver(ctx context.Context, a *metaAccount, c *conv, g *agent
 	if _, err := s.DB.Sys.Exec(ctx, "UPDATE conversations SET ai_state='handed',ai_due_at=NULL,ai_handed_at=now(),ai_reason=$2,ai_summary=$3,assignee_id=coalesce(assignee_id,(SELECT id FROM users WHERE id=$4 AND status='active')),unread=greatest(unread,1),status='open' WHERE id=$1", c.id, why, summary, g.HandUser); err != nil {
 		return err
 	}
+	s.assign(ctx, a, c.id)
 	note := M{"text": first(c.name, c.peer) + " needs a person: " + why, "conversation_id": c.id}
 	if g.HandUser != nil {
 		s.Hub.ToUser(*g.HandUser, "notice", note)
@@ -1196,7 +1200,7 @@ func (s *Server) aiSuggestAnswer(r *http.Request, id *Ident) (any, error) {
 
 // transcript is a conversation as text. people says whether someone of the company wrote.
 func (s *Server) transcript(ctx context.Context, conv int64, n int) (out string, people bool, err error) {
-	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.ai,m.user_id IS NOT NULL,to_char(m.created_at,'YYYY-MM-DD HH24:MI') FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT $2) x ORDER BY id", conv, n)
+	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.ai,m.user_id IS NOT NULL,to_char(m.created_at,'YYYY-MM-DD HH24:MI') FROM messages m WHERE m.conversation_id=$1 AND m.direction<>'note' ORDER BY m.id DESC LIMIT $2) x ORDER BY id", conv, n)
 	if err != nil {
 		return
 	}

@@ -38,6 +38,21 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 		run("INSERT INTO ai_questions(company_id,question,times,last_at) VALUES($1,$2,$3,now()-make_interval(hours=>$3))", co, q.text, q.times)
 	}
 
+	// Labels, saved replies, automatic answers and the menus of the chat window.
+	lab := map[string]int64{}
+	for _, x := range [][2]string{{"Complaint", "red"}, {"Wholesale", "purple"}, {"Wants a quote", "blue"}, {"Delivery", "orange"}} {
+		lab[x[0]] = ins("INSERT INTO chat_labels(company_id,name,color) VALUES($1,$2,$3)", co, x[0], x[1])
+	}
+	for i, x := range [][3]string{{"Greeting", "hi", "Hello {{name}}, this is {{agent}} from Northwind Living. How can I help?"}, {"Ask for the order number", "order", "Could you send me your order number? It starts with NW and is in your confirmation message."}, {"Delivery times", "delivery", "Lahore takes two working days, other cities four to seven. Delivery is free for orders of PKR 20,000 or more."}, {"Ask for a photo", "photo", "I am sorry about that. Please send me a photo of the damage, and I will arrange a replacement."}, {"Showroom Lahore", "lahore", "Our showroom is at 24-C Main Boulevard, Gulberg. We are open Monday to Saturday from 11 to 21."}} {
+		run("INSERT INTO saved_replies(company_id,title,shortcut,body,used) VALUES($1,$2,$3,$4,$5)", co, x[0], x[1], x[2], 42-i*7)
+	}
+	run(`INSERT INTO chat_rules(company_id,name,kind,words,answer,buttons,label_id,runs,last_at) VALUES
+		($1,'Catalogue','keyword','{catalogue,catalog,price list}','Hi {{name}}, what are you looking for?','{Sofas,Beds,Dining}',$2,118,now()-interval '2 hours'),
+		($1,'Bank details','keyword','{bank details,account number}','You can pay by bank transfer. A colleague sends you the details with your order number.','{}',NULL,31,now()-interval '1 day')`, co, lab["Wants a quote"])
+	run(`INSERT INTO chat_rules(company_id,name,kind,words,answer,link_text,link_url,comment_answers,runs,last_at) VALUES($1,'Price on a post','comment','{price,how much,kitne}','Hi {{name}}, thank you for asking. All prices are in our shop.','Open the shop','https://northwind.example/shop','{"We sent you a message, {{name}}.","Please check your messages, {{name}}."}',204,now()-interval '20 minutes')`, co)
+	run(`INSERT INTO chat_rules(company_id,name,kind,answer,schedule_id,enabled,runs,last_at) SELECT $1,'Closed','away','Thank you for your message. We are closed now and answer tomorrow from 11.',id,true,56,now()-interval '9 hours' FROM schedules WHERE company_id=$1 ORDER BY id LIMIT 1`, co)
+	run(`UPDATE meta_accounts SET rating_on=true,menu='{"greeting":"","starters":[{"q":"Where is my order?","a":""},{"q":"How long does delivery take?","a":""},{"q":"Where is your showroom?","a":"24-C Main Boulevard, Gulberg, Lahore. Monday to Saturday from 11 to 21."}],"items":[{"title":"Opening hours","a":"Monday to Saturday from 11 to 21.","url":""},{"title":"Talk to us","a":"A colleague will be with you shortly.","url":""}]}' WHERE id=$1`, wa)
+
 	type line struct {
 		who  byte // c customer, a AI, t team
 		text string
@@ -67,8 +82,16 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 		if t.status == "open" && last.who == 'c' || t.state == "handed" {
 			unread = 1
 		}
-		v := ins("INSERT INTO conversations(company_id,account_id,kind,peer_id,peer_name,contact_id,status,unread,last_text,last_at,last_inbound_at,ai_state,ai_agent_id,ai_reason,ai_summary,ai_handed_at) VALUES($1,$2,'dm',$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,$13,CASE WHEN $12<>'' THEN $9::timestamptz END)",
-			co, wa, fmt.Sprintf("92300555%04d", 1000+i), names[who], contacts[who], t.status, unread, last.text, now.Add(-time.Duration(t.ago)*time.Minute), t.state, g, t.reason, t.summary)
+		v := ins("INSERT INTO conversations(company_id,account_id,kind,peer_id,peer_name,contact_id,status,unread,last_text,last_at,last_inbound_at,ai_state,ai_agent_id,ai_reason,ai_summary,ai_handed_at,created_at) VALUES($1,$2,'dm',$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12,$13,CASE WHEN $12<>'' THEN $9::timestamptz END,$14)",
+			co, wa, fmt.Sprintf("92300555%04d", 1000+i), names[who], contacts[who], t.status, unread, last.text, now.Add(-time.Duration(t.ago)*time.Minute), t.state, g, t.reason, t.summary, at)
+		if t.state == "handed" && i < 5 {
+			run("UPDATE conversations SET labels=ARRAY[$2::int] WHERE id=$1", v, lab["Complaint"])
+			run("INSERT INTO messages(company_id,conversation_id,direction,kind,body,status,user_id,created_at) VALUES($1,$2,'note','note','I asked the warehouse. A new table can leave tomorrow morning.','',$3,now()-interval '5 minutes')", co, v, people[0])
+		} else if t.state == "off" && i < 5 {
+			run("UPDATE conversations SET labels=ARRAY[$2::int,$3::int] WHERE id=$1", v, lab["Wholesale"], lab["Wants a quote"])
+		} else if t.status == "closed" && i%3 > 0 {
+			run("UPDATE conversations SET rating=$2,rated_at=last_at,closed_at=last_at WHERE id=$1", v, []int{5, 5, 5, 3, 5, 1, 5, 3}[i%8])
+		}
 		for _, l := range t.lines {
 			at = at.Add(time.Duration(20+rnd.IntN(90)) * time.Second)
 			switch l.who {

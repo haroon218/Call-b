@@ -45,8 +45,8 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 
 - [x] 29 Knowledge base, AI settings and limits for the platform owner, usage and cost
 - [x] 30 AI agents that answer customers, use sources and tools, and hand over to people; trying them out; open questions
-- [ ] 31 Inbox: AI draft, summary, translation, notes, labels, shared saved replies, buttons and lists, reply clock
-- [ ] 32 Automatic answers: welcome, away, keywords, comment to message, chat menus
+- [x] 31 Inbox: AI draft, summary, translation, notes, labels, shared saved replies, buttons and lists, reply clock
+- [x] 32 Automatic answers: welcome, away, keywords, comment to message, chat menus
 - [ ] 33 WhatsApp: opt-outs, usernames, number quality and limits, business profile, chat links with QR code, blocking
 - [ ] 34 Rich templates, customer forms, catalog and orders in chat
 - [ ] 35 Segments, sequences, better broadcasts

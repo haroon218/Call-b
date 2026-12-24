@@ -631,6 +631,7 @@ func init() {
 		Done: func(h *hook) error { h.S.idents.Clear(); return nil }})
 
 	metaResources()
+	chatResources()
 	moreResources()
 	callcentreResources()
 	billingResources()
@@ -647,6 +648,6 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "lead.received"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "lead.received"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

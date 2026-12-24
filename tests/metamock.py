@@ -31,6 +31,18 @@ class H(http.server.BaseHTTPRequestHandler):
         try: self.out(200, self.graph(self.command, m[1], q, js, raw))
         except Bad as e: self.out(400, {"error": {"message": e.args[0], "code": e.args[1] if len(e.args) > 1 else 100}})
     do_GET = do_POST = do_DELETE = go
+    def message(self, m):
+        t = m.get("attachment", {}); q = m.get("quick_replies", [])
+        if not m.get("text") and not t: raise Bad("message is empty")
+        if t and t["type"] in ("image", "video", "audio", "file") and not t["payload"].get("url"): raise Bad("attachment has no address")
+        if t.get("type") == "template" and not 1 <= len(t["payload"]["buttons"]) <= 3: raise Bad("buttons")
+        if len(q) > 13 or any(len(x["title"]) > 20 or not x["payload"] for x in q): raise Bad("quick replies")
+    def interactive(self, i):
+        k, a = i["type"], i["action"]
+        if not i.get("body", {}).get("text"): raise Bad("body is missing")
+        if k == "button" and (not 1 <= len(a["buttons"]) <= 3 or any(len(x["reply"]["title"]) > 20 or not x["reply"]["id"] for x in a["buttons"])): raise Bad("buttons")
+        if k == "list" and (len(a["button"]) > 20 or not 1 <= sum(len(x["rows"]) for x in a["sections"]) <= 10 or any(len(r["title"]) > 24 for x in a["sections"] for r in x["rows"])): raise Bad("list")
+        if k == "cta_url" and not a["parameters"]["url"].startswith("http"): raise Bad("url")
     def graph(self, me, p, q, b, raw):
         a = p.split("/")
         if a[-1] == "subscribed_apps": return {"success": True}
@@ -52,15 +64,23 @@ class H(http.server.BaseHTTPRequestHandler):
             if b.get("sender_action") in ("typing_on", "mark_seen", "typing_off"): return {"recipient_id": b["recipient"]["id"]}
             if fail["times"] > 0: fail["times"] -= 1; raise Bad("Rate limit hit", fail["code"])
             if a[0] == "me":
-                if not b.get("message", {}).get("text"): raise Bad("message is empty")
+                self.message(b.get("message", {}))
                 if "messaging_type" not in b and "comment_id" not in b["recipient"]: raise Bad("messaging_type is missing")
                 return {"recipient_id": b["recipient"].get("id", "0"), "message_id": "m_" + nid()}
             if b.get("messaging_product") != "whatsapp" or not re.match(r"^\d{7,15}$", b["to"]): raise Bad("Invalid parameter")
+            if b["type"] == "interactive": self.interactive(b["interactive"])
+            if b["type"] in ("image", "video", "audio", "document") and not (b[b["type"]].get("link") or b[b["type"]].get("id")): raise Bad("media is missing")
             if b["type"] == "template":
                 for c in b["template"].get("components", []):
                     if any(not x.get("text", x.get("payload")) for x in c["parameters"]): raise Bad("Parameter value is empty")
             if b["to"].endswith("0000"): raise Bad("Message undeliverable", 131026)
             return {"messages": [{"id": "wamid." + nid()}]}
+        if a[-1] == "conversational_automation":
+            if len(b.get("prompts", [])) > 4 or any(not re.match(r"^[a-z0-9_]{1,32}$", c["command_name"]) for c in b.get("commands", [])): raise Bad("Invalid parameter")
+            return {"success": True}
+        if a[-1] == "messenger_profile":
+            if me == "DELETE" and not b.get("fields") or me == "POST" and "persistent_menu" in b and q.get("platform") == "messenger" and "get_started" not in b: raise Bad("Invalid profile")
+            return {"result": "success"}
         if a[-1] == "media" and me == "POST":
             if a[0] == "4000001":
                 if not b["image_url"].startswith("https://"): raise Bad("bad image")
