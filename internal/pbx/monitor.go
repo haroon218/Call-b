@@ -247,6 +247,9 @@ func (e *Engine) checkDest(company int64, d Dest) error {
 		if !numberRe.MatchString(d.Number) || len(e.lines(company, d.Number, "")) == 0 {
 			return errors.New("this number cannot be called")
 		}
+		if co, err := e.company(company); err == nil && e.barred(company, Norm(d.Number, co.Country)) {
+			return ErrBarred
+		}
 	case "group":
 		var ok bool
 		if e.DB.Sys.QueryRow(e.ctx, "SELECT true FROM ring_groups WHERE id=$1 AND company_id=$2 AND enabled", d.ID, company).Scan(&ok); !ok {

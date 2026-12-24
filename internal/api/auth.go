@@ -42,7 +42,16 @@ func (id *Ident) Can(perm string) bool {
 	}
 	return perm == "" || id.Super && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
 }
-func (id *Ident) moduleOn(m string) bool { return m == Core || id.Modules[m] }
+
+// moduleOn says whether the company has a module. For "calls|dialer" one of them is enough.
+func (id *Ident) moduleOn(m string) bool {
+	for _, x := range strings.Split(m, "|") {
+		if x == Core || id.Modules[x] {
+			return true
+		}
+	}
+	return false
+}
 
 func (id *Ident) allow(perm string) error {
 	if id.MustChange && perm != "self" {

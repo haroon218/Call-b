@@ -15,6 +15,8 @@ import (
 
 var resources = map[string]*Resource{}
 
+var digitsPlus = regexp.MustCompile(`[^0-9+]`)
+
 func define(r *Resource) { resources[r.Name] = r }
 
 func f(name, label, kind string) Field { return Field{Name: name, Label: label, Kind: kind} }
@@ -213,18 +215,18 @@ func init() {
 			return nil
 		}})
 	define(&Resource{Name: "stages", Label: "Deal stages", One: "stage", Table: "stages", View: "deals.view", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add stages to build your pipeline.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").L().D(0), f("kind", "Meaning", "enum").E("open", "won", "lost").D("open").L(), f("color", "Colour", "text").D("#6b7f7a")}})
+		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").L().D(0), f("kind", "Meaning", "enum").E("open", "won", "lost").D("open").L(), f("color", "Colour", "text").D("#64748b")}})
 	define(&Resource{Name: "deals", Label: "Deals", One: "deal", Table: "deals", View: "deals.view", Edit: "deals.edit", Search: []string{"title"}, Order: "t.position,t.id", Empty: "No deals yet.",
-		Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("stage_id", "Stage", "ref").To("stages").R().L(), f("amount", "Amount", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD"),
+		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("stage_id", "Stage", "ref").To("stages").R().L(), f("amount", "Amount", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD"),
 			f("owner_id", "Owner", "ref").To("users").L(), f("expected_close", "Expected close", "date").L(), f("position", "Position", "num").D(0), f("notes", "Notes", "long"), f("created_at", "Created", "ts").RO()},
 		After: func(h *hook) error {
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE deals d SET updated_at=now(), closed_at=CASE WHEN s.kind='open' THEN NULL ELSE coalesce(d.closed_at,now()) END FROM stages s WHERE s.id=d.stage_id AND d.id=$1", h.Row)
 			return err
 		}})
 	define(&Resource{Name: "tasks", Label: "Tasks", One: "task", Table: "tasks", View: "contacts.view", Edit: "contacts.edit", Search: []string{"title"}, Order: "t.done_at NULLS FIRST, t.due_at NULLS LAST", Empty: "Nothing to do. Add a task or a call-back reminder.",
-		Fields: []Field{f("title", "Task", "text").R().L(), f("kind", "Type", "enum").E("call", "email", "meeting", "todo").D("call").L(), f("due_at", "Due", "ts").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("done_at", "Done", "ts"), f("notes", "Notes", "long")}})
+		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("title", "Task", "text").R().L(), f("kind", "Type", "enum").E("call", "email", "meeting", "todo").D("call").L(), f("due_at", "Due", "ts").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("done_at", "Done", "ts"), f("notes", "Notes", "long")}})
 	define(&Resource{Name: "tickets", Label: "Tickets", One: "ticket", Table: "tickets", View: "tickets.view", Edit: "tickets.edit", Search: []string{"subject", "body"}, Empty: "No tickets. Agents can open one during a call.",
-		Fields: []Field{f("subject", "Subject", "text").R().L(), f("status", "Status", "enum").E("open", "waiting", "resolved").D("open").L(), f("priority", "Priority", "enum").E("low", "normal", "high", "urgent").D("normal").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("body", "Details", "long"), f("created_at", "Opened", "ts").RO().L()},
+		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("subject", "Subject", "text").R().L(), f("status", "Status", "enum").E("open", "waiting", "resolved").D("open").L(), f("priority", "Priority", "enum").E("low", "normal", "high", "urgent").D("normal").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("body", "Details", "long"), f("created_at", "Opened", "ts").RO().L()},
 		After: func(h *hook) error {
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now(), resolved_at=CASE WHEN status='resolved' THEN coalesce(resolved_at,now()) END WHERE id=$1", h.Row)
 			return err
@@ -278,9 +280,10 @@ func init() {
 		},
 		Done: func(h *hook) error { return provision.Extension(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }})
 
-	trunkFields := []Field{f("name", "Name", "text").R().L(), f("host", "Provider address", "text").R().L().H("Host name or IP from your SIP provider."), f("port", "Port", "int").D(5060).B(1, 65535), f("mode", "Sign-in", "enum").E("register", "ip").D("register").L().H("register: username and password. ip: the provider trusts your server's address."),
+	trunkFields := []Field{f("name", "Name", "text").R().L(), f("host", "Provider address", "text").R().L().H("Host name or IP from your SIP provider."), f("port", "Port", "int").D(5060).B(1, 65535), f("mode", "Sign-in", "enum").E("register", "ip").D("register").L().H("By IP address means that the provider trusts the address of your server."),
 		f("username", "Username", "text"), f("secret", "Password", "secret"), f("transport", "Transport", "enum").E("transport-udp", "transport-tcp").D("transport-udp"), f("codecs", "Codecs", "text").D("ulaw,alaw,g722"),
-		f("match_ips", "Provider IPs", "text").H("Comma separated. Incoming calls are accepted only from these. Empty: use the provider address."), f("caller_id", "Default caller ID", "phone").L(), f("max_channels", "Max calls", "int").D(30).B(1, 5000).L(), f("enabled", "Enabled", "bool").D(true).L()}
+		f("match_ips", "Provider IPs", "text").H("Comma separated. Incoming calls are accepted only from these. Empty: use the provider address."), f("number_format", "Numbers are sent", "enum").E("as_dialed", "plus", "digits", "double_zero", "national").D("as_dialed").H("How the provider wants to see a number."),
+		f("country_code", "Country code of the provider", "text").When("number_format=national").H("For example 92. Numbers of this country are sent with a 0 in front, all others with 00."), f("tech_prefix", "Tech prefix", "text").H("Digits that some providers want in front of every number."), f("caller_id", "Default caller ID", "phone").L(), f("max_channels", "Max calls", "int").D(30).B(1, 5000).L(), f("enabled", "Enabled", "bool").D(true).L()}
 	trunkBefore := func(h *hook) error {
 		if v, ok := h.Vals["host"].(string); ok && !provision.ValidHost(v) {
 			return badField("host", "Enter a host name or an IP address.")
@@ -297,6 +300,14 @@ func init() {
 		if v := h.str("caller_id"); !provision.ValidNumber(v) {
 			return badField("caller_id", "Enter digits only, with an optional +.")
 		}
+		if v := h.str("country_code"); !regexp.MustCompile(`^[0-9]{0,4}$`).MatchString(v) {
+			return badField("country_code", "Enter one to four digits, without + or 0.")
+		} else if h.str("number_format") == "national" && v == "" {
+			return badField("country_code", "Enter the country code, for example 92.")
+		}
+		if v := h.str("tech_prefix"); !regexp.MustCompile(`^[0-9*#]{0,12}$`).MatchString(v) {
+			return badField("tech_prefix", "Use up to 12 digits, * or #.")
+		}
 		if h.New && h.str("mode") == "register" && (h.str("username") == "" || h.str("secret") == "") {
 			return badField("username", "Registering needs a username and a password.")
 		}
@@ -310,10 +321,40 @@ func init() {
 		return provision.Remove(h.R.Context(), h.S.DB.Sys, provision.TrunkEndpoint(h.Row))
 	}
 	trunkDone := func(h *hook) error { return provision.Trunk(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }
-	define(&Resource{Name: "trunks", Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Empty: "Connect a SIP provider to make and receive outside calls.",
+	define(&Resource{Name: "trunks", Module: "telephony", Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Empty: "Connect a SIP provider to make and receive outside calls.",
 		Extra: "(t.company_id IS NULL) AS shared, t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
-	define(&Resource{Name: "shared_trunks", Label: "Shared trunks", One: "shared trunk", Table: "trunks", Platform: true, Where: "t.company_id IS NULL", Search: []string{"name", "host"}, Order: "t.name", Empty: "Shared trunks can be used by every company.",
-		Extra: "t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
+	define(&Resource{Name: "shared_trunks", Label: "Carriers", One: "carrier", Table: "trunks", Platform: true, Where: "t.company_id IS NULL", Search: []string{"name", "host"}, Order: "t.name", Empty: "Add the SIP provider that carries the calls of your companies.",
+		Extra: "t.endpoint_id,(SELECT count(*) FROM numbers n WHERE n.trunk_id=t.id) AS numbers,(SELECT count(*) FROM trunk_companies c WHERE c.trunk_id=t.id) AS companies", Fields: append(slices.Clone(trunkFields), f("everyone", "Every company may use it", "bool").D(true).L().H("Off: only the companies you choose on the page of this carrier.")), Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
+
+	define(&Resource{Name: "prefixes", Label: "Prefixes", One: "rule", Table: "prefixes", Platform: true, Search: []string{"prefix", "name"}, Order: "t.prefix,t.priority", Empty: "Choose a carrier for the first digits of a number, or close a destination.",
+		Fields: []Field{f("prefix", "Number starts with", "text").L().H("With the country code, without + or 00. For example 92300. Empty matches every number."), f("name", "Destination", "text").L(), f("action", "What happens", "enum").E("route", "block", "allow").D("route").R().L().H("Allow is an exception from a shorter prefix that is refused."),
+			f("trunk_id", "Carrier", "ref").To("shared_trunks").L().When("action=route"), f("strip_digits", "Remove first digits", "int").D(0).B(0, 15).When("action=route"), f("prepend", "Then add", "text").When("action=route"), f("priority", "Order", "int").D(10).L().When("action=route").H("Lower is tried first. The next carrier is tried when one fails."),
+			f("company_id", "Only for", "ref").To("companies").L().H("Empty: for every company."), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["prefix"].(string); ok {
+				v = strings.TrimPrefix(strings.TrimPrefix(digitsPlus.ReplaceAllString(v, ""), "+"), "00")
+				if !regexp.MustCompile(`^[0-9]{0,15}$`).MatchString(v) {
+					return badField("prefix", "Enter up to 15 digits.")
+				}
+				h.Vals["prefix"] = v
+			}
+			if v := h.str("prepend"); !regexp.MustCompile(`^[+0-9*#]{0,15}$`).MatchString(v) {
+				return badField("prepend", "Use digits, +, * or #.")
+			}
+			act := h.str("action")
+			if act == "" && !h.New {
+				h.Tx.QueryRow(h.R.Context(), "SELECT action FROM prefixes WHERE id=$1", h.Row).Scan(&act)
+			}
+			if act == "route" || act == "" {
+				_, sent := h.Vals["trunk_id"]
+				if (h.New || sent || h.str("action") != "") && h.str("trunk_id") == "" {
+					return badField("trunk_id", "Choose the carrier for these numbers.")
+				}
+			} else {
+				h.Vals["trunk_id"], h.Vals["strip_digits"], h.Vals["prepend"] = nil, "0", ""
+			}
+			return nil
+		}})
 
 	define(&Resource{Name: "numbers", Label: "Numbers", One: "number", Table: "numbers", View: "telephony.view", Edit: "telephony.edit", Search: []string{"number", "label"}, Order: "t.number", Empty: "Add your phone numbers and choose where their calls go.",
 		Fields: []Field{f("number", "Number", "phone").R().L().H("Exactly as the provider sends it, for example 922135550100."), f("label", "Label", "text").L(), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("dest_type", "Calls go to", "enum").E("flow", "queue", "extension", "group").L(), f("dest_id", "Destination", "int")},
@@ -349,7 +390,7 @@ func init() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "outbound_routes", Label: "Outbound routes", One: "route", Table: "outbound_routes", View: "telephony.view", Edit: "telephony.edit", Order: "t.priority,length(t.prefix) DESC", Empty: "Add a route to choose the trunk for outgoing calls.",
+	define(&Resource{Name: "outbound_routes", Module: "telephony", Label: "Outbound routes", One: "route", Table: "outbound_routes", View: "telephony.view", Edit: "telephony.edit", Order: "t.priority,length(t.prefix) DESC", Empty: "Add a route to choose the trunk for outgoing calls.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Number starts with", "text").L().H("Empty matches every number."), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("strip_digits", "Remove first digits", "int").D(0).B(0, 15), f("prepend", "Then add", "text"), f("caller_id", "Caller ID", "phone").L(), f("priority", "Priority", "int").D(10).L().H("Lower is tried first."), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			for _, k := range []string{"prefix", "prepend", "caller_id"} {
@@ -579,7 +620,7 @@ func init() {
 				}
 			}
 			// Deals point at stages without cascade, and users at roles.
-			for _, q := range []string{"DELETE FROM deals WHERE company_id=$1", "DELETE FROM numbers WHERE company_id=$1", "UPDATE users SET role_id=NULL WHERE company_id=$1"} {
+			for _, q := range []string{"DELETE FROM deals WHERE company_id=$1", "UPDATE numbers n SET company_id=NULL,dest_type='',dest_id=NULL FROM trunks t WHERE t.id=n.trunk_id AND t.company_id IS NULL AND n.company_id=$1", "DELETE FROM numbers WHERE company_id=$1", "UPDATE users SET role_id=NULL WHERE company_id=$1"} {
 				if _, err := h.Tx.Exec(h.R.Context(), q, h.Row); err != nil {
 					return err
 				}

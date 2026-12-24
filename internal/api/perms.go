@@ -6,6 +6,7 @@ package api
 type Perm struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
+	On    string `json:"on"` // the modules that need it, separated by |
 }
 type Module struct {
 	Key   string `json:"key"`
@@ -19,7 +20,7 @@ type MenuItem struct {
 	Icon   string `json:"icon"`
 	Path   string `json:"path"`
 	Group  string `json:"group"`
-	Module string `json:"module"`
+	Module string `json:"module"` // one is enough, separated by |
 	Perm   string `json:"perm"`
 }
 
@@ -27,43 +28,52 @@ const Core = "core"
 
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
-		{"users.view", "See users"}, {"users.edit", "Add and change users"}, {"roles.edit", "Change roles and the sidebar"},
-		{"settings.edit", "Change company settings"}, {"audit.view", "See the audit log"}, {"api.edit", "Manage API keys and webhooks"}, {"billing.view", "See the balance and call charges"}}},
+		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
+		{Key: "settings.edit", Label: "Change company settings"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
-		{"contacts.view", "See contacts"}, {"contacts.edit", "Add and change contacts"}, {"contacts.export", "Export contacts"},
-		{"deals.view", "See deals"}, {"deals.edit", "Add and move deals"}, {"tickets.view", "See tickets"}, {"tickets.edit", "Work on tickets"}}},
+		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
+		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}}},
 	{"calls", "Call centre", "Softphone, queues and live floor.", []Perm{
-		{"agent.use", "Take and make calls"}, {"floor.view", "See the live floor"}, {"floor.monitor", "Listen, whisper and barge"}, {"floor.control", "Move calls and change agent state"},
-		{"queues.view", "See queues"}, {"queues.edit", "Change queues"}, {"callbacks.view", "See and plan callbacks, see missed calls"}, {"callcentre.edit", "Change ring groups, blocked callers and the phone book"}}},
+		{Key: "agent.use", Label: "Take and make calls"}, {Key: "floor.view", Label: "See the live floor"}, {Key: "floor.monitor", Label: "Listen, whisper and barge"}, {Key: "floor.control", Label: "Move calls and change agent state"},
+		{Key: "queues.view", Label: "See queues"}, {Key: "queues.edit", Label: "Change queues"}, {Key: "callbacks.view", Label: "See and plan callbacks, see missed calls"}, {Key: "callcentre.edit", Label: "Change ring groups, blocked callers and the phone book"}}},
 	{"telephony", "Phone system", "Numbers, extensions, trunks and routes.", []Perm{
-		{"telephony.view", "See the phone system"}, {"telephony.edit", "Change the phone system"}}},
-	{"flows", "Call flows", "Visual builder for inbound calls.", []Perm{{"flows.view", "See call flows"}, {"flows.edit", "Build and publish call flows"}}},
-	{"dialer", "Auto dialer", "Outbound campaigns.", []Perm{{"campaigns.view", "See campaigns"}, {"campaigns.edit", "Run campaigns"}}},
-	{"robocall", "Order confirmation", "Calls customers to confirm online orders.", []Perm{{"orders.view", "See orders"}, {"orders.edit", "Change orders, stores and scripts"}, {"clients.edit", "Add customers, their connections and balance"}}},
+		{Key: "telephony.view", Label: "See the phone system"}, {Key: "telephony.edit", Label: "Change the phone system"}}},
+	{"flows", "Call flows", "Visual builder for inbound calls.", []Perm{{Key: "flows.view", Label: "See call flows"}, {Key: "flows.edit", Label: "Build and publish call flows"}}},
+	{"dialer", "Auto dialer", "Outbound campaigns.", []Perm{{Key: "campaigns.view", Label: "See campaigns"}, {Key: "campaigns.edit", Label: "Run campaigns"}}},
+	{"robocall", "Order confirmation", "Calls customers to confirm online orders.", []Perm{{Key: "orders.view", Label: "See orders"}, {Key: "orders.edit", Label: "Change orders, stores and scripts"}, {Key: "clients.edit", Label: "Add customers, their connections and balance"}}},
 	{"meta", "Meta channels", "WhatsApp, Messenger, Instagram and ads.", []Perm{
-		{"inbox.view", "See the inbox"}, {"inbox.reply", "Reply to messages"}, {"meta.edit", "Manage accounts, templates and broadcasts"}, {"ads.view", "See ad campaigns"}, {"ads.edit", "Change ad campaigns"}}},
-	{"reports", "Reports", "Call history, recordings and performance.", []Perm{
-		{"reports.view", "See reports"}, {"calls.view", "See all calls"}, {"recordings.listen", "Play recordings"}, {"recordings.delete", "Delete recordings"}}},
+		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"}}},
+	{"reports", "Reports", "Call history, recordings and quality scores.", []Perm{
+		{Key: "reports.view", Label: "See reports"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
+}
+
+// shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
+// numbers also to call flows, and every module has its own reports.
+var shared = map[string]string{
+	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
+	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
+	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
+	"reports.view": "reports|crm|calls|telephony|dialer|robocall|meta",
 }
 
 // Menu is the sidebar: one entry for every page, grouped by module. Each module ends with its own reports.
 var Menu = []MenuItem{
 	{"home", "Overview", "home", "/home", "Work", Core, ""},
-	{"desk", "Agent desk", "headset", "/desk", "Work", "calls", "agent.use"},
+	{"desk", "Agent desk", "headset", "/desk", "Work", "calls|dialer", "agent.use"},
 	{"tasks", "Tasks", "check", "/tasks", "Work", "crm", "contacts.view"},
 
-	{"floor", "Live floor", "activity", "/floor", "Call centre", "calls", "floor.view"},
+	{"floor", "Live floor", "activity", "/floor", "Call centre", "calls|dialer", "floor.view"},
 	{"control", "Queue control", "queue", "/queue-control", "Call centre", "calls", "floor.view"},
-	{"queue_agents", "Queue agents", "users", "/queue-agents", "Call centre", "calls", "queues.view"},
-	{"queues", "Queues", "gear", "/queues", "Call centre", "calls", "queues.view"},
+	{"queue_agents", "Queue agents", "users", "/queue-agents", "Call centre", "calls|dialer", "queues.view"},
+	{"queues", "Queues", "gear", "/queues", "Call centre", "calls|dialer", "queues.view"},
 	{"ring_groups", "Ring groups", "phone", "/ring-groups", "Call centre", "calls", "queues.view"},
-	{"callbacks", "Callbacks", "callback", "/callbacks", "Call centre", "calls", "callbacks.view"},
+	{"callbacks", "Callbacks", "callback", "/callbacks", "Call centre", "calls|dialer", "callbacks.view"},
 	{"missed", "Missed calls", "missed", "/missed", "Call centre", "calls", "callbacks.view"},
 	{"voicemail", "Voicemail", "voicemail", "/voicemail", "Call centre", "calls", "agent.use"},
-	{"calls", "Call history", "history", "/calls", "Call centre", "reports", "calls.view"},
+	{"calls", "Call history", "history", "/calls", "Call centre", "reports|calls|dialer|robocall", "calls.view"},
 	{"phonebook", "Phone book", "book", "/phone-book", "Call centre", "calls", "agent.use"},
 	{"blocked", "Blocked callers", "ban", "/blocked", "Call centre", "calls", "queues.view"},
-	{"outcomes", "Call outcomes", "flag", "/outcomes", "Call centre", "calls", "settings.edit"},
+	{"outcomes", "Call outcomes", "flag", "/outcomes", "Call centre", "calls|dialer", "settings.edit"},
 	{"reviews", "Quality scores", "star", "/quality", "Call centre", "reports", "reports.view"},
 	{"scorecards", "Scorecards", "list", "/scorecards", "Call centre", "reports", "reports.view"},
 	{"r-calls", "Call report", "chart", "/reports/calls", "Call centre", "calls", "reports.view"},
@@ -75,9 +85,9 @@ var Menu = []MenuItem{
 	{"r-dialer", "Dialer report", "chart", "/reports/dialer", "Auto dialer", "dialer", "reports.view"},
 
 	{"orders", "Orders", "bag", "/orders", "Order confirmation", "robocall", "orders.view"},
-	{"clients", "Customers", "building", "/customers", "Order confirmation", "robocall", "orders.view"},
-	{"scripts", "Call scripts", "speaker", "/call-scripts", "Order confirmation", "robocall", "orders.view"},
-	{"stores", "Online shops", "store", "/shops", "Order confirmation", "robocall", "orders.view"},
+	{"clients", "Customers", "building", "/customers", "Order confirmation", "robocall", "clients.edit"},
+	{"scripts", "Call scripts", "speaker", "/call-scripts", "Order confirmation", "robocall", "orders.edit"},
+	{"stores", "Online shops", "store", "/shops", "Order confirmation", "robocall", "orders.edit"},
 	{"r-orders", "Order report", "chart", "/reports/orders", "Order confirmation", "robocall", "reports.view"},
 	{"r-clients", "Customer report", "chart", "/reports/customers", "Order confirmation", "robocall", "reports.view"},
 
@@ -100,24 +110,24 @@ var Menu = []MenuItem{
 	{"r-messages", "Message report", "chart", "/reports/messages", "Messages and ads", "meta", "reports.view"},
 
 	{"flows", "Call flows", "flow", "/flows", "Phone system", "flows", "flows.view"},
-	{"numbers", "Numbers", "keypad", "/numbers", "Phone system", "telephony", "telephony.view"},
-	{"extensions", "Extensions", "phone", "/extensions", "Phone system", "telephony", "telephony.view"},
+	{"numbers", "Numbers", "keypad", "/numbers", "Phone system", "telephony|calls|flows", "telephony.view"},
+	{"extensions", "Extensions", "phone", "/extensions", "Phone system", "telephony|calls|dialer", "telephony.view"},
 	{"trunks", "Trunks", "database", "/trunks", "Phone system", "telephony", "telephony.view"},
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Phone system", "telephony", "telephony.view"},
-	{"hours", "Opening hours", "clock", "/opening-hours", "Phone system", "telephony", "telephony.view"},
-	{"audio", "Audio", "speaker", "/audio", "Phone system", "telephony", "telephony.view"},
+	{"hours", "Opening hours", "clock", "/opening-hours", "Phone system", "telephony|calls|flows", "telephony.view"},
+	{"audio", "Audio", "speaker", "/audio", "Phone system", "telephony|calls|dialer|flows", "telephony.view"},
 	{"health", "Phone health", "activity", "/phone-health", "Phone system", "telephony", "telephony.view"},
 	{"r-lines", "Line report", "chart", "/reports/lines", "Phone system", "telephony", "reports.view"},
 
 	{"people", "People", "users", "/people", "Team", Core, "users.view"},
 	{"roles", "Roles", "shield", "/roles", "Team", Core, "roles.edit"},
 	{"shifts", "Shifts", "calendar", "/shifts", "Team", Core, "users.view"},
-	{"breaks", "Breaks", "pause", "/breaks", "Team", "calls", "settings.edit"},
-	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "calls", "reports.view"},
+	{"breaks", "Breaks", "pause", "/breaks", "Team", "calls|dialer", "settings.edit"},
+	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "calls|dialer", "reports.view"},
 
 	{"automations", "Automations", "bolt", "/automations", "Integrations", Core, "api.edit"},
-	{"forms", "Website forms", "form", "/website-forms", "Integrations", Core, "api.edit"},
-	{"sdk", "Dialer for your site", "code", "/dialer-sdk", "Integrations", "calls", "api.edit"},
+	{"forms", "Website forms", "form", "/website-forms", "Integrations", "crm", "api.edit"},
+	{"sdk", "Dialer for your site", "code", "/dialer-sdk", "Integrations", "calls|dialer", "api.edit"},
 	{"keys", "API keys", "key", "/api-keys", "Integrations", Core, "api.edit"},
 	{"webhooks", "Webhooks", "plug", "/webhooks", "Integrations", Core, "api.edit"},
 
@@ -129,8 +139,12 @@ var Menu = []MenuItem{
 var permModule = func() map[string]string {
 	m := map[string]string{}
 	for _, mod := range Catalog {
-		for _, p := range mod.Perms {
+		for i, p := range mod.Perms {
 			m[p.Key] = mod.Key
+			if on := shared[p.Key]; on != "" {
+				m[p.Key] = on
+			}
+			mod.Perms[i].On = m[p.Key]
 		}
 	}
 	return m
@@ -163,5 +177,5 @@ var roleSeeds = []struct {
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
 	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "inbox.view", "inbox.reply"}},
+	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply"}},
 }

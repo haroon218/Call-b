@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -281,31 +283,52 @@ type line struct {
 // lines finds the trunks for a number, best first.
 func (e *Engine) lines(company int64, number, caller string) []line {
 	bare := strings.TrimPrefix(number, "+")
-	rows, err := e.DB.Sys.Query(e.ctx, `SELECT t.id,r.strip_digits,r.prepend,coalesce(nullif($3,''),nullif(r.caller_id,''),t.caller_id),t.max_channels FROM outbound_routes r JOIN trunks t ON t.id=r.trunk_id
-		WHERE r.company_id=$1 AND r.enabled AND t.enabled AND (t.company_id=$1 OR t.company_id IS NULL) AND ($2 LIKE ltrim(r.prefix,'+')||'%') ORDER BY r.priority, length(r.prefix) DESC, r.id`, company, bare, caller)
+	country := ""
+	if co, err := e.company(company); err == nil {
+		country = co.Country
+	}
+	full := Norm(number, country)
+	const may = " t.enabled AND (t.company_id=$1 OR t.company_id IS NULL AND (t.everyone OR EXISTS (SELECT 1 FROM trunk_companies tc WHERE tc.trunk_id=t.id AND tc.company_id=$1))) "
+	const how = ",t.max_channels,t.number_format,t.country_code,t.tech_prefix"
 	out := []line{}
-	add := func() {
+	// from is the number that the rule was written for: as dialed, or with the country code.
+	run := func(sql string, args ...any) {
+		rows, err := e.DB.Sys.Query(e.ctx, sql, args...)
+		if err != nil {
+			slog.Error("routes", "err", err)
+			return
+		}
+		defer rows.Close()
 		for rows.Next() {
 			var l line
 			var strip int
-			var pre string
-			rows.Scan(&l.trunk, &strip, &pre, &l.caller, &l.max)
-			if strip < len(bare) {
-				l.number = pre + bare[strip:]
-				if strip == 0 && pre == "" {
-					l.number = number
-				}
-				out = append(out, l)
+			var pre, format, land, tech, from string
+			if err := rows.Scan(&l.trunk, &strip, &pre, &l.caller, &l.max, &format, &land, &tech, &from); err != nil {
+				slog.Error("routes", "err", err)
+				return
 			}
+			if strip >= len(from) || slices.ContainsFunc(out, func(x line) bool { return x.trunk == l.trunk }) {
+				continue
+			}
+			l.number = pre + from[strip:]
+			if strip == 0 && pre == "" { // the rule leaves the number alone, so the carrier decides how it looks
+				l.number = shape(number, full, format, land)
+			}
+			l.number = tech + l.number
+			out = append(out, l)
 		}
-		rows.Close()
 	}
-	if err == nil {
-		add()
-	}
-	if len(out) == 0 { // no routes yet: use the company's own trunk, else a shared one
-		if rows, err = e.DB.Sys.Query(e.ctx, `SELECT t.id,0,'',coalesce(nullif($2,''),t.caller_id),t.max_channels FROM trunks t WHERE t.enabled AND (t.company_id=$1 OR t.company_id IS NULL) AND NOT EXISTS (SELECT 1 FROM outbound_routes WHERE company_id=$1 AND enabled) ORDER BY t.company_id NULLS LAST, t.id LIMIT 3`, company, caller); err == nil {
-			add()
+	run(`SELECT t.id,r.strip_digits,r.prepend,coalesce(nullif($4,''),nullif(r.caller_id,''),t.caller_id)`+how+`,CASE WHEN $2 LIKE ltrim(r.prefix,'+')||'%' THEN $2 ELSE $3 END FROM outbound_routes r JOIN trunks t ON t.id=r.trunk_id
+		WHERE r.company_id=$1 AND r.enabled AND `+may+` AND ($2 LIKE ltrim(r.prefix,'+')||'%' OR $3 LIKE ltrim(r.prefix,'+')||'%') ORDER BY r.priority, length(r.prefix) DESC, r.id`, company, bare, full, caller)
+	if len(out) == 0 { // no own routes: what the platform says for these digits, then the company's own trunk, else a shared one
+		var own bool
+		e.DB.Sys.QueryRow(e.ctx, "SELECT EXISTS (SELECT 1 FROM outbound_routes WHERE company_id=$1 AND enabled)", company).Scan(&own)
+		if !own {
+			run(`SELECT t.id,p.strip_digits,p.prepend,coalesce(nullif($3,''),t.caller_id)`+how+`,$2::text FROM prefixes p JOIN trunks t ON t.id=p.trunk_id
+				WHERE p.action='route' AND p.enabled AND (p.company_id=$1 OR p.company_id IS NULL) AND $2 LIKE p.prefix||'%' AND `+may+` ORDER BY length(p.prefix) DESC, p.company_id NULLS LAST, p.priority, p.id`, company, full, caller)
+			if len(out) == 0 {
+				run(`SELECT t.id,0,'',coalesce(nullif($3,''),t.caller_id)`+how+`,$2::text FROM trunks t WHERE `+may+` ORDER BY t.company_id NULLS LAST, t.id LIMIT 3`, company, bare, caller)
+			}
 		}
 	}
 	for i := range out {
@@ -314,6 +337,34 @@ func (e *Engine) lines(company int64, number, caller string) []line {
 		}
 	}
 	return out
+}
+
+// shape writes a number the way a carrier wants it. land is the country code of the carrier, for national numbers.
+func shape(dialed, full, format, land string) string {
+	switch format {
+	case "plus":
+		return "+" + full
+	case "digits":
+		return full
+	case "double_zero":
+		return "00" + full
+	case "national":
+		if land != "" && strings.HasPrefix(full, land) {
+			return "0" + full[len(land):]
+		}
+		return "00" + full
+	}
+	return dialed
+}
+
+// ErrBarred is a destination that the platform has closed.
+var ErrBarred = errors.New("Calls to this destination are not allowed. Ask your provider to open it.")
+
+// barred says whether the platform forbids this number. full has the country code.
+func (e *Engine) barred(company int64, full string) bool {
+	var action string
+	e.DB.Sys.QueryRow(e.ctx, "SELECT action FROM prefixes WHERE action<>'route' AND enabled AND (company_id=$1 OR company_id IS NULL) AND $2 LIKE prefix||'%' ORDER BY length(prefix) DESC, company_id NULLS LAST, action LIMIT 1", company, full).Scan(&action)
+	return action == "block"
 }
 
 func (e *Engine) trunkLoad(id int64) (n int) {

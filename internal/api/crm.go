@@ -23,7 +23,7 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 	if res == nil || res.Platform && !id.Super {
 		return nil, notFound()
 	}
-	if !res.Platform && res.Name != "users" && !id.Can(res.View) {
+	if !res.Platform && res.Name != "users" && !(id.Can(res.View) && id.hasRes(res)) && !(res.Name == "trunks" && id.Can("telephony.edit")) {
 		return nil, forbidden()
 	}
 	col := "name"

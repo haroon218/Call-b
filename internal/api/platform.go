@@ -117,8 +117,9 @@ func CreateCompany(ctx context.Context, d *db.DB, in NewCompany) (id int64, pass
 			return e
 		}
 		_, e := tx.Exec(ctx, `
-			WITH a AS (INSERT INTO stages(company_id,name,position,kind,color) VALUES ($1::bigint,'New',0,'open','#5b7f95'),($1,'Contacted',1,'open','#3f8f86'),($1,'Proposal',2,'open','#b07d2b'),($1,'Won',3,'won','#3c8a4e'),($1,'Lost',4,'lost','#a4574c')),
-			b AS (INSERT INTO dispositions(company_id,name,kind,position) VALUES ($1,'Sale made','success',0),($1,'Interested','neutral',1),($1,'Call back later','callback',2),($1,'Not interested','failure',3),($1,'Wrong number','failure',4),($1,'Do not call again','dnc',5))
+			WITH a AS (INSERT INTO stages(company_id,name,position,kind,color) VALUES ($1::bigint,'New',0,'open','#7b8fb8'),($1,'Contacted',1,'open','#4d7ee0'),($1,'Proposal',2,'open','#8b6bd6'),($1,'Won',3,'won','#1d4ed8'),($1,'Lost',4,'lost','#94a3b8')),
+			b AS (INSERT INTO dispositions(company_id,name,kind,position) VALUES ($1,'Sale made','success',0),($1,'Interested','neutral',1),($1,'Call back later','callback',2),($1,'Not interested','failure',3),($1,'Wrong number','failure',4),($1,'Do not call again','dnc',5)),
+			k AS (INSERT INTO robocall_templates(company_id,name,lang,greeting,keys,is_default) VALUES ($1,'Standard script','en','Hello {{customer_name}}. This is {{store}}. You ordered {{items}} for {{amount}} {{currency}}. Press 1 to confirm your order. Press 2 to cancel it. Press 9 to hear this again.','[{"key":"1","action":"confirm"},{"key":"2","action":"cancel"},{"key":"9","action":"repeat"}]',true))
 			INSERT INTO break_reasons(company_id,name,max_minutes,paid) VALUES ($1,'Short break',15,true),($1,'Lunch',60,false),($1,'Meeting',60,true),($1,'Training',120,true)`, id)
 		return e
 	})

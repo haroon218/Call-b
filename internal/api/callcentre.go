@@ -26,7 +26,7 @@ func callbackBefore(h *hook) error {
 }
 
 func callcentreResources() {
-	define(&Resource{Name: "ring_groups", Label: "Ring groups", One: "ring group", Table: "ring_groups", View: "queues.view", Edit: "callcentre.edit", Search: []string{"name", "number"}, Order: "t.name", Empty: "Ring several people with one number, for example the front desk. For waiting lines with music and statistics use a queue.",
+	define(&Resource{Name: "ring_groups", Module: "calls", Label: "Ring groups", One: "ring group", Table: "ring_groups", View: "queues.view", Edit: "callcentre.edit", Search: []string{"name", "number"}, Order: "t.name", Empty: "Ring several people with one number, for example the front desk. For waiting lines with music and statistics use a queue.",
 		Extra: "(SELECT count(*) FROM ring_group_members m WHERE m.group_id=t.id) AS people",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("2 to 6 digits, for example 600. Colleagues dial it."), f("strategy", "Phones ring", "enum").E("all", "order", "random").D("all").L().H("all: together. order: one after the other. random: one after the other in a random order."),
 			f("ring_seconds", "Ring for (seconds)", "int").D(20).B(5, 120).L(), f("record_calls", "Record calls", "bool").D(true), f("else_type", "When nobody answers", "enum").E("queue", "extension", "flow", "group", "number").H("Empty: the caller hears that nobody is available."),
@@ -57,9 +57,9 @@ func callcentreResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "ring_group_members", Label: "Phones", One: "phone", Table: "ring_group_members", View: "queues.view", Edit: "callcentre.edit", Order: "t.position,t.id", Empty: "No phone rings yet.",
+	define(&Resource{Name: "ring_group_members", Module: "calls", Label: "Phones", One: "phone", Table: "ring_group_members", View: "queues.view", Edit: "callcentre.edit", Order: "t.position,t.id", Empty: "No phone rings yet.",
 		Fields: []Field{f("group_id", "Ring group", "ref").To("ring_groups").R().O(), f("extension_id", "Extension", "ref").To("extensions").R().O().L(), f("position", "Order", "int").D(1).B(1, 100).L()}})
-	define(&Resource{Name: "blocked_numbers", Label: "Blocked callers", One: "blocked caller", Table: "blocked_numbers", View: "queues.view", Edit: "callcentre.edit", Search: []string{"phone", "reason"}, Empty: "Nobody is blocked.",
+	define(&Resource{Name: "blocked_numbers", Module: "calls", Label: "Blocked callers", One: "blocked caller", Table: "blocked_numbers", View: "queues.view", Edit: "callcentre.edit", Search: []string{"phone", "reason"}, Empty: "Nobody is blocked.",
 		Fields: []Field{f("phone", "Number", "text").R().L().H("A number, the beginning of numbers with a star such as 92300*, or the word anonymous for hidden callers."), f("action", "The caller", "enum").E("reject", "busy", "message").D("reject").L().H("reject: the call is refused. busy: hears the busy tone. message: hears that calls are not taken."),
 			f("reason", "Reason", "text").L(), f("hits", "Calls stopped", "int").RO().L(), f("last_at", "Last call", "ts").RO().L()},
 		Before: func(h *hook) error {
@@ -82,7 +82,7 @@ func callcentreResources() {
 			h.Vals["phone"] = n
 			return nil
 		}})
-	define(&Resource{Name: "phonebook", Label: "Phone book", One: "entry", Table: "phonebook", View: "", Edit: "callcentre.edit", Search: []string{"name", "phone", "code"}, Order: "t.name", Empty: "Numbers that everybody needs: suppliers, couriers, the building. People find them in the dialer.",
+	define(&Resource{Name: "phonebook", Module: "calls", Label: "Phone book", One: "entry", Table: "phonebook", View: "", Edit: "callcentre.edit", Search: []string{"name", "phone", "code"}, Order: "t.name", Empty: "Numbers that everybody needs: suppliers, couriers, the building. People find them in the dialer.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Number", "phone").R().L(), f("code", "Short code", "text").L().H("Up to 3 digits, 0 to 6 first. With 21, dialing *21 calls this number."), f("note", "Note", "text").L()},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["phone"].(string); ok {

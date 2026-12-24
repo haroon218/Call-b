@@ -30,7 +30,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 	out := M{}
 	for n, res := range resources {
-		if res.Platform && id.Super || !res.Platform && id.Company != 0 && id.Can(res.View) {
+		if res.Platform && id.Super || !res.Platform && id.Company != 0 && id.Can(res.View) && id.hasRes(res) {
 			out[n] = M{"def": res, "can_edit": res.Platform || id.Can(res.Edit)}
 		}
 	}
@@ -60,6 +60,8 @@ func (s *Server) routes() {
 	})
 	h("POST /api/platform/companies", "super", s.createCompany)
 	h("POST /api/platform/companies/{id}/open", "super", s.actAs)
+	h("GET /api/platform/companies/{id}", "super", s.companyPage)
+	h("POST /api/platform/companies/{id}/people", "super", s.companyPerson)
 	h("GET /api/platform/asterisk", "super", s.astList)
 	h("GET /api/platform/asterisk/{table}", "super", s.astRows)
 	h("POST /api/platform/asterisk/{table}", "super", s.astSave)
@@ -72,6 +74,10 @@ func (s *Server) routes() {
 	h("GET /api/platform/numbers", "super", s.platformNumbers)
 	h("POST /api/platform/numbers", "super", s.platformNumberSave)
 	h("DELETE /api/platform/numbers/{id}", "super", s.platformNumberDelete)
+	h("POST /api/platform/numbers/add", "super", s.numbersAdd)
+	h("POST /api/platform/numbers/assign", "super", s.numbersAssign)
+	h("GET /api/platform/carriers/{id}", "super", s.carrier)
+	h("PUT /api/platform/carriers/{id}/companies", "super", s.carrierCompanies)
 
 	// generic lists and forms
 	h("GET /api/r/{res}", "self", s.list)

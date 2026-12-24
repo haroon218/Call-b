@@ -139,6 +139,9 @@ func (e *Engine) quote(company, client, trunk int64, mod, dir, number string) (*
 	}
 	b := &bill{company: company, client: client, trunk: trunk, module: mod, dir: dir, number: number}
 	n := Norm(number, co.Country)
+	if dir == "out" && e.barred(company, n) {
+		return nil, ErrBarred
+	}
 	var costDeck, base, orders, dialer, own *int64
 	var isOwn, on bool
 	if err = e.DB.Sys.QueryRow(e.ctx, `SELECT t.cost_deck_id,t.company_id IS NOT NULL,c.price_deck_id,c.order_deck_id,c.dialer_deck_id,c.own_trunk_deck_id,c.billing_on,c.billing_currency FROM companies c, trunks t WHERE c.id=$1 AND t.id=$2`, company, trunk).

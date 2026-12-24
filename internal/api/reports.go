@@ -2,7 +2,7 @@ package api
 
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
-	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
+	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
 	"sales": "crm", "tickets": "crm", "messages": "meta", "lines": "telephony",
 }
 

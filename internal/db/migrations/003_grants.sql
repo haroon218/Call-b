@@ -17,7 +17,10 @@ END $$;
 REVOKE UPDATE, DELETE ON audit_logs FROM sy_app;
 -- Tenants may use (not edit) shared trunks that the platform owns.
 DROP POLICY IF EXISTS shared ON trunks;
-CREATE POLICY shared ON trunks FOR SELECT TO sy_app USING (company_id IS NULL);
+CREATE POLICY shared ON trunks FOR SELECT TO sy_app USING (company_id IS NULL AND (everyone OR EXISTS (SELECT 1 FROM trunk_companies tc WHERE tc.trunk_id=trunks.id AND tc.company_id=nullif(current_setting('app.company_id', true),'')::bigint)));
+-- What the platform decides or the server measures, a company cannot change.
+REVOKE ALL ON trunk_companies, prefixes, health_events, call_quality FROM sy_app;
+GRANT SELECT ON trunk_companies, prefixes, health_events, call_quality TO sy_app;
 -- Asterisk: telephony tables only.
 GRANT SELECT ON ps_endpoints, ps_auths, ps_aors, ps_domain_aliases, ps_endpoint_id_ips, ps_systems, ps_globals, ps_transports, ps_registrations, musiconhold, musiconhold_entry, ast_config TO sy_asterisk;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ps_contacts, ps_subscription_persistence TO sy_asterisk;

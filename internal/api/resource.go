@@ -21,6 +21,7 @@ type Resource struct {
 	Empty    string   `json:"empty"` // shown when there are no rows
 	Table    string   `json:"-"`
 	View     string   `json:"-"`
+	Module   string   `json:"-"` // only for companies with this module, when the permission is shared by several
 	Edit     string   `json:"edit"`
 	Fields   []Field  `json:"fields"`
 	Search   []string `json:"search"`
@@ -229,8 +230,13 @@ func (s *Server) res(r *http.Request, id *Ident, write bool) (*Resource, error) 
 	if res.Platform {
 		p = "super"
 	}
+	if !id.hasRes(res) {
+		return nil, forbidden()
+	}
 	return res, id.allow(p)
 }
+
+func (id *Ident) hasRes(res *Resource) bool { return res.Module == "" || id.moduleOn(res.Module) }
 
 func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 	res, err := s.res(r, id, false)

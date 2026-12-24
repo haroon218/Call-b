@@ -39,7 +39,7 @@ func moreResources() {
 	define(&Resource{Name: "products", Label: "Products", One: "product", Table: "products", View: "deals.view", Edit: "deals.edit", Search: []string{"name", "sku"}, Order: "t.name", Empty: "Add what you sell to use it in quotes.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})
 	define(&Resource{Name: "quotes", Label: "Quotes", One: "quote", Table: "quotes", View: "deals.view", Edit: "deals.edit", Search: []string{"title"}, Empty: "Create a quote from your products.",
-		Extra:  "t.number, t.total",
+		Extra:  "t.number, t.total, (SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone",
 		Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("deal_id", "Deal", "ref").To("deals").L(), f("items", "Items", "json").D([]any{}), f("discount", "Discount (%)", "num").D(0).B(0, 100), f("tax", "Tax (%)", "num").D(0).B(0, 100), f("currency", "Currency", "text").D("USD"), f("status", "Status", "enum").E("draft", "sent", "accepted", "declined").D("draft").L(), f("valid_until", "Valid until", "date").L(), f("notes", "Notes", "long"), f("created_at", "Created", "ts").RO()},
 		After: func(h *hook) error {
 			ctx := h.R.Context()
@@ -89,9 +89,9 @@ func moreResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "qa_forms", Label: "Scorecards", One: "scorecard", Table: "qa_forms", View: "calls.view", Edit: "settings.edit", Order: "t.name", Empty: "List what a good call needs, then score calls with it.",
+	define(&Resource{Name: "qa_forms", Module: "reports", Label: "Scorecards", One: "scorecard", Table: "qa_forms", View: "calls.view", Edit: "settings.edit", Order: "t.name", Empty: "List what a good call needs, then score calls with it.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("criteria", "Questions", "json").D([]any{}).H("Each question has a label and the most points it can give."), f("active", "In use", "bool").D(true).L()}})
-	define(&Resource{Name: "qa_reviews", Label: "Reviews", One: "review", Table: "qa_reviews", View: "calls.view", Edit: "recordings.listen", Empty: "No calls scored yet.",
+	define(&Resource{Name: "qa_reviews", Module: "reports", Label: "Reviews", One: "review", Table: "qa_reviews", View: "calls.view", Edit: "recordings.listen", Empty: "No calls scored yet.",
 		Fields: []Field{f("call_id", "Call", "int").R().O().L(), f("form_id", "Scorecard", "ref").To("qa_forms").R().O().L(), f("agent_id", "Agent", "ref").To("users").RO().L(), f("reviewer_id", "Reviewer", "ref").To("users").RO().L(), f("scores", "Points", "json").D(map[string]any{}), f("score", "Score (%)", "num").RO().L(), f("comment", "Comment", "long"), f("created_at", "Scored", "ts").RO().L()},
 		After: func(h *hook) error {
 			ctx := h.R.Context()

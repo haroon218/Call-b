@@ -188,7 +188,7 @@ func (e *Engine) orderTick() {
 			continue
 		}
 		if err := e.canPayOrder(o); err != nil { // the order waits, no try is used up
-			e.DB.Sys.Exec(e.ctx, "UPDATE orders SET hold=$2, next_attempt_at=now()+interval '30 seconds' WHERE id=$1 AND status='pending'", o.id, map[bool]string{true: "balance", false: "price"}[errors.Is(err, ErrBalance)])
+			e.DB.Sys.Exec(e.ctx, "UPDATE orders SET hold=$2, next_attempt_at=now()+interval '30 seconds' WHERE id=$1 AND status='pending'", o.id, holdFor(err))
 			continue
 		}
 		var blocked bool
@@ -260,4 +260,15 @@ func (e *Engine) DecideOrder(id int64, status, by string) {
 	if e.OnOrder != nil {
 		go e.guard(func() { e.OnOrder(id, by) })
 	}
+}
+
+// holdFor is the short word for what an order waits for.
+func holdFor(err error) string {
+	switch {
+	case errors.Is(err, ErrBalance):
+		return "balance"
+	case errors.Is(err, ErrBarred):
+		return "barred"
+	}
+	return "price"
 }
