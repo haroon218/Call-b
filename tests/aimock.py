@@ -2,7 +2,7 @@
 """A stand-in for the Claude API on :9200, and under /oai/v1 for services that speak the format of OpenAI, for development and tests. It checks requests like the real one and follows simple rules:
 the passages it is given are its knowledge, and words of the customer make it use tools. Requests are kept at GET /_log.
 POST /_next {"status":529} or {"stop":"refusal"} or {"wait":3} changes the next answer, {"times":2} the next two."""
-import base64, http.server, json, re, subprocess, threading, time
+import base64, http.server, json, re, subprocess, threading, time, urllib.parse
 log, lock, nxt, seq = [], threading.Lock(), [], [0]
 KEY = "sk-ant-dev-key"; OKEY = "sk-other-dev-key"; oai_log, oai_nxt, say, heard = [], [], [], []
 class Bad(Exception): pass
@@ -191,6 +191,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def out(self, code, o):
         b = json.dumps(o).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
+        if self.path.startswith("/dg/v1/"): return self.deepgram()
+        if self.path.startswith("/el/v1/"): return self.eleven()
         if self.path == "/oai/v1/models": return self.out(200, {"object": "list", "data": [{"id": "models/gem-dev"}, {"id": "gpt-dev"}, {"id": "old-model"}]}) if self.key() == OKEY else self.out(401, {"error": {"message": "Incorrect API key provided"}})
         if self.path.startswith("/v1/models"): return self.out(200, {"data": [{"type": "model", "id": x, "display_name": x, "created_at": "2026-01-01T00:00:00Z"} for x in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5")], "has_more": False, "first_id": None, "last_id": None}) if self.headers.get("x-api-key") == KEY else self.out(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
         self.out(200, oai_log[-200:] if self.path == "/_oai" else log[-200:])
@@ -219,8 +221,31 @@ class H(http.server.BaseHTTPRequestHandler):
         if q["model"] == "ear-dev" and "language" in q: return err(400, "Use languages instead of language")
         if w[:4] != b"RIFF" or w[8:12] != b"WAVE" or int.from_bytes(w[22:24], "little") != 1 or int.from_bytes(w[24:28], "little") != 16000: return err(400, "Invalid file format")
         heard.append(len(w)); self.out(200, {"text": say.pop(0) if say else "Hello"} | ({"usage": {"type": "tokens", "input_tokens": 50, "output_tokens": 10}} if q["model"] == "ear-dev" else {"usage": {"type": "duration", "seconds": len(w) // 32000}}))
+    def wave(self, text): w = subprocess.run(["espeak-ng", "-s", "170", "--stdout", text], capture_output=True).stdout; self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.send_header("Content-Length", str(len(w))); self.end_headers(); self.wfile.write(w)
+    def deepgram(self):
+        """Listening and speaking in the format of Deepgram, under /dg/v1."""
+        u = urllib.parse.urlsplit(self.path); q = urllib.parse.parse_qs(u.query); raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); err = lambda c, t: self.out(c, {"err_code": "ERROR", "err_msg": t, "request_id": "1"})
+        if self.headers.get("Authorization") != "Token " + OKEY: return err(401, "Invalid credentials.")
+        if u.path.endswith("/models"): return self.out(200, {"stt": [{"name": "general", "canonical_name": "nova-dev", "languages": ["en", "ur"]}], "tts": [{"name": "thalia", "canonical_name": "aura-dev-thalia-en", "languages": ["en"]}, {"name": "orion", "canonical_name": "aura-dev-orion-en", "languages": ["en"]}]})
+        oai_log.append({"at": u.path[3:]} | q)
+        if u.path.endswith("/listen"):
+            if q["model"] != ["nova-dev"] or q.get("language", ["en"])[0] != "en": return err(400, "No such model/language/tier combination found.")
+            return self.out(200, {"metadata": {}, "results": {"channels": [{"alternatives": [{"transcript": say.pop(0) if say else "Hello", "confidence": .99}]}]}}) if raw[:4] == b"RIFF" else err(400, "corrupt or unsupported data")
+        return self.wave(json.loads(raw)["text"]) if q["model"][0].startswith("aura-dev-") else err(400, "No such model")
+    def eleven(self):
+        """The same in the format of ElevenLabs, under /el/v1."""
+        u = urllib.parse.urlsplit(self.path); raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); err = lambda c, t: self.out(c, {"detail": {"status": "error", "message": t}})
+        if self.headers.get("xi-api-key") != OKEY: return err(401, "Invalid API key")
+        if u.path.endswith("/models"): return self.out(200, [{"model_id": "eleven_dev", "can_do_text_to_speech": True}])
+        if u.path.endswith("/voices"): return self.out(200, {"voices": [{"voice_id": "v0iceSarah", "name": "Sarah", "labels": {"gender": "female", "accent": "british"}}, {"voice_id": "v0iceAdam", "name": "Adam", "labels": {}}]})
+        oai_log.append({"at": u.path[3:]})
+        if u.path.endswith("/speech-to-text"): return self.out(200, {"language_code": "eng", "language_probability": 1, "text": say.pop(0) if say else "Hello", "words": []}) if b"scribe_dev" in raw and b"RIFF" in raw else err(400, "invalid model_id")
+        if not re.search("/text-to-speech/v0ice(Sarah|Adam)$", u.path): return err(404, "A voice with this ID was not found.")
+        return self.wave(json.loads(raw)["text"]) if u.query == "output_format=wav_16000" and json.loads(raw)["model_id"] == "eleven_dev" else err(400, "invalid")
     def key(self): return self.headers.get("api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ")
     def do_POST(self):
+        if self.path.startswith("/dg/v1/"): return self.deepgram()
+        if self.path.startswith("/el/v1/"): return self.eleven()
         if self.path.startswith("/oai/v1/audio/"): return self.audio()
         b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/_next": nxt.clear() if b.get("times") == 0 else nxt.extend([b] * b.get("times", 1)); return self.out(200, {})

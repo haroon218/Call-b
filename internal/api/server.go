@@ -52,6 +52,7 @@ type Server struct {
 	phoneMu   sync.Mutex
 	phoneBusy map[int64]int // agent -> calls at this moment
 	phrases   phrases
+	voices    sync.Map // the voices of each service, for a few minutes
 
 	PBX *pbx.Engine
 	Out *outhttp.Client // for addresses that customers typed in
@@ -124,11 +125,23 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // handle registers a route. perm "" = any signed-in company user, "super" = platform admin, "self" = any signed-in user.
+// metaOnly says whether an address is about Meta itself. Some rights of Meta also count for the AI on the phone, which sells
+// with the same services and shops, but a company without Meta must not get further than that.
+func metaOnly(pattern string) bool {
+	_, path, _ := strings.Cut(pattern, " /api/")
+	first, _, _ := strings.Cut(path, "/")
+	return slices.Contains([]string{"inbox", "meta", "social", "ads", "wa-calls", "wa-chat"}, first)
+}
+
 func (s *Server) handle(pattern, perm string, h handler) {
+	meta := metaOnly(pattern)
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		id, err := s.identify(r)
 		if err == nil {
 			err = id.allow(perm)
+		}
+		if err == nil && meta && id.Company != 0 && !id.moduleOn("meta") {
+			err = forbidden()
 		}
 		if err != nil {
 			writeErr(w, r, err)

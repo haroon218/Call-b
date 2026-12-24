@@ -32,7 +32,14 @@ var aiKinds = []M{
 	{"kind": "mistral", "name": "Mistral", "about": "Mistral models", "base_url": "https://api.mistral.ai/v1"},
 	{"kind": "openrouter", "name": "OpenRouter", "about": "Many services with one key", "base_url": "https://openrouter.ai/api/v1", "hint": "sk-or-…"},
 	{"kind": "azure", "name": "Azure OpenAI", "about": "Your own resource at Microsoft", "example": "https://name.openai.azure.com/openai/v1", "key_header": "api-key"},
+	{"kind": "deepgram", "name": "Deepgram", "about": "Only listens and speaks, fast enough for calls", "base_url": "https://api.deepgram.com/v1", "voice": true, "note": "A voice is a model here: add the voice you like as a model that speaks."},
+	{"kind": "elevenlabs", "name": "ElevenLabs", "about": "Only listens and speaks, natural voices in many languages", "base_url": "https://api.elevenlabs.io/v1", "voice": true, "note": "The list has only models that speak. For listening, type the ID of a model yourself, for example scribe_v2."},
 	{"kind": "custom", "name": "Another service or your own server", "about": "Everything that speaks the format of OpenAI", "example": "https://ai.example.com/v1"},
+}
+
+// onlyVoice says whether a service has no models that answer.
+func onlyVoice(kind string) bool {
+	return slices.ContainsFunc(aiKinds, func(k M) bool { return k["kind"] == kind && k["voice"] == true })
 }
 
 func (s *Server) providerRoutes() {
@@ -53,6 +60,7 @@ func (s *Server) providerRoutes() {
 	both("POST", "providers", s.aiProviderSave)
 	both("DELETE", "providers/{id}", s.aiProviderDelete)
 	both("GET", "providers/{id}/models", s.aiProviderModels)
+	both("GET", "providers/{id}/voices", s.aiProviderVoices)
 	both("POST", "models", s.aiModelSave)
 	both("DELETE", "models/{id}", s.aiModelDelete)
 	both("POST", "models/{id}/check", s.aiModelCheck)
@@ -128,6 +136,9 @@ func (s *Server) aiProviderSave(r *http.Request, id *Ident, co int64) (any, erro
 	}
 	if in.Name == "" || len([]rune(in.Name)) > 60 {
 		return nil, badField("name", "Enter a name of up to 60 characters.")
+	}
+	if onlyVoice(in.Kind) {
+		in.Header = "" // it is known
 	}
 	if in.Kind == "claude" {
 		in.Base, in.Header = "", ""
@@ -230,7 +241,12 @@ func (s *Server) aiModelSave(r *http.Request, id *Ident, co int64) (any, error) 
 	if !slices.Contains([]string{"chat", "hear", "speak"}, in.Job) {
 		return nil, badField("job", "Choose what the model does.")
 	}
-	if in.Voice = strings.TrimSpace(in.Voice); in.Job == "speak" && in.Voice == "" || len(in.Voice) > 100 {
+	var kind string
+	s.DB.Sys.QueryRow(r.Context(), "SELECT kind FROM ai_providers WHERE "+mine+" AND id=$2", co, in.Provider).Scan(&kind)
+	if in.Job == "chat" && onlyVoice(kind) {
+		return nil, badField("job", "This service only listens and speaks. Choose one of these.")
+	}
+	if in.Voice = strings.TrimSpace(in.Voice); in.Job == "speak" && in.Voice == "" && kind != "deepgram" || len(in.Voice) > 100 {
 		return nil, badField("voice", "Enter the name of a voice, as the service writes it.")
 	}
 	in.Model = strings.TrimSpace(in.Model)
@@ -296,6 +312,46 @@ func (s *Server) aiProviderModels(r *http.Request, _ *Ident, co int64) (any, err
 		return nil, aiErr(err)
 	}
 	return l, nil
+}
+
+func (s *Server) aiProviderVoices(r *http.Request, _ *Ident, co int64) (any, error) {
+	n, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var kind, base, header, enc string
+	if err = s.DB.Sys.QueryRow(r.Context(), "SELECT kind,base_url,key_header,key_enc FROM ai_providers WHERE "+mine+" AND id=$2", co, n).Scan(&kind, &base, &header, &enc); err != nil {
+		return nil, notFound()
+	}
+	return s.voiceNames(r.Context(), n, co, kind, base, header, enc), nil
+}
+
+// voiceNames lists the voices of a service, to choose one. Not every service has such a list, then a name is typed.
+func (s *Server) voiceNames(ctx context.Context, provider, co int64, kind, base, header, enc string) []ai.VoiceName {
+	type kept struct {
+		at time.Time
+		l  []ai.VoiceName
+	}
+	key := itoa(provider) + "|" + base + "|" + enc
+	if v, ok := s.voices.Load(key); ok && time.Since(v.(kept).at) < 10*time.Minute {
+		return v.(kept).l
+	}
+	l := []ai.VoiceName{}
+	c, err := s.aiClient(co, kind, base, header, enc)
+	if err != nil {
+		return l
+	}
+	v, ok := c.(ai.Voices)
+	if !ok {
+		return l
+	}
+	got, err := v.Voices(ctx)
+	if err != nil {
+		slog.Warn("voices", "provider", provider, "err", err)
+		return l
+	}
+	s.voices.Store(key, kept{time.Now(), got})
+	return got
 }
 
 func (s *Server) aiModelCheck(r *http.Request, _ *Ident, co int64) (any, error) {
@@ -473,7 +529,14 @@ func (s *Server) aiClient(co int64, kind, base, header, enc string) (ai.Client, 
 	if co != 0 {
 		h = s.Out.HTTP(90 * time.Second)
 	}
-	return ai.Compatible(ai.Account{Base: base, Key: key, Header: header, HTTP: h}), nil
+	a := ai.Account{Base: base, Key: key, Header: header, HTTP: h}
+	switch kind {
+	case "deepgram":
+		return ai.Deepgram(a), nil
+	case "elevenlabs":
+		return ai.ElevenLabs(a), nil
+	}
+	return ai.Compatible(a), nil
 }
 
 // aiSeen remembers a problem with a service, so the next minute goes straight to the backup, and shows it in the panel.

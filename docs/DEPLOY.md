@@ -45,7 +45,7 @@ Each company then switches calls on for its number under WhatsApp calls, Call nu
 
 ## AI on phone calls
 
-1. Platform, AI services: add a service that answers, one that listens and one that speaks. One service can do all three.
+1. Platform, AI services: add a service that answers, one that listens and one that speaks. One service can do all three; Deepgram and ElevenLabs only listen and speak, and are quick enough for calls.
 2. Platform, AI settings: choose them, choose a fast model for phone calls, and set the price of one minute.
 3. The company adds a phone agent under AI calls, gives it an internal number, and calls it. When it is good enough, point a phone number, a step of a call flow or a queue at it.
 

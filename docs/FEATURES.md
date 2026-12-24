@@ -90,6 +90,7 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Payments | Links to pay in the chat, from the CRM or the API: card services, any other service without new code, bank transfer with receipt; orders can wait for the money | ✅ |
 | Parcels | Where every parcel is, from any courier without new code; the AI tells customers, messages on the way, quick help when a delivery failed, a report for each courier | ✅ |
 | WhatsApp calls | Customers call from WhatsApp into the same queues as phone calls; call back with permission, call buttons and links, missed calls in the chat, opening hours, a report | ✅ |
+| AI | Deepgram and ElevenLabs for listening and speaking, with their voices in a list; every other service with speech in the format of OpenAI | ✅ |
 | AI calls | AI agents answer the phone in the language of the caller, take orders and bookings, confirm orders, and connect a person with a note about the call | ✅ |
 | AI calls | Live transcript, listening and taking over; every call with its words, recording, result, mood and orders; hours, limits, prices for a minute and a report | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |

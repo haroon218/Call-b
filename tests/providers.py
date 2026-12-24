@@ -39,7 +39,7 @@ def t_every_model():
         a = ask(g, "Can I borrow a giraffe?"); assert "do not know" in a["text"] and "note_open_question" in last()[0]["tools"], (name, a)
         c = int(sql("SELECT id FROM conversations WHERE company_id=1 AND kind='dm' AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=conversations.id AND body<>'') ORDER BY id DESC LIMIT 1"))
         s = api("bilal", "POST", f"/inbox/{c}/ai", {"do": "summary"}); assert s["text"].startswith("•"), (name, s)
-    q = json.loads(__import__("urllib.request").request.urlopen("http://127.0.0.1:9200/_oai").read()); n = [x for x in q if x["model"] == "gpt-dev"][-1]; assert n["store"] is False and n["reasoning_effort"] == "low", {k: v for k, v in n.items() if k != "messages"}
+    q = json.loads(__import__("urllib.request").request.urlopen("http://127.0.0.1:9200/_oai").read()); n = [x for x in q if x.get("model") == "gpt-dev"][-1]; assert n["store"] is False and n["reasoning_effort"] == "low", {k: v for k, v in n.items() if k != "messages"}
 
 def t_odd_answers():
     usual(gpt); say = lambda m, f="stop": {"raw": {"model": "gpt-dev", "choices": [{"index": 0, "finish_reason": f, "message": {"role": "assistant"} | m}], "usage": {"prompt_tokens": 5, "completion_tokens": 5}}}

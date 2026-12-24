@@ -95,6 +95,8 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
 - Couriers: no real courier was asked. The form for the request was tried with a stand-in for JSON over GET and POST.
 - WhatsApp calls were not tried with Meta itself. That needs a public domain, port 5061 and a number that Meta allows to take calls.
+- A company with AI and calls but without Meta is tested on its own: everything about Meta itself is closed there, also in the API.
+- Deepgram and ElevenLabs: the requests follow their official Python libraries (7.24 and 2.86), no real account was used. Press “Test” next to a model after the key is saved.
 - The AI ran only against stand-ins for the Claude API and for services in the format of OpenAI. How well a model hears Urdu or a dialect must be tried with real customers. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - AI on the phone: how natural it sounds, how fast real services answer (the stand-ins answer at once) and how well they hear people on a bad line must be tried with real accounts and callers.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.

@@ -548,7 +548,7 @@ func saying(b []byte) string {
 			v = l[0]
 		}
 		if o, ok := v.(m); ok {
-			for _, k := range []string{"error", "message", "detail"} {
+			for _, k := range []string{"error", "message", "detail", "err_msg"} {
 				switch x := o[k].(type) {
 				case string:
 					return x

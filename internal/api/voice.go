@@ -144,6 +144,9 @@ func (s *Server) speak(ctx context.Context, j aiJob, voice, manner, text string)
 	var wav []byte
 	err = s.voiceRun(ctx, j, v, func(c ai.Client) (ai.Usage, float64, float64, error) {
 		b, err := c.Speak(ctx, ai.SpeakRequest{Model: v.m.Model, Voice: first(voice, v.m.Voice), Text: text, Manner: manner})
+		if err != nil && j.call != 0 && voice != "" && v.m.Voice != "" && voice != v.m.Voice && ctx.Err() == nil { // a voice with a wrong name must not end a call
+			b, err = c.Speak(ctx, ai.SpeakRequest{Model: v.m.Model, Voice: v.m.Voice, Text: text, Manner: manner})
+		}
 		if err == nil {
 			wav, err = sound(ctx, b, "wav")
 		}
@@ -452,6 +455,13 @@ func (s *Server) voiceTry(r *http.Request, id *Ident) (any, error) {
 func (s *Server) voiceRoutes() {
 	s.handle("GET /api/ai/voice", "ai.edit", s.voiceGet)
 	s.handle("PUT /api/ai/voice", "ai.edit", s.voiceSet)
+	s.handle("GET /api/ai/voice/names", "ai.edit", func(r *http.Request, id *Ident) (any, error) {
+		v, err := s.voiceGate(r.Context(), id.Company, "speak", 1) // a price is no reason to hide the voices
+		if err != nil {
+			return []ai.VoiceName{}, nil
+		}
+		return s.voiceNames(r.Context(), v.m.Provider, deref(v.m.Company), v.m.Kind, v.m.Base, v.m.Header, v.m.Enc), nil
+	})
 	s.handle("POST /api/ai/voice/try", "ai.edit", s.voiceTry)
 	s.handle("POST /api/messages/hear/{id}", "ai.use", s.inboxHear)
 }

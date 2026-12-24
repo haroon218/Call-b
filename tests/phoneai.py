@@ -5,7 +5,7 @@ from live import ROOT, api, act, setup, call_in, call_row, ended, last_id, new_c
 from ai import U, aim
 from ready import ai_ready
 from providers import OKEY, P, B, refused
-from voice import speech
+from voice import oai, speech
 HEARD = ROOT + "/run/world/heard"; NUM = "922135550199"; g = {}
 def raw(): return json.loads(urllib.request.urlopen("http://127.0.0.1:9200/_log").read())
 def q(s): r = sql(s); return json.loads(r) if r else None
@@ -160,6 +160,27 @@ def t_whatsapp():
     line(dest_type="ai", dest_id=g["a"])
     try: w = ring("stay", name="Zahid"); n = by(w); hears(n, "Welcome to", secs=40); x = ai_call(n); assert x["conversation_id"] == call_row(n)["conversation_id"] and sql(f"SELECT kind FROM conversations WHERE id={x['conversation_id']}") == "dm", x; api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"}); ended(n)
     finally: line()
+
+def t_voices():
+    "Deepgram listens and ElevenLabs speaks, each in its own format, in a real call"
+    root = B.removesuffix("/oai/v1"); was = json.loads(sql("SELECT json_build_object('hear_id',hear_id,'speak_id',speak_id) FROM ai_platform")); new = lambda k, path: api("super", "POST", P("providers"), {"name": f"{k} {U}", "kind": k, "base_url": root + path, "key": OKEY})["id"]
+    d, e = new("deepgram", "/dg/v1"), new("elevenlabs", "/el/v1")
+    try:
+        assert api("super", "GET", P(f"providers/{d}/models")) == ["nova-dev", "aura-dev-orion-en", "aura-dev-thalia-en"] and api("super", "GET", P(f"providers/{e}/models")) == ["eleven_dev"]
+        assert {"id": "v0iceSarah", "name": "Sarah, female, british"} in api("super", "GET", P(f"providers/{e}/voices"))
+        refused("job", "super", "POST", P("models"), {"provider_id": d, "model": "nova-dev", "job": "chat", "enabled": True}); refused("voice", "super", "POST", P("models"), {"provider_id": e, "model": "eleven_dev", "job": "speak", "enabled": True})
+        ears = [speech(d, "nova-dev", "hear", unit=.0043), speech(e, "scribe_dev", "hear", unit=.004)]; mouths = [speech(d, "aura-dev-thalia-en", "speak", unit=30), speech(e, "eleven_dev", "speak", voice="v0iceSarah", unit=50)]
+        for m in ears: aim("/_say", {"text": ["this is a test"]}); assert "this is a test" in api("super", "POST", P(f"models/{m}/check"), {})["text"]
+        for m in mouths: assert api("super", "POST", P(f"models/{m}/check"), {})["text"] == "The voice works."
+        for ear, mouth, a, b in ((ears[0], mouths[1], "/v1/listen", "/v1/text-to-speech/v0iceSarah"), (ears[1], mouths[0], "/v1/speech-to-text", "/v1/speak")):
+            api("super", "PUT", "/platform/ai", {"hear_id": ear, "speak_id": mouth}); api("admin", "PATCH", f"/r/phone_agents/{g['a']}", {"voice": "a wrong name"})
+            c = Caller(); hears(c.id, "Welcome to"); c.say("What is the return time of furniture?"); hears(c.id, "fourteen days"); assert max(c.loud()) > 500, "the caller hears the voice"; c.hangup(); ended(c.id)
+            used = [x.get("at") for x in oai()]; assert a in used and b in used, used[-8:]
+            assert float(sql(f"SELECT sum(cost) FROM ai_runs WHERE call_id={c.id} AND purpose='speak'")) > 0
+        assert "v0iceSarah" not in json.dumps(api("admin", "GET", "/ai/voice/names")) and "aura-dev-thalia-en" in json.dumps(api("admin", "GET", "/ai/voice/names"))
+    finally:
+        api("super", "PUT", "/platform/ai", was); api("admin", "PATCH", f"/r/phone_agents/{g['a']}", {"voice": ""})
+        for x in (d, e): api("super", "DELETE", P(f"providers/{x}"))
 
 def t_hidden():
     "The pseudo account of the phone is never seen"

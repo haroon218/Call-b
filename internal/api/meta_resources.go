@@ -7,7 +7,7 @@ import (
 )
 
 func metaResources() {
-	define(&Resource{Name: "meta_accounts", Label: "Meta accounts", One: "account", Table: "meta_accounts", View: "inbox.view", Edit: "meta.edit", Order: "t.channel,t.name", Empty: "Connect a WhatsApp number, Facebook page, Instagram account or ad account.",
+	define(&Resource{Name: "meta_accounts", Module: "meta", Label: "Meta accounts", One: "account", Table: "meta_accounts", View: "inbox.view", Edit: "meta.edit", Order: "t.channel,t.name", Empty: "Connect a WhatsApp number, Facebook page, Instagram account or ad account.",
 		Extra: "t.public_id, t.last_event_at, CASE WHEN current_setting('app.show_verify',true)='1' THEN t.verify_token END AS verify_token",
 		Fields: []Field{f("channel", "Channel", "enum").E("whatsapp", "facebook", "instagram", "ads").R().O().L(), f("name", "Name", "text").R().L(),
 			f("external_id", "Account ID", "text").R().L().H("WhatsApp: phone number ID. Facebook: page ID. Instagram: professional account ID. Ads: ad account ID without act_."), f("waba_id", "WhatsApp Business account ID", "text").When("channel=whatsapp"),
@@ -29,7 +29,7 @@ func metaResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "wa_templates", Label: "WhatsApp templates", One: "template", Table: "wa_templates", View: "inbox.view", Edit: "meta.edit", Search: []string{"name", "body"}, Order: "t.name", Empty: "Write a template, or sync the ones you already have in Meta.",
+	define(&Resource{Name: "wa_templates", Module: "meta", Label: "WhatsApp templates", One: "template", Table: "wa_templates", View: "inbox.view", Edit: "meta.edit", Search: []string{"name", "body"}, Order: "t.name", Empty: "Write a template, or sync the ones you already have in Meta.",
 		Extra: "t.external_id",
 		Fields: []Field{f("account_id", "WhatsApp account", "ref").To("meta_accounts").R().O().L(), f("name", "Name", "text").R().O().L().H("Small letters, digits and _ only."), f("language", "Language", "text").D("en_US").O().L(), f("category", "Category", "enum").E("UTILITY", "MARKETING", "AUTHENTICATION").D("UTILITY").L(),
 			f("header", "Header", "text"), f("body", "Message", "long").R().H("Use {{1}}, {{2}} for values that change."), f("footer", "Footer", "text"), f("buttons", "Buttons", "json").D([]any{}), f("examples", "Example values", "tags").D([]string{}).H("One for each {{number}}. Meta needs them for review."), f("status", "Status", "text").RO().L(), f("reject_reason", "Reason", "text").RO()},
