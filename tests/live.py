@@ -320,6 +320,27 @@ def t_pickup():
         api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]}); forwarding("bilal"); b and api("admin", "DELETE", f"/r/blocked_numbers/{b}")
         api("admin", "PATCH", f"/r/extensions/{me['id']}", {"kind": "sip", "secret": PHONE_PW}); time.sleep(.5); world("pjsip send register r101"); wait("Bilal's phone to be back", lambda: agent("bilal")["registered"], 15)
 
+def t_rooms():
+    "A conference room: desk phones, an invited mobile, an invited colleague, mute, kick, lock, the code from outside, recording, end"
+    quiet(); num = next(n for n in api("admin", "GET", "/r/numbers")["rows"] if n["number"] == "922135550101"); sql("DELETE FROM conference_rooms WHERE name='live room'")
+    k = api("admin", "POST", "/r/conference_rooms", {"name": "live room", "number": "880", "pin": "4321", "record_calls": True})["id"]
+    c, b = api("admin", "POST", "/r/extensions", {"name": "Twice", "number": "880"}, ok=False); assert c == 400 and "conference room" in json.dumps(b), b
+    room = lambda: next(r for r in api("admin", "GET", "/floor")["rooms"] if r["id"] == k); do = lambda op, **kw: api("admin", "POST", f"/rooms/{k}/act", {"op": op, **kw}); names = lambda: sorted(p["name"] for p in room()["people"])
+    try:
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": "room", "dest_id": k}); first = last_id()
+        inside_call("101", "880"); wait("Bilal alone", lambda: len(room()["people"]) == 1); assert agent("bilal")["state"] == "on_call"; inside_call("102", "880"); wait("two people in one bridge", lambda: len(room()["people"]) == 2 and biggest_bridge() >= 2)
+        do("invite", dest={"type": "number", "number": "03005551247"}); do("invite", dest={"type": "extension", "number": "103"}); wait("the mobile and Hamza", lambda: len(room()["people"]) == 4, 25); assert biggest_bridge() >= 4, biggest_bridge()
+        h = next(p for p in room()["people"] if p["name"].startswith("Hamza")); do("mute", call_id=h["call_id"]); assert next(p for p in room()["people"] if p["call_id"] == h["call_id"])["muted"]; do("unmute", call_id=h["call_id"])
+        do("kick", call_id=h["call_id"]); assert ended(h["call_id"])["hangup_by"] == "supervisor"; wait("Hamza free again", lambda: agent("hamza")["state"] != "on_call"); assert len(room()["people"]) == 3
+        a = last_id(); call_in("922135550101", "pin4321", "923005551081"); n = new_call(a); wait("the caller with the code", lambda: any(p["call_id"] == n for p in room()["people"]), 25)
+        a = last_id(); call_in("922135550101", "pin9999", "923005551082"); m = new_call(a); do("lock"); time.sleep(8); assert all(p["call_id"] != m for p in room()["people"]), "a wrong code must not open the door"; api("admin", "POST", f"/calls/{m}/act", {"op": "hangup"}); ended(m)
+        x = inside_call("103", "880"); ended(x, 20); assert "room_refused" in events(x), events(x); assert room()["recording"]
+        api("admin", "POST", f"/calls/{n}/act", {"op": "transfer", "dest": {"type": "queue", "id": int(sql("SELECT id FROM queues WHERE company_id=1 AND name='Sales'"))}}); status(n, "queued"); api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"})
+        do("end"); wait("the room to be empty", lambda: not room()["people"]); wait("the recording", lambda: sql(f"SELECT count(*) FROM recordings r JOIN calls c ON c.id=r.call_id WHERE c.id>{first} AND r.seconds>3") == "1")
+        assert "sy-room" not in pbx("bridge show all")
+    finally:
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]}); quiet(); api("admin", "DELETE", f"/r/conference_rooms/{k}")
+
 def t_mycallback():
     "A person plans a callback for themselves, is reminded, and the call marks it done"
     quiet(); uid = int(sql("SELECT id FROM users WHERE email='bilal@northwind.test'")); c = api("bilal", "POST", "/r/callbacks", {"phone": "923005551047", "user_id": uid, "due_at": "2020-01-01T00:00:00Z", "note": "live"})["id"]

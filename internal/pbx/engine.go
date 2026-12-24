@@ -49,6 +49,8 @@ type Engine struct {
 	queues  map[int64]*Queue
 	parked  map[int64]map[int]*Call
 	dirty   map[int64]bool
+	roomMu  sync.Mutex
+	rooms   map[int64]*room
 	kick    chan struct{}
 	cos     sync.Map // company cache
 	version string
@@ -62,7 +64,7 @@ type Engine struct {
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
 	return &Engine{ctx: context.Background(), AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
 		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{},
-		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, kick: make(chan struct{}, 1)}
+		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, kick: make(chan struct{}, 1)}
 }
 
 func (e *Engine) Start(ctx context.Context) error {

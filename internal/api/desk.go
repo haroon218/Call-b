@@ -281,15 +281,18 @@ func (s *Server) directory(r *http.Request, id *Ident) (any, error) {
 	for _, q := range fl.Queues {
 		queues = append(queues, M{"id": q.ID, "name": q.Name, "ready": q.Ready, "waiting": len(q.Waiting)})
 	}
-	var groups, book json.RawMessage
+	var rooms, groups, book json.RawMessage
 	err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
 		if groups, err = db.List(r.Context(), tx, "SELECT id,name,number FROM ring_groups WHERE enabled ORDER BY name"); err != nil {
+			return
+		}
+		if rooms, err = db.List(r.Context(), tx, "SELECT id,name,number FROM conference_rooms WHERE enabled ORDER BY name"); err != nil {
 			return
 		}
 		book, err = db.List(r.Context(), tx, "SELECT id,name,phone,code,note FROM phonebook ORDER BY name LIMIT 500")
 		return
 	})
-	return M{"people": people, "queues": queues, "groups": groups, "phonebook": book}, err
+	return M{"people": people, "queues": queues, "groups": groups, "rooms": rooms, "phonebook": book}, err
 }
 
 // wrapup saves the outcome of a call.

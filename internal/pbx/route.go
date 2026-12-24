@@ -143,8 +143,12 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 			in, other = Dest{Type: "extension", ID: other.ID}, nil
 		}
 	}
+	if in.Type != "" {
+		e.startInside(l, x, source, dialed, in)
+		return
+	}
 	dir := "outbound"
-	if other != nil || in.Type != "" {
+	if other != nil {
 		dir = "internal"
 	}
 	c, err := e.newCall(x.Company, dir, source, x.Number, dialed)
@@ -154,14 +158,6 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 	}
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET linkedid=$2, agent_id=nullif($3,0) WHERE id=$1", c.ID, l.ID, x.User)
 	c.log(e, "dialed", map[string]any{"by": x.Number, "number": dialed})
-	if in.Type != "" {
-		c.cust, c.name = l, x.Name
-		e.setBusy(x.User, c.ID, true)
-		defer e.setBusy(x.User, c.ID, false)
-		e.answer(c, l)
-		e.route(c, in)
-		return
-	}
 	me := party{leg: l, user: x.User, ext: x}
 	c.mu.Lock()
 	c.user, c.agent = x.User, l
@@ -510,6 +506,8 @@ func (e *Engine) step(c *Call, d Dest) error {
 		return err
 	case "park":
 		return e.park(c, d.By)
+	case "room":
+		return e.toRoom(c, d.ID)
 	}
 	return nil
 }

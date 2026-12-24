@@ -102,6 +102,7 @@ func (s *Server) routes() {
 	h("GET /api/floor", "floor.view", func(r *http.Request, id *Ident) (any, error) { return s.PBX.Floor(r.Context(), id.Company) })
 	h("POST /api/floor/agents/{user}/state", "floor.control", s.setState)
 	h("POST /api/queue/calls/{id}", "floor.control", s.queueCall)
+	h("POST /api/rooms/{id}/act", "floor.control", s.roomAct)
 	h("GET /api/queue/{id}/today", "floor.view", s.queueToday)
 	h("GET /api/queue-agents", "queues.view", s.queueAgents)
 	h("PUT /api/queue-agents", "", s.queueAgentSet)

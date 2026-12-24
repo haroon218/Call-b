@@ -25,7 +25,44 @@ func callbackBefore(h *hook) error {
 	return nil
 }
 
+// numberFree checks a number that colleagues dial. Extensions, queues, ring groups and conference rooms share them.
+func numberFree(h *hook, table, n string) error {
+	if !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(n) {
+		return badField("number", "Use 2 to 6 digits that do not start with 0.")
+	}
+	for t, what := range map[string]string{"extensions": "an extension", "queues": "a queue", "ring_groups": "a ring group", "conference_rooms": "a conference room"} {
+		var used bool
+		h.Tx.QueryRow(h.R.Context(), "SELECT exists(SELECT 1 FROM "+t+" WHERE number=$1 AND NOT ($2 AND id=$3))", n, t == table, h.Row).Scan(&used)
+		if used {
+			return badField("number", n+" is already the number of "+what+".")
+		}
+	}
+	return nil
+}
+
 func callcentreResources() {
+	define(&Resource{Name: "conference_rooms", Module: "calls", Label: "Conference rooms", One: "conference room", Table: "conference_rooms", View: "queues.view", Edit: "callcentre.edit", Search: []string{"name", "number"}, Order: "t.name", Empty: "Colleagues and customers call one number and talk together.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("2 to 6 digits, for example 800. Colleagues dial it. A phone number can lead here too, on the page Numbers."), f("pin", "Code for callers from outside", "text").H("3 to 10 digits. Empty: anyone who calls the phone number gets in."),
+			f("max_people", "Most people at once", "int").D(20).B(2, 100).L(), f("record_calls", "Record every conference", "bool").D(false), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			if v := h.str("number"); v != "" {
+				if err := numberFree(h, "conference_rooms", v); err != nil {
+					return err
+				}
+			}
+			if v := h.str("pin"); v != "" && !regexp.MustCompile(`^[0-9]{3,10}$`).MatchString(v) {
+				return badField("pin", "Use 3 to 10 digits.")
+			}
+			return nil
+		},
+		Remove: func(h *hook) error {
+			var n int
+			h.Tx.QueryRow(h.R.Context(), "SELECT count(*) FROM numbers WHERE dest_type='room' AND dest_id=$1", h.Row).Scan(&n)
+			if n > 0 {
+				return conflict("A phone number leads to this room. Send it somewhere else first.")
+			}
+			return nil
+		}})
 	define(&Resource{Name: "ring_groups", Module: "calls", Label: "Ring groups", One: "ring group", Table: "ring_groups", View: "queues.view", Edit: "callcentre.edit", Search: []string{"name", "number"}, Order: "t.name", Empty: "Ring several people with one number, for example the front desk. For waiting lines with music and statistics use a queue.",
 		Extra: "(SELECT count(*) FROM ring_group_members m WHERE m.group_id=t.id) AS people",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("2 to 6 digits, for example 600. Colleagues dial it."), f("strategy", "Phones ring", "enum").E("all", "order", "random").D("all").L().H("all: together. order: one after the other. random: one after the other in a random order."),
@@ -34,10 +71,8 @@ func callcentreResources() {
 		Before: func(h *hook) error {
 			ctx := h.R.Context()
 			if v, ok := h.Vals["number"].(string); ok && v != "" {
-				var used bool
-				h.Tx.QueryRow(ctx, "SELECT exists(SELECT 1 FROM extensions WHERE number=$1 UNION ALL SELECT 1 FROM queues WHERE number=$1 UNION ALL SELECT 1 FROM ring_groups WHERE number=$1 AND id<>$2)", v, h.Row).Scan(&used)
-				if used || !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(v) {
-					return badField("number", "Use 2 to 6 digits that no extension, queue or group uses.")
+				if err := numberFree(h, "ring_groups", v); err != nil {
+					return err
 				}
 			} else if ok {
 				h.Vals["number"] = nil

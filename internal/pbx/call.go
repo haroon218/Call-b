@@ -167,6 +167,7 @@ type Call struct {
 	priority        int
 	keepSince       time.Time     // waiting time to carry into the next queue
 	left            bool          // the agent hung up while the caller stays, for a survey
+	starter         int64         // the colleague who made an internal call into a queue, group or room
 	forwards        int           // how often the call was forwarded
 	grab            chan *party   // a colleague takes the call while it rings
 	noAgentWithin   time.Duration // campaigns: play a message when no agent is free in time
@@ -192,6 +193,8 @@ type Call struct {
 	consultTo  string
 	members    int // people in a conference besides the agent and customer
 	slot       int
+	room       int64 // conference room
+	roomName   string
 	hangupBy   string
 	monitors   map[int64]*monitor
 	answeredAt time.Time
@@ -322,6 +325,8 @@ type View struct {
 	Members   int               `json:"members"`
 	Recording bool              `json:"recording"`
 	Slot      int               `json:"slot,omitempty"`
+	Room      int64             `json:"room_id,omitempty"`
+	RoomName  string            `json:"room,omitempty"`
 	Monitors  []int64           `json:"monitors"`
 	Vars      map[string]string `json:"vars"`
 }
@@ -338,7 +343,7 @@ func (e *Engine) view(c *Call) View {
 		un = a.Name
 	}
 	v := View{ID: c.ID, Dir: c.Dir, Source: c.Source, From: c.From, To: c.To, Phone: c.Outside(), Name: c.name, Contact: c.contact, Status: c.status, Queue: c.queue, QueueName: qn, User: c.user, UserName: un,
-		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Monitors: []int64{}, Vars: c.pub}
+		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub}
 	if !c.queuedAt.IsZero() {
 		t := c.queuedAt
 		v.Queued = &t

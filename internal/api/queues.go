@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/pbx"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -25,6 +26,30 @@ func (s *Server) queueCall(r *http.Request, id *Ident) (any, error) {
 		return nil, s.pbxErr(err)
 	}
 	s.audit(r, id, "queue_"+in.Op, "calls", call, M{"priority": in.Priority, "user_id": in.User})
+	return nil, nil
+}
+
+// roomAct lets a supervisor run a conference.
+func (s *Server) roomAct(r *http.Request, id *Ident) (any, error) {
+	room, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Op   string   `json:"op"`
+		Call int64    `json:"call_id"`
+		Dest pbx.Dest `json:"dest"`
+	}
+	if err = body(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Dest.Type == "number" {
+		in.Dest.Number = cleanNumber(in.Dest.Number)
+	}
+	if err = s.PBX.RoomAct(id.Company, room, id.User, in.Op, in.Call, in.Dest); err != nil {
+		return nil, s.pbxErr(err)
+	}
+	s.audit(r, id, "room_"+in.Op, "conference_rooms", room, M{"call_id": in.Call, "number": in.Dest.Number})
 	return nil, nil
 }
 

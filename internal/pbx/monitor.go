@@ -255,6 +255,10 @@ func (e *Engine) checkDest(company int64, d Dest) error {
 		if e.DB.Sys.QueryRow(e.ctx, "SELECT true FROM ring_groups WHERE id=$1 AND company_id=$2 AND enabled", d.ID, company).Scan(&ok); !ok {
 			return errors.New("choose a ring group")
 		}
+	case "room":
+		if e.roomInfo(company, d.ID) == nil {
+			return errors.New("choose a conference room")
+		}
 	case "flow":
 		if _, err := e.loadFlow(company, d.ID); err != nil {
 			return err

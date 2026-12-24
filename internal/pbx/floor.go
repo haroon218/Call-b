@@ -54,6 +54,7 @@ type Floor struct {
 	Queues []QueueView `json:"queues"`
 	Agents []AgentView `json:"agents"`
 	Calls  []View      `json:"calls"`
+	Rooms  []RoomView  `json:"rooms"`
 }
 
 // Floor is a full picture of what happens in a company right now, with today's numbers.
@@ -106,7 +107,7 @@ func (e *Engine) Floor(ctx context.Context, company int64) (*Floor, error) {
 	}
 	rows.Close()
 
-	f := &Floor{At: time.Now(), Online: e.Online(), Queues: []QueueView{}, Agents: []AgentView{}, Calls: []View{}}
+	f := &Floor{At: time.Now(), Online: e.Online(), Queues: []QueueView{}, Agents: []AgentView{}, Calls: []View{}, Rooms: e.roomViews(company)}
 	live := []*Call{}
 	e.mu.Lock()
 	for _, q := range e.queues {

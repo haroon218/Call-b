@@ -251,8 +251,10 @@ func init() {
 		Fields: []Field{f("number", "Number", "text").R().L().H("2 to 6 digits, for example 101."), f("name", "Name", "text").R().L(), f("user_id", "Person", "ref").To("users").L(), f("kind", "Phone", "enum").E("webrtc", "sip").D("webrtc").L().H("webrtc: softphone in the browser. sip: desk phone or app."),
 			f("secret", "SIP password", "secret").When("kind=sip").H("Leave empty to create one. It is shown once."), f("ring_seconds", "Ring for (seconds)", "int").D(25).B(5, 120), f("voicemail", "Voicemail", "bool").D(true).L(), f("record_calls", "Record calls", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
-			if n, ok := h.Vals["number"].(string); ok && !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(n) {
-				return badField("number", "Use 2 to 6 digits that do not start with 0.")
+			if n, ok := h.Vals["number"].(string); ok {
+				if err := numberFree(h, "extensions", n); err != nil {
+					return err
+				}
 			}
 			if h.New && h.str("kind") == "sip" && h.str("secret") == "" {
 				h.Vals["secret"] = secure.Token(15)
@@ -357,7 +359,7 @@ func init() {
 		}})
 
 	define(&Resource{Name: "numbers", Label: "Numbers", One: "number", Table: "numbers", View: "telephony.view", Edit: "telephony.edit", Search: []string{"number", "label"}, Order: "t.number", Empty: "Add your phone numbers and choose where their calls go.",
-		Fields: []Field{f("number", "Number", "phone").R().L().H("Exactly as the provider sends it, for example 922135550100."), f("label", "Label", "text").L(), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("dest_type", "Calls go to", "enum").E("flow", "queue", "extension", "group").L(), f("dest_id", "Destination", "int")},
+		Fields: []Field{f("number", "Number", "phone").R().L().H("Exactly as the provider sends it, for example 922135550100."), f("label", "Label", "text").L(), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("dest_type", "Calls go to", "enum").E("flow", "queue", "extension", "group", "room").L(), f("dest_id", "Destination", "int")},
 		Before: func(h *hook) error {
 			ctx := h.R.Context()
 			if v, ok := h.Vals["number"].(string); ok {
@@ -380,7 +382,7 @@ func init() {
 			t, hasT := h.Vals["dest_type"].(string)
 			d := h.str("dest_id")
 			if hasT && t != "" {
-				tbl := map[string]string{"flow": "flows", "queue": "queues", "extension": "extensions", "group": "ring_groups"}[t]
+				tbl := map[string]string{"flow": "flows", "queue": "queues", "extension": "extensions", "group": "ring_groups", "room": "conference_rooms"}[t]
 				var ok bool
 				if h.Tx.QueryRow(ctx, "SELECT true FROM "+tbl+" WHERE id=$1::text::bigint", d).Scan(&ok); !ok {
 					return badField("dest_id", "Choose where calls to this number go.")
@@ -417,12 +419,11 @@ func init() {
 				return badField("moh_class", "Use letters, digits, - and _ only.")
 			}
 			if n := h.str("number"); n != "" {
-				var taken bool
-				h.Tx.QueryRow(h.R.Context(), "SELECT exists(SELECT 1 FROM extensions WHERE number=$1) OR exists(SELECT 1 FROM queues WHERE number=$1 AND id<>$2)", n, h.Row).Scan(&taken)
-				if taken || !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(n) {
-					return badField("number", "Use 2 to 6 digits that no extension or queue uses.")
+				if err := numberFree(h, "queues", n); err != nil {
+					return err
 				}
 			}
+
 			return nil
 		}})
 	define(&Resource{Name: "queue_members", Label: "Agents", One: "agent", Table: "queue_members", View: "queues.view", Edit: "queues.edit", Order: "t.level,t.id", Empty: "Nobody answers this queue yet.",
@@ -512,7 +513,7 @@ func init() {
 		}})
 	define(&Resource{Name: "orders", Label: "Orders", One: "order", Table: "orders", View: "orders.view", Edit: "orders.edit", NoCreate: true, Search: []string{"number", "customer_name", "phone", "external_id"}, Empty: "Orders appear here when a connected shop or the API sends them.",
 		Extra: "t.items, t.address, t.last_call_id, t.variables",
-		Fields: []Field{f("number", "Order", "text").RO().L(), f("customer_name", "Customer", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("store_id", "Store", "ref").To("stores").RO().L(),
+		Fields: []Field{f("number", "Order", "text").RO().L(), f("customer_name", "Buyer", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("store_id", "Store", "ref").To("stores").RO().L(),
 			f("status", "Status", "enum").E("pending", "calling", "confirmed", "cancelled", "change_requested", "agent", "no_answer", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("next_attempt_at", "Next try", "ts").RO(), f("decided_at", "Decided", "ts").RO(), f("created_at", "Received", "ts").RO().L()},
 		Done: func(h *hook) error {
 			if h.str("status") != "" && h.S.OrderDecided != nil {
