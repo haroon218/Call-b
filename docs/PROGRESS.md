@@ -30,6 +30,17 @@ Second round:
 - [x] 19 Call forwarding, ring groups, personal callbacks, missed calls, phone book, blocked callers, call pickup, do not disturb
 - [x] 20 New dialer, call card and agent desk
 
+Third round (rules from the user: a page for each sidebar entry, no tabs inside pages, modules stay separate, no green anywhere, screenshots of every new screen):
+
+- [ ] 21 Queue control: page with every waiting caller, change priority, move, give to an agent; what each agent does; warnings
+- [ ] 22 Queue sign-in: agents sign in and out of single queues (desk and phone code); page that assigns queues to agents
+- [ ] 23 Phone health for the platform owner (and for a company): diagnosis with cause and fix, history of warnings, call quality
+- [ ] 24 Carriers: carrier, its numbers, and platform-wide dialing prefixes, all from the screen
+- [ ] 25 Click to call everywhere in the CRM, only where calling is allowed; CRM without any calling
+- [ ] 26 Switchboard and conference rooms (from 3CX and RingCentral)
+- [ ] 27 New look without green, new sign-in page
+- [ ] 28 Every module alone: platform owner creates the company, admin creates an agent, both sign in, every page and the main job of the module; with real calls
+
 ## What was tested, and how
 
 - Real SIP calls between two Asterisk servers (`tests/live.py`, 20 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).

@@ -1,7 +1,9 @@
 package pbx
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"time"
 )
@@ -13,6 +15,15 @@ type WaitView struct {
 	Since    time.Time `json:"since"`
 	Priority int       `json:"priority"`
 	Ringing  bool      `json:"ringing"`
+	Only     int64     `json:"for_user"` // kept for this agent
+	Contact  int64     `json:"contact_id"`
+}
+
+// Member is one agent's place in a queue.
+type Member struct {
+	User  int64 `json:"user_id"`
+	Level int   `json:"level"`
+	In    bool  `json:"signed_in"`
 }
 
 type QueueView struct {
@@ -22,6 +33,10 @@ type QueueView struct {
 	MaxWait   int        `json:"max_wait"`
 	Strategy  string     `json:"strategy"`
 	Waiting   []WaitView `json:"waiting"`
+	Members   []Member   `json:"members"`
+	Priority  int        `json:"priority"`
+	WarnCount int        `json:"warn_waiting"`
+	WarnSecs  int        `json:"warn_seconds"`
 	Ready     int        `json:"ready"`
 	Busy      int        `json:"busy"`
 	Paused    int        `json:"paused"`
@@ -99,9 +114,12 @@ func (e *Engine) Floor(ctx context.Context, company int64) (*Floor, error) {
 			continue
 		}
 		s := stats[q.ID]
-		v := QueueView{ID: q.ID, Name: q.Name, SLA: q.SLA, MaxWait: q.MaxWait, Strategy: q.Strategy, Waiting: []WaitView{}, Offered: s.offered, Answered: s.answered, InSLA: s.sla, Abandoned: s.lost, AvgWait: s.wait, AvgTalk: s.talk}
-		for u := range q.members {
-			if a := e.agents[u]; a != nil {
+		v := QueueView{ID: q.ID, Name: q.Name, SLA: q.SLA, MaxWait: q.MaxWait, Strategy: q.Strategy, Waiting: []WaitView{}, Members: []Member{}, Priority: q.Priority, WarnCount: q.WarnWaiting, WarnSecs: q.WarnSecs, Offered: s.offered, Answered: s.answered, InSLA: s.sla, Abandoned: s.lost, AvgWait: s.wait, AvgTalk: s.talk}
+		for u, lvl := range q.members {
+			if e.agents[u] != nil {
+				v.Members = append(v.Members, Member{u, lvl, !q.out[u]})
+			}
+			if a := e.agents[u]; a != nil && !q.out[u] {
 				switch a.effective() {
 				case "available":
 					if a.Registered {
@@ -116,12 +134,12 @@ func (e *Engine) Floor(ctx context.Context, company int64) (*Floor, error) {
 				}
 			}
 		}
-		for _, n := range q.waiting {
+		slices.SortFunc(v.Members, func(a, b Member) int { return cmp.Or(a.Level-b.Level, int(a.User-b.User)) })
+		for _, n := range rank(q.waiting) {
 			n.c.mu.Lock()
-			v.Waiting = append(v.Waiting, WaitView{Call: n.c.ID, From: n.c.Outside(), Name: n.c.name, Since: n.since, Priority: n.priority, Ringing: n.offering})
+			v.Waiting = append(v.Waiting, WaitView{Call: n.c.ID, From: n.c.Outside(), Name: n.c.name, Since: n.since, Priority: n.priority, Ringing: n.offering, Only: n.only, Contact: n.c.contact})
 			n.c.mu.Unlock()
 		}
-		sort.Slice(v.Waiting, func(i, j int) bool { return v.Waiting[i].Since.Before(v.Waiting[j].Since) })
 		f.Queues = append(f.Queues, v)
 	}
 	for _, a := range e.agents {

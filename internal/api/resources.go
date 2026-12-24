@@ -366,11 +366,11 @@ func init() {
 
 	// ── queues ──
 	define(&Resource{Name: "queues", Label: "Queues", One: "queue", Table: "queues", View: "queues.view", Edit: "queues.edit", Search: []string{"name"}, Order: "t.name", Empty: "Create a queue and add agents to it.",
-		Extra: "(SELECT count(*) FROM queue_members m WHERE m.queue_id=t.id) AS members",
+		Extra: "(SELECT count(*) FROM queue_members m WHERE m.queue_id=t.id) AS members,(SELECT count(*) FROM queue_members m WHERE m.queue_id=t.id AND m.signed_in) AS signed_in",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("Agents can dial or transfer to it."), f("strategy", "Ring order", "enum").E("longest_idle", "round_robin", "fewest_calls", "ring_all", "skills", "linear", "random").D("longest_idle").L(),
 			f("ring_seconds", "Ring each agent for (seconds)", "int").D(20).B(5, 120), f("wrapup_seconds", "Wrap-up after a call (seconds)", "int").D(20).B(0, 900), f("sla_seconds", "Answer target (seconds)", "int").D(20).B(1, 3600).L(), f("max_wait_seconds", "Longest wait (seconds)", "int").D(300).B(5, 7200), f("max_waiting", "Most callers waiting", "int").D(50).B(1, 1000),
 			f("priority", "Priority", "int").D(0).B(-100, 100).H("Higher is served first when agents work in several queues."), f("required_skill", "Skill needed", "text").When("strategy=skills"), f("moh_class", "Music on hold", "text").D("default"), f("welcome_audio_id", "Welcome message", "ref").To("audio_files"),
-			f("announce_position", "Tell callers their position", "bool").D(true), f("announce_seconds", "Every (seconds)", "int").D(45).B(15, 600), f("callback_enabled", "Offer a call back", "bool").D(false).H("Callers can press 1 to keep their place and be called back."), f("record_calls", "Record calls", "bool").D(true), f("script", "Agent script", "long").H("Shown to the agent. Use {{name}}, {{phone}} or any call variable."), f("enabled", "Enabled", "bool").D(true).L()},
+			f("announce_position", "Tell callers their position", "bool").D(true), f("announce_seconds", "Every (seconds)", "int").D(45).B(15, 600), f("callback_enabled", "Offer a call back", "bool").D(false).H("Callers can press 1 to keep their place and be called back."), f("record_calls", "Record calls", "bool").D(true), f("open_join", "Agents may join by themselves", "bool").D(false), f("warn_waiting", "Warn when callers wait: more than", "int").D(5).B(1, 1000), f("warn_seconds", "Warn when someone waits (seconds)", "int").D(60).B(5, 7200), f("script", "Agent script", "long").H("Shown to the agent. Use {{name}}, {{phone}} or any call variable."), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if !regexp.MustCompile(`^[A-Za-z0-9_-]*$`).MatchString(h.str("moh_class")) {
 				return badField("moh_class", "Use letters, digits, - and _ only.")
@@ -385,7 +385,7 @@ func init() {
 			return nil
 		}})
 	define(&Resource{Name: "queue_members", Label: "Agents", One: "agent", Table: "queue_members", View: "queues.view", Edit: "queues.edit", Order: "t.level,t.id", Empty: "Nobody answers this queue yet.",
-		Fields: []Field{f("queue_id", "Queue", "ref").To("queues").R().O(), f("user_id", "Person", "ref").To("users").R().L().O(), f("level", "Level", "int").D(1).B(1, 10).L().H("Level 1 rings first.")}})
+		Fields: []Field{f("queue_id", "Queue", "ref").To("queues").R().O(), f("user_id", "Person", "ref").To("users").R().L().O(), f("level", "Level", "int").D(1).B(1, 10).L().H("Level 1 rings first."), f("signed_in", "Signed in", "bool").D(true).L()}})
 	define(&Resource{Name: "callbacks", Label: "Callbacks", One: "callback", Table: "callbacks", View: "callbacks.view", Edit: "callbacks.view", Order: "t.status IN ('done','failed'), t.due_at", Empty: "Callers who asked for a call back appear here.",
 		Fields: []Field{f("phone", "Phone", "phone").R().O().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("queue_id", "Queue", "ref").To("queues").L().H("The system calls as soon as an agent of this queue is free."), f("user_id", "Person", "ref").To("users").L().H("This person gets a reminder and calls."), f("due_at", "When", "ts").L(), f("note", "Note", "text").L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("done_at", "Called at", "ts").RO()},
 		Before: callbackBefore})

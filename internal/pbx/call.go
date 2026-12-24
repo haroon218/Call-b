@@ -159,6 +159,7 @@ type Call struct {
 	onConnect       func()
 	onEnd           func(c *Call)
 	priority        int
+	keepSince       time.Time     // waiting time to carry into the next queue
 	left            bool          // the agent hung up while the caller stays, for a survey
 	forwards        int           // how often the call was forwarded
 	grab            chan *party   // a colleague takes the call while it rings

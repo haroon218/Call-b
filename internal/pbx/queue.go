@@ -21,7 +21,9 @@ type Queue struct {
 	AnnounceEvery          int
 	Announce, Callback     bool
 	Record, Enabled        bool
-	members                map[int64]int // user -> level
+	members                map[int64]int  // user -> level
+	out                    map[int64]bool // members who are signed out of this queue
+	WarnWaiting, WarnSecs  int
 	waiting                []*entry
 	cursor                 int64 // last user served, for round robin
 }
@@ -35,29 +37,34 @@ type entry struct {
 	cancel   context.CancelFunc
 	won      chan *party
 	offering bool
+	only     int64 // a supervisor chose this agent
 	tried    map[int64]int
 }
 
 func (e *Engine) loadQueue(id int64) *Queue {
-	q := &Queue{ID: id, members: map[int64]int{}}
+	q := &Queue{ID: id, members: map[int64]int{}, out: map[int64]bool{}}
 	var welcome *int64
-	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled FROM queues WHERE id=$1`, id).
-		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled)
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds FROM queues WHERE id=$1`, id).
+		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled, &q.WarnWaiting, &q.WarnSecs)
 	if err != nil {
 		return nil
 	}
 	if welcome != nil {
 		q.Welcome = *welcome
 	}
-	rows, err := e.DB.Sys.Query(e.ctx, "SELECT user_id,level FROM queue_members WHERE queue_id=$1", id)
+	rows, err := e.DB.Sys.Query(e.ctx, "SELECT user_id,level,signed_in FROM queue_members WHERE queue_id=$1", id)
 	if err != nil {
 		return nil
 	}
 	for rows.Next() {
 		var u int64
 		var l int
-		rows.Scan(&u, &l)
+		var in bool
+		rows.Scan(&u, &l, &in)
 		q.members[u] = l
+		if !in {
+			q.out[u] = true
+		}
 	}
 	rows.Close()
 	e.mu.Lock()
@@ -163,7 +170,7 @@ func (e *Engine) candidates(q *Queue, tried map[int64]int) []candidate { // call
 	out := []candidate{}
 	for u, lvl := range q.members {
 		a := e.agents[u]
-		if a == nil || !a.free() {
+		if a == nil || !a.free() || q.out[u] {
 			continue
 		}
 		c := candidate{User: u, Level: lvl, Tried: tried[u], Idle: a.IdleFrom, Handled: a.Handled}
@@ -218,11 +225,25 @@ func (e *Engine) dispatch() {
 		return a.n.since.Before(b.n.since)
 	})
 	for _, it := range items {
-		cs := order(it.q.Strategy, e.candidates(it.q, it.n.tried), it.q.cursor)
+		var cs []candidate
+		if u := it.n.only; u != 0 { // a supervisor chose: also someone on a break or outside the queue
+			a := e.agents[u]
+			if a == nil || a.State == "offline" || a.Ext == nil || !a.Registered {
+				it.n.only = 0
+				e.dirty[it.q.Company] = true
+				continue
+			}
+			if a.call != 0 || a.ringing != 0 || a.State == "wrapup" {
+				continue // wait for them
+			}
+			cs = []candidate{{User: u}}
+		} else {
+			cs = order(it.q.Strategy, e.candidates(it.q, it.n.tried), it.q.cursor)
+		}
 		if len(cs) == 0 {
 			continue
 		}
-		if it.q.Strategy == "ring_all" {
+		if it.q.Strategy == "ring_all" && it.n.only == 0 {
 			lvl, tried := cs[0].Level, cs[0].Tried
 			n := 0
 			for n < len(cs) && cs[n].Level == lvl && cs[n].Tried == tried && n < 30 {
@@ -280,6 +301,9 @@ func (e *Engine) offer(q *Queue, n *entry, ps []*party) {
 		}
 	}
 	n.offering = false
+	if win == nil {
+		n.only = 0 // not there: back to everyone
+	}
 	e.mu.Unlock()
 	if win == nil {
 		if n.ctx.Err() == nil {
@@ -403,6 +427,9 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 	c.setStatus(e, "queued")
 	c.log(e, "queued", map[string]any{"queue": q.Name})
 	ctx, cancel := context.WithCancel(c.cust.ctx)
+	if !c.keepSince.IsZero() { // moved from another queue: the time already waited counts
+		now, c.keepSince = c.keepSince, time.Time{}
+	}
 	n := &entry{c: c, since: now, priority: priority, ctx: ctx, cancel: cancel, won: make(chan *party, 1), tried: map[int64]int{}}
 	e.mu.Lock()
 	q.waiting = append(q.waiting, n)
@@ -471,6 +498,9 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 			case "transfer":
 				m.reply <- nil
 				e.moh(c.cust, "", false)
+				if m.dest.Type == "queue" {
+					c.keepSince = n.since
+				}
 				c.log(e, "transferred", map[string]any{"to": m.dest, "kind": "from_queue", "by": m.user})
 				return nil, "", moved{m.dest}
 			default:
@@ -519,7 +549,7 @@ func (e *Engine) position(q *Queue, n *entry) int {
 	defer e.mu.Unlock()
 	pos := 1
 	for _, x := range q.waiting {
-		if x != n && (x.priority > n.priority || x.priority == n.priority && x.since.Before(n.since)) {
+		if x != n && ahead(x, n) {
 			pos++
 		}
 	}

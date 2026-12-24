@@ -346,6 +346,37 @@ def t_billing():
     finally:
         q = lambda v: "null" if v is None else f"'{v}'"; sql("UPDATE companies SET " + ",".join(f"{a}={q(b)}" for a, b in keep.items()) + " WHERE id=1"); sql(f"UPDATE trunks SET cost_deck_id={tr[1] or 'null'} WHERE company_id=1"); sql(f"DELETE FROM rate_decks WHERE id IN ({price},{cost})")
 
+def t_control():
+    "Queue control: serving order, priority of a waiting caller, one agent only, move with the time kept, sign-in per queue"
+    quiet(); me = {u: agent(u)["user_id"] for u in AG}; num = next(n for n in api("admin", "GET", "/r/numbers")["rows"] if n["number"] == "922135550101")
+    rows = api("admin", "GET", "/r/queues?size=50")["rows"]; q1 = next(q for q in rows if q["name"] == "Sales"); q2 = next(q for q in rows if q["id"] != q1["id"] and q["enabled"])
+    was = sql(f"SELECT coalesce(json_agg(m),'[]') FROM queue_members m WHERE company_id=1")
+    line = lambda q: [w["call_id"] for w in next(x for x in api("bilal", "GET", "/floor")["queues"] if x["id"] == q["id"])["waiting"]]
+    do = lambda n, op, **k: api("bilal", "POST", f"/queue/calls/{n}", {"op": op, **k})
+    cells = lambda *c: api("admin", "PUT", "/queue-agents", {"set": [dict(zip(("queue_id", "user_id", "level", "signed_in"), x)) for x in c]})
+    try:
+        cells(*[(q["id"], me[u], 1, True) for q in (q1, q2) for u in AG]); api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": "queue", "dest_id": q1["id"]})
+        ns = []
+        for i in range(3): a = last_id(); call_in("922135550101", "stay", f"92300555107{i}"); ns.append(new_call(a)); status(ns[-1], "queued"); time.sleep(.3)
+        x, y, z = ns; assert line(q1) == [x, y, z], line(q1)
+        do(z, "first"); assert line(q1) == [z, x, y]; do(z, "down"); assert line(q1) == [x, z, y]; do(y, "priority", priority=50); assert line(q1) == [y, x, z], line(q1); do(y, "last"); assert line(q1) == [x, z, y]; do(y, "up"); assert line(q1) == [x, y, z]
+        code, _ = api("ayesha", "POST", f"/queue/calls/{x}", {"op": "first"}, ok=False); assert code == 403, "an agent may not change the order"
+        since = next(w for w in next(k for k in api("bilal", "GET", "/floor")["queues"] if k["id"] == q1["id"])["waiting"] if w["call_id"] == x)["since"]
+        act("bilal", x, "transfer", type="queue", id=q2["id"]); wait("the caller to be in the other queue", lambda: line(q2) == [x]); assert line(q1) == [y, z]
+        assert next(w for w in next(k for k in api("bilal", "GET", "/floor")["queues"] if k["id"] == q2["id"])["waiting"])["since"] == since, "the waiting time started again"
+        # Hamza is on a break, and still gets the caller meant for him. Everyone else is passed over.
+        state("hamza", "break", "Tea"); do(z, "give", user_id=me["hamza"]); v = status(z, "talking"); assert v["user_id"] == me["hamza"], v; act("hamza", z, "hangup"); ended(z)
+        # Ayesha signs out of the first queue: she is free, but only the second queue reaches her.
+        api("ayesha", "PUT", "/desk/queues", {"queue_id": q1["id"], "signed_in": False}); assert q1["id"] not in agent("ayesha")["signed_in"] and q1["id"] in agent("ayesha")["queues"]
+        state("ayesha", "available"); v = status(x, "talking"); assert v["user_id"] == me["ayesha"]; act("ayesha", x, "hangup"); ended(x); state("ayesha", "available"); time.sleep(3); assert line(q1) == [y], "a signed out agent was rung"
+        if q1["number"]:
+            world(f"channel originate PJSIP/*45{q1['number']}@e102 extension stay@phone"); v = status(y, "talking", 25); assert v["user_id"] == me["ayesha"]; act("ayesha", y, "hangup"); ended(y)
+            state("ayesha", "available"); world(f"channel originate PJSIP/*46@e102 extension stay@phone"); wait("*46 to sign out everywhere", lambda: not agent("ayesha")["signed_in"] and agent("ayesha")["state"] == "offline")
+        assert "queue_first" in events(z) and "queue_give" in events(z), events(z)
+    finally:
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]})
+        ids = ",".join(str(m["id"]) for m in json.loads(was)) or "0"; sql(f"DELETE FROM queue_members WHERE company_id=1 AND id NOT IN ({ids}); UPDATE queue_members SET signed_in=true WHERE company_id=1"); api("admin", "PUT", "/queue-agents", {"set": [{"queue_id": m["queue_id"], "user_id": m["user_id"], "level": m["level"], "signed_in": m["signed_in"]} for m in json.loads(was)]})
+
 if __name__ == "__main__":
     names = sys.argv[1:] or [k[2:] for k in globals() if k.startswith("t_")]
     setup(); bad = 0

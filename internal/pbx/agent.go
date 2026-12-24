@@ -77,11 +77,12 @@ type AgentView struct {
 	WrapUntil  *time.Time `json:"wrap_until,omitempty"`
 	Handled    int        `json:"handled"`
 	TalkSec    int        `json:"talk_seconds"`
-	Queues     []int64    `json:"queues"`
+	Queues     []int64    `json:"queues"`    // member of
+	Signed     []int64    `json:"signed_in"` // and signed in to
 }
 
 func (e *Engine) agentView(a *Agent) AgentView { // caller holds e.mu
-	v := AgentView{User: a.User, Name: a.Name, State: a.effective(), Chosen: a.State, Reason: a.Reason, Since: a.Since, Next: a.next, Registered: a.Registered, Call: a.call, LastCall: a.lastCall, Handled: a.Handled, TalkSec: int(a.Talk.Seconds()), Queues: []int64{}}
+	v := AgentView{User: a.User, Name: a.Name, State: a.effective(), Chosen: a.State, Reason: a.Reason, Since: a.Since, Next: a.next, Registered: a.Registered, Call: a.call, LastCall: a.lastCall, Handled: a.Handled, TalkSec: int(a.Talk.Seconds()), Queues: []int64{}, Signed: []int64{}}
 	if a.call == 0 {
 		v.Call = a.ringing
 	}
@@ -95,9 +96,13 @@ func (e *Engine) agentView(a *Agent) AgentView { // caller holds e.mu
 	for id, q := range e.queues {
 		if _, ok := q.members[a.User]; ok {
 			v.Queues = append(v.Queues, id)
+			if !q.out[a.User] {
+				v.Signed = append(v.Signed, id)
+			}
 		}
 	}
 	slices.Sort(v.Queues)
+	slices.Sort(v.Signed)
 	return v
 }
 

@@ -279,9 +279,9 @@ func (e *Engine) blocked(co *Company, from string) string {
 	return action
 }
 
-var codeRe = regexp.MustCompile(`^\*(78|79|72|73|8)([0-9]*)$`)
+var codeRe = regexp.MustCompile(`^\*(78|79|72|73|45|46|8)([0-9]*)$`)
 
-// code runs what a person dials with a star: *78 and *79 do not disturb on and off, *72<number> and *73 forwarding on and off, *8<extension> takes a ringing call.
+// code runs what a person dials with a star: *45 and *46 (with or without a queue number) sign in to and out of queues, *78 and *79 do not disturb on and off, *72<number> and *73 forwarding on and off, *8<extension> takes a ringing call.
 func (e *Engine) code(l *Leg, x *Ext, dialed string) bool {
 	m := codeRe.FindStringSubmatch(dialed)
 	if m == nil {
@@ -309,6 +309,27 @@ func (e *Engine) code(l *Leg, x *Ext, dialed string) bool {
 		tell(done)
 	}
 	switch m[1] {
+	case "45", "46": // sign in to or out of all queues, or the one with this number
+		var q int64
+		in := m[1] == "45"
+		if m[2] != "" {
+			e.DB.Sys.QueryRow(e.ctx, "SELECT id FROM queues WHERE company_id=$1 AND number=$2 AND enabled", x.Company, m[2]).Scan(&q)
+		}
+		if x.User == 0 || m[2] != "" && q == 0 || e.SignQueue(x.Company, x.User, q, in) != nil {
+			tell("You do not belong to this queue.")
+			break
+		}
+		if in {
+			if a := e.agent(x.User); a != nil && a.State == "offline" {
+				e.SetState(x.User, "available", "")
+			}
+			tell("You are signed in.")
+			break
+		}
+		if q == 0 {
+			e.SetState(x.User, "offline", "")
+		}
+		tell("You are signed out.")
 	case "78":
 		set("dnd=true", "Do not disturb is on.")
 	case "79":

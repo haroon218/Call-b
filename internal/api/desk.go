@@ -150,7 +150,7 @@ func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
 		if out["forwarding"], err = db.List(ctx, tx, "SELECT dnd,fwd_always,fwd_busy,fwd_no_answer,fwd_offline,also_ring,voicemail FROM extensions WHERE user_id=$1", id.User); err != nil {
 			return
 		}
-		if out["queues"], err = db.List(ctx, tx, "SELECT q.id,q.name,q.script,q.wrapup_seconds FROM queues q JOIN queue_members m ON m.queue_id=q.id WHERE m.user_id=$1 AND q.enabled ORDER BY q.name", id.User); err != nil {
+		if out["queues"], err = db.List(ctx, tx, "SELECT q.id,q.name,q.number,q.script,q.wrapup_seconds,m.id IS NOT NULL AS member,coalesce(m.signed_in,false) AS signed_in FROM queues q LEFT JOIN queue_members m ON m.queue_id=q.id AND m.user_id=$1 WHERE (m.id IS NOT NULL OR q.open_join) AND q.enabled ORDER BY q.name", id.User); err != nil {
 			return
 		}
 		if out["campaigns"], err = db.List(ctx, tx, "SELECT c.id,c.name,c.mode,c.script FROM campaigns c WHERE c.status='running' AND c.mode<>'broadcast' AND (c.queue_id IS NULL OR EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=c.queue_id AND m.user_id=$1)) ORDER BY c.name", id.User); err != nil {
