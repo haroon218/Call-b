@@ -190,7 +190,9 @@ func (e *Engine) reloadAgents(company int64) {
 			e.mu.Lock()
 			delete(e.agents, id)
 			e.mu.Unlock()
+			continue
 		}
+		e.Hub.ToUser(id, "desk", map[string]any{}) // queues or phone changed: an open desk loads again
 	}
 }
 
