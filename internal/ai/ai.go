@@ -1,4 +1,4 @@
-// Package ai talks to Claude. It knows nothing about companies or conversations.
+// Package ai talks to AI services: Claude, and every service that speaks the "chat completions" format of OpenAI. It knows nothing about companies or conversations.
 package ai
 
 import (
@@ -14,14 +14,24 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
-type Client struct{ c anthropic.Client }
+// Client answers with one account at one service.
+type Client interface {
+	Voice
+	// Run asks the model and carries out the tools it wants, until it gives its final answer.
+	Run(ctx context.Context, q Request) (*Result, error)
+	// Models lists what the account may use.
+	Models(ctx context.Context) ([]string, error)
+}
 
-func New(baseURL, key string) *Client {
+type claude struct{ c anthropic.Client }
+
+// Claude connects with the official SDK. Without an address it uses the real one.
+func Claude(baseURL, key string) Client {
 	o := []option.RequestOption{option.WithoutEnvironmentDefaults(), option.WithAPIKey(key), option.WithMaxRetries(2), option.WithRequestTimeout(90 * time.Second)}
 	if baseURL != "" {
 		o = append(o, option.WithBaseURL(baseURL))
 	}
-	return &Client{anthropic.NewClient(o...)}
+	return &claude{anthropic.NewClient(o...)}
 }
 
 // Part is a piece of a message: text, a picture, or a passage from the knowledge base that can be cited.
@@ -82,8 +92,7 @@ func (p Part) search() *anthropic.BetaSearchResultBlockParam {
 	return &anthropic.BetaSearchResultBlockParam{Source: p.ID, Title: p.Title, Content: []anthropic.BetaTextBlockParam{{Text: p.Text}}, Citations: anthropic.BetaCitationsConfigParam{Enabled: anthropic.Bool(true)}}
 }
 
-// Run asks the model and carries out the tools it wants, until it gives its final answer.
-func (c *Client) Run(ctx context.Context, q Request) (*Result, error) {
+func (c *claude) Run(ctx context.Context, q Request) (*Result, error) {
 	out := &Result{Model: q.Model}
 	if q.MaxTokens == 0 {
 		q.MaxTokens = 4000
@@ -164,7 +173,7 @@ func (c *Client) Run(ctx context.Context, q Request) (*Result, error) {
 			case anthropic.BetaToolUseBlock:
 				if m.StopReason == anthropic.BetaStopReasonToolUse {
 					out.Used = add(out.Used, v.Name)
-					calls = append(calls, c.call(ctx, tools, v.ID, v.Name, b.Input))
+					calls = append(calls, answer(ctx, tools, v.ID, v.Name, b.Input))
 				}
 			}
 		}
@@ -177,12 +186,38 @@ func (c *Client) Run(ctx context.Context, q Request) (*Result, error) {
 	return out, ErrSteps
 }
 
-func (c *Client) call(ctx context.Context, tools map[string]Tool, id, name string, in json.RawMessage) anthropic.BetaContentBlockParamUnion {
+func (c *claude) Models(ctx context.Context) ([]string, error) {
+	out := []string{}
+	l := c.c.Models.ListAutoPaging(ctx, anthropic.ModelListParams{})
+	for l.Next() {
+		out = append(out, l.Current().ID)
+	}
+	if l.Err() != nil {
+		return nil, plain(l.Err())
+	}
+	return out, nil
+}
+
+// use carries out a tool. A mistake of the model is told to the model, so it can try again.
+func use(ctx context.Context, tools map[string]Tool, name string, in json.RawMessage) ([]Part, error) {
 	t, ok := tools[name]
 	if !ok {
-		return anthropic.NewBetaToolResultBlock(id, "There is no such tool.", true)
+		return nil, errors.New("There is no such tool.")
 	}
-	parts, err := t.Run(ctx, in)
+	var given map[string]any
+	if json.Unmarshal(in, &given) != nil {
+		return nil, errors.New("The input is not a JSON object.")
+	}
+	for k := range t.Props {
+		if _, ok := given[k]; !ok {
+			return nil, fmt.Errorf("The value %q is missing. Give every value, empty when it is not known.", k)
+		}
+	}
+	return t.Run(ctx, in)
+}
+
+func answer(ctx context.Context, tools map[string]Tool, id, name string, in json.RawMessage) anthropic.BetaContentBlockParamUnion {
+	parts, err := use(ctx, tools, name, in)
 	if err != nil {
 		return anthropic.NewBetaToolResultBlock(id, err.Error(), true)
 	}
@@ -202,19 +237,32 @@ func plain(err error) error {
 	var e *anthropic.Error
 	if !errors.As(err, &e) {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return errors.New("the AI service did not answer in time")
+			return &Down{"the AI service did not answer in time"}
 		}
-		return fmt.Errorf("the AI service could not be reached: %w", err)
+		return &Down{"the AI service could not be reached: " + err.Error()}
 	}
-	switch e.StatusCode {
-	case 401, 403:
-		return errors.New("the AI service refused the key: " + e.Message)
-	case 429:
-		return errors.New("the AI service has too many requests at the moment")
-	case 500, 502, 503, 529:
-		return errors.New("the AI service has a problem at the moment")
+	return status(e.StatusCode, e.Message)
+}
+
+// Down is a problem of the service or the account, not of the question. Another service can answer.
+type Down struct{ Text string }
+
+func (e *Down) Error() string { return e.Text }
+
+func status(code int, msg string) error {
+	switch {
+	case code == 401 || code == 403:
+		return &Down{"the AI service refused the key: " + msg}
+	case code == 402:
+		return &Down{"the account at the AI service has no credit left: " + msg}
+	case code == 404:
+		return &Down{"the AI service does not know this model or address: " + msg}
+	case code == 429:
+		return &Down{"the AI service has too many requests at the moment"}
+	case code >= 500:
+		return &Down{"the AI service has a problem at the moment"}
 	}
-	return fmt.Errorf("the AI service answered %d: %s", e.StatusCode, e.Message)
+	return fmt.Errorf("the AI service answered %d: %s", code, msg)
 }
 
 func add(l []string, s string) []string {

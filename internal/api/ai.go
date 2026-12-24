@@ -29,8 +29,12 @@ func init() {
 			f("tone", "Tone", "enum").E("friendly", "formal", "short", "warm").D("friendly"), f("language", "Language", "text"), f("intro", "First words", "long"), f("account_ids", "Accounts", "ints").D([]int{}), f("folders", "Knowledge folders", "tags").D([]string{}),
 			f("works", "Works", "enum").E("always", "open", "closed").D("always").L(), f("schedule_id", "Opening hours", "ref").To("schedules"), f("wait_seconds", "Wait before answering (seconds)", "int").D(5).B(0, 120), f("max_answers", "Answers in one conversation at most", "int").D(25).B(1, 200),
 			f("can_orders", "Look up the customer's own orders", "bool").D(true), f("can_details", "Save name, email and city", "bool").D(true), f("can_tags", "Add tags", "bool").D(false), f("tags", "Tags it may add", "tags").D([]string{}), f("can_ticket", "Open tickets", "bool").D(false), f("can_deal", "Open deals", "bool").D(false),
-			f("handover_text", "Words at hand-over", "long").D("I am passing you to a colleague. They will answer here."), f("handover_user_id", "Hand over to", "ref").To("users"), f("handover_when", "Hand over when", "long")},
+			f("handover_text", "Words at hand-over", "long").D("I am passing you to a colleague. They will answer here."), f("handover_user_id", "Hand over to", "ref").To("users"), f("handover_when", "Hand over when", "long"), f("model_id", "AI model", "int"),
+			f("speak", "Answers by voice", "enum").E("never", "voice", "always").D("never"), f("voice", "Voice", "text")},
 		Before: func(h *hook) error {
+			if m, ok := h.Vals["model_id"]; ok && m != nil && !h.S.aiMayPick(h.R.Context(), h.ID.Company, atoi(fmt.Sprint(m)), "chat") {
+				return badField("model_id", "Choose a model from the list.")
+			}
 			if w := h.str("works"); w == "open" || w == "closed" {
 				if v, ok := h.Vals["schedule_id"]; ok && v == nil || !ok && h.New {
 					return badField("schedule_id", "Choose the opening hours.")
@@ -72,7 +76,8 @@ func (s *Server) aiRoutes() {
 	h := s.handle
 	h("GET /api/platform/ai", "super", s.aiPlatform)
 	h("PUT /api/platform/ai", "super", s.aiPlatformSet)
-	h("POST /api/platform/ai/check", "super", s.aiCheck)
+	s.providerRoutes()
+	s.voiceRoutes()
 	h("GET /api/platform/ai/companies", "super", s.aiCompanies)
 	h("PUT /api/platform/ai/companies/{id}", "super", s.aiCompanySet)
 	h("GET /api/ai/state", "ai.use|ai.edit", s.aiState)
@@ -92,81 +97,68 @@ func (s *Server) aiRoutes() {
 func (s *Server) aiPlatform(r *http.Request, _ *Ident) (any, error) {
 	ctx, out := r.Context(), M{}
 	var err error
-	if out["settings"], err = db.One(ctx, s.DB.Sys, "SELECT enabled,(key_enc<>'' OR $1) AS key_set,key_enc='' AND $1 AS key_from_server,model,effort,price,month_limit,checked_at,last_error FROM ai_platform", s.Cfg.AIKey != ""); err != nil {
+	if out["settings"], err = db.One(ctx, s.DB.Sys, "SELECT enabled,model_id,backup_id,hear_id,speak_id,effort,price::float8,own_price::float8,voice_price::float8,month_limit FROM ai_platform"); err != nil {
 		return nil, err
 	}
-	if out["models"], err = db.List(ctx, s.DB.Sys, "SELECT * FROM ai_models ORDER BY position,name"); err != nil {
+	if out["models"], err = db.List(ctx, s.DB.Sys, "SELECT m.id,m.name,m.model,m.job,m.extra::float8,m.offered,m.enabled AND p.enabled AS enabled,p.name AS provider,p.key_enc<>'' OR p.kind='custom' OR p.kind='claude' AND $1 AS ready,p.last_error FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id WHERE m.company_id IS NULL ORDER BY p.id,m.position,m.name", s.Cfg.AIKey != ""); err != nil {
 		return nil, err
 	}
-	out["days"], err = db.List(ctx, s.DB.Sys, `SELECT d::date AS day,coalesce(count(r.id),0) AS answers,coalesce(sum(r.cost),0)::float8 AS cost FROM generate_series(current_date-29,current_date,interval '1 day') d LEFT JOIN ai_runs r ON r.at>=d AND r.at<d+interval '1 day' AND r.error='' GROUP BY 1 ORDER BY 1`)
+	if out["days"], err = db.List(ctx, s.DB.Sys, `SELECT d::date AS day,coalesce(count(r.id),0) AS answers,coalesce(sum(r.cost),0)::float8 AS cost FROM generate_series(current_date-29,current_date,interval '1 day') d LEFT JOIN ai_runs r ON r.at>=d AND r.at<d+interval '1 day' AND r.error='' AND NOT r.own GROUP BY 1 ORDER BY 1`); err != nil {
+		return nil, err
+	}
+	out["by"], err = db.List(ctx, s.DB.Sys, "SELECT provider,model AS name,count(*) FILTER (WHERE error='') AS answers,count(*) FILTER (WHERE error<>'') AS failed,count(*) FILTER (WHERE backup AND error='') AS backup,sum(cost)::float8 AS cost,coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE error=''),0)::int AS ms FROM ai_runs WHERE at>now()-interval '30 days' AND NOT own AND model<>'' GROUP BY 1,2 ORDER BY 3 DESC")
 	return out, err
 }
 
 func (s *Server) aiPlatformSet(r *http.Request, id *Ident) (any, error) {
 	var in struct {
-		Enabled *bool    `json:"enabled"`
-		Key     string   `json:"key"`
-		Model   string   `json:"model"`
-		Effort  string   `json:"effort"`
-		Price   *float64 `json:"price"`
-		Limit   *int     `json:"month_limit"`
-		Models  []struct {
-			Model, Name       string
-			Input, Output     float64
-			CacheRead, CacheW float64
-		} `json:"models"`
+		Enabled  *bool    `json:"enabled"`
+		Model    *int64   `json:"model_id"`
+		Backup   *int64   `json:"backup_id"` // 0: none
+		Hear     *int64   `json:"hear_id"`   // 0: none
+		Speak    *int64   `json:"speak_id"`  // 0: none
+		Voice    *float64 `json:"voice_price"`
+		Effort   string   `json:"effort"`
+		Price    *float64 `json:"price"`
+		OwnPrice *float64 `json:"own_price"`
+		Limit    *int     `json:"month_limit"` // 0: none
 	}
 	if err := body(r, &in); err != nil {
 		return nil, err
 	}
 	ctx := r.Context()
-	if in.Model != "" {
+	for f, v := range map[string]*int64{"model_id": in.Model, "backup_id": in.Backup, "hear_id": in.Hear, "speak_id": in.Speak} {
+		if v == nil || f != "model_id" && *v == 0 {
+			continue
+		}
 		var ok bool
-		if s.DB.Sys.QueryRow(ctx, "SELECT true FROM ai_models WHERE model=$1", in.Model).Scan(&ok); !ok {
-			return nil, badField("model", "Choose a model from the list.")
+		if s.DB.Sys.QueryRow(ctx, "SELECT true FROM ai_models WHERE id=$1 AND company_id IS NULL AND enabled AND job=$2", *v, first(map[string]string{"hear_id": "hear", "speak_id": "speak"}[f], "chat")).Scan(&ok); !ok {
+			return nil, badField(f, "Choose a model from the list.")
 		}
 	}
 	if in.Effort != "" && !slices.Contains([]string{"low", "medium", "high"}, in.Effort) {
 		return nil, badField("effort", "Choose low, medium or high.")
 	}
-	if in.Price != nil && (*in.Price < 0 || *in.Price > 1e6) {
-		return nil, badField("price", "Enter a price of 0 or more.")
+	for f, v := range map[string]*float64{"price": in.Price, "own_price": in.OwnPrice, "voice_price": in.Voice} {
+		if v != nil && (*v < 0 || *v > 1e6) {
+			return nil, badField(f, "Enter a price of 0 or more.")
+		}
 	}
 	if in.Limit != nil && *in.Limit < 0 {
 		return nil, badField("month_limit", "Enter 0 or more, or leave it empty.")
 	}
-	key := ""
-	if in.Key = strings.TrimSpace(in.Key); in.Key != "" {
-		key = s.Box.Seal(in.Key)
-	}
-	if _, err := s.DB.Sys.Exec(ctx, "UPDATE ai_platform SET enabled=coalesce($1,enabled),key_enc=coalesce(nullif($2,''),key_enc),model=coalesce(nullif($3,''),model),effort=coalesce(nullif($4,''),effort),price=coalesce($5,price),month_limit=$6,last_error=CASE WHEN $2<>'' THEN '' ELSE last_error END", in.Enabled, key, in.Model, in.Effort, in.Price, in.Limit); err != nil {
+	if _, err := s.DB.Sys.Exec(ctx, `UPDATE ai_platform SET enabled=coalesce($1,enabled),model_id=coalesce($2,model_id),backup_id=nullif(CASE WHEN $3::bigint IS NULL THEN backup_id ELSE $3 END,0),effort=coalesce(nullif($4,''),effort),price=coalesce($5,price),own_price=coalesce($6,own_price),hear_id=nullif(CASE WHEN $8::bigint IS NULL THEN hear_id ELSE $8 END,0),speak_id=nullif(CASE WHEN $9::bigint IS NULL THEN speak_id ELSE $9 END,0),voice_price=coalesce($10,voice_price),
+		month_limit=nullif(CASE WHEN $7::int IS NULL THEN month_limit ELSE $7 END,0)`, in.Enabled, in.Model, in.Backup, in.Effort, in.Price, in.OwnPrice, in.Limit, in.Hear, in.Speak, in.Voice); err != nil {
 		return nil, err
 	}
-	s.audit(r, id, "changed", "ai_platform", nil, M{"model": in.Model, "key": in.Key != ""})
+	s.DB.Sys.Exec(ctx, "UPDATE ai_platform SET backup_id=NULL WHERE backup_id=model_id")
+	s.audit(r, id, "changed", "ai_platform", nil, M{"model": in.Model, "backup": in.Backup, "on": in.Enabled})
 	return s.aiPlatform(r, id)
 }
 
-func (s *Server) aiCheck(r *http.Request, id *Ident) (any, error) {
-	c, err := s.aiSetup(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	at := time.Now()
-	res, err := c.client.Run(r.Context(), ai.Request{Model: c.model, Effort: "low", System: "Answer in one short sentence.", MaxTokens: 1000, Turns: []ai.Turn{{User: true, Parts: []ai.Part{{Text: "Say that the connection works."}}}}})
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	s.DB.Sys.Exec(r.Context(), "UPDATE ai_platform SET checked_at=now(),last_error=$1", msg)
-	if err != nil {
-		return nil, &Err{502, "ai", upper(msg) + ".", ""}
-	}
-	return M{"text": res.Text, "ms": time.Since(at).Milliseconds(), "model": res.Model}, nil
-}
-
-const aiCompanyCols = `SELECT c.id,c.name,'ai'=ANY(c.modules) AS on,c.ai_price::float8,c.ai_month_limit,c.billing_on,c.billing_currency AS currency,(SELECT price::float8 FROM ai_platform) AS usual_price,(SELECT month_limit FROM ai_platform) AS usual_limit,
+const aiCompanyCols = `SELECT c.id,c.name,'ai'=ANY(c.modules) AS on,c.ai_own,(SELECT count(*) FROM ai_providers x WHERE x.company_id=c.id) AS own_accounts,c.ai_price::float8,c.ai_month_limit,c.billing_on,c.billing_currency AS currency,(SELECT price::float8 FROM ai_platform) AS usual_price,(SELECT month_limit FROM ai_platform) AS usual_limit,
 	(SELECT count(*) FROM ai_agents a WHERE a.company_id=c.id AND a.enabled) AS agents,coalesce(u.answers,0) AS answers,coalesce(u.failed,0) AS failed,coalesce(u.cost,0)::float8 AS cost,coalesce(u.income,0)::float8 AS income,coalesce(u.income/(SELECT per_base FROM currencies WHERE code=c.billing_currency),0)::float8 AS income_base
-	FROM companies c LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE error='') AS answers,count(*) FILTER (WHERE error<>'') AS failed,sum(cost) AS cost,sum(price) AS income FROM ai_runs r WHERE r.company_id=c.id AND r.at>=date_trunc('month',now())) u ON true `
+	FROM companies c LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE error='' AND purpose NOT IN ('hear','speak')) AS answers,round(sum(seconds)/60,1)::float8 AS minutes,count(*) FILTER (WHERE error<>'') AS failed,sum(cost) FILTER (WHERE NOT own) AS cost,sum(price) AS income FROM ai_runs r WHERE r.company_id=c.id AND r.at>=date_trunc('month',now())) u ON true `
 
 func (s *Server) aiCompanies(r *http.Request, _ *Ident) (any, error) {
 	return db.List(r.Context(), s.DB.Sys, aiCompanyCols+"ORDER BY u.answers DESC NULLS LAST,c.name")
@@ -179,6 +171,7 @@ func (s *Server) aiCompanySet(r *http.Request, id *Ident) (any, error) {
 	}
 	var in struct {
 		On    bool     `json:"on"`
+		Own   bool     `json:"ai_own"`
 		Price *float64 `json:"ai_price"`
 		Limit *int     `json:"ai_month_limit"`
 	}
@@ -188,14 +181,14 @@ func (s *Server) aiCompanySet(r *http.Request, id *Ident) (any, error) {
 	if in.Price != nil && (*in.Price < 0 || *in.Price > 1e6) || in.Limit != nil && *in.Limit < 0 {
 		return nil, bad("Price and limit must be 0 or more.")
 	}
-	t, err := s.DB.Sys.Exec(r.Context(), "UPDATE companies SET ai_price=$2,ai_month_limit=$3,modules=CASE WHEN $4 THEN array_remove(modules,'ai')||'ai'::text ELSE array_remove(modules,'ai') END WHERE id=$1", n, in.Price, in.Limit, in.On)
+	t, err := s.DB.Sys.Exec(r.Context(), "UPDATE companies SET ai_price=$2,ai_month_limit=$3,ai_own=$5,modules=CASE WHEN $4 THEN array_remove(modules,'ai')||'ai'::text ELSE array_remove(modules,'ai') END WHERE id=$1", n, in.Price, in.Limit, in.On, in.Own)
 	if err != nil {
 		return nil, err
 	}
 	if t.RowsAffected() == 0 {
 		return nil, notFound()
 	}
-	s.audit(r, id, "changed", "ai_company", n, M{"on": in.On})
+	s.audit(r, id, "changed", "ai_company", n, M{"on": in.On, "own_accounts": in.Own})
 	s.idents.Clear()
 	s.changed("companies", n)
 	return nil, nil
@@ -204,60 +197,51 @@ func (s *Server) aiCompanySet(r *http.Request, id *Ident) (any, error) {
 // ── one request, with limits and price ──
 
 type aiSetup struct {
-	client               *ai.Client
-	model, effort        string
-	price                float64
-	currency             string
-	billing              bool
-	inPrice, outPrice    float64
-	readPrice, writPrice float64
+	models          []aiModel // the first answers, the next one when it cannot
+	effort          string
+	price, ownPrice float64
+	currency        string
+	billing         bool
+}
+
+// charge is what the company pays for an answer of this model.
+func (c *aiSetup) charge(m *aiModel) float64 {
+	switch {
+	case !c.billing:
+		return 0
+	case m.Company != nil:
+		return c.ownPrice
+	}
+	return c.price + m.More
 }
 
 func aiOff(code, msg string) error { return &Err{409, code, msg, ""} }
 
-func (s *Server) aiSetup(ctx context.Context) (*aiSetup, error) {
+// aiGate says whether this company may use the AI now, and which models answer.
+func (s *Server) aiGate(ctx context.Context, company, agent int64) (*aiSetup, error) {
 	c := &aiSetup{}
-	var enc string
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT p.key_enc,p.model,p.effort,p.price::float8,m.input::float8,m.output::float8,m.cache_read::float8,m.cache_write::float8 FROM ai_platform p JOIN ai_models m ON m.model=p.model").Scan(&enc, &c.model, &c.effort, &c.price, &c.inPrice, &c.outPrice, &c.readPrice, &c.writPrice); err != nil {
-		return nil, err
-	}
-	key := s.Cfg.AIKey
-	if enc != "" {
-		var err error
-		if key, err = s.Box.Open(enc); err != nil {
-			return nil, err
-		}
-	}
-	if key == "" {
-		return nil, aiOff("ai_key", "There is no key for the AI yet. The platform owner adds it under AI settings.")
-	}
-	c.client = ai.New(s.Cfg.AIURL, key)
-	return c, nil
-}
-
-// aiGate says whether this company may use the AI now.
-func (s *Server) aiGate(ctx context.Context, company int64) (*aiSetup, error) {
-	c, err := s.aiSetup(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var on, module, billing bool
+	var on, module bool
 	var limit *int
 	var used int
 	var balance float64
-	if err = s.DB.Sys.QueryRow(ctx, `SELECT p.enabled,'ai'=ANY(c.modules) AND c.status<>'suspended',coalesce(c.ai_price,p.price)::float8,coalesce(c.ai_month_limit,p.month_limit),c.billing_on,(c.balance+c.credit_limit)::float8,c.billing_currency,(SELECT count(*) FROM ai_runs r WHERE r.company_id=c.id AND r.error='' AND r.at>=date_trunc('month',now()))
-		FROM companies c,ai_platform p WHERE c.id=$1`, company).Scan(&on, &module, &c.price, &limit, &billing, &balance, &c.currency, &used); err != nil {
+	err := s.DB.Sys.QueryRow(ctx, `SELECT p.enabled,p.effort,p.own_price::float8,'ai'=ANY(c.modules) AND c.status<>'suspended',coalesce(c.ai_price,p.price)::float8,coalesce(c.ai_month_limit,p.month_limit),c.billing_on,(c.balance+c.credit_limit)::float8,c.billing_currency,(SELECT count(*) FROM ai_runs r WHERE r.company_id=c.id AND r.error='' AND NOT r.own AND r.purpose NOT IN ('hear','speak') AND r.at>=date_trunc('month',now()))
+		FROM companies c,ai_platform p WHERE c.id=$1`, company).Scan(&on, &c.effort, &c.ownPrice, &module, &c.price, &limit, &c.billing, &balance, &c.currency, &used)
+	if err != nil {
 		return nil, err
 	}
-	c.billing = billing
+	if c.models, err = s.aiLine(ctx, company, agent); err != nil {
+		return nil, err
+	}
 	switch {
+	case len(c.models) == 0:
+		return nil, aiOff("ai_key", "There is no key for the AI yet. The platform owner adds it under AI services.")
 	case !on:
 		return nil, aiOff("ai_off", "The AI is switched off for the whole platform.")
 	case !module:
 		return nil, aiOff("ai_module", "The AI assistant is not part of your plan.")
-	case limit != nil && used >= *limit:
+	case limit != nil && used >= *limit && c.models[0].Company == nil:
 		return nil, aiOff("ai_limit", fmt.Sprintf("The %d AI answers of this month are used up.", *limit))
-	case billing && c.price > 0 && balance < c.price:
+	case c.charge(&c.models[0]) > 0 && balance < c.charge(&c.models[0]):
 		return nil, aiOff("ai_balance", "The balance is used up. Top it up to use the AI again.")
 	}
 	return c, nil
@@ -276,37 +260,57 @@ func null(n int64) any {
 	return n
 }
 
-// aiRun makes the request, writes down what it cost, and charges the company for a successful one.
+// aiRun makes the request, writes down what it cost, and charges the company for a successful one. When a service is down, the backup answers.
 func (s *Server) aiRun(ctx context.Context, j aiJob, q ai.Request) (*ai.Result, error) {
-	c, err := s.aiGate(ctx, j.company)
+	c, err := s.aiGate(ctx, j.company, j.agent)
 	if err != nil {
 		return nil, err
 	}
-	q.Model, q.Effort = c.model, first(q.Effort, c.effort)
+	effort := first(q.Effort, c.effort)
+	var res *ai.Result
+	for i := range c.models {
+		m, more := &c.models[i], i < len(c.models)-1
+		if until, ok := s.aiDown.Load(m.Provider); ok && more && time.Now().Before(until.(time.Time)) && c.models[i+1].Provider != m.Provider {
+			continue
+		}
+		q.Model, q.Effort = m.Model, m.effort(effort)
+		if res, err = s.aiOnce(ctx, j, q, c, m, i > 0); err == nil || !more || len(res.Used) > 0 || ctx.Err() != nil || errors.Is(err, ai.ErrRefused) || errors.Is(err, ai.ErrCut) || errors.Is(err, ai.ErrSteps) {
+			break // after a tool was used, a second model would do it twice
+		}
+	}
+	return res, err
+}
+
+func (s *Server) aiOnce(ctx context.Context, j aiJob, q ai.Request, c *aiSetup, m *aiModel, backup bool) (*ai.Result, error) {
 	at := time.Now()
-	res, err := c.client.Run(ctx, q)
+	var res *ai.Result
+	client, err := s.aiClient(deref(m.Company), m.Kind, m.Base, m.Header, m.Enc)
+	if err == nil {
+		res, err = client.Run(ctx, q)
+	}
+	if res == nil {
+		res = &ai.Result{Model: q.Model}
+	}
 	msg, outcome, price := "", "answered", 0.0
 	if err != nil {
 		msg, outcome = cutRunes(err.Error(), 500), "failed"
-		slog.Warn("AI", "company", j.company, "purpose", j.purpose, "err", err)
+		slog.Warn("AI", "company", j.company, "purpose", j.purpose, "service", m.Name, "model", m.Model, "err", err)
 	} else {
 		if j.outcome != nil {
 			outcome = j.outcome(res)
 		}
-		if c.billing {
-			price = c.price
-		}
+		price = c.charge(m)
 	}
+	s.aiSeen(ctx, m.Provider, err, false)
 	u := res.Usage
-	cost := (float64(u.Input)*c.inPrice + float64(u.Output)*c.outPrice + float64(u.CacheRead)*c.readPrice + float64(u.CacheWrite)*c.writPrice) / 1e6
 	if res.Used == nil {
 		res.Used = []string{}
 	}
 	if e := pgx.BeginFunc(context.WithoutCancel(ctx), s.DB.Sys, func(tx pgx.Tx) error {
 		ctx := context.WithoutCancel(ctx)
 		var n int64
-		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cache_read,cache_write,cost) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id",
-			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), outcome, res.Used, time.Since(at).Milliseconds(), msg, price, c.currency, res.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, cost).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cache_read,cache_write,cost,provider,model_id,own,backup) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id",
+			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), outcome, res.Used, time.Since(at).Milliseconds(), msg, price, c.currency, m.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, m.cost(u), m.Name, m.ID, m.Company != nil, backup).Scan(&n); err != nil {
 			return err
 		}
 		if price > 0 {
@@ -317,11 +321,7 @@ func (s *Server) aiRun(ctx context.Context, j aiJob, q ai.Request) (*ai.Result, 
 	}); e != nil {
 		slog.Error("AI usage", "err", e)
 	}
-	if err != nil {
-		s.DB.Sys.Exec(ctx, "UPDATE ai_platform SET last_error=$1", msg)
-		return res, err
-	}
-	return res, nil
+	return res, err
 }
 
 func upper(s string) string {
@@ -341,7 +341,7 @@ func aiErr(err error) error {
 }
 
 func (s *Server) aiState(r *http.Request, id *Ident) (any, error) {
-	_, err := s.aiGate(r.Context(), id.Company)
+	_, err := s.aiGate(r.Context(), id.Company, 0)
 	out := M{"ready": err == nil}
 	var e *Err
 	if errors.As(err, &e) {
@@ -351,10 +351,15 @@ func (s *Server) aiState(r *http.Request, id *Ident) (any, error) {
 	}
 	var used int
 	var limit *int
-	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM ai_runs WHERE company_id=$1 AND error='' AND at>=date_trunc('month',now())),coalesce(c.ai_month_limit,p.month_limit) FROM companies c,ai_platform p WHERE c.id=$1", id.Company).Scan(&used, &limit); err != nil {
+	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM ai_runs WHERE company_id=$1 AND error='' AND NOT own AND purpose NOT IN ('hear','speak') AND at>=date_trunc('month',now())),coalesce(c.ai_month_limit,p.month_limit) FROM companies c,ai_platform p WHERE c.id=$1", id.Company).Scan(&used, &limit); err != nil {
 		return nil, err
 	}
 	out["used"], out["limit"] = used, limit
+	if id.Can("ai.edit") {
+		if out["models"], err = s.aiChoices(r.Context(), id.Company, "chat"); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
@@ -377,9 +382,10 @@ type agent struct {
 	Actions                                                       bool
 	ActionIDs                                                     []int64
 	Accounts                                                      []int64
+	Speak, Voice                                                  string
 }
 
-const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[]
+const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[],a.speak,a.voice
 	FROM ai_agents a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND 'ai'=ANY(c.modules) WHERE `
 
 func (s *Server) agents(ctx context.Context, where string, args ...any) ([]agent, error) {
@@ -490,11 +496,17 @@ func (s *Server) aiAnswer(ctx context.Context, conv, account, agentID int64) err
 	w := &agentWork{s: s, g: g, c: c, a: a}
 	purpose := map[string]string{"answer": "answer", "draft": "draft"}[g.Mode]
 	w.dry = g.Mode == "draft"
+	voice := s.listenAll(ctx, a, aiJob{company: a.Company, agent: g.ID, conv: conv})
+	aloud := g.Mode == "answer" && (g.Speak == "always" || g.Speak == "voice" && voice)
+	if aloud {
+		_, e := s.voiceGate(ctx, a.Company, "speak")
+		aloud = e == nil
+	}
 	turns, err := s.history(ctx, a, g, c)
 	if err != nil {
 		return err
 	}
-	res, err := s.aiRun(ctx, aiJob{company: a.Company, agent: g.ID, conv: conv, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system(a.Channel) + s.jobs(ctx, g), Turns: turns, Tools: w.tools(ctx), MaxSteps: g.steps()})
+	res, err := s.aiRun(ctx, aiJob{company: a.Company, agent: g.ID, conv: conv, purpose: purpose, outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system(a.Channel) + s.jobs(ctx, g) + speech(aloud), Turns: turns, Tools: w.tools(ctx), MaxSteps: g.steps()})
 	// Did something happen while the AI was thinking?
 	var latest int64
 	var state string
@@ -543,7 +555,15 @@ func (s *Server) aiAnswer(ctx context.Context, conv, account, agentID int64) err
 		text = strings.TrimSpace(g.Intro + "\n\n" + text)
 	}
 	if text != "" {
-		if err = s.aiSay(ctx, a, c, text, src); err != nil {
+		if aloud && spoken(text) {
+			if err = s.aiVoice(ctx, a, c, g, text, src); err != nil {
+				slog.Warn("AI voice", "conversation", conv, "err", err) // then in writing
+			}
+		}
+		if !aloud || !spoken(text) || err != nil {
+			err = s.aiSay(ctx, a, c, text, src)
+		}
+		if err != nil {
 			return s.handOver(ctx, a, c, g, "The answer could not be sent. "+err.Error(), "", "")
 		}
 	}
@@ -656,11 +676,20 @@ func (g *agent) system(channel string) string {
 	return b.String()
 }
 
+// speech tells the model that its answer is heard, not read.
+func speech(aloud bool) string {
+	if !aloud {
+		return ""
+	}
+	return "\n\n# Your answer is spoken\nThe customer hears your answer as a voice message. Write the words exactly as they should be said: two or three short sentences, no lists, no symbols, no emoji. Say prices and dates in words of the language you answer in. When an address, a link or a long list is really needed, write a normal message instead; it is then sent as text."
+}
+
 type said struct {
 	ID              int64
 	Dir, Kind, Body string
 	Media           M
 	Person, Auto    bool
+	Heard, Fault    string
 }
 
 // questionLast puts a welcome or an away message, sent by itself after the question of the customer, in front of the question,
@@ -682,7 +711,7 @@ func questionLast(l []said) []said {
 
 // history turns the last messages into turns, with the newest passages of the knowledge base in front of the last question.
 func (s *Server) history(ctx context.Context, a *metaAccount, g *agent, c *conv) ([]ai.Turn, error) {
-	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT id,direction,kind,body,media,user_id IS NOT NULL AS person,direction='out' AND user_id IS NULL AND NOT ai AND kind<>'template' AS auto FROM messages WHERE conversation_id=$1 AND kind<>'note' AND status<>'failed' ORDER BY id DESC LIMIT 40) x ORDER BY id", c.id)
+	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT id,direction,kind,body,media,user_id IS NOT NULL AS person,direction='out' AND user_id IS NULL AND NOT ai AND kind<>'template' AS auto,heard,heard_error FROM messages WHERE conversation_id=$1 AND kind<>'note' AND status<>'failed' ORDER BY id DESC LIMIT 40) x ORDER BY id", c.id)
 	if err != nil {
 		return nil, err
 	}
@@ -697,6 +726,9 @@ func (s *Server) history(ctx context.Context, a *metaAccount, g *agent, c *conv)
 		text := m.Body
 		if m.Kind != "text" && m.Kind != "button" && m.Kind != "template" && m.Kind != "comment" && m.Kind != "private_reply" {
 			text = strings.TrimSpace("[" + m.Kind + "] " + m.Body)
+		}
+		if m.Kind == "audio" {
+			text = voiceText(m)
 		}
 		if m.Dir == "out" && m.Person {
 			text = "(written by a colleague) " + text
@@ -1220,7 +1252,7 @@ func (s *Server) aiSuggestAnswer(r *http.Request, id *Ident) (any, error) {
 
 // transcript is a conversation as text. people says whether someone of the company wrote.
 func (s *Server) transcript(ctx context.Context, conv int64, n int) (out string, people bool, err error) {
-	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.ai,m.user_id IS NOT NULL,to_char(m.created_at,'YYYY-MM-DD HH24:MI') FROM messages m WHERE m.conversation_id=$1 AND m.direction<>'note' ORDER BY m.id DESC LIMIT $2) x ORDER BY id", conv, n)
+	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,coalesce(nullif(m.body,''),m.heard),m.ai,m.user_id IS NOT NULL,to_char(m.created_at,'YYYY-MM-DD HH24:MI') FROM messages m WHERE m.conversation_id=$1 AND m.direction<>'note' ORDER BY m.id DESC LIMIT $2) x ORDER BY id", conv, n)
 	if err != nil {
 		return
 	}
@@ -1330,7 +1362,7 @@ func (s *Server) aiHelp(r *http.Request, id *Ident) (any, error) {
 		to := cutRunes(first(in.Language, "English"), 40)
 		if to == "customer" { // the language that the customer writes in
 			var last string
-			s.DB.Sys.QueryRow(ctx, "SELECT body FROM messages WHERE conversation_id=$1 AND direction='in' AND body<>'' ORDER BY id DESC LIMIT 1", n).Scan(&last)
+			s.DB.Sys.QueryRow(ctx, "SELECT coalesce(nullif(body,''),heard) FROM messages WHERE conversation_id=$1 AND direction='in' AND body||heard<>'' ORDER BY id DESC LIMIT 1", n).Scan(&last)
 			if last == "" {
 				return nil, conflict("The customer has not written anything yet.")
 			}

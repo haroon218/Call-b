@@ -286,6 +286,7 @@ type content struct {
 	Head    string   // the words on the button that opens a WhatsApp list
 	Link    [2]string
 	File    *mediaFile
+	Voice   bool // the file is a voice message
 }
 
 func (x content) kind() string {
@@ -300,6 +301,9 @@ func (x content) media() M {
 	m := M{}
 	if x.File != nil {
 		m["file"], m["name"], m["mime"] = x.File.Token, x.File.Name, x.File.Mime
+		if x.Voice {
+			m["voice"] = true
+		}
 	}
 	if len(x.Buttons) > 0 {
 		m["buttons"] = x.Buttons
@@ -318,6 +322,9 @@ func (x content) build(channel, payload string) []M {
 			k, m := x.File.kind(), M{"link": x.File.URL}
 			if k == "document" {
 				m["filename"] = x.File.Name
+			}
+			if x.Voice {
+				m["voice"] = true
 			}
 			if k != "audio" && x.Text != "" && len(x.Buttons) == 0 && x.Link[1] == "" {
 				m["caption"] = x.Text
@@ -734,7 +741,7 @@ func (s *Server) chatSetup(r *http.Request, id *Ident) (any, error) {
 	}
 	var out json.RawMessage
 	err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		out, err = db.One(r.Context(), tx, "SELECT id,name,channel,assign_mode,assign_users,rating_on,rating_text,rating_thanks,menu FROM meta_accounts WHERE id=$1 AND channel<>'ads'", n)
+		out, err = db.One(r.Context(), tx, "SELECT id,name,channel,assign_mode,assign_users,rating_on,rating_text,rating_thanks,menu,hear_all FROM meta_accounts WHERE id=$1 AND channel<>'ads'", n)
 		return
 	})
 	return out, err
@@ -756,6 +763,7 @@ func (s *Server) chatSetupSave(r *http.Request, id *Ident) (any, error) {
 		Ask    string   `json:"rating_text"`
 		Thanks string   `json:"rating_thanks"`
 		Menu   chatMenu `json:"menu"`
+		Hear   *bool    `json:"hear_all"`
 	}
 	if err = body(r, &in); err != nil {
 		return nil, err
@@ -793,7 +801,7 @@ func (s *Server) chatSetupSave(r *http.Request, id *Ident) (any, error) {
 	ctx := r.Context()
 	mj, _ := json.Marshal(m)
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "UPDATE meta_accounts SET assign_mode=$2,assign_users=$3,rating_on=$4,rating_text=$5,rating_thanks=$6,menu=$7 WHERE id=$1", a.ID, in.Mode, in.Users, in.Rating, in.Ask, in.Thanks, mj)
+		_, err := tx.Exec(ctx, "UPDATE meta_accounts SET assign_mode=$2,assign_users=$3,rating_on=$4,rating_text=$5,rating_thanks=$6,menu=$7,hear_all=coalesce($8,hear_all) WHERE id=$1", a.ID, in.Mode, in.Users, in.Rating, in.Ask, in.Thanks, mj, in.Hear)
 		return err
 	})
 	if err != nil {

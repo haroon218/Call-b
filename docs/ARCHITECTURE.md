@@ -21,7 +21,7 @@ One engine process controls one Asterisk server. The API part keeps no state bet
 | `flow` | Call flow graph, checks and runner. Knows nothing about Asterisk, so it can be simulated |
 | `tts` | Text to speech with disk cache, audio conversion |
 | `meta` | Graph API client, webhooks, inbox, templates, broadcasts, ads |
-| `ai` | Claude Messages API: one small loop with tools, passages and a limit of steps |
+| `ai` | AI services: the Claude Messages API and the format of OpenAI that most others share, with tools, passages, a limit of steps, listening and speaking |
 | `hub` | WebSocket fan-out with permission filter |
 | `api` | HTTP routes, permissions, generic resources, platform admin, public API |
 

@@ -4,6 +4,7 @@ Needs tests/metamock.py :9100, tests/aimock.py :9200 and tests/shopmock.py :9300
 import datetime, json, re, sys, time, urllib.request
 import subprocess
 from live import PHONE_PW, ROOT, api, http_, sql, wait, world
+from ready import ai_ready
 from meta import acc, hook, last, mock, wa
 import ai
 from ai import U, KEY, answer, conv, phone, write, aim
@@ -28,7 +29,7 @@ DETAILS = "Name: Rabia Khan, Address: 5 Mall Road, City: Lahore"
 
 def prepare():
     shop("/_reset", {}); sql("DELETE FROM ai_agents WHERE company_id=1; DELETE FROM ai_routes WHERE company_id=1; DELETE FROM chat_orders WHERE company_id=1; DELETE FROM chat_services WHERE company_id=1; DELETE FROM chat_shops WHERE company_id=1; DELETE FROM chat_rules WHERE company_id=1")
-    api("super", "PUT", "/platform/ai", {"enabled": True, "key": KEY, "model": "claude-opus-5-6", "effort": "low", "price": 0.02, "month_limit": None}); api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": None, "ai_month_limit": None})
+    ai_ready(); api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": None, "ai_month_limit": None})
     if int(sql("SELECT count(*) FROM kb_sources WHERE company_id=1")) == 0: api("admin", "POST", "/r/kb_sources", {"kind": "article", "title": "Returns", "content": "Returns are free within 14 days when the goods are unused.", "folder": "Shop"})
 
 def t_connect():

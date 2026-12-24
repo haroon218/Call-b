@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A stand-in for the Claude API on :9200, for development and tests. It checks requests like the real one and follows simple rules:
+"""A stand-in for the Claude API on :9200, and under /oai/v1 for services that speak the format of OpenAI, for development and tests. It checks requests like the real one and follows simple rules:
 the passages it is given are its knowledge, and words of the customer make it use tools. Requests are kept at GET /_log.
 POST /_next {"status":529} or {"stop":"refusal"} or {"wait":3} changes the next answer, {"times":2} the next two."""
-import http.server, json, re, threading, time
+import base64, http.server, json, re, subprocess, threading, time
 log, lock, nxt, seq = [], threading.Lock(), [], [0]
-KEY = "sk-ant-dev-key"
+KEY = "sk-ant-dev-key"; OKEY = "sk-other-dev-key"; oai_log, oai_nxt, say, heard = [], [], [], []
 class Bad(Exception): pass
 def words(t): return {w for w in re.findall(r"\w+", t.lower()) if len(w) > 3}
 def check(b):
@@ -100,7 +100,7 @@ def think(b):
     m = re.search(r"my name is (\w+)", ask)
     if m and "save_details" in tools and "save_details" not in turn: return use("save_details", name=m[1].title(), phone="", email="", city="", note="")
     if "complain" in ask and "open_ticket" in tools and "open_ticket" not in turn: return use("open_ticket", subject="Complaint", details=txt[-1])
-    if "how much" in ask and "show_products" in tools and "show_products" not in turn: return use("show_products", query=ask)
+    if "how much" in ask and "show_products" in tools and "show_products" not in turn: return use("show_products", search=ask, text="Have a look:")
     if turn and turn[-1] in ("find_orders", "track_parcel", "show_products"):
         t = res[-1]["content"]; t = t if isinstance(t, str) else " ".join(x.get("text", "") for x in t)
         if "has nothing like that" not in t: return say("Here is what I found: " + t[:600])
@@ -120,15 +120,103 @@ def shape(s, t):
     if k == "object": return {n: shape(x, t) if n not in ("text",) else "Fresh news: " + t.strip()[:120] for n, x in s["properties"].items()}
     if k == "array": return [shape(s["items"], t) for _ in range(3)]
     return {"string": "Sample", "number": 1, "integer": 1, "boolean": True}[k]
+def oai(b):
+    """Checks a request in the format of OpenAI and answers it with the same rules. "old-model" refuses every newer part of the format, one after the other."""
+    if b.get("model") == "ear-chat":
+        a = b["messages"][0]["content"][1]; assert a["type"] == "input_audio" and a["input_audio"]["format"] == "wav" and base64.b64decode(a["input_audio"]["data"])[:4] == b"RIFF"
+        return 200, {"model": "ear-chat", "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": say.pop(0) if say else "-"}}], "usage": {"prompt_tokens": 90, "completion_tokens": 9}}
+    mo = b.get("model"); known = {"model", "messages", "max_tokens", "max_completion_tokens", "store", "reasoning_effort", "tools", "response_format"}
+    if mo not in ("gpt-dev", "old-model", "gem-dev"): return 404, {"error": {"message": f"The model `{mo}` does not exist", "code": "model_not_found"}}
+    if set(b) - known: return 400, {"error": {"message": f"Unknown parameter: {set(b) - known}"}}
+    if mo == "old-model":
+        for k in ("max_completion_tokens", "store", "reasoning_effort", "response_format"):
+            if k in b: return 400, [{"error": {"message": "Invalid JSON payload received. Unknown name", "param": k}}]
+        if any("strict" in t["function"] for t in b.get("tools", [])): return 422, {"detail": "tools.0.function.strict: Extra inputs are not permitted"}
+        if any(isinstance(m["content"], list) for m in b["messages"]): return 400, {"message": "messages.1.content must be a string"}
+    elif "max_tokens" in b: return 400, {"error": {"message": "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.", "param": "max_tokens"}}
+    def blocks(t):
+        out = []
+        for part in re.split(r"\n\n(?=\[\[kb:\d+\]\] )|\n\n(?=\[Now:)|(?<=from the customer\.\])\n\n", t):
+            k = re.match(r"\[\[(kb:\d+)\]\] (.*?)\n(.*)", part, re.S)
+            if k and "\n\n" in k[3] and len(k[3].split("\n\n")) > 40: k = None
+            out.append({"type": "search_result", "source": k[1], "title": k[2], "content": [{"type": "text", "text": k[3]}]} if k else {"type": "text", "text": part})
+        return out
+    ms, sysm = [], ""
+    for m in b["messages"]:
+        c = m["content"]
+        if m["role"] == "system": sysm += c; continue
+        if m["role"] == "tool":
+            x = {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": blocks(c)}
+            if ms[-1]["role"] == "user" and ms[-1]["content"][0]["type"] == "tool_result": ms[-1]["content"].append(x)
+            else: ms.append({"role": "user", "content": [x]})
+        elif m["role"] == "assistant":
+            l = [{"type": "text", "text": c}] if c else []
+            for t in m.get("tool_calls") or []:
+                if mo == "gem-dev" and t.get("extra_content") != {"google": {"thought_signature": "sig" + t["id"]}}: return 400, {"error": {"message": "Function call is missing a thought_signature"}}
+                l.append({"type": "tool_use", "id": t["id"], "name": t["function"]["name"], "input": json.loads(t["function"]["arguments"])})
+            ms.append({"role": "assistant", "content": l})
+        elif isinstance(c, list): ms.append({"role": "user", "content": [y for x in c for y in (blocks(x["text"]) if x["type"] == "text" else [{"type": "image"}])]})
+        else: ms.append({"role": "user", "content": blocks(c)})
+    q = {"model": "claude-opus-5-6", "max_tokens": 100, "system": [{"text": sysm}], "messages": ms}
+    if b.get("tools"): q["tools"] = [{"name": t["function"]["name"], "description": t["function"]["description"], "input_schema": t["function"]["parameters"], "strict": True} for t in b["tools"]]
+    f = b.get("response_format"); j = re.search(r"JSON of this schema, without any other text: (.*)$", sysm, re.S)
+    if f or j: q["output_config"] = {"format": {"schema": f["json_schema"]["schema"] if f else json.loads(j[1])}}
+    try: check(q)
+    except Bad as e: return 400, {"error": {"message": str(e)}}
+    a = think(q); text = "".join(x["text"] + "".join(f" [[{y['source']}]]" for y in x.get("citations") or []) for x in a if x["type"] == "text")
+    if j and not f: text = "```json\n" + text + "\n```"
+    calls = [{"id": x["id"], "type": "function", "function": {"name": x["name"], "arguments": json.dumps(x["input"])}} | ({"extra_content": {"google": {"thought_signature": "sig" + x["id"]}}} if mo == "gem-dev" else {}) for x in a if x["type"] == "tool_use"]
+    size = len(json.dumps(b)) // 4
+    return 200, {"id": f"chatcmpl-{seq[0]}", "object": "chat.completion", "model": mo + "-2026-11-01", "choices": [{"index": 0, "finish_reason": "tool_calls" if calls else "stop", "message": {"role": "assistant", "content": text or None, "refusal": None, "annotations": []} | ({"tool_calls": calls} if calls else {})}],
+                 "usage": {"prompt_tokens": size, "completion_tokens": len(json.dumps(a)) // 4, "total_tokens": 0, "prompt_tokens_details": {"cached_tokens": size // 2}}}
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def out(self, code, o):
         b = json.dumps(o).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-    def do_GET(self): self.out(200, log[-200:])
+    def do_GET(self):
+        if self.path == "/oai/v1/models": return self.out(200, {"object": "list", "data": [{"id": "models/gem-dev"}, {"id": "gpt-dev"}, {"id": "old-model"}]}) if self.key() == OKEY else self.out(401, {"error": {"message": "Incorrect API key provided"}})
+        if self.path.startswith("/v1/models"): return self.out(200, {"data": [{"type": "model", "id": x, "display_name": x, "created_at": "2026-01-01T00:00:00Z"} for x in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5")], "has_more": False, "first_id": None, "last_id": None}) if self.headers.get("x-api-key") == KEY else self.out(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
+        self.out(200, oai_log[-200:] if self.path == "/_oai" else log[-200:])
+    def audio(self):
+        """Listening gives the words set with POST /_say; it refuses what is not a WAV of 16 kHz. Speaking gives real sound from espeak-ng."""
+        raw = self.rfile.read(int(self.headers["Content-Length"])); err = lambda c, t: self.out(c, {"error": {"message": t}})
+        if self.key() != OKEY: return err(401, "Incorrect API key provided")
+        if self.path.endswith("/speech"):
+            b = json.loads(raw); oai_log.append(b)
+            if b.get("model") not in ("say-dev", "say-old"): return err(404, f"The model `{b.get('model')}` does not exist")
+            if set(b) - {"model", "input", "voice", "response_format", "instructions"} or not b["input"] or len(b["input"]) > 4096: return err(400, "invalid body")
+            if b["voice"] not in ("coral", "onyx"): return err(400, f"Voice {b['voice']} not found")
+            if b["model"] == "say-old" and "instructions" in b: return err(400, "Unknown parameter: instructions")
+            if b["model"] == "say-old" and b.get("response_format") == "wav": return err(422, "response_format must be mp3")
+            w = subprocess.run(["espeak-ng", "-s", "170", "--stdout", b["input"]], capture_output=True).stdout
+            if b["model"] == "say-old": w = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", "mp3", "-"], input=w, capture_output=True).stdout
+            self.send_response(200); self.send_header("Content-Type", "audio/wav"); self.send_header("Content-Length", str(len(w))); self.end_headers(); self.wfile.write(w); return
+        bound = re.search("boundary=(.*)", self.headers["Content-Type"])[1].strip('"').encode(); f = {}
+        for p in raw.split(b"--" + bound)[1:-1]:
+            h, v = p.strip(b"\r\n").split(b"\r\n\r\n", 1); f.setdefault(re.search(rb'name="([^"]+)"', h)[1].decode(), []).append(v if b"filename=" in h else v.decode())
+        q = {k: v if k.endswith("[]") else v[0] for k, v in f.items() if k != "file"}; w = f["file"][0]; oai_log.append(q)
+        if q["model"] == "ear-chat": return self.out(404, {"detail": "Not Found"})
+        if q["model"] not in ("ear-dev", "ear-old"): return err(404, f"The model `{q['model']}` does not exist")
+        if set(q) - {"model", "response_format", "language", "prompt", "languages[]", "keywords[]"}: return err(400, "Unknown parameter")
+        if q["model"] == "ear-old" and "languages[]" in q: return err(400, "Unknown parameter: languages")
+        if q["model"] == "ear-dev" and "language" in q: return err(400, "Use languages instead of language")
+        if w[:4] != b"RIFF" or w[8:12] != b"WAVE" or int.from_bytes(w[22:24], "little") != 1 or int.from_bytes(w[24:28], "little") != 16000: return err(400, "Invalid file format")
+        heard.append(len(w)); self.out(200, {"text": say.pop(0) if say else "Hello"} | ({"usage": {"type": "tokens", "input_tokens": 50, "output_tokens": 10}} if q["model"] == "ear-dev" else {"usage": {"type": "duration", "seconds": len(w) // 32000}}))
+    def key(self): return self.headers.get("api-key") or (self.headers.get("Authorization") or "").removeprefix("Bearer ")
     def do_POST(self):
+        if self.path.startswith("/oai/v1/audio/"): return self.audio()
         b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/_next": nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
+        if self.path == "/_say": say[:] = b["text"]; return self.out(200, {})
+        if self.path == "/_oai": oai_nxt.clear() if b.get("times") == 0 else oai_nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
+        if self.path == "/oai/v1/chat/completions":
+            if self.key() != OKEY: return self.out(401, {"error": {"message": "Incorrect API key provided"}})
+            with lock: seq[0] += 1; n = oai_nxt.pop(0) if oai_nxt else {}
+            oai_log.append(b)
+            if n.get("status"): return self.out(n["status"], {"error": {"message": "Overloaded"}})
+            if n.get("raw"): return self.out(200, n["raw"])
+            return self.out(*oai(b))
         err = lambda c, t, m: self.out(c, {"type": "error", "error": {"type": t, "message": m}})
         if KEY not in (self.headers.get("x-api-key"), (self.headers.get("Authorization") or "").removeprefix("Bearer ")): return err(401, "authentication_error", "invalid x-api-key")
         if not self.path.startswith("/v1/messages"): return err(404, "not_found_error", "Not found")

@@ -2,8 +2,9 @@
 """AI assistant: knowledge base, agents, hand-over, limits and money. Needs tests/metamock.py on :9100 and tests/aimock.py on :9200."""
 import http.server, json, sys, threading, time, urllib.request
 from live import api, http_, sql, tokens, wait
+from ready import KEY, ai_ready
 from meta import acc, hook, last, mock, wa
-U = str(int(time.time()))[-7:]; KEY = "sk-ant-dev-key"
+U = str(int(time.time()))[-7:]
 def aim(path, data=None): return json.loads(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9200" + path, json.dumps(data).encode() if data else None, {"Content-Type": "application/json"})).read())
 PAGES = {"/help/": "<html><title>Help</title><nav><a href='/help/zebra.html'>z</a><a href='/other'>o</a>MENUWORD</nav><h1>Welcome</h1><p>This help centre explains everything about our wooden furniture and lamps.</p>",
          "/help/zebra.html": "<html><title>Zebra rugs</title><h2>Washing</h2><p>Zebra rugs may be washed at thirty degrees and must dry lying flat.</p><script>evil()</script>", "/other": "<p>Outside of the help section, never read this page at all please.</p>"}
@@ -25,12 +26,14 @@ def conv(c): return json.loads(sql(f"SELECT row_to_json(v) FROM conversations v 
 def phone(n): return f"9234{U}{n}"
 
 def t_platform():
-    assert api("admin", "GET", "/platform/ai", ok=False)[0] == 403
-    r = api("super", "PUT", "/platform/ai", {"enabled": True, "key": "wrong", "model": "claude-opus-5-6", "effort": "low", "price": 0.02, "month_limit": None}); assert "key" not in r["settings"] and r["settings"]["key_set"], r
-    c, e = api("super", "POST", "/platform/ai/check", {}, ok=False); assert c == 502 and "key" in e["error"]["message"], e
-    api("super", "PUT", "/platform/ai", {"key": KEY, "month_limit": None}); r = api("super", "POST", "/platform/ai/check", {}); assert r["text"] == "The connection works.", r
-    assert KEY not in sql("SELECT key_enc FROM ai_platform")
-    assert api("super", "PUT", "/platform/ai", {"model": "gpt", "month_limit": None}, ok=False)[0] == 400
+    assert api("admin", "GET", "/platform/ai", ok=False)[0] == 403 and api("admin", "GET", "/platform/ai/providers", ok=False)[0] == 403
+    m = ai_ready("wrong"); r = api("super", "GET", "/platform/ai/providers"); assert "wrong" not in json.dumps(r) and "key_enc" not in json.dumps(r) and r["providers"][0]["key_set"], r
+    c, e = api("super", "POST", f"/platform/ai/models/{m}/check", {}, ok=False); assert c == 502 and "key" in e["error"]["message"], e
+    assert "refused the key" in api("super", "GET", "/platform/ai/providers")["providers"][0]["last_error"]
+    ai_ready(); r = api("super", "POST", f"/platform/ai/models/{m}/check", {}); assert r["text"] == "The connection works.", r
+    assert api("super", "GET", "/platform/ai/providers")["providers"][0]["last_error"] == ""
+    assert KEY not in sql("SELECT string_agg(key_enc,'') FROM ai_providers")
+    assert api("super", "PUT", "/platform/ai", {"model_id": 999999}, ok=False)[0] == 400
     api("super", "PUT", "/platform/ai/companies/1", {"on": False, "ai_price": None, "ai_month_limit": None}); time.sleep(.2); assert api("admin", "GET", "/r/kb_sources", ok=False)[0] == 403
     api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": None, "ai_month_limit": None}); time.sleep(.2); assert api("admin", "GET", "/ai/state")["ready"]
 
@@ -102,7 +105,7 @@ def t_tools():
 def t_problems():
     p = phone(6); aim("/_next", {"stop": "refusal"}); c = write(p, "Do you take credit cards?"); wait("hand-over after a refusal", lambda: conv(c)["ai_state"] == "handed", 10)
     p = phone(7); c = write(p, "Do you take credit cards?"); sql(f"UPDATE conversations SET last_inbound_at=now()-interval '25 hours' WHERE id={c}"); time.sleep(3); assert sql(f"SELECT count(*) FROM messages WHERE conversation_id={c} AND ai") == "0", "never after 24 hours"
-    used = int(sql("SELECT count(*) FROM ai_runs WHERE company_id=1 AND error='' AND at>=date_trunc('month',now())"))
+    used = int(sql("SELECT count(*) FROM ai_runs WHERE company_id=1 AND error='' AND NOT own AND purpose NOT IN ('hear','speak') AND at>=date_trunc('month',now())"))
     api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": None, "ai_month_limit": used}); assert api("admin", "GET", "/ai/state")["code"] == "ai_limit"
     p = phone(8); c = write(p, "Do you take credit cards?"); wait("hand-over at the limit", lambda: conv(c)["ai_state"] == "handed", 10); assert "used up" in conv(c)["ai_reason"]
     api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": 2.5, "ai_month_limit": None})

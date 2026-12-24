@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for Meta's Graph API on :9100, for development and tests. It checks requests the way Meta does.
 Requests are kept at GET /_log, POST /_fail {"code":130429,"times":1} makes the next sends fail."""
-import http.server, json, re, sys, threading, time, urllib.parse as U, urllib.request, datetime
+import http.server, json, re, sys, threading, time, urllib.parse as U, urllib.request, datetime, subprocess
 log, lock, seq = [], threading.Lock(), [1000]
 templates, fail = {}, {"code": 0, "times": 0}
 camps = {str(7000 + i): {"id": str(7000 + i), "name": n, "objective": o, "status": s, "effective_status": s, "daily_budget": b} for i, (n, o, s, b) in enumerate([
@@ -36,6 +36,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/_log": return self.out(200, log)
         if u.path == "/_fail": fail.update(js); return self.out(200, {})
         m = re.match(r"^/v\d+\.\d+/(.*)$", u.path)
+        if u.path.startswith("/voice/"):  # a customer says something; ids that end in 0 give a broken file
+            if self.headers.get("Authorization") != "Bearer dev-token" and "open" not in u.path: return self.out(401, b"no", "text/plain")
+            w = b"this is no sound" if u.path.endswith("0.ogg") else subprocess.run("espeak-ng -s 160 --stdout 'Hello, where is my order please' | ffmpeg -v error -i - -c:a libopus -ac 1 -f ogg -", shell=True, capture_output=True).stdout
+            return self.out(200, w, "audio/ogg")
         if u.path == "/file.png": return self.out(200, PNG, "image/png") if self.headers.get("Authorization") == "Bearer dev-token" else self.out(401, b"no", "text/plain")
         if u.path.startswith("/upload/"):
             f = self.headers.get("file_url"); ok = self.headers.get("Authorization") == "OAuth dev-token" and f and urllib.request.urlopen(f, timeout=5).read(8)[4:] == b"ftyp"
@@ -270,6 +274,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "4000001": return {"id": p, "username": "northwind.living"}
         if p == "555001": return {"id": p, "created_time": "2026-12-24", "campaign_name": "Winter sofas: leads", "form_id": "66", "ad_id": "901", "field_data": [{"name": "full_name", "values": ["Lead Person"]}, {"name": "phone_number", "values": ["+923007770001"]}, {"name": "email", "values": ["lead@example.com"]}, {"name": "sofa_size", "values": ["3 seats"]}]}
         if me == "DELETE" or me == "POST" and ("is_hidden" in b or "hide" in b): return {"success": True}
+        if re.match(r"^7788\d+$", p): return {"url": f"http://127.0.0.1:9100/voice/{p}.ogg", "mime_type": "audio/ogg; codecs=opus"}
         if p == "777001": return {"url": "http://127.0.0.1:9100/file.png", "mime_type": "image/png"}
         if re.match(r"^88\d+$", p): return {"first_name": "Nida", "last_name": "Faisal"}
         if re.match(r"^99\d+$", p): return {"name": "Saad R", "username": "saad.r"}

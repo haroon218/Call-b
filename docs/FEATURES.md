@@ -84,6 +84,8 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Inbox | Shared inbox for WhatsApp, Messenger, Instagram and comments; labels, notes, saved replies, buttons, lists, reactions, quotes, later, sharing out, rating | ✅ |
 | Inbox | Automatic answers: welcome, away, words, comment to message; menus and first questions | ✅ |
 | AI | Knowledge base from texts, questions, files and websites; AI agents that answer, write drafts, hand over, look up orders and call your own systems | ✅ |
+| AI | Any AI service: Claude, OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure or your own server; a backup model, a model for each agent, own accounts of a company | ✅ |
+| AI | Voice messages: understood, written out in the inbox, and answered by voice when you want it | ✅ |
 | AI | Test chat, open questions, sources of each answer, summary, translation, limits and prices for each company | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
 | WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |

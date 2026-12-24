@@ -223,7 +223,7 @@ func (s *Server) agentCheck(r *http.Request, id *Ident) (any, error) {
 	add := func(ok bool, good, wrong, path string) {
 		out = append(out, M{"ok": ok, "text": map[bool]string{true: good, false: wrong}[ok], "path": path})
 	}
-	_, gate := s.aiGate(ctx, id.Company)
+	_, gate := s.aiGate(ctx, id.Company, 0)
 	add(gate == nil, "The AI is ready", "The AI is not ready"+map[bool]string{true: ": " + fmt.Sprint(gate)}[gate != nil], "")
 	var on bool
 	var accounts, know int

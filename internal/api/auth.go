@@ -371,6 +371,10 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	hidden := set(side.Hidden)
+	var own bool
+	if s.DB.Sys.QueryRow(ctx, "SELECT ai_own FROM companies WHERE id=$1", id.Company).Scan(&own); !own {
+		hidden["ai-own"] = true // only with the permission of the platform owner
+	}
 	menu := []MenuItem{}
 	add := func(m MenuItem) {
 		if !hidden[m.Key] && id.moduleOn(m.Module) && id.Can(m.Perm) {

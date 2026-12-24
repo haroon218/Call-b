@@ -581,7 +581,7 @@ func (s *Server) conversation(r *http.Request, id *Ident) (any, error) {
 		if out["conversation"], err = db.One(r.Context(), tx, convCols+" WHERE v.id=$1", n); err != nil {
 			return
 		}
-		if out["messages"], err = db.List(r.Context(), tx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.status,m.error,m.media,m.ai,m.sources,m.created_at,(SELECT left(x.body,120) FROM messages x WHERE x.id=m.reply_to) AS quote,(SELECT name FROM users u WHERE u.id=m.user_id) AS by FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT 200) x ORDER BY id", n); err != nil {
+		if out["messages"], err = db.List(r.Context(), tx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.status,m.error,m.media,m.heard,m.heard_error,m.ai,m.sources,m.created_at,(SELECT left(x.body,120) FROM messages x WHERE x.id=m.reply_to) AS quote,(SELECT name FROM users u WHERE u.id=m.user_id) AS by FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT 200) x ORDER BY id", n); err != nil {
 			return
 		}
 		_, err = tx.Exec(r.Context(), "UPDATE conversations SET unread=0 WHERE id=$1", n)
@@ -1254,6 +1254,16 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		s.cameFrom(ctx, a, conv, ref, text)
 	}
 	s.Emit(a.Company, "message.received", data)
+	if mkind == "audio" && msg != 0 {
+		var all bool
+		if s.DB.Sys.QueryRow(ctx, "SELECT hear_all FROM meta_accounts WHERE id=$1", a.ID).Scan(&all); all {
+			go func() {
+				ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+				defer stop()
+				s.writeOut(ctx, a, aiJob{company: a.Company, conv: conv}, msg)
+			}()
+		}
+	}
 	if kind == "comment" {
 		if s.autoHide(ctx, a, text, ext) {
 			return nil

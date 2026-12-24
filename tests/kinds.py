@@ -4,6 +4,7 @@ and a customer writes. No kind needs a line of code. Needs tests/metamock.py :91
 Run all: tests/kinds.py    Run some: tests/kinds.py food leads    KEEP=1 leaves the companies."""
 import datetime, hashlib, hmac, json, os, sys, time
 from live import api, http_, sql, tokens, wait
+from ready import ai_ready
 from shops import shop, outs, said, draft, order
 from ai import KEY
 R = str(int(time.time()))[-6:]; PW = "My-Own-Pass-77"; NUM = "1000009"
@@ -74,7 +75,7 @@ def own(c):
 
 KINDS = {"info": info, "shop": online_shop, "advice": advice, "food": food, "booking": booking, "leads": leads, "support": support, "own": own}
 if __name__ == "__main__":
-    bad = 0; api("super", "PUT", "/platform/ai", {"enabled": True, "key": KEY, "model": "claude-opus-5-6", "effort": "low", "price": 0.02, "month_limit": None}); shop("/_reset", {})
+    bad = 0; ai_ready(); shop("/_reset", {})
     assert set(KINDS) == {x["key"] for x in api("admin", "GET", "/ai/setups")}, "a ready setup without a test"
     for n, (k, f) in enumerate(KINDS.items()):
         if sys.argv[1:] and k not in sys.argv[1:]: continue

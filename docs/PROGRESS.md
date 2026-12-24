@@ -64,7 +64,14 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - [x] 44 After the order: state from the shop, messages to the customer, cancelling in the chat, confirmation by a call, reminders for unfinished orders
 - [x] 45 Ready setups with a check of what is missing; `tests/kinds.py` makes each kind of company from the platform owner to the customer
 
-Not built yet: payment links and courier tracking, voice notes for the AI, WhatsApp calls in queues, AI on phone calls.
+## Round 6: any AI service, voice, payments, parcels, WhatsApp calls, AI on the phone
+
+- [x] 46 Any AI service: Claude, OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure and every server with the same format; prices for each model, a backup that takes over, a model for each agent, own accounts of companies
+- [x] 47 Voice messages: the AI listens, answers what was said and can answer by voice; languages and difficult words, written words in the inbox, price for each minute
+- [ ] 48 Payment links in the chat
+- [ ] 49 Courier tracking in the chat
+- [ ] 50 WhatsApp calls in the queues
+- [ ] 51 AI on phone calls
 
 ## What was tested, and how
 
@@ -73,6 +80,7 @@ Not built yet: payment links and courier tracking, voice notes for the AI, Whats
 - The Meta side: each part through the API (`meta`, `chat`, `ai`, `whatsapp`, `growth`, `ads`, `social`, `open` in `tests/`) and in the browser (same names in `call-f/tests`).
 - Selling in chat: `tests/shops.py` (lost answers of the shop, refused orders, many presses at once, the last free time, real confirmation calls), `tests/kinds.py`, and `call-f/tests/chatsales.cjs` in the browser.
 - One company with only messages, from the platform owner to the customer who writes (`call-f/tests/social-only.cjs`).
+- AI services and voice: `tests/providers.py`, `tests/voice.py` (real sound through ffmpeg) and `call-f/tests/ai.cjs`, `voice.cjs`.
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
@@ -80,7 +88,7 @@ Not built yet: payment links and courier tracking, voice notes for the AI, Whats
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
-- The AI ran only against a stand-in for the Claude API. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
+- The AI ran only against stand-ins for the Claude API and for services in the format of OpenAI. How well a model hears Urdu or a dialect must be tried with real customers. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).

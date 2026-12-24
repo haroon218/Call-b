@@ -91,3 +91,8 @@ func (c *Client) Do(ctx context.Context, method, url string, headers []flow.Head
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	return res.StatusCode, b, err
 }
+
+// HTTP is a client with the same protection for longer requests.
+func (c *Client) HTTP(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: c.http.Transport, CheckRedirect: c.http.CheckRedirect}
+}

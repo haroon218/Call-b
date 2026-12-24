@@ -97,6 +97,7 @@ func orderSample(status string) M {
 
 var eventInfo = map[string]eventDoc{
 	"message.received":         {"A customer wrote, or commented on a post.", "meta", M{"message_id": 8840, "conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "kind": "dm", "type": "text", "from": "923005551000", "phone": "923005551000", "name": "Rabia Sheikh", "text": "Where is my parcel?"}},
+	"message.heard":            {"The words of a voice message were written down.", "meta", M{"message_id": 8842, "conversation_id": 312, "text": "Salam, where is my parcel?"}},
 	"message.sent":             {"You wrote to a customer: a person, the AI, a broadcast or another system.", "meta", M{"message_id": 8841, "conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "kind": "dm", "type": "text", "to": "923005551000", "text": "It arrives tomorrow.", "by_person": true}},
 	"message.status":           {"A message was delivered or read, or it failed.", "meta", M{"message_id": 8841, "conversation_id": 312, "status": "read", "error": ""}},
 	"conversation.handed_over": {"The AI gave a conversation to a person.", "meta", M{"conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "from": "923005551000", "name": "Rabia Sheikh", "reason": "The customer asked for a person", "summary": "Wants to change the address of order 1001."}},

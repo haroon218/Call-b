@@ -119,6 +119,8 @@ var Menu = []MenuItem{
 	{"ai-questions", "Open questions", "info", "/ai/questions", "AI assistant", "ai", "ai.edit"},
 	{"ai-routes", "Who answers what", "branch", "/ai/routing", "AI assistant", "ai", "ai.edit"},
 	{"ai-actions", "AI actions", "bolt", "/ai/actions", "AI assistant", "ai", "ai.edit"},
+	{"ai-voice", "Voice", "mic", "/ai/voice", "AI assistant", "ai", "ai.edit"},
+	{"ai-own", "Own AI accounts", "key", "/ai/accounts", "AI assistant", "ai", "ai.edit"},
 	{"r-ai", "AI report", "chart", "/reports/ai", "AI assistant", "ai", "reports.view"},
 
 	{"chat-services", "Chat services", "list", "/chat-services", "Chat sales", "meta", "meta.edit"},
