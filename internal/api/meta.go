@@ -100,6 +100,11 @@ func (s *Server) g(ctx context.Context, token, method, path string, query url.Va
 		return err
 	}
 	r.Header.Set("Authorization", "Bearer "+token)
+	if u, ok := in.(*upload); ok && u.offset {
+		r.Header.Set("Authorization", "OAuth "+token)
+		r.Header.Set("file_offset", "0")
+		r.ContentLength = u.size
+	}
 	if typ != "" {
 		r.Header.Set("Content-Type", typ)
 	}
@@ -213,7 +218,7 @@ func (s *Server) metaCheck(r *http.Request, id *Ident) (any, error) {
 	path, fields, sub, subFields := a.External, "name", "", ""
 	switch a.Channel {
 	case "whatsapp":
-		fields, sub = "display_phone_number,verified_name,quality_rating,messaging_limit_tier", a.WABA+"/subscribed_apps"
+		fields, sub = numberFields, a.WABA+"/subscribed_apps"
 	case "facebook":
 		sub, subFields = a.External+"/subscribed_apps", "messages,messaging_postbacks,message_deliveries,message_reads,feed,leadgen"
 	case "instagram":
@@ -225,6 +230,7 @@ func (s *Server) metaCheck(r *http.Request, id *Ident) (any, error) {
 	if err = s.g(ctx, a.Token, "GET", path, url.Values{"fields": {fields}}, nil, &info); err != nil {
 		return nil, metaErr(err)
 	}
+	s.keepInfo(ctx, a, info)
 	out := M{"info": info, "subscribed": false}
 	if sub != "" {
 		q := url.Values{}
@@ -259,38 +265,27 @@ type tpl struct {
 	External, Name, Language, Category, Header, Body, Footer, Status string
 	Buttons                                                          []tplButton
 	Examples                                                         []string
+	HeaderKind                                                       string
+	File                                                             *int64
+	Offer                                                            tplOffer
+	Cards                                                            []tplCard
+	company                                                          int64
 }
 type tplButton struct {
 	Type  string `json:"type"`
 	Text  string `json:"text"`
 	URL   string `json:"url,omitempty"`
 	Phone string `json:"phone_number,omitempty"`
+	Code  string `json:"code,omitempty"`    // of a coupon
+	Form  int64  `json:"form_id,omitempty"` // of chat_forms
+	Track bool   `json:"track,omitempty"`   // the link goes through us, so clicks are counted
 }
 
 func (s *Server) template(ctx context.Context, company, id int64) (*tpl, error) {
-	t := &tpl{}
-	err := s.DB.Sys.QueryRow(ctx, "SELECT id,account_id,external_id,name,language,category,header,body,footer,status,buttons,examples FROM wa_templates WHERE id=$1 AND company_id=$2", id, company).
-		Scan(&t.ID, &t.Account, &t.External, &t.Name, &t.Language, &t.Category, &t.Header, &t.Body, &t.Footer, &t.Status, &t.Buttons, &t.Examples)
+	t := &tpl{company: company}
+	err := s.DB.Sys.QueryRow(ctx, "SELECT id,account_id,external_id,name,language,category,header,body,footer,status,buttons,examples,header_kind,header_file,offer,cards FROM wa_templates WHERE id=$1 AND company_id=$2", id, company).
+		Scan(&t.ID, &t.Account, &t.External, &t.Name, &t.Language, &t.Category, &t.Header, &t.Body, &t.Footer, &t.Status, &t.Buttons, &t.Examples, &t.HeaderKind, &t.File, &t.Offer, &t.Cards)
 	return t, err
-}
-
-func (t *tpl) components() []M {
-	out := []M{}
-	if t.Header != "" {
-		out = append(out, M{"type": "HEADER", "format": "TEXT", "text": t.Header})
-	}
-	b := M{"type": "BODY", "text": t.Body}
-	if len(t.Examples) > 0 {
-		b["example"] = M{"body_text": [][]string{t.Examples}}
-	}
-	out = append(out, b)
-	if t.Footer != "" {
-		out = append(out, M{"type": "FOOTER", "text": t.Footer})
-	}
-	if len(t.Buttons) > 0 {
-		out = append(out, M{"type": "BUTTONS", "buttons": t.Buttons})
-	}
-	return out
 }
 
 func (s *Server) templateSubmit(r *http.Request, id *Ident) (any, error) {
@@ -306,12 +301,16 @@ func (s *Server) templateSubmit(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	comps, err := s.review(r.Context(), a, t)
+	if err != nil {
+		return nil, metaErr(err)
+	}
 	var out struct{ ID, Status string }
 	if t.External == "" {
-		err = s.g(r.Context(), a.Token, "POST", a.WABA+"/message_templates", nil, M{"name": t.Name, "language": t.Language, "category": t.Category, "components": t.components()}, &out)
+		err = s.g(r.Context(), a.Token, "POST", a.WABA+"/message_templates", nil, M{"name": t.Name, "language": t.Language, "category": t.Category, "components": comps}, &out)
 	} else {
 		out.ID, out.Status = t.External, "PENDING"
-		err = s.g(r.Context(), a.Token, "POST", t.External, nil, M{"components": t.components()}, nil)
+		err = s.g(r.Context(), a.Token, "POST", t.External, nil, M{"components": comps}, nil)
 	}
 	if err != nil {
 		return nil, metaErr(err)
@@ -345,11 +344,14 @@ func (s *Server) templateSync(r *http.Request, id *Ident) (any, error) {
 		if json.Unmarshal(raw, &t) != nil {
 			return nil
 		}
-		head, bod, foot, btn, ex := "", "", "", []tplButton{}, []string{}
+		head, bod, foot, btn, ex, hk := "", "", "", []tplButton{}, []string{}, "text"
 		for _, c := range t.Components {
 			switch strings.ToUpper(c.Type) {
 			case "HEADER":
-				head = first(c.Text, "["+strings.ToLower(c.Format)+"]")
+				head = c.Text
+				if k := strings.ToLower(c.Format); k == "image" || k == "video" || k == "document" {
+					hk = k
+				}
 			case "BODY":
 				bod = c.Text
 				if len(c.Example.Body) > 0 {
@@ -368,9 +370,9 @@ func (s *Server) templateSync(r *http.Request, id *Ident) (any, error) {
 			t.Category = "UTILITY"
 		}
 		bj, _ := json.Marshal(btn)
-		_, err := s.DB.Sys.Exec(r.Context(), `INSERT INTO wa_templates(company_id,account_id,external_id,name,language,category,header,body,footer,buttons,examples,status,reject_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-			ON CONFLICT (account_id,name,language) DO UPDATE SET external_id=excluded.external_id,category=excluded.category,header=excluded.header,body=excluded.body,footer=excluded.footer,buttons=excluded.buttons,examples=excluded.examples,status=excluded.status,reject_reason=excluded.reject_reason`,
-			id.Company, a.ID, t.ID, t.Name, t.Language, t.Category, head, bod, foot, bj, ex, t.Status, t.Rejected)
+		_, err := s.DB.Sys.Exec(r.Context(), `INSERT INTO wa_templates(company_id,account_id,external_id,name,language,category,header,body,footer,buttons,examples,status,reject_reason,header_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			ON CONFLICT (account_id,name,language) DO UPDATE SET external_id=excluded.external_id,category=excluded.category,header=excluded.header,body=excluded.body,footer=excluded.footer,buttons=CASE WHEN wa_templates.buttons::text ~ '"(track|code|form_id)"' THEN wa_templates.buttons ELSE excluded.buttons END,header_kind=excluded.header_kind,examples=excluded.examples,status=excluded.status,reject_reason=excluded.reject_reason`,
+			id.Company, a.ID, t.ID, t.Name, t.Language, t.Category, head, bod, foot, bj, ex, t.Status, t.Rejected, hk)
 		if err == nil {
 			n++
 		}
@@ -397,10 +399,16 @@ func (o *sent) id() string {
 // sendTpl sends an approved template and returns Meta's message ID. payloads go on quick reply buttons.
 func (s *Server) sendTpl(ctx context.Context, a *metaAccount, t *tpl, to string, vars, payloads []string) (string, error) {
 	if t.Status != "APPROVED" {
-		return "", errors.New("this template is not approved by Meta yet")
+		return "", bad("This template is not approved by Meta yet.")
+	}
+	if t.Category == "MARKETING" && s.optedOut(ctx, a.Company, to) {
+		return "", errOptedOut
 	}
 	n := TemplateVars(t.Body)
-	comps := []M{}
+	comps, links, err := s.params(ctx, a, t, to)
+	if err != nil {
+		return "", err
+	}
 	if n > 0 {
 		ps := []M{}
 		for i := range n {
@@ -422,7 +430,19 @@ func (s *Server) sendTpl(ctx context.Context, a *metaAccount, t *tpl, to string,
 		}
 	}
 	var out sent
-	err := s.g(ctx, a.Token, "POST", a.External+"/messages", nil, M{"messaging_product": "whatsapp", "to": to, "type": "template", "template": M{"name": t.Name, "language": M{"code": t.Language}, "components": comps}}, &out)
+	err = s.g(ctx, a.Token, "POST", a.External+"/messages", nil, waTo(to, M{"type": "template", "template": M{"name": t.Name, "language": M{"code": t.Language}, "components": comps}}), &out)
+	if len(links) > 0 {
+		if err != nil {
+			s.DB.Sys.Exec(ctx, "DELETE FROM short_links WHERE code=ANY($1)", links)
+		} else {
+			s.DB.Sys.Exec(ctx, "UPDATE short_links SET external_id=$2 WHERE code=ANY($1)", links, out.id())
+		}
+	}
+	var g *graphErr
+	if errors.As(err, &g) && g.Code == 131050 {
+		s.consent(ctx, a.Company, to, false, "meta")
+		return "", errOptedOut
+	}
 	return out.id(), err
 }
 
@@ -449,7 +469,25 @@ func (s *Server) sendTemplateTo(ctx context.Context, company, template int64, ph
 	if err != nil {
 		return err
 	}
-	return s.logOut(ctx, a, to, "", t.fill(vars), "template", id, nil)
+	return s.logOut(ctx, a, to, "", t.fill(vars), "template", id, s.tplMedia(ctx, t), nil)
+}
+
+// media is what the inbox shows below the text of a template.
+func (s *Server) tplMedia(ctx context.Context, t *tpl) M {
+	m := M{"template": itoa(t.ID)}
+	l := []string{}
+	for _, b := range t.Buttons {
+		l = append(l, first(b.Text, "Copy code"))
+	}
+	if len(l) > 0 {
+		m["buttons"] = l
+	}
+	if t.HeaderKind != "text" && t.File != nil {
+		if f, err := s.fileOf(ctx, t.company, *t.File); err == nil {
+			m["file"], m["name"], m["mime"] = f.Token, f.Name, f.Mime
+		}
+	}
+	return m
 }
 
 func (t *tpl) fill(vars []string) string {
@@ -465,7 +503,7 @@ func (s *Server) talk(ctx context.Context, a *metaAccount, kind, peer, name stri
 	var contact *int64
 	if a.Channel == "whatsapp" {
 		var c int64
-		if s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", a.Company, peer).Scan(&c) == nil {
+		if s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND (phone_norm=$2 OR wa_user_id=$2) ORDER BY id LIMIT 1", a.Company, peer).Scan(&c) == nil {
 			contact = &c
 		}
 	}
@@ -474,12 +512,12 @@ func (s *Server) talk(ctx context.Context, a *metaAccount, kind, peer, name stri
 	return
 }
 
-func (s *Server) logOut(ctx context.Context, a *metaAccount, peer, name, text, kind, ext string, user any) error {
+func (s *Server) logOut(ctx context.Context, a *metaAccount, peer, name, text, kind, ext string, media M, user any) error {
 	conv, err := s.talk(ctx, a, "dm", peer, name)
 	if err != nil {
 		return err
 	}
-	return s.addMessage(ctx, a.Company, conv, "out", kind, text, ext, M{}, user)
+	return s.addMessage(ctx, a.Company, conv, "out", kind, text, ext, media, user)
 }
 
 func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind, text, ext string, media any, user any) error {
@@ -508,7 +546,7 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 
 // ── inbox ──
 
-const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.labels,v.snoozed_until,v.rating,v.created_at,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
+const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.labels,v.blocked,(SELECT name FROM short_links l WHERE l.id=v.link_id) AS link,k.marketing_off_at IS NOT NULL AS no_offers,v.snoozed_until,v.rating,v.created_at,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
 	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply,CASE WHEN v.kind='dm' THEN v.last_inbound_at+CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END END AS reply_until FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
 
 func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
@@ -687,6 +725,8 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 		LinkURL  string   `json:"link_url"`
 		File     int64    `json:"file_id"`
 		ReplyTo  int64    `json:"reply_to"`
+		Products []int64  `json:"product_ids"`
+		Form     int64    `json:"form_id"`
 		Saved    int64    `json:"saved_id"` // counts how often a saved reply is used
 	}
 	if err = body(r, &in); err != nil {
@@ -705,7 +745,13 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 			}
 			return nil, metaErr(err)
 		}
-		return nil, s.addMessage(r.Context(), a.Company, c.id, "out", "template", t.fill(in.Vars), ext, M{}, id.User)
+		return nil, s.addMessage(r.Context(), a.Company, c.id, "out", "template", t.fill(in.Vars), ext, s.tplMedia(r.Context(), t), id.User)
+	}
+	if c.kind == "dm" && in.Form != 0 {
+		return nil, metaErr(s.sendForm(r.Context(), a, c, in.Form, in.Text, id.User))
+	}
+	if c.kind == "dm" && len(in.Products) > 0 {
+		return nil, metaErr(s.sendProducts(r.Context(), a, c, in.Text, in.Products, id.User))
 	}
 	if in.Text == "" && in.File == 0 || len([]rune(in.Text)) > 4000 {
 		return nil, badField("text", "Write a message of at most 4000 characters.")
@@ -795,11 +841,7 @@ func (s *Server) say(ctx context.Context, a *metaAccount, c *conv, m M, person b
 	}
 	var out sent
 	if a.Channel == "whatsapp" {
-		b := M{"messaging_product": "whatsapp", "to": c.peer}
-		for k, v := range m {
-			b[k] = v
-		}
-		err = s.g(ctx, a.Token, "POST", a.External+"/messages", nil, b, &out)
+		err = s.g(ctx, a.Token, "POST", a.External+"/messages", nil, waTo(c.peer, m), &out)
 	} else {
 		b := M{"recipient": M{"id": c.peer}, "messaging_type": "RESPONSE", "message": m}
 		if tag != "" {
@@ -818,8 +860,10 @@ func (s *Server) sendText(ctx context.Context, a *metaAccount, c *conv, text str
 }
 
 type upload struct {
-	body io.Reader
-	typ  string
+	body   io.Reader
+	typ    string
+	offset bool // the second step of Meta's file upload
+	size   int64
 }
 
 // replyMedia sends a file. Meta fetches it from our address.
@@ -933,17 +977,13 @@ func (s *Server) startChat(r *http.Request, id *Ident) (any, error) {
 	}
 	ext, err := s.sendTpl(r.Context(), a, t, to, in.Vars, nil)
 	if err != nil {
-		var g *graphErr
-		if !errors.As(err, &g) {
-			return nil, bad("This template is not approved by Meta yet.")
-		}
 		return nil, metaErr(err)
 	}
 	c, err := s.talk(r.Context(), a, "dm", to, "")
 	if err != nil {
 		return nil, err
 	}
-	return M{"id": c}, s.addMessage(r.Context(), a.Company, c, "out", "template", t.fill(in.Vars), ext, M{}, id.User)
+	return M{"id": c}, s.addMessage(r.Context(), a.Company, c, "out", "template", t.fill(in.Vars), ext, s.tplMedia(r.Context(), t), id.User)
 }
 
 // ── events from Meta ──
@@ -970,19 +1010,23 @@ type metaEvent struct {
 				MID         string                    `json:"mid"`
 				Text        string                    `json:"text"`
 				Echo        bool                      `json:"is_echo"`
+				Referral    M                         `json:"referral"`
 				Quick       *struct{ Payload string } `json:"quick_reply"`
 				Attachments []struct {
 					Type    string
 					Payload struct{ URL, Title string }
 				} `json:"attachments"`
 			} `json:"message"`
-			Postback *struct{ MID, Title, Payload string } `json:"postback"`
-			Delivery *struct{ MIDs []string }              `json:"delivery"`
+			Postback *struct {
+				MID, Title, Payload string
+				Referral            M
+			} `json:"postback"`
+			Delivery *struct{ MIDs []string } `json:"delivery"`
 			Read     *struct {
 				MID       string
 				Watermark int64
 			} `json:"read"`
-			Referral json.RawMessage `json:"referral"`
+			Referral M `json:"referral"`
 		} `json:"messaging"`
 		Changes []struct {
 			Field string          `json:"field"`
@@ -1069,8 +1113,29 @@ func (s *Server) metaHandle(ctx context.Context, via *metaAccount, ev *metaEvent
 			case m.Postback != nil:
 				text, mid, kind = first(m.Postback.Title, m.Postback.Payload), m.Postback.MID, "button"
 				media["payload"] = m.Postback.Payload
+			case m.Referral != nil: // someone who wrote before opened a link or ad
+				if ref, _ := m.Referral["ref"].(string); ref != "" {
+					if conv, err := s.talk(ctx, a, "dm", peer, ""); err == nil {
+						s.cameFrom(ctx, a, conv, ref, "")
+					}
+				}
+				continue
 			default:
 				continue
+			}
+			var about M
+			ref := m.Referral
+			if m.Message != nil && m.Message.Referral != nil {
+				ref = m.Message.Referral
+			} else if m.Postback != nil && m.Postback.Referral != nil {
+				ref = m.Postback.Referral
+			}
+			if ref["ad_id"] != nil {
+				ref["source_id"] = fmt.Sprint(ref["ad_id"])
+				about = M{"ad": ref}
+			}
+			if x, _ := ref["ref"].(string); x != "" {
+				media["ref"] = x
 			}
 			name := ""
 			var known bool
@@ -1080,7 +1145,7 @@ func (s *Server) metaHandle(ctx context.Context, via *metaAccount, ev *metaEvent
 				s.g(ctx, a.Token, "GET", peer, url.Values{"fields": {map[string]string{"facebook": "first_name,last_name", "instagram": "name,username"}[a.Channel]}}, nil, &p)
 				name = first(p.Name, p.First_name+" "+p.Last_name, p.Username)
 			}
-			if err := s.receive(ctx, a, "dm", peer, name, dir, kind, text, mid, media, nil); err != nil {
+			if err := s.receive(ctx, a, "dm", peer, name, dir, kind, text, mid, media, about); err != nil {
 				return err
 			}
 		}
@@ -1102,6 +1167,10 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		b, _ := json.Marshal(about)
 		s.DB.Sys.Exec(ctx, "UPDATE conversations SET context=context||$2 WHERE id=$1", conv, b)
 	}
+	var gone bool
+	if s.DB.Sys.QueryRow(ctx, "SELECT blocked FROM conversations WHERE id=$1", conv).Scan(&gone); gone && dir == "in" {
+		return nil
+	}
 	var seen, isNew, quiet bool // quiet: the conversation was closed, so it needs somebody again
 	s.DB.Sys.QueryRow(ctx, "SELECT last_inbound_at IS NULL,last_inbound_at IS NULL OR status='closed' FROM conversations WHERE id=$1", conv).Scan(&isNew, &quiet)
 	if ext != "" {
@@ -1113,25 +1182,34 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	data := M{"conversation_id": conv, "channel": a.Channel, "kind": kind, "from": peer, "name": name, "text": text}
 	if a.Channel == "whatsapp" {
 		data["phone"] = peer
-		// Someone new on WhatsApp becomes a contact: the number is known.
+		// Someone new on WhatsApp becomes a contact.
 		var contact *int64
 		s.DB.Sys.QueryRow(ctx, "SELECT contact_id FROM conversations WHERE id=$1", conv).Scan(&contact)
 		if contact == nil {
-			if id, _, err := s.lead(ctx, a.Company, "whatsapp", leadIn{Name: first(name, peer), Phone: "+" + peer}); err == nil {
-				contact = &id
-				s.DB.Sys.Exec(ctx, "UPDATE conversations SET contact_id=$2 WHERE id=$1", conv, id)
+			if contact = s.newPerson(ctx, a, peer, name); contact != nil {
+				s.DB.Sys.Exec(ctx, "UPDATE conversations SET contact_id=$2 WHERE id=$1", conv, *contact)
 			}
 		}
 		data["contact_id"] = contact
 		s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='replied',updated_at=now() WHERE id=(SELECT id FROM wa_recipients WHERE company_id=$1 AND phone=$2 AND status IN ('sent','delivered','read') AND updated_at>now()-interval '3 days' ORDER BY id DESC LIMIT 1)", a.Company, peer)
+	}
+	if order := media["order"]; order != nil {
+		s.keepOrder(ctx, a, conv, media, strings.TrimSpace(fmt.Sprint(media["note"])))
+	}
+	if isNew || media["ref"] != nil {
+		ref, _ := media["ref"].(string)
+		s.cameFrom(ctx, a, conv, ref, text)
 	}
 	s.Emit(a.Company, "message.received", data)
 	if kind == "comment" {
 		s.autoComment(ctx, a, conv, text, ext, fmt.Sprint(about["post_id"]))
 		return nil
 	}
-	if mkind == "reaction" {
+	if mkind == "reaction" || mkind == "order" {
 		return nil
+	}
+	if mkind == "form" {
+		return nil // the thank you text went out already
 	}
 	payload, _ := media["payload"].(string)
 	if s.autoReply(ctx, a, conv, text, payload, isNew) {
@@ -1173,6 +1251,61 @@ func (s *Server) metaChange(ctx context.Context, via *metaAccount, object, entry
 		var name string
 		if s.DB.Sys.QueryRow(ctx, "UPDATE wa_templates SET status=$3,reject_reason=$4 WHERE company_id=$1 AND external_id=$2 RETURNING name", via.Company, v.ID.String(), v.Event, v.Reason).Scan(&name) == nil {
 			s.Hub.ToPerm(via.Company, "meta.edit", "notice", M{"text": "WhatsApp template " + name + ": " + strings.ToLower(v.Event)})
+		}
+	case "whatsapp_business_account/user_preferences":
+		var v struct {
+			Prefs []struct {
+				WaID     string `json:"wa_id"`
+				User     string `json:"user_id"`
+				Category string
+				Value    string
+			} `json:"user_preferences"`
+		}
+		json.Unmarshal(raw, &v)
+		for _, x := range v.Prefs {
+			if x.Category == "marketing_messages" && (x.Value == "stop" || x.Value == "resume") {
+				s.consent(ctx, via.Company, first(x.WaID, x.User), x.Value == "resume", "meta")
+			}
+		}
+	case "whatsapp_business_account/phone_number_quality_update":
+		var v struct {
+			Number string `json:"display_phone_number"`
+			Event  string
+			Limit  string `json:"current_limit"`
+		}
+		json.Unmarshal(raw, &v)
+		s.numberChanged(ctx, via, strings.TrimSpace(fmt.Sprintf("WhatsApp number %s: %s %s", v.Number, strings.ToLower(v.Event), strings.ToLower(strings.ReplaceAll(v.Limit, "_", " ")))))
+	case "whatsapp_business_account/account_update":
+		var v struct{ Event string }
+		json.Unmarshal(raw, &v)
+		s.numberChanged(ctx, via, "Meta changed your WhatsApp account: "+strings.ToLower(strings.ReplaceAll(v.Event, "_", " ")))
+	case "whatsapp_business_account/template_category_update":
+		var v struct {
+			ID  json.Number `json:"message_template_id"`
+			New string      `json:"new_category"`
+		}
+		json.Unmarshal(raw, &v)
+		var name string
+		if s.DB.Sys.QueryRow(ctx, "UPDATE wa_templates SET category=$3 WHERE company_id=$1 AND external_id=$2 AND $3 IN ('UTILITY','MARKETING','AUTHENTICATION') RETURNING name", via.Company, v.ID.String(), v.New).Scan(&name) == nil {
+			s.Hub.ToPerm(via.Company, "meta.edit", "notice", M{"text": "Meta moved the template " + name + " to " + strings.ToLower(v.New) + ". The price changes with it."})
+		}
+	case "whatsapp_business_account/smb_message_echoes": // sent from the WhatsApp Business app on the phone
+		var v struct {
+			Meta struct {
+				ID string `json:"phone_number_id"`
+			} `json:"metadata"`
+			Echoes []struct {
+				To, ID, Type string
+				Text         struct{ Body string }
+			} `json:"message_echoes"`
+		}
+		json.Unmarshal(raw, &v)
+		if a := s.asset(ctx, via, "whatsapp", v.Meta.ID); a != nil {
+			for _, x := range v.Echoes {
+				if err := s.receive(ctx, a, "dm", x.To, "", "out", first(x.Type, "text"), x.Text.Body, x.ID, M{"phone_app": true}, nil); err != nil {
+					return err
+				}
+			}
 		}
 	case "page/leadgen":
 		var v struct {
@@ -1222,15 +1355,20 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 		} `json:"metadata"`
 		Contacts []struct {
 			WaID    string `json:"wa_id"`
-			Profile struct{ Name string }
+			User    string `json:"user_id"`
+			Profile struct{ Name, Username string }
 		}
 		Messages []struct {
 			From, ID, Type string
+			User           string `json:"from_user_id"`
 			Text           struct{ Body string }
 			Button         struct{ Text, Payload string }
 			Interactive    struct {
 				Button struct{ ID, Title string } `json:"button_reply"`
 				List   struct{ ID, Title string } `json:"list_reply"`
+				Form   struct {
+					Answers string `json:"response_json"`
+				} `json:"nfm_reply"`
 			}
 			Image, Audio, Video, Document, Sticker *file
 			Location                               *struct {
@@ -1238,12 +1376,40 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 				Name, Address       string
 			}
 			Reaction *struct{ Emoji string }
+			Order    *struct {
+				Text  string
+				Items []cartItem `json:"product_items"`
+			}
+			System *struct {
+				Body, Type string
+				New        string `json:"wa_id"`
+				NewID      string `json:"new_wa_id"`
+			}
+			Contacts []struct {
+				Name struct {
+					Formatted string `json:"formatted_name"`
+				}
+				Phones []struct{ Phone string }
+			}
+			Context *struct {
+				ID      string
+				Product *struct {
+					Retailer string `json:"product_retailer_id"`
+				} `json:"referred_product"`
+			}
 			Referral M
 		}
 		Statuses []struct {
 			ID, Status string
 			Errors     []struct {
+				Code           int
 				Title, Message string
+			}
+			To      string `json:"recipient_id"`
+			Pricing *struct {
+				Billable *bool
+				Category string
+				Type     string
 			}
 		}
 	}
@@ -1258,17 +1424,44 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 		p := ""
 		if len(x.Errors) > 0 {
 			p = first(x.Errors[0].Message, x.Errors[0].Title)
+			switch x.Errors[0].Code {
+			case 131050:
+				s.consent(ctx, a.Company, x.To, false, "meta")
+				p = "This person stopped offers from you in WhatsApp."
+			case 131049:
+				p = "WhatsApp limits how many offers a person gets. Try again after a day or more."
+			}
+		}
+		if x.Pricing != nil {
+			paid := x.Pricing.Billable
+			if paid == nil && x.Pricing.Type != "" {
+				b := x.Pricing.Type == "regular"
+				paid = &b
+			}
+			s.DB.Sys.Exec(ctx, "UPDATE messages SET price_kind=$3,billable=coalesce($4,billable) WHERE company_id=$1 AND external_id=$2", a.Company, x.ID, strings.ToLower(x.Pricing.Category), paid)
 		}
 		s.messageStatus(ctx, a.Company, x.ID, x.Status, p)
 	}
 	for _, m := range v.Messages {
 		name := ""
 		for _, c := range v.Contacts {
-			if c.WaID == m.From {
-				name = c.Profile.Name
+			if c.WaID != "" && c.WaID == m.From || c.User != "" && c.User == m.User || len(v.Contacts) == 1 {
+				name, m.User = first(c.Profile.Name, c.Profile.Username), first(m.User, c.User)
 			}
 		}
+		peer := s.waPeer(ctx, a, m.From, m.User)
+		if peer == "" {
+			continue
+		}
+		if m.System != nil { // the customer changed the number
+			if to := first(m.System.NewID, m.System.New); to != "" && to != peer {
+				s.DB.Sys.Exec(ctx, "UPDATE conversations SET peer_id=$3 WHERE account_id=$1 AND kind='dm' AND peer_id=$2 AND NOT EXISTS (SELECT 1 FROM conversations x WHERE x.account_id=$1 AND x.kind='dm' AND x.peer_id=$3)", a.ID, peer, to)
+			}
+			continue
+		}
 		text, media, kind := m.Text.Body, M{}, m.Type
+		var answers M
+		var form *chatForm
 		switch m.Type {
 		case "button":
 			text = m.Button.Text
@@ -1281,6 +1474,28 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 		case "interactive":
 			text, kind = first(m.Interactive.Button.Title, m.Interactive.List.Title), "button"
 			media["payload"] = first(m.Interactive.Button.ID, m.Interactive.List.ID)
+			if m.Interactive.Form.Answers != "" {
+				kind, media = "form", M{}
+				text, form, answers = s.answered(ctx, a, m.Interactive.Form.Answers)
+			}
+		case "order":
+			if m.Order != nil {
+				t, rows, sum, cur := s.cart(ctx, a, m.Order.Items)
+				text = strings.TrimSpace(t + "\n" + m.Order.Text)
+				media = M{"order": rows, "amount": sum, "currency": cur, "note": m.Order.Text}
+			}
+		case "contacts":
+			l := []string{}
+			for _, c := range m.Contacts {
+				t := c.Name.Formatted
+				for _, p := range c.Phones {
+					t += " " + p.Phone
+				}
+				l = append(l, t)
+			}
+			text = strings.Join(l, "\n")
+		case "unsupported":
+			text = "This message can only be read in WhatsApp itself."
 		case "location":
 			if m.Location != nil {
 				text = first(m.Location.Name, m.Location.Address, fmt.Sprintf("%f, %f", m.Location.Latitude, m.Location.Longitude))
@@ -1297,11 +1512,26 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 			}
 		}
 		var about M
+		if m.Context != nil && m.Context.Product != nil {
+			var name string
+			s.DB.Sys.QueryRow(ctx, "SELECT name FROM chat_products WHERE account_id=$1 AND retailer_id=$2", a.ID, m.Context.Product.Retailer).Scan(&name)
+			media["product"] = first(name, m.Context.Product.Retailer)
+		}
 		if m.Referral != nil { // the chat began with a click on an ad
 			about = M{"ad": m.Referral}
 		}
-		if err := s.receive(ctx, a, "dm", m.From, name, "in", kind, text, m.ID, media, about); err != nil {
+		if err := s.receive(ctx, a, "dm", peer, name, "in", kind, text, m.ID, media, about); err != nil {
 			return err
+		}
+		if m.User != "" {
+			s.DB.Sys.Exec(ctx, "UPDATE conversations SET peer_user=$3 WHERE account_id=$1 AND kind='dm' AND peer_id=$2 AND peer_user=''", a.ID, peer, m.User)
+			s.DB.Sys.Exec(ctx, "UPDATE contacts SET wa_user_id=$3 WHERE company_id=$1 AND wa_user_id='' AND id=(SELECT contact_id FROM conversations WHERE account_id=$4 AND kind='dm' AND peer_id=$2)", a.Company, peer, m.User, a.ID)
+		}
+		if m.Context != nil && m.Context.ID != "" {
+			s.DB.Sys.Exec(ctx, "UPDATE messages SET reply_to=(SELECT id FROM messages WHERE company_id=$1 AND external_id=$3) WHERE company_id=$1 AND external_id=$2 AND reply_to IS NULL", a.Company, m.ID, m.Context.ID)
+		}
+		if form != nil {
+			s.formDone(ctx, a, peer, m.ID, form, answers)
 		}
 	}
 	return nil
@@ -1387,7 +1617,7 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 		if in.Phones != "" {
 			for _, p := range regexp.MustCompile(`[\n,;]+`).Split(in.Phones, 20000) {
 				if p = NormPhone(p, cc); len(p) >= 7 && len(p) <= 15 {
-					tag, err := tx.Exec(r.Context(), "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT $1,$2,$3,(SELECT id FROM contacts WHERE phone_norm=$3 LIMIT 1),coalesce((SELECT name FROM contacts WHERE phone_norm=$3 LIMIT 1),'') WHERE NOT EXISTS (SELECT 1 FROM dnc WHERE phone=$3) ON CONFLICT DO NOTHING", id.Company, n, p)
+					tag, err := tx.Exec(r.Context(), "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT $1,$2,$3,(SELECT id FROM contacts WHERE phone_norm=$3 LIMIT 1),coalesce((SELECT name FROM contacts WHERE phone_norm=$3 LIMIT 1),'') WHERE NOT EXISTS (SELECT 1 FROM dnc WHERE phone=$3) AND NOT EXISTS (SELECT 1 FROM contacts WHERE phone_norm=$3 AND marketing_off_at IS NOT NULL) ON CONFLICT DO NOTHING", id.Company, n, p)
 					if err != nil {
 						return err
 					}
@@ -1396,7 +1626,7 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 			}
 			return nil
 		}
-		tag, err := tx.Exec(r.Context(), "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT DISTINCT ON (phone_norm) $1::bigint,$2::bigint,phone_norm,id,name FROM contacts k WHERE length(phone_norm) BETWEEN 7 AND 15 AND ($3='' OR $3=ANY(tags)) AND ($4='' OR status=$4) AND NOT EXISTS (SELECT 1 FROM dnc d WHERE d.phone=k.phone_norm) ORDER BY phone_norm,id ON CONFLICT DO NOTHING", id.Company, n, in.Tag, in.Stage)
+		tag, err := tx.Exec(r.Context(), "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT DISTINCT ON (phone_norm) $1::bigint,$2::bigint,phone_norm,id,name FROM contacts k WHERE length(phone_norm) BETWEEN 7 AND 15 AND ($3='' OR $3=ANY(tags)) AND ($4='' OR status=$4) AND marketing_off_at IS NULL AND NOT EXISTS (SELECT 1 FROM dnc d WHERE d.phone=k.phone_norm) ORDER BY phone_norm,id ON CONFLICT DO NOTHING", id.Company, n, in.Tag, in.Stage)
 		added = tag.RowsAffected()
 		return err
 	})
@@ -1525,7 +1755,7 @@ func (s *Server) broadcastTick(ctx context.Context) {
 					return
 				}
 				s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='sent',external_id=$2,updated_at=now() WHERE id=$1", p.ID, ext)
-				if err := s.logOut(ctx, a, p.Phone, p.Name, t.fill(vars), "template", ext, nil); err != nil {
+				if err := s.logOut(ctx, a, p.Phone, p.Name, t.fill(vars), "template", ext, s.tplMedia(ctx, t), nil); err != nil {
 					slog.Error("broadcast log", "err", err)
 				}
 			})

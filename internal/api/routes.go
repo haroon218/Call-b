@@ -161,6 +161,8 @@ func (s *Server) routes() {
 	s.clientRoutes()
 	s.metaRoutes()
 	s.chatRoutes()
+	s.whatsappRoutes()
+	s.richRoutes()
 	s.aiRoutes()
 	s.publicRoutes()
 }

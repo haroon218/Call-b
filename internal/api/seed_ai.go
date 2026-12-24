@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"time"
@@ -104,5 +105,39 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 			}
 		}
 	}
+	seedWhatsApp(co, wa, contacts, names, ins, run)
 	return nil
+}
+
+// seedWhatsApp fills the pages of the WhatsApp module.
+func seedWhatsApp(co, wa int64, contacts []int64, names []string, ins func(string, ...any) int64, run func(string, ...any)) {
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	run(`UPDATE meta_accounts SET catalog_id='6000001',catalog_at=now(),info_at=now(),rates='{"marketing":0.0473,"utility":0.0054,"service":0.0054,"authentication":0.0054}',
+		info='{"display_phone_number":"+92 21 35550100","verified_name":"Northwind Living","quality_rating":"GREEN","messaging_limit_tier":"TIER_10K","name_status":"APPROVED","status":"CONNECTED"}' WHERE id=$1`, wa)
+	run("UPDATE meta_accounts SET info='{\"username\":\"northwind.living\"}' WHERE company_id=$1 AND channel='instagram'", co)
+	run("UPDATE messages SET price_kind='service',billable=id%4=0 WHERE company_id=$1 AND direction='out'", co)
+	for i, x := range [][3]string{{"Shop window, Gulberg", "gulbergwindow", "Hi, I saw your shop window in Gulberg."}, {"Flyer in the box", "flyerinthebox", "Hello, I have a question about my new furniture."}, {"Website footer", "websitefooter", "Hi, I am on your website and have a question."}} {
+		l := ins("INSERT INTO short_links(company_id,kind,code,name,account_id,text,clicks,clicked_at) VALUES($1,'chat',$2,$3,$4,$5,$6,now()-interval '3 hours')", co, x[1], x[0], wa, x[2], []int{214, 63, 402}[i])
+		run("UPDATE conversations SET link_id=$2 WHERE company_id=$1 AND kind='dm' AND id%$3=1 AND link_id IS NULL", co, l, []int{6, 9, 4}[i])
+	}
+	for _, p := range [][5]string{{"SOFA-3", "Harbor sofa, 3 seats", "Linen sofa with oak feet", "PKR 145,000.00", "t"}, {"LAMP-1", "Arc floor lamp", "Brass lamp, 1.9 m high", "PKR 18,500.00", "t"}, {"TABLE-6", "Oak dining table", "Seats six people", "PKR 96,000.00", "t"}, {"CUSH-2", "Cushion pair", "Two velvet cushions", "PKR 4,500.00", "t"}, {"BED-K", "Haven king bed", "Bed with storage", "PKR 172,000.00", "f"}} {
+		run("INSERT INTO chat_products(company_id,account_id,retailer_id,name,description,price,available,url) VALUES($1,$2,$3,$4,$5,$6,$7::text::boolean,'https://northwind.example.com/'||$3)", co, wa, p[0], p[1], p[2], p[3], p[4])
+	}
+	form := ins(`INSERT INTO chat_forms(company_id,account_id,external_id,name,category,invite,button,thanks,status,pages) VALUES($1,$2,'8000001','Showroom visit','APPOINTMENT_BOOKING','Choose a day that suits you.','Book a visit','Thank you, {{name}}. We will confirm your visit soon.','draft',$3)`, co, wa, js([]M{
+		{"title": "Your visit", "text": "We are open Monday to Saturday from 11 to 21.", "fields": []M{{"label": "Your name", "kind": "text", "required": true, "options": []string{}, "save": "name"}, {"label": "Day", "kind": "date", "required": true, "options": []string{}, "save": ""}, {"label": "Time", "kind": "one", "required": true, "options": []string{"Morning", "Afternoon", "Evening"}, "save": ""}}},
+		{"title": "What to show you", "text": "", "fields": []M{{"label": "Interested in", "kind": "many", "required": false, "options": []string{"Sofas", "Beds", "Dining", "Lamps"}, "save": ""}}}}))
+	for i := range min(9, len(contacts)) {
+		c := (i*5 + 3) % len(contacts)
+		run("INSERT INTO chat_form_answers(company_id,form_id,conversation_id,contact_id,answers,created_at) SELECT $1,$2,(SELECT id FROM conversations WHERE contact_id=$3 LIMIT 1),$3,$4,now()-make_interval(hours=>$5)", co, form, contacts[c], js(M{"Your name": names[c], "Day": time.Now().AddDate(0, 0, 1+i).Format("2006-01-02"), "Time": []string{"Morning", "Afternoon", "Evening"}[i%3], "Interested in": []string{"Sofas, Lamps", "Beds", "Dining"}[i%3]}), 2+i*13)
+	}
+	for i := range min(6, len(contacts)) {
+		c := (i*7 + 1) % len(contacts)
+		run("INSERT INTO chat_orders(company_id,conversation_id,contact_id,name,phone,items,amount,currency,note,status,created_at) SELECT $1,(SELECT id FROM conversations WHERE contact_id=$2 LIMIT 1),$2,$3,(SELECT phone_norm FROM contacts WHERE id=$2),$4,$5,'PKR',$6,$7,now()-make_interval(hours=>$8)", co, contacts[c], names[c],
+			js([]M{{"id": "LAMP-1", "name": "Arc floor lamp", "qty": 1 + i%2, "price": 18500}, {"id": "CUSH-2", "name": "Cushion pair", "qty": 2, "price": 4500}}), 18500*(1+i%2)+9000, []string{"Please deliver after 5 pm", "", ""}[i%3], []string{"new", "accepted", "sent"}[i%3], 1+i*17)
+	}
+	for i := range min(5, len(contacts)) {
+		run("UPDATE contacts SET marketing_off_at=now()-make_interval(days=>$2),marketing_off_by=$3 WHERE id=$1", contacts[len(contacts)-1-i], 2+i*9, []string{"customer", "meta", "team"}[i%3])
+	}
+	run("UPDATE contacts SET marketing_on_at=created_at,marketing_on_from='Checkout in the shop' WHERE company_id=$1 AND marketing_off_at IS NULL AND id%3>0", co)
+	run(`INSERT INTO wa_templates(company_id,account_id,name,language,category,body,examples,buttons,offer,status) VALUES($1,$2,'eid_offer','en_US','MARKETING','Hi {{1}}, 20% off all lamps until the clock runs out.','{Sana}','[{"type":"COPY_CODE","code":"LAMPS20"},{"type":"URL","text":"Shop lamps","url":"https://northwind.example.com/lamps","track":true}]','{"text":"20% off lamps","hours":48}','APPROVED')`, co, wa)
 }

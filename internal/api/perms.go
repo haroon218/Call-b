@@ -119,8 +119,16 @@ var Menu = []MenuItem{
 	{"ai-actions", "AI actions", "bolt", "/ai/actions", "AI assistant", "ai", "ai.edit"},
 	{"r-ai", "AI report", "chart", "/reports/ai", "AI assistant", "ai", "reports.view"},
 
+	{"wa-numbers", "Numbers", "phone", "/whatsapp-numbers", "WhatsApp", "meta", "meta.edit"},
+	{"chat-links", "Chat links", "globe", "/chat-links", "WhatsApp", "meta", "meta.edit"},
+	{"chat-forms", "Customer forms", "form", "/customer-forms", "WhatsApp", "meta", "meta.edit"},
+	{"form-answers", "Form answers", "list", "/form-answers", "WhatsApp", "meta", "inbox.view"},
+	{"chat-products", "Products", "tag", "/chat-products", "WhatsApp", "meta", "inbox.view"},
+	{"chat-orders", "Orders from chats", "clip", "/chat-orders", "WhatsApp", "meta", "inbox.view"},
+
 	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "meta", "meta.edit"},
 	{"templates", "Templates", "file", "/templates", "Marketing", "meta", "meta.edit"},
+	{"opt-outs", "Opt-outs", "bell", "/opt-outs", "Marketing", "meta", "meta.edit"},
 
 	{"posts", "Posts", "image", "/posts", "Social media", "meta", "meta.edit"},
 

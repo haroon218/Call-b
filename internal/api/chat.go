@@ -502,7 +502,7 @@ type rule struct {
 	Kind, Match, Post, Answer string
 	Words, Buttons            []string
 	LinkText, LinkURL         string
-	File                      *int64
+	File, Form                *int64
 	Public                    []string
 	Tag                       string
 	Label, Assign             *int64
@@ -513,7 +513,7 @@ type rule struct {
 }
 
 func (s *Server) rules(ctx context.Context, a *metaAccount, kinds ...string) []rule {
-	rows, err := s.DB.Sys.Query(ctx, `SELECT r.id,r.kind,r.match,r.post_id,r.answer,r.words,r.buttons,r.link_text,r.link_url,r.file_id,r.comment_answers,r.tag,r.label_id,r.assign_id,r.after,coalesce(nullif(h.timezone,''),(SELECT timezone FROM companies WHERE id=r.company_id)),coalesce(h.weekly,'{}'),coalesce(h.holidays,'[]')
+	rows, err := s.DB.Sys.Query(ctx, `SELECT r.id,r.kind,r.match,r.post_id,r.answer,r.words,r.buttons,r.link_text,r.link_url,r.file_id,r.form_id,r.comment_answers,r.tag,r.label_id,r.assign_id,r.after,coalesce(nullif(h.timezone,''),(SELECT timezone FROM companies WHERE id=r.company_id)),coalesce(h.weekly,'{}'),coalesce(h.holidays,'[]')
 		FROM chat_rules r LEFT JOIN schedules h ON h.id=r.schedule_id WHERE r.company_id=$1 AND r.enabled AND (cardinality(r.account_ids)=0 OR $2::int=ANY(r.account_ids)) AND r.kind=ANY($3) ORDER BY r.position,r.id`, a.Company, a.ID, kinds)
 	if err != nil {
 		slog.Error("automatic answers", "err", err)
@@ -625,6 +625,9 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 		s.Emit(a.Company, "conversation.rated", M{"conversation_id": conv, "contact_id": c.contact, "channel": a.Channel, "rating": atoi(m[1])})
 		return true
 	}
+	if s.stopWord(ctx, a, c, text) {
+		return true
+	}
 	// Menus and conversation starters.
 	answer := ""
 	for i, x := range raw.Starters {
@@ -648,7 +651,12 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 		if !r.fits(text) {
 			continue
 		}
-		err := s.post(ctx, a, c, s.content(ctx, a.Company, &r, c.name), fmt.Sprintf("rule:%d", r.ID), nil)
+		var err error
+		if r.Form != nil && a.Channel == "whatsapp" {
+			err = s.sendForm(ctx, a, c, *r.Form, fillName(r.Answer, c.name), nil)
+		} else {
+			err = s.post(ctx, a, c, s.content(ctx, a.Company, &r, c.name), fmt.Sprintf("rule:%d", r.ID), nil)
+		}
 		s.ran(ctx, a, &r, conv, "", err)
 		if err == nil {
 			return r.After != "ai"

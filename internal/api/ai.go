@@ -777,7 +777,7 @@ type agentWork struct {
 	dry          bool // only look, change nothing
 	why, summary string
 	steps        []aiStep
-	saved        bool
+	saved, shown bool
 }
 
 func (w *agentWork) outcome() string {
@@ -854,6 +854,36 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 		}},
 	}
 	on := func(m string) bool { return slices.Contains(g.Modules, m) }
+	var shop bool
+	if s.DB.Sys.QueryRow(ctx, "SELECT (SELECT can_products FROM ai_agents WHERE id=$2) AND exists(SELECT 1 FROM chat_products WHERE company_id=$1 AND available)", g.Company, g.ID).Scan(&shop); shop {
+		l = append(l, ai.Tool{Name: "show_products", About: "Searches the shop's catalogue and shows the matching products to the customer as cards with picture and price. Use it when the customer wants to see or buy something.", Props: M{"search": str("words in English for what the customer wants"), "text": str("one short sentence above the products, in the customer's language")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
+			var q struct{ Search, Text string }
+			json.Unmarshal(in, &q)
+			var account int64
+			if !w.dry && w.c != nil && w.a.Channel == "whatsapp" {
+				account = w.a.ID
+			}
+			ps, err := s.findProducts(ctx, g.Company, account, q.Search)
+			if err != nil {
+				return nil, errors.New("the catalogue cannot be read at the moment")
+			}
+			if len(ps) == 0 {
+				return text("The catalogue has nothing like that."), nil
+			}
+			ids, names := []int64{}, []string{}
+			for _, p := range ps {
+				ids, names = append(ids, p.ID), append(names, p.Name+" ("+p.Price+")")
+			}
+			if w.dry || w.c == nil || w.shown || g.Mode == "draft" {
+				return text("Found: " + strings.Join(names, "; ") + ". They were not shown as cards, so name the best ones in your answer."), nil
+			}
+			if err = s.sendProducts(ctx, w.a, w.c, cutRunes(q.Text, 500), ids, nil); err != nil {
+				return text("Found: " + strings.Join(names, "; ") + ". The cards could not be shown, so name the best ones in your answer."), nil
+			}
+			w.shown = true
+			return text("The customer now sees: " + strings.Join(names, "; ") + ". Write one short sentence, and do not list them again."), nil
+		}})
+	}
 	if g.Orders && on("robocall") {
 		l = append(l, ai.Tool{Name: "find_orders", About: "Finds the latest orders of this customer, with status, items and amount.", Props: M{}, Run: func(ctx context.Context, _ json.RawMessage) ([]ai.Part, error) {
 			if w.c == nil {

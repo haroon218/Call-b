@@ -117,7 +117,7 @@ def t_setup():
 if __name__ == "__main__":
     want = sys.argv[1:]; bad = 0
     on = sql("SELECT coalesce(string_agg(id::text,','),'0') FROM ai_agents WHERE company_id=1 AND enabled"); ru = sql("SELECT coalesce(string_agg(id::text,','),'0') FROM chat_rules WHERE company_id=1 AND enabled")
-    keep = sql("SELECT json_agg(x) FROM (SELECT id,assign_mode,assign_users,rating_on,menu FROM meta_accounts WHERE company_id=1) x")
+    keep = sql("SELECT json_agg(x) FROM (SELECT id,assign_mode,assign_users,rating_on,rating_text,rating_thanks,menu FROM meta_accounts WHERE company_id=1) x")
     try:
         for k, f in list(globals().items()):
             if not k.startswith("t_") or want and k[2:] not in want: continue
@@ -126,5 +126,5 @@ if __name__ == "__main__":
             except Exception as e: bad += 1; import traceback; print("FAIL", k[2:], "".join(traceback.format_exc().splitlines(True)[-6:]))
     finally:
         sql(f"UPDATE ai_agents SET enabled=true WHERE id IN ({on}); UPDATE chat_rules SET enabled=true WHERE id IN ({ru})")
-        sql("UPDATE meta_accounts a SET assign_mode=x.assign_mode,assign_users=x.assign_users,rating_on=x.rating_on,menu=x.menu FROM json_to_recordset('" + keep.replace("'", "''") + "') x(id bigint,assign_mode text,assign_users int[],rating_on boolean,menu jsonb) WHERE x.id=a.id")
+        sql("UPDATE meta_accounts a SET assign_mode=x.assign_mode,assign_users=x.assign_users,rating_on=x.rating_on,rating_text=x.rating_text,rating_thanks=x.rating_thanks,menu=x.menu FROM json_to_recordset('" + keep.replace("'", "''") + "') x(id bigint,assign_mode text,assign_users int[],rating_on boolean,rating_text text,rating_thanks text,menu jsonb) WHERE x.id=a.id")
     sys.exit(bad > 0)
