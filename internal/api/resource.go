@@ -32,6 +32,9 @@ type Resource struct {
 	NoDelete bool     `json:"no_delete,omitempty"`
 	Platform bool     `json:"-"` // super admin only, not tied to a company
 
+	Marks map[string]string `json:"-"` // conditions with a name, for filters
+	Flags [][2]string       `json:"flags,omitempty"`
+
 	Before func(*hook) error `json:"-"` // inside the transaction, may change Vals
 	After  func(*hook) error `json:"-"` // inside the transaction, row is written
 	Remove func(*hook) error `json:"-"` // inside the transaction, before delete
@@ -52,7 +55,16 @@ type Field struct {
 	Min     float64  `json:"min,omitempty"`
 	Max     float64  `json:"max,omitempty"`
 	Once    bool     `json:"once,omitempty"` // only on create
+	Expr    string   `json:"-"`              // worked out in SQL, may use t.
 	If      string   `json:"if,omitempty"`   // "field=value|value": show only then
+}
+
+// sql is where the value of a field comes from.
+func (f *Field) sql() string {
+	if f.Expr != "" {
+		return "(" + f.Expr + ")"
+	}
+	return "t." + f.Name
 }
 
 type hook struct {
@@ -116,9 +128,9 @@ func (res *Resource) selectSQL() string {
 			if ref != nil {
 				tbl = ref.Table
 			}
-			c = append(c, "t."+f.Name, fmt.Sprintf("(SELECT r.%s FROM %s r WHERE r.id=t.%s) AS %s_label", label, tbl, f.Name, f.Name))
+			c = append(c, f.sql()+" AS "+f.Name, fmt.Sprintf("(SELECT r.%s FROM %s r WHERE r.id=%s) AS %s_label", label, tbl, f.sql(), f.Name))
 		default:
-			c = append(c, "t."+f.Name)
+			c = append(c, f.sql()+" AS "+f.Name)
 		}
 	}
 	if res.Extra != "" {
@@ -280,20 +292,38 @@ func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 		if !ok || f == nil || f.Kind == "secret" || f.Kind == "virtual" || v[0] == "" {
 			continue
 		}
+		n = f.sql()
 		switch {
 		case v[0] == "null":
-			where = append(where, "t."+n+" IS NULL")
+			where = append(where, n+" IS NULL")
 		case v[0] == "notnull":
-			where = append(where, "t."+n+" IS NOT NULL")
+			where = append(where, n+" IS NOT NULL")
 		case v[0] == "me" && f.Kind == "ref":
-			where = append(where, "t."+n+"="+arg(id.User))
+			where = append(where, n+"="+arg(id.User))
 		case f.Kind == "enum" && v[0][0] == '!':
-			where = append(where, "t."+n+"::text <> "+arg(v[0][1:]))
+			where = append(where, n+"::text <> "+arg(v[0][1:]))
 		case f.Kind == "tags":
-			where = append(where, arg(v[0])+"::text = ANY(t."+n+")")
+			where = append(where, arg(v[0])+"::text = ANY("+n+")")
 		default:
-			where = append(where, "t."+n+"::text = "+arg(v[0]))
+			where = append(where, n+"::text = "+arg(v[0]))
 		}
+	}
+	conds, err := parseConds(q.Get("w"))
+	if err != nil {
+		return nil, err
+	}
+	var own []customField
+	if res.field("custom") != nil && !res.Platform {
+		if own, err = s.customFields(r.Context(), s.DB.Sys, id.Company); err != nil {
+			return nil, err
+		}
+	}
+	if len(conds) > 0 {
+		more, err := res.filter(conds, own, id.User, s.zone(r.Context(), id.Company), arg)
+		if err != nil {
+			return nil, err
+		}
+		where = append(where, more...)
 	}
 	order := res.Order
 	if order == "" {
@@ -301,8 +331,10 @@ func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 	}
 	if so := q.Get("sort"); so != "" {
 		name, desc := strings.CutPrefix(so, "-")
-		if f := res.field(name); f != nil && f.Kind != "secret" && f.Kind != "virtual" {
-			order = "t." + name + map[bool]string{true: " DESC NULLS LAST", false: " ASC NULLS LAST"}[desc] + ", t.id DESC"
+		if c, _ := res.column(name, own); c != "" && strings.HasPrefix(name, "custom.") {
+			order = c + map[bool]string{true: " DESC NULLS LAST", false: " ASC NULLS LAST"}[desc] + ", t.id DESC"
+		} else if f := res.field(name); f != nil && f.Kind != "secret" && f.Kind != "virtual" {
+			order = f.sql() + map[bool]string{true: " DESC NULLS LAST", false: " ASC NULLS LAST"}[desc] + ", t.id DESC"
 		}
 	}
 	size, _ := strconv.Atoi(q.Get("size"))
@@ -419,6 +451,12 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 				}
 			}
 			h.Vals[f.Name] = *c
+		}
+		if err := checkCustom(h, res.Name); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true)", itoa(id.User)); err != nil {
+			return err
 		}
 		if res.Before != nil {
 			if err := res.Before(h); err != nil {

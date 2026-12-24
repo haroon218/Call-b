@@ -100,12 +100,15 @@ var Menu = []MenuItem{
 	{"r-clients", "Customer report", "chart", "/reports/customers", "Order confirmation", "robocall", "reports.view"},
 
 	{"contacts", "Contacts", "users", "/contacts", "Sales", "crm", "contacts.view"},
+	{"orgs", "Companies", "building", "/companies", "Sales", "crm", "contacts.view"},
 	{"deals", "Deals", "columns", "/deals", "Sales", "crm", "deals.view"},
 	{"quotes", "Quotes", "file", "/quotes", "Sales", "crm", "deals.view"},
 	{"products", "Products", "tag", "/products", "Sales", "crm", "deals.view"},
 	{"tickets", "Tickets", "ticket", "/tickets", "Sales", "crm", "tickets.view"},
-	{"stages", "Deal stages", "list", "/deal-stages", "Sales", "crm", "settings.edit"},
 	{"targets", "Targets", "target", "/targets", "Sales", "crm", "users.view"},
+	{"stages", "Pipelines", "list", "/pipelines", "Sales", "crm", "settings.edit"},
+	{"lost-reasons", "Lost reasons", "flag", "/lost-reasons", "Sales", "crm", "settings.edit"},
+	{"own-fields", "Own fields", "form", "/own-fields", "Sales", "crm", "settings.edit"},
 	{"r-sales", "Sales report", "chart", "/reports/sales", "Sales", "crm", "reports.view"},
 	{"r-tickets", "Ticket report", "chart", "/reports/tickets", "Sales", "crm", "reports.view"},
 

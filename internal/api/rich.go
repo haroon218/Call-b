@@ -595,7 +595,7 @@ func (s *Server) keepAnswers(ctx context.Context, a *metaAccount, conv int64, x 
 				if v != "" && slices.Contains([]string{"name", "email", "city", "organization", "address"}, f.Save) {
 					s.DB.Sys.Exec(ctx, "UPDATE contacts SET "+f.Save+"=$2,updated_at=now() WHERE id=$1", *contact, v)
 				} else if v != "" {
-					j, _ := json.Marshal(M{f.Label: v})
+					j, _ := json.Marshal(importCustom(must(s.customFields(ctx, s.DB.Sys, a.Company)), "contacts", M{f.Label: v}))
 					s.DB.Sys.Exec(ctx, "UPDATE contacts SET custom=custom||$2,updated_at=now() WHERE id=$1", *contact, j)
 				}
 			}

@@ -72,6 +72,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, s.wake, s.deliver)
 	go s.loop(ctx, 10*time.Second, s.mailWake, s.mailTick)
 	go s.loop(ctx, time.Minute, nil, s.taskMails)
+	go s.loop(ctx, time.Minute, nil, s.stuckDeals)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
 	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)
 	go s.loop(ctx, time.Minute, nil, s.groupTick)
@@ -431,7 +432,7 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		case "create_deal":
 			cur := "USD"
 			s.DB.Sys.QueryRow(ctx, "SELECT coalesce(nullif(settings->>'currency',''),'USD') FROM companies WHERE id=$1", company).Scan(&cur)
-			return one("there is no such deal stage", "INSERT INTO deals(company_id,title,contact_id,stage_id,amount,owner_id,currency) SELECT $1,$2,$3,id,$4,$5,$7 FROM stages WHERE id=$6 OR $6=0 ORDER BY position LIMIT 1", company, text, cid, a.Amount, user, a.StageID, cur)
+			return one("there is no such deal stage", "INSERT INTO deals(company_id,title,contact_id,stage_id,amount,owner_id,currency) SELECT $1,$2,$3,g.id,$4,$5,$7 FROM stages g JOIN pipelines p ON p.id=g.pipeline_id WHERE g.id=$6 OR $6=0 AND g.kind='open' ORDER BY p.position,p.id,g.position,g.id LIMIT 1", company, text, cid, a.Amount, user, a.StageID, cur)
 		case "add_to_campaign":
 			return one("", "INSERT INTO campaign_contacts(company_id,campaign_id,contact_id,name,phone) SELECT $1,c.id,k.id,k.name,k.phone_norm FROM campaigns c, contacts k WHERE c.id=$2 AND k.id=$3 AND k.phone_norm<>'' ON CONFLICT DO NOTHING", company, a.Campaign, contact)
 		}

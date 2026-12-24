@@ -116,8 +116,12 @@ func CreateCompany(ctx context.Context, d *db.DB, in NewCompany) (id int64, pass
 		if _, e := tx.Exec(ctx, "INSERT INTO users(company_id,role_id,name,email,password_hash,must_change_password) VALUES($1,$2,$3,$4,$5,$6)", id, admin, in.AdminName, strings.TrimSpace(in.AdminEmail), secure.HashPassword(password), in.AdminPassword == ""); e != nil {
 			return e
 		}
+		if _, e := tx.Exec(ctx, "INSERT INTO pipelines(company_id,name) VALUES($1,'Sales')", id); e != nil {
+			return e
+		}
 		_, e := tx.Exec(ctx, `
-			WITH a AS (INSERT INTO stages(company_id,name,position,kind,color) VALUES ($1::bigint,'New',0,'open','#7b8fb8'),($1,'Contacted',1,'open','#4d7ee0'),($1,'Proposal',2,'open','#8b6bd6'),($1,'Won',3,'won','#1d4ed8'),($1,'Lost',4,'lost','#94a3b8')),
+			WITH l AS (INSERT INTO lost_reasons(company_id,name,position) VALUES ($1::bigint,'Too expensive',0),($1,'Chose somebody else',1),($1,'No budget',2),($1,'No answer anymore',3),($1,'Does not fit',4)),
+			a AS (INSERT INTO stages(company_id,name,position,kind,color,chance) VALUES ($1::bigint,'New',0,'open','#7b8fb8',20),($1,'Contacted',1,'open','#4d7ee0',40),($1,'Proposal',2,'open','#8b6bd6',70),($1,'Won',3,'won','#1d4ed8',100),($1,'Lost',4,'lost','#94a3b8',0)),
 			b AS (INSERT INTO dispositions(company_id,name,kind,position) VALUES ($1,'Sale made','success',0),($1,'Interested','neutral',1),($1,'Call back later','callback',2),($1,'Not interested','failure',3),($1,'Wrong number','failure',4),($1,'Do not call again','dnc',5)),
 			k AS (INSERT INTO robocall_templates(company_id,name,lang,greeting,keys,is_default) VALUES ($1,'Standard script','en','Hello {{customer_name}}. This is {{store}}. You ordered {{items}} for {{amount}} {{currency}}. Press 1 to confirm your order. Press 2 to cancel it. Press 9 to hear this again.','[{"key":"1","action":"confirm"},{"key":"2","action":"cancel"},{"key":"9","action":"repeat"}]',true))
 			INSERT INTO break_reasons(company_id,name,max_minutes,paid) VALUES ($1,'Short break',15,true),($1,'Lunch',60,false),($1,'Meeting',60,true),($1,'Training',120,true)`, id)

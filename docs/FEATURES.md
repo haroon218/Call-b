@@ -125,7 +125,19 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | "Send an email" in automations and message series | ✅ |
 | List of all emails with status, reason and a new try | ✅ |
 
+## CRM structure
+| Feature | State |
+|---|---|
+| Companies with their people, deals, calls, notes and tickets on one page; made by themselves from the contacts | ✅ |
+| Several pipelines, each with its own stages, chance to win and days until a deal counts as stuck | ✅ |
+| Reason for each lost deal; the way of a deal through the stages | ✅ |
+| Own fields for contacts, companies, deals and tickets: in forms, lists, filters, imports, exports and the API | ✅ |
+| Filters on every list, saved as views for oneself or the team; choice of columns | ✅ |
+| Event `deal.stuck` for automations and webhooks | ✅ |
+| Sales report by pipeline: how deals move on, reasons, time to win, best companies, likely income | ✅ |
+
 ## Sources
+[Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·
 [3CX wallboard](https://www.3cx.com/blog/unified-communications/call-management-wallboard/) ·
 [3CX call centre](https://www.3cx.com/blog/unified-communications/call-center-module/) ·

@@ -431,6 +431,13 @@ func (s *Server) lead(ctx context.Context, company int64, source string, in lead
 	if in.Tags == nil {
 		in.Tags = []string{}
 	}
+	if len(in.Custom) > 0 {
+		own, err := s.customFields(ctx, s.DB.Sys, company)
+		if err != nil {
+			return 0, false, err
+		}
+		in.Custom = importCustom(own, "contacts", in.Custom)
+	}
 	cj, _ := json.Marshal(in.Custom)
 	if in.Custom == nil {
 		cj = []byte("{}")

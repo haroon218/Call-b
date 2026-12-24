@@ -51,7 +51,13 @@ func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 			scopes = append(scopes, x)
 		}
 	}
-	return M{"resources": out, "flow_nodes": flow.Specs, "events": events, "loud": loud, "scopes": scopes, "actions": automationActions}, nil
+	own := []customField{}
+	if id.Company != 0 && id.moduleOn("crm") {
+		if l, err := s.customFields(r.Context(), s.DB.Sys, id.Company); err == nil && l != nil {
+			own = l
+		}
+	}
+	return M{"own": own, "resources": out, "flow_nodes": flow.Specs, "events": events, "loud": loud, "scopes": scopes, "actions": automationActions}, nil
 }
 
 func (s *Server) routes() {
@@ -61,6 +67,9 @@ func (s *Server) routes() {
 	s.public("POST /api/auth/refresh", s.refresh)
 	s.public("POST /api/auth/logout", s.logout)
 	s.mailRoutes()
+	s.viewRoutes()
+	h("GET /api/deals/{id}/moves", "deals.view", s.dealMoves)
+	h("GET /api/organizations/{id}/view", "contacts.view", s.organization)
 	s.public("GET /api/ws", s.ws)
 	s.public("GET /sip-ws", s.sipWS)
 

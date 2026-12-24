@@ -23,6 +23,7 @@ func f(name, label, kind string) Field { return Field{Name: name, Label: label, 
 func (x Field) R() Field               { x.Req = true; return x }
 func (x Field) L() Field               { x.List = true; return x }
 func (x Field) RO() Field              { x.Read = true; return x }
+func (x Field) X(e string) Field       { x.Expr, x.Read = e, true; return x }
 func (x Field) D(v any) Field          { x.Default = v; return x }
 func (x Field) H(h string) Field       { x.Help = h; return x }
 func (x Field) To(r string) Field      { x.Ref = r; return x }
@@ -62,12 +63,15 @@ func companyDefault(h *hook, f *Field) any {
 		h.S.DB.Sys.QueryRow(h.R.Context(), "SELECT nullif(settings->>'currency','') FROM companies WHERE id=$1", h.ID.Company).Scan(&v)
 	case f.Name == "stage_id":
 		var id *int64
-		if h.Tx.QueryRow(h.R.Context(), "SELECT id FROM stages WHERE kind='open' ORDER BY position,id LIMIT 1").Scan(&id); id != nil {
-			return *id
+		if h.Tx.QueryRow(h.R.Context(), "SELECT g.id FROM stages g JOIN pipelines p ON p.id=g.pipeline_id WHERE g.kind='open' ORDER BY p.position,p.id,g.position,g.id LIMIT 1").Scan(&id); id != nil {
+			return float64(*id)
 		}
 	}
 	return v
 }
+
+// dealStuck is a deal that stays longer in its stage than the company wants.
+const dealStuck = "SELECT g.kind='open' AND g.stuck_days>0 AND t.stage_since<now()-make_interval(days=>g.stuck_days) FROM stages g WHERE g.id=t.stage_id"
 
 func validTZ(h *hook) error {
 	if v, ok := h.Vals["timezone"].(string); ok {
@@ -212,7 +216,7 @@ func init() {
 	define(&Resource{Name: "contacts", Label: "Contacts", One: "contact", Table: "contacts", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "phone", "phone_norm", "email", "organization"},
 		Empty: "Contacts appear here when you add them, import a list, or when someone calls or messages you.",
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("job_title", "Job title", "text"),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
 			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "api").D("manual").L(),
 			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("created_at", "Added", "ts").RO().L()},
 		After: func(h *hook) error {
@@ -222,11 +226,80 @@ func init() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "stages", Label: "Deal stages", One: "stage", Table: "stages", View: "deals.view", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add stages to build your pipeline.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").L().D(0), f("kind", "Meaning", "enum").E("open", "won", "lost").D("open").L(), f("color", "Colour", "text").D("#64748b")}})
+	define(&Resource{Name: "organizations", Label: "Companies", One: "company", Table: "organizations", Module: "crm", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "website", "phone", "email", "city"}, Order: "t.name", Empty: "Companies appear here when a contact has one, or when you add them.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("website", "Website", "text").L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email"), f("industry", "Industry", "text").L(), f("size", "People who work there", "enum").E("1-10", "11-50", "51-200", "201-1000", "1000+"), f("city", "City", "text").L(), f("address", "Address", "long"),
+			f("owner_id", "Owner", "ref").To("users").L(), f("tags", "Tags", "tags").D([]string{}), f("about", "About", "long"), f("custom", "Extra fields", "json"), f("people", "People", "int").X("SELECT count(*) FROM contacts k WHERE k.org_id=t.id").L(), f("open_deals", "Open deals", "int").X("SELECT count(*) FROM deals d JOIN stages g ON g.id=d.stage_id AND g.kind='open' WHERE d.org_id=t.id").L(), f("created_at", "Added", "ts").RO()},
+		Before: func(h *hook) error {
+			if h.Vals["name"] == nil {
+				return nil
+			}
+			var taken bool
+			if err := h.Tx.QueryRow(h.R.Context(), "SELECT exists(SELECT 1 FROM organizations WHERE lower(name)=lower($1) AND id<>$2)", h.str("name"), h.Row).Scan(&taken); err != nil {
+				return err
+			}
+			if taken {
+				return badField("name", "There is a company with this name already.")
+			}
+			return nil
+		},
+		After: func(h *hook) error {
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE organizations SET updated_at=now() WHERE id=$1", h.Row)
+			return err
+		}})
+	define(&Resource{Name: "pipelines", Label: "Pipelines", One: "pipeline", Table: "pipelines", Module: "crm", View: "deals.view", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add a pipeline for each kind of business, for example sales and renewals.",
+		Extra:  "(SELECT count(*) FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.pipeline_id=t.id) AS deals",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").D(0), f("ask_reason", "Ask why when a deal is lost", "bool").D(true).L()},
+		After: func(h *hook) error {
+			if !h.New {
+				return nil
+			}
+			_, err := h.Tx.Exec(h.R.Context(), "INSERT INTO stages(company_id,pipeline_id,name,position,kind,color,chance) VALUES ($1,$2,'New',0,'open','#7b8fb8',25),($1,$2,'In talks',1,'open','#4d7ee0',50),($1,$2,'Offer sent',2,'open','#8b6bd6',75),($1,$2,'Won',3,'won','#1d4ed8',100),($1,$2,'Lost',4,'lost','#94a3b8',0)", h.ID.Company, h.Row)
+			return err
+		},
+		Remove: func(h *hook) error {
+			var deals, left int
+			if err := h.Tx.QueryRow(h.R.Context(), "SELECT (SELECT count(*) FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.pipeline_id=$1),(SELECT count(*) FROM pipelines WHERE id<>$1)", h.Row).Scan(&deals, &left); err != nil {
+				return err
+			}
+			if deals > 0 {
+				return conflict(fmt.Sprintf("There are %d deals in this pipeline. Move or delete them first.", deals))
+			}
+			if left == 0 {
+				return conflict("This is the only pipeline. Rename it instead.")
+			}
+			return nil
+		}})
+	define(&Resource{Name: "stages", Label: "Deal stages", One: "stage", Table: "stages", View: "deals.view", Edit: "settings.edit", Order: "(SELECT position FROM pipelines p WHERE p.id=t.pipeline_id),t.pipeline_id,t.position,t.id", Empty: "Add stages to build your pipeline.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("pipeline_id", "Pipeline", "ref").To("pipelines").O().L(), f("position", "Position", "int").L().D(0), f("kind", "Meaning", "enum").E("open", "won", "lost").D("open").L(), f("chance", "Chance to win (%)", "int").D(50).B(0, 100).L().When("kind=open").H("For the forecast."),
+			f("stuck_days", "Warn after days in this stage", "int").D(0).B(0, 3650).L().When("kind=open").H("0: never."), f("color", "Colour", "text").D("#64748b")},
+		Remove: func(h *hook) error {
+			var n int
+			if err := h.Tx.QueryRow(h.R.Context(), "SELECT count(*) FROM deals WHERE stage_id=$1", h.Row).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				return conflict(fmt.Sprintf("There are %d deals in this stage. Move them first.", n))
+			}
+			return nil
+		}})
+	define(&Resource{Name: "lost_reasons", Label: "Reasons for lost deals", One: "reason", Table: "lost_reasons", Module: "crm", View: "deals.view", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add the usual reasons. The sales report counts them.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").D(0).L()}})
 	define(&Resource{Name: "deals", Label: "Deals", One: "deal", Table: "deals", View: "deals.view", Edit: "deals.edit", Search: []string{"title"}, Order: "t.position,t.id", Empty: "No deals yet.",
-		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("stage_id", "Stage", "ref").To("stages").R().L(), f("amount", "Amount", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD"),
-			f("owner_id", "Owner", "ref").To("users").L(), f("expected_close", "Expected close", "date").L(), f("position", "Position", "num").D(0), f("notes", "Notes", "long"), f("created_at", "Created", "ts").RO()},
+		Marks: map[string]string{"stuck": dealStuck, "open": "(SELECT g.kind FROM stages g WHERE g.id=t.stage_id)='open'"}, Flags: [][2]string{{"stuck", "Too long in its stage"}, {"open", "Still open"}},
+		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone,(" + dealStuck + ") AS stuck",
+		Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("org_id", "Company", "ref").To("organizations"), f("pipeline_id", "Pipeline", "ref").To("pipelines").X("SELECT g.pipeline_id FROM stages g WHERE g.id=t.stage_id"), f("stage_id", "Stage", "ref").To("stages").R().L(), f("lost_reason_id", "Why was it lost?", "ref").To("lost_reasons"), f("lost_note", "More about it", "text"),
+			f("amount", "Amount", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD"), f("owner_id", "Owner", "ref").To("users").L(), f("expected_close", "Expected close", "date").L(), f("position", "Position", "num").D(0), f("notes", "Notes", "long"), f("custom", "Extra fields", "json"), f("stage_since", "In this stage since", "ts").RO(), f("closed_at", "Closed", "ts").RO(), f("created_at", "Created", "ts").RO()},
+		Before: func(h *hook) error {
+			if h.Vals["stage_id"] == nil || h.Vals["lost_reason_id"] != nil {
+				return nil
+			}
+			var ask bool
+			err := h.Tx.QueryRow(h.R.Context(), "SELECT g.kind='lost' AND p.ask_reason AND exists(SELECT 1 FROM lost_reasons) AND NOT exists(SELECT 1 FROM deals d WHERE d.id=$2 AND (d.lost_reason_id IS NOT NULL OR d.stage_id=g.id)) FROM stages g JOIN pipelines p ON p.id=g.pipeline_id WHERE g.id=$1::text::bigint", h.str("stage_id"), h.Row).Scan(&ask)
+			if err == nil && ask && h.ID.moduleOn("crm") {
+				return badField("lost_reason_id", "Choose why this deal was lost.")
+			}
+			return err
+		},
 		After: func(h *hook) error {
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE deals d SET updated_at=now(), closed_at=CASE WHEN s.kind='open' THEN NULL ELSE coalesce(d.closed_at,now()) END FROM stages s WHERE s.id=d.stage_id AND d.id=$1", h.Row)
 			return err
@@ -234,7 +307,7 @@ func init() {
 	define(&Resource{Name: "tasks", Label: "Tasks", One: "task", Table: "tasks", View: "contacts.view", Edit: "contacts.edit", Search: []string{"title"}, Order: "t.done_at NULLS FIRST, t.due_at NULLS LAST", Empty: "Nothing to do. Add a task or a call-back reminder.",
 		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("title", "Task", "text").R().L(), f("kind", "Type", "enum").E("call", "email", "meeting", "todo").D("call").L(), f("due_at", "Due", "ts").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("done_at", "Done", "ts"), f("notes", "Notes", "long")}})
 	define(&Resource{Name: "tickets", Label: "Tickets", One: "ticket", Table: "tickets", View: "tickets.view", Edit: "tickets.edit", Search: []string{"subject", "body"}, Empty: "No tickets. Agents can open one during a call.",
-		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("subject", "Subject", "text").R().L(), f("status", "Status", "enum").E("open", "waiting", "resolved").D("open").L(), f("priority", "Priority", "enum").E("low", "normal", "high", "urgent").D("normal").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("body", "Details", "long"), f("created_at", "Opened", "ts").RO().L()},
+		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("subject", "Subject", "text").R().L(), f("status", "Status", "enum").E("open", "waiting", "resolved").D("open").L(), f("priority", "Priority", "enum").E("low", "normal", "high", "urgent").D("normal").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("body", "Details", "long"), f("created_at", "Opened", "ts").RO().L(), f("custom", "Extra fields", "json")},
 		After: func(h *hook) error {
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now(), resolved_at=CASE WHEN status='resolved' THEN coalesce(resolved_at,now()) END WHERE id=$1", h.Row)
 			return err
@@ -674,7 +747,7 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "ai_call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "ai_call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}

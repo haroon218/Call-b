@@ -94,7 +94,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoho, VICIdial, 3CX, CloudTalk, Talkdesk, Twilio Studio and Shopify apps, and then checked in this code.
 
 - [x] 52 Email: mail server of the platform and of a company, invitations, forgotten password, alerts, log
-- [ ] 53 CRM: companies, several pipelines, own fields, lost reasons, stuck deals, saved views
+- [x] 53 CRM: companies, several pipelines, own fields, lost reasons, stuck deals, saved views
 - [ ] 54 CRM: lead distribution, email from the contact, calendar, booking page
 - [ ] 55 Tickets: reply targets, categories, email into tickets, escalation
 - [ ] 56 Calls: transcript, summary, word search and automatic scoring of every call

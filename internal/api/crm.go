@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +37,10 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 	}
 	extra := "''"
 	switch res.Name {
+	case "stages":
+		extra = "(SELECT p.name FROM pipelines p WHERE p.id=t.pipeline_id)"
+	case "organizations":
+		extra = "t.city"
 	case "contacts", "campaign_contacts":
 		extra = "t.phone"
 	case "extensions":
@@ -230,6 +236,10 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 		return nil, badField("map", "Choose the column with the name or the phone number.")
 	}
 	cc := s.countryOf(r.Context(), id.Company)
+	own, err := s.customFields(r.Context(), s.DB.Sys, id.Company)
+	if err != nil {
+		return nil, err
+	}
 	added, updated, skipped := 0, 0, 0
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
@@ -256,7 +266,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 					extra[h] = x
 				}
 			}
-			cj, _ := json.Marshal(extra)
+			cj, _ := json.Marshal(importCustom(own, "contacts", extra))
 			tags := []string{}
 			if in.Tag != "" {
 				tags = append(tags, in.Tag)
@@ -318,16 +328,22 @@ func (s *Server) exportContacts(r *http.Request, id *Ident) (any, error) {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="contacts.csv"`)
 		cw := csv.NewWriter(w)
-		cw.Write([]string{"name", "phone", "email", "organization", "job_title", "city", "address", "stage", "source", "tags", "created_at"})
+		own := slices.DeleteFunc(must(s.customFields(r.Context(), s.DB.Sys, id.Company)), func(c customField) bool { return c.Entity != "contacts" })
+		names, more := []string{}, ""
+		for _, c := range own {
+			names = append(names, c.Name)
+			more += ",coalesce(CASE WHEN jsonb_typeof(custom->'" + c.Key + "')='array' THEN (SELECT string_agg(x,'|') FROM jsonb_array_elements_text(custom->'" + c.Key + "') x) ELSE custom->>'" + c.Key + "' END,'')"
+		}
+		cw.Write(append([]string{"name", "phone", "email", "organization", "job_title", "city", "address", "stage", "source", "tags", "created_at"}, names...))
 		s.tenant(r, id, func(tx pgx.Tx) error {
-			rows, err := tx.Query(r.Context(), "SELECT name,phone,email,organization,job_title,city,address,status,source,array_to_string(tags,'|'),to_char(created_at,'YYYY-MM-DD HH24:MI') FROM contacts ORDER BY id")
+			rows, err := tx.Query(r.Context(), "SELECT name,phone,email,organization,job_title,city,address,status,source,array_to_string(tags,'|'),to_char(created_at,'YYYY-MM-DD HH24:MI')"+more+" FROM contacts ORDER BY id")
 			if err != nil {
 				return err
 			}
 			defer rows.Close()
 			for rows.Next() {
-				v := make([]string, 11)
-				p := make([]any, 11)
+				v := make([]string, 11+len(own))
+				p := make([]any, len(v))
 				for i := range v {
 					p[i] = &v[i]
 				}
@@ -579,10 +595,15 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 				(SELECT json_object_agg(state,secs) FROM (SELECT state,sum(extract(epoch FROM least(coalesce(ended_at,now()),$2)-greatest(started_at,$1)))::int AS secs FROM agent_state_log l WHERE l.user_id=u.id AND l.started_at<$2 AND coalesce(l.ended_at,now())>$1 GROUP BY 1) y) AS states
 				FROM users u LEFT JOIN calls c ON c.agent_id=u.id AND c.connected_at IS NOT NULL AND`+window+"LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE u.status='active' GROUP BY u.id ORDER BY 3 DESC", sp.from, sp.to)
 		case "sales":
-			one("totals", "SELECT coalesce(sum(amount) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0) AS won,count(*) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2) AS won_n,count(*) FILTER (WHERE s.kind='lost' AND closed_at>=$1 AND closed_at<$2) AS lost_n,coalesce(sum(amount) FILTER (WHERE s.kind='open'),0) AS open FROM deals d JOIN stages s ON s.id=d.stage_id", sp.from, sp.to)
-			list("stages", "SELECT s.name,s.kind,s.color,count(d.id) AS n,coalesce(sum(d.amount),0) AS amount FROM stages s LEFT JOIN deals d ON d.stage_id=s.id GROUP BY s.id ORDER BY s.position,s.id")
-			list("owners", "SELECT coalesce(u.name,'Nobody') AS name,count(*) AS n,coalesce(sum(d.amount),0) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' LEFT JOIN users u ON u.id=d.owner_id WHERE d.closed_at>=$1 AND d.closed_at<$2 GROUP BY 1 ORDER BY 3 DESC", sp.from, sp.to)
-			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum(amount) AS amount,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) GROUP BY 1 ORDER BY 1 LIMIT 6")
+			pipe, _ := strconv.ParseInt(r.URL.Query().Get("pipeline"), 10, 64)
+			one("totals", "SELECT coalesce(sum(amount) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0) AS won,count(*) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2) AS won_n,count(*) FILTER (WHERE s.kind='lost' AND closed_at>=$1 AND closed_at<$2) AS lost_n,coalesce(sum(amount) FILTER (WHERE s.kind='open'),0) AS open,coalesce(round(sum(amount*s.chance/100.0) FILTER (WHERE s.kind='open'),2),0) AS likely,coalesce(avg(extract(epoch FROM closed_at-d.created_at)) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0)::bigint AS to_win FROM deals d JOIN stages s ON s.id=d.stage_id WHERE ($3::bigint=0 OR s.pipeline_id=$3)", sp.from, sp.to, pipe)
+			list("stages", "SELECT p.name AS pipeline,s.name,s.kind,s.color,count(d.id) AS n,coalesce(sum(d.amount),0) AS amount FROM stages s JOIN pipelines p ON p.id=s.pipeline_id LEFT JOIN deals d ON d.stage_id=s.id WHERE ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY s.id,p.id ORDER BY p.position,p.id,s.position,s.id", pipe)
+			list("owners", "SELECT coalesce(u.name,'Nobody') AS name,count(*) AS n,coalesce(sum(d.amount),0) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' LEFT JOIN users u ON u.id=d.owner_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY 1 ORDER BY 3 DESC", sp.from, sp.to, pipe)
+			list("reasons", "SELECT coalesce(r.name,'No reason given') AS name,count(*) AS n,sum(d.amount) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='lost' LEFT JOIN lost_reasons r ON r.id=d.lost_reason_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to, pipe)
+			list("steps", `SELECT p.name AS pipeline,s.name,s.kind,count(DISTINCT m.deal_id) AS came,count(DISTINCT m.deal_id) FILTER (WHERE EXISTS (SELECT 1 FROM deal_moves x JOIN stages w ON w.id=x.to_stage AND w.kind='won' WHERE x.deal_id=m.deal_id AND x.at>=m.at)) AS won,
+				(SELECT coalesce(avg(x.seconds),0)::bigint FROM deal_moves x WHERE x.from_stage=s.id AND x.at>=$1 AND x.at<$2) AS stay FROM stages s JOIN pipelines p ON p.id=s.pipeline_id LEFT JOIN deal_moves m ON m.to_stage=s.id AND m.at>=$1 AND m.at<$2 WHERE s.kind='open' AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY s.id,p.id ORDER BY p.position,p.id,s.position,s.id`, sp.from, sp.to, pipe)
+			list("companies", "SELECT o.id,o.name,count(*) AS n,sum(d.amount) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' JOIN organizations o ON o.id=d.org_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY o.id ORDER BY 4 DESC LIMIT 10", sp.from, sp.to, pipe)
+			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum(amount) AS amount,round(sum(amount*s.chance/100.0),2) AS likely,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) AND ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY 1 ORDER BY 1 LIMIT 6", pipe)
 		default:
 			moduleReport(kind, out, sp, one, list, series)
 		}

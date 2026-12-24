@@ -127,6 +127,7 @@ var eventInfo = map[string]eventDoc{
 	"post.published":           {"A post is online.", "meta", M{"post_id": 77, "account_id": 5, "channel": "facebook", "kind": "post", "external_id": "3000001_91", "text": "New in our shop."}},
 	"post.failed":              {"Meta did not take a post.", "meta", M{"post_id": 77, "account_id": 6, "channel": "instagram", "problem": "The picture is too narrow."}},
 	"whatsapp.number_changed":  {"Meta changed the quality or the limit of your number.", "meta", M{"account_id": 4, "text": "The quality of your number is now medium."}},
+	"deal.stuck":               {"A deal stays in its stage longer than you want.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "stage": "Proposal", "days": 12, "owner_id": 5, "contact_id": 97}},
 	"deal.won":                 {"A deal was won.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "contact_id": 97}},
 	"deal.lost":                {"A deal was lost.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "contact_id": 97}},
 	"call.started":             {"A call began.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100"}},

@@ -140,15 +140,28 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 			cs = append(cs, ins("INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,city,status,source,owner_id,tags,score,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()-make_interval(hours=>$13))", co, nm, "+"+ph, ph, fmt.Sprintf("customer%d@example.com", i+1), []string{"", "", "Studio Eleven", "Crescent Builders"}[i%4], cities[i%5],
 				[]string{"new", "contacted", "qualified", "customer", "lost"}[rnd.IntN(5)], []string{"call", "order", "whatsapp", "leadads", "import"}[i%5], users[i%len(users)], tags, rnd.IntN(90), i*7))
 		}
+		run("UPDATE stages SET stuck_days=CASE name WHEN 'New' THEN 5 WHEN 'Contacted' THEN 10 ELSE 14 END WHERE company_id=$1 AND kind='open'", co)
+		run("UPDATE organizations SET industry='Interior design',size='11-50',website='https://studio-eleven.example',phone='+922135550700',owner_id=$2 WHERE company_id=$1 AND name='Studio Eleven'", co, users[0])
+		run("UPDATE organizations SET industry='Construction',size='51-200',website='https://crescent-builders.example',phone='+922135550800',owner_id=$2,tags='{key account}' WHERE company_id=$1 AND name='Crescent Builders'", co, users[1])
+		run(`INSERT INTO custom_fields(company_id,entity,key,name,kind,options,in_list,help,position) VALUES ($1,'contacts','home_size','Home size (m²)','number','{}',true,'Ask before you offer a full room.',0),($1,'contacts','rooms','Rooms they furnish','choices','{Living room,Bedroom,Kitchen,Office}',false,'',1),
+			($1,'deals','delivery_by','Wants delivery by','date','{}',true,'',0),($1,'deals','needs_fitting','Needs fitting','yes_no','{}',false,'',1),($1,'organizations','tax_number','Tax number','text','{}',false,'',0)`, co)
+		run("UPDATE contacts SET custom=jsonb_build_object('home_size',60+(id%9)*20) WHERE company_id=$1 AND id%3=0", co)
+		trade := ins("INSERT INTO pipelines(company_id,name,position) VALUES($1,'Trade customers',1)", co)
+		run("INSERT INTO stages(company_id,pipeline_id,name,position,kind,color,chance,stuck_days) VALUES ($1,$2,'First meeting',0,'open','#7b8fb8',20,7),($1,$2,'Samples sent',1,'open','#4d7ee0',45,14),($1,$2,'Contract',2,'open','#8b6bd6',80,10),($1,$2,'Won',3,'won','#1d4ed8',100,0),($1,$2,'Lost',4,'lost','#94a3b8',0,0)", co, trade)
 		stage := []int64{}
 		for _, sn := range []string{"New", "Contacted", "Proposal", "Won", "Lost"} {
-			stage = append(stage, one("SELECT id FROM stages WHERE name=$1", sn))
+			stage = append(stage, one("SELECT id FROM stages WHERE name=$1 AND pipeline_id<>$2", sn, trade))
 		}
 		what := []string{"Living room set", "Office chairs", "Kitchen fit-out", "Curtains and blinds", "Bedroom furniture", "Café tables", "Show flat furniture"}
 		for i := range 26 {
 			st := []int{0, 0, 1, 1, 2, 2, 3, 3, 4}[rnd.IntN(9)]
 			run("INSERT INTO deals(company_id,title,contact_id,stage_id,amount,currency,owner_id,expected_close,position,closed_at,created_at) VALUES($1,$2,$3,$4,$5,'PKR',$6,current_date+$7::int,$8,CASE WHEN $9 THEN now()-make_interval(days=>$10) END,now()-interval '20 days')", co, what[i%len(what)]+", "+names[i], cs[i], stage[st], 15000+rnd.IntN(60)*5000, users[i%len(users)], 3+rnd.IntN(60), i, st > 2, rnd.IntN(14))
 		}
+		for i := range 6 {
+			run("INSERT INTO deals(company_id,title,contact_id,stage_id,amount,currency,owner_id,expected_close,position,created_at) SELECT $1,$2,$3,id,$4,'PKR',$5,current_date+$6::int,$7,now()-interval '12 days' FROM stages WHERE pipeline_id=$8 AND kind='open' ORDER BY position OFFSET $9 LIMIT 1", co, []string{"Fit out for 12 flats", "Yearly fabric supply", "Hotel lobby"}[i%3], cs[2+i*4], 400000+i*150000, users[i%len(users)], 10+i*6, i, trade, i%3)
+		}
+		run("UPDATE deals SET stage_since=now()-make_interval(days=>(id%20)::int) WHERE company_id=$1", co)
+		run("UPDATE deals d SET lost_reason_id=(SELECT id FROM lost_reasons r WHERE r.company_id=$1 ORDER BY (r.id+d.id)%5 LIMIT 1) FROM stages g WHERE g.id=d.stage_id AND g.kind='lost' AND d.company_id=$1", co)
 		for i := range 9 {
 			run("INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id) VALUES($1,$2,$3,now()+make_interval(hours=>$4),$5,$6)", co, []string{"Send fabric samples", "Call about delivery day", "Confirm measurements"}[i%3], []string{"todo", "call", "meeting"}[i%3], i*5-6, cs[i], users[i%len(users)])
 			run("INSERT INTO tickets(company_id,subject,body,status,priority,contact_id,assignee_id) VALUES($1,$2,'Reported by phone.',$3,$4,$5,$6)", co, []string{"Drawer does not close", "Wrong colour delivered", "Invoice needs a tax number"}[i%3], []string{"open", "waiting", "resolved"}[i%3], []string{"normal", "high", "urgent", "low"}[i%4], cs[i+10], users[i%len(users)])

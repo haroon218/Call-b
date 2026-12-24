@@ -149,11 +149,15 @@ func moreResources() {
 		if h.Vals["stage_id"] == nil {
 			return nil
 		}
-		var kind, title string
+		var kind, title, reason string
 		var amount float64
 		var contact *int64
-		if h.S.DB.Sys.QueryRow(h.R.Context(), "SELECT s.kind,d.title,d.amount::float8,d.contact_id FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=$1", h.Row).Scan(&kind, &title, &amount, &contact) == nil && kind != "open" {
-			h.S.Emit(h.ID.Company, "deal."+kind, M{"id": h.Row, "title": title, "amount": amount, "contact_id": contact})
+		if h.S.DB.Sys.QueryRow(h.R.Context(), "SELECT s.kind,d.title,d.amount::float8,d.contact_id,coalesce((SELECT name FROM lost_reasons r WHERE r.id=d.lost_reason_id),'') FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=$1", h.Row).Scan(&kind, &title, &amount, &contact, &reason) == nil && kind != "open" {
+			ev := M{"id": h.Row, "title": title, "amount": amount, "contact_id": contact}
+			if reason != "" {
+				ev["reason"] = reason
+			}
+			h.S.Emit(h.ID.Company, "deal."+kind, ev)
 		}
 		return nil
 	}
