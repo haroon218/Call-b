@@ -1,0 +1,587 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/haroon218/call-b/internal/provision"
+	"github.com/haroon218/call-b/internal/secure"
+)
+
+var resources = map[string]*Resource{}
+
+func define(r *Resource) { resources[r.Name] = r }
+
+func f(name, label, kind string) Field { return Field{Name: name, Label: label, Kind: kind} }
+func (x Field) R() Field               { x.Req = true; return x }
+func (x Field) L() Field               { x.List = true; return x }
+func (x Field) RO() Field              { x.Read = true; return x }
+func (x Field) D(v any) Field          { x.Default = v; return x }
+func (x Field) H(h string) Field       { x.Help = h; return x }
+func (x Field) To(r string) Field      { x.Ref = r; return x }
+func (x Field) E(v ...string) Field    { x.Enum = v; return x }
+func (x Field) B(lo, hi float64) Field { x.Min, x.Max = lo, hi; return x }
+func (x Field) O() Field               { x.Once = true; return x }
+func (x Field) When(c string) Field    { x.If = c; return x }
+
+var digitsOnly = regexp.MustCompile(`[^0-9]`)
+
+// NormPhone turns "0300-1234567" or "+92 300 1234567" into digits with country code, so that they match.
+func NormPhone(raw, country string) string {
+	raw = strings.TrimSpace(raw)
+	d := digitsOnly.ReplaceAllString(raw, "")
+	switch {
+	case strings.HasPrefix(raw, "+"):
+		return d
+	case strings.HasPrefix(d, "00"):
+		return d[2:]
+	case strings.HasPrefix(d, "0") && country != "" && len(d) >= 7:
+		return country + d[1:]
+	}
+	return d
+}
+
+func (s *Server) country(h *hook) (c string) {
+	h.S.DB.Sys.QueryRow(h.R.Context(), "SELECT country_code FROM companies WHERE id=$1", h.ID.Company).Scan(&c)
+	return
+}
+
+func validTZ(h *hook) error {
+	if v, ok := h.Vals["timezone"].(string); ok {
+		if _, err := time.LoadLocation(v); err != nil || v == "" || v == "Local" {
+			return badField("timezone", "Use a time zone such as Asia/Karachi.")
+		}
+	}
+	return nil
+}
+
+func hasAll(id *Ident, perms []string) bool {
+	if id.Super {
+		return true
+	}
+	for _, p := range perms {
+		if !id.Perms[p] {
+			return false
+		}
+	}
+	return true
+}
+
+func httpURL(field, v string) error {
+	if v != "" && !strings.HasPrefix(v, "https://") && !strings.HasPrefix(v, "http://") {
+		return badField(field, "Enter a full address that starts with https://")
+	}
+	return nil
+}
+
+func init() {
+	define(&Resource{Name: "users", Label: "Team", One: "person", Table: "users", View: "users.view", Edit: "users.edit", Search: []string{"name", "email"}, Order: "t.name", Where: "NOT t.is_super", NoDelete: true,
+		Empty: "Add the people who will use this company account.",
+		Extra: "(SELECT number FROM extensions e WHERE e.user_id=t.id) AS extension",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("email", "Email", "email").R().L(), f("role_id", "Role", "ref").To("roles").R().L(),
+			f("password", "Password", "virtual").H("They choose a new one at first sign-in."), f("status", "Status", "enum").E("active", "disabled").D("active").L(),
+			f("skills", "Skills", "json").H("Skill names with a level from 1 to 5, used by skill-based queues."), f("last_login_at", "Last sign-in", "ts").RO().L(), f("must_change_password", "Must change password", "bool").RO(), f("password_hash", "", "virtual").RO(), f("totp_enabled", "Two-step sign-in", "bool").RO()},
+		Before: func(h *hook) error {
+			ctx := h.R.Context()
+			if h.New {
+				var n, max int
+				h.S.DB.Sys.QueryRow(ctx, "SELECT max_users,(SELECT count(*) FROM users WHERE company_id=c.id AND status='active') FROM companies c WHERE id=$1", h.ID.Company).Scan(&max, &n)
+				if n >= max {
+					return conflict(fmt.Sprintf("Your plan allows %d users. Disable someone or ask your provider for more.", max))
+				}
+			} else if !h.ID.Super {
+				// Nobody may edit an account that is more powerful than their own.
+				var cur []string
+				if err := h.Tx.QueryRow(ctx, "SELECT coalesce(r.permissions,'{}') FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=$1", h.Row).Scan(&cur); err != nil {
+					return err
+				}
+				if !hasAll(h.ID, cur) {
+					return &Err{403, "forbidden", "This person has more access than you, so you cannot change their account.", ""}
+				}
+				if h.Row == h.ID.User && (h.Vals["role_id"] != nil || h.str("status") == "disabled") {
+					var same bool
+					h.Tx.QueryRow(ctx, "SELECT role_id::text=$2 FROM users WHERE id=$1", h.Row, h.str("role_id")).Scan(&same)
+					if !same || h.str("status") == "disabled" {
+						return bad("You cannot change your own role or disable yourself.")
+					}
+				}
+			}
+			if v := h.str("role_id"); v != "" {
+				var perms []string
+				if err := h.Tx.QueryRow(ctx, "SELECT permissions FROM roles WHERE id=$1::text::bigint", v).Scan(&perms); err != nil {
+					return err
+				}
+				if !hasAll(h.ID, perms) {
+					return badField("role_id", "This role has permissions that you do not have yourself.")
+				}
+			}
+			return nil
+		},
+		After: func(h *hook) error {
+			pw := h.str("password")
+			if pw == "" && !h.New {
+				return nil
+			}
+			if pw == "" {
+				pw = secure.Token(9)
+				h.Out["password"] = pw
+			}
+			if p := secure.PasswordProblem(pw); p != "" {
+				return badField("password", p)
+			}
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE users SET password_hash=$2, must_change_password=true, failed_logins=0, locked_until=NULL WHERE id=$1", h.Row, secure.HashPassword(pw))
+			return err
+		},
+		Done: func(h *hook) error {
+			if h.str("password") != "" || h.str("status") == "disabled" {
+				h.S.dropUser(h.R.Context(), h.Row)
+			}
+			h.S.idents.Delete(h.Row)
+			return nil
+		}})
+
+	define(&Resource{Name: "roles", Label: "Roles", One: "role", Table: "roles", View: "users.view", Edit: "roles.edit", Search: []string{"name"}, Order: "t.id", Empty: "Create a role to decide what people can see and do.",
+		Extra:  "(SELECT count(*) FROM users u WHERE u.role_id=t.id) AS people",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("description", "Description", "text").L(), f("permissions", "Permissions", "tags").D([]string{}), f("sidebar", "Sidebar", "json").D(map[string]any{"order": []any{}, "hidden": []any{}}), f("is_system", "Built in", "bool").RO()},
+		Before: func(h *hook) error {
+			if h.Row != 0 && h.Row == h.ID.Role {
+				return bad("You cannot change your own role. Ask another administrator.")
+			}
+			if !h.New && !h.ID.Super {
+				var cur []string
+				if err := h.Tx.QueryRow(h.R.Context(), "SELECT permissions FROM roles WHERE id=$1", h.Row).Scan(&cur); err != nil {
+					return err
+				}
+				if !hasAll(h.ID, cur) {
+					return &Err{403, "forbidden", "This role has permissions that you do not have yourself.", ""}
+				}
+			}
+			if v, ok := h.Vals["permissions"].(string); ok {
+				var p []string
+				json.Unmarshal([]byte(v), &p)
+				for _, x := range p {
+					if permModule[x] == "" {
+						return badField("permissions", "Unknown permission: "+x)
+					}
+				}
+				if !hasAll(h.ID, p) {
+					return badField("permissions", "You can only give permissions that you have yourself.")
+				}
+			}
+			return nil
+		},
+		Remove: func(h *hook) error {
+			if h.Row == h.ID.Role {
+				return bad("You cannot delete your own role.")
+			}
+			return nil
+		},
+		Done: func(h *hook) error { h.S.idents.Clear(); return nil }})
+
+	define(&Resource{Name: "contacts", Label: "Contacts", One: "contact", Table: "contacts", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "phone", "phone_norm", "email", "organization"},
+		Empty: "Contacts appear here when you add them, import a list, or when someone calls or messages you.",
+		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("job_title", "Job title", "text"),
+			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "api").D("manual").L(),
+			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("created_at", "Added", "ts").RO().L()},
+		After: func(h *hook) error {
+			if h.New || h.Vals["phone"] != nil {
+				_, err := h.Tx.Exec(h.R.Context(), "UPDATE contacts SET phone_norm=$2, updated_at=now() WHERE id=$1", h.Row, NormPhone(h.str("phone"), h.S.country(h)))
+				return err
+			}
+			return nil
+		}})
+	define(&Resource{Name: "stages", Label: "Deal stages", One: "stage", Table: "stages", View: "deals.view", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add stages to build your pipeline.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").L().D(0), f("kind", "Meaning", "enum").E("open", "won", "lost").D("open").L(), f("color", "Colour", "text").D("#6b7f7a")}})
+	define(&Resource{Name: "deals", Label: "Deals", One: "deal", Table: "deals", View: "deals.view", Edit: "deals.edit", Search: []string{"title"}, Order: "t.position,t.id", Empty: "No deals yet.",
+		Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("stage_id", "Stage", "ref").To("stages").R().L(), f("amount", "Amount", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD"),
+			f("owner_id", "Owner", "ref").To("users").L(), f("expected_close", "Expected close", "date").L(), f("position", "Position", "num").D(0), f("notes", "Notes", "long"), f("created_at", "Created", "ts").RO()},
+		After: func(h *hook) error {
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE deals d SET updated_at=now(), closed_at=CASE WHEN s.kind='open' THEN NULL ELSE coalesce(d.closed_at,now()) END FROM stages s WHERE s.id=d.stage_id AND d.id=$1", h.Row)
+			return err
+		}})
+	define(&Resource{Name: "tasks", Label: "Tasks", One: "task", Table: "tasks", View: "contacts.view", Edit: "contacts.edit", Search: []string{"title"}, Order: "t.done_at NULLS FIRST, t.due_at NULLS LAST", Empty: "Nothing to do. Add a task or a call-back reminder.",
+		Fields: []Field{f("title", "Task", "text").R().L(), f("kind", "Type", "enum").E("call", "email", "meeting", "todo").D("call").L(), f("due_at", "Due", "ts").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("done_at", "Done", "ts"), f("notes", "Notes", "long")}})
+	define(&Resource{Name: "tickets", Label: "Tickets", One: "ticket", Table: "tickets", View: "tickets.view", Edit: "tickets.edit", Search: []string{"subject", "body"}, Empty: "No tickets. Agents can open one during a call.",
+		Fields: []Field{f("subject", "Subject", "text").R().L(), f("status", "Status", "enum").E("open", "waiting", "resolved").D("open").L(), f("priority", "Priority", "enum").E("low", "normal", "high", "urgent").D("normal").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("body", "Details", "long"), f("created_at", "Opened", "ts").RO().L()},
+		After: func(h *hook) error {
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now(), resolved_at=CASE WHEN status='resolved' THEN coalesce(resolved_at,now()) END WHERE id=$1", h.Row)
+			return err
+		}})
+	define(&Resource{Name: "notes", Label: "Notes", One: "note", Table: "notes", View: "contacts.view", Edit: "contacts.edit", Empty: "No notes yet.",
+		Fields: []Field{f("contact_id", "Contact", "ref").To("contacts").R().O(), f("body", "Note", "long").R().L(), f("user_id", "By", "ref").To("users").RO().L(), f("created_at", "Written", "ts").RO().L()},
+		After: func(h *hook) error {
+			if !h.New {
+				return nil
+			}
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE notes SET user_id=$2 WHERE id=$1", h.Row, h.ID.User)
+			return err
+		}})
+	define(&Resource{Name: "dispositions", Label: "Call outcomes", One: "outcome", Table: "dispositions", View: "", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add the outcomes agents can choose after a call.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Meaning", "enum").E("success", "neutral", "failure", "callback", "dnc").D("neutral").L().H("“callback” schedules another call. “dnc” adds the number to the do-not-call list."), f("position", "Position", "int").D(0).L()}})
+	define(&Resource{Name: "break_reasons", Label: "Break reasons", One: "break reason", Table: "break_reasons", View: "", Edit: "settings.edit", Order: "t.id", Empty: "Add reasons agents can pick when they take a break.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("max_minutes", "Minutes allowed", "int").D(15).B(1, 480).L(), f("paid", "Paid", "bool").D(true).L()}})
+
+	// ── phone system ──
+	define(&Resource{Name: "extensions", Label: "Extensions", One: "extension", Table: "extensions", View: "telephony.view", Edit: "telephony.edit", Search: []string{"number", "name"}, Order: "t.number", Empty: "Give each person an extension so that they can take calls in the browser or on a desk phone.",
+		Extra: "t.endpoint_id",
+		Fields: []Field{f("number", "Number", "text").R().L().H("2 to 6 digits, for example 101."), f("name", "Name", "text").R().L(), f("user_id", "Person", "ref").To("users").L(), f("kind", "Phone", "enum").E("webrtc", "sip").D("webrtc").L().H("webrtc: softphone in the browser. sip: desk phone or app."),
+			f("secret", "SIP password", "secret").When("kind=sip").H("Leave empty to create one. It is shown once."), f("ring_seconds", "Ring for (seconds)", "int").D(25).B(5, 120), f("voicemail", "Voicemail", "bool").D(true).L(), f("record_calls", "Record calls", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			if n, ok := h.Vals["number"].(string); ok && !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(n) {
+				return badField("number", "Use 2 to 6 digits that do not start with 0.")
+			}
+			if h.New && h.str("kind") == "sip" && h.str("secret") == "" {
+				h.Vals["secret"] = secure.Token(15)
+				h.Out["secret"] = h.Vals["secret"]
+			}
+			if p := h.str("secret"); p != "" && len(p) < 12 {
+				return badField("secret", "Use at least 12 characters. Weak SIP passwords are attacked within hours.")
+			}
+			if !h.New {
+				h.S.DB.Sys.Exec(h.R.Context(), "DELETE FROM ps_contacts WHERE endpoint=(SELECT endpoint_id FROM extensions WHERE id=$1 AND company_id=$2)", h.Row, h.ID.Company)
+			}
+			return nil
+		},
+		Remove: func(h *hook) error {
+			var ep *string
+			if err := h.Tx.QueryRow(h.R.Context(), "SELECT endpoint_id FROM extensions WHERE id=$1", h.Row).Scan(&ep); err != nil {
+				return err
+			}
+			if ep != nil {
+				return provision.Remove(h.R.Context(), h.S.DB.Sys, *ep)
+			}
+			return nil
+		},
+		Done: func(h *hook) error { return provision.Extension(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }})
+
+	trunkFields := []Field{f("name", "Name", "text").R().L(), f("host", "Provider address", "text").R().L().H("Host name or IP from your SIP provider."), f("port", "Port", "int").D(5060).B(1, 65535), f("mode", "Sign-in", "enum").E("register", "ip").D("register").L().H("register: username and password. ip: the provider trusts your server's address."),
+		f("username", "Username", "text"), f("secret", "Password", "secret"), f("transport", "Transport", "enum").E("transport-udp", "transport-tcp").D("transport-udp"), f("codecs", "Codecs", "text").D("ulaw,alaw,g722"),
+		f("match_ips", "Provider IPs", "text").H("Comma separated. Incoming calls are accepted only from these. Empty: use the provider address."), f("caller_id", "Default caller ID", "phone").L(), f("max_channels", "Max calls", "int").D(30).B(1, 5000).L(), f("enabled", "Enabled", "bool").D(true).L()}
+	trunkBefore := func(h *hook) error {
+		if v, ok := h.Vals["host"].(string); ok && !provision.ValidHost(v) {
+			return badField("host", "Enter a host name or an IP address.")
+		}
+		if v, ok := h.Vals["codecs"].(string); ok && !provision.ValidCodecs(v) {
+			return badField("codecs", "Use names such as ulaw,alaw,g722,opus separated by commas.")
+		}
+		if v := h.str("match_ips"); v != "" && !provision.ValidIPs(v) {
+			return badField("match_ips", "Enter IP addresses or ranges separated by commas.")
+		}
+		if v := h.str("username"); !provision.ValidSIPUser(v) {
+			return badField("username", "The username has characters that are not allowed.")
+		}
+		if v := h.str("caller_id"); !provision.ValidNumber(v) {
+			return badField("caller_id", "Enter digits only, with an optional +.")
+		}
+		if h.New && h.str("mode") == "register" && (h.str("username") == "" || h.str("secret") == "") {
+			return badField("username", "Registering needs a username and a password.")
+		}
+		return nil
+	}
+	trunkRemove := func(h *hook) error {
+		var ok bool
+		if h.Tx.QueryRow(h.R.Context(), "SELECT true FROM trunks WHERE id=$1 AND (company_id=$2 OR $3)", h.Row, h.ID.Company, h.ID.Company == 0).Scan(&ok) != nil {
+			return notFound()
+		}
+		return provision.Remove(h.R.Context(), h.S.DB.Sys, provision.TrunkEndpoint(h.Row))
+	}
+	trunkDone := func(h *hook) error { return provision.Trunk(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }
+	define(&Resource{Name: "trunks", Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Empty: "Connect a SIP provider to make and receive outside calls.",
+		Extra: "(t.company_id IS NULL) AS shared, t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
+	define(&Resource{Name: "shared_trunks", Label: "Shared trunks", One: "shared trunk", Table: "trunks", Platform: true, Where: "t.company_id IS NULL", Search: []string{"name", "host"}, Order: "t.name", Empty: "Shared trunks can be used by every company.",
+		Extra: "t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
+
+	define(&Resource{Name: "numbers", Label: "Numbers", One: "number", Table: "numbers", View: "telephony.view", Edit: "telephony.edit", Search: []string{"number", "label"}, Order: "t.number", Empty: "Add your phone numbers and choose where their calls go.",
+		Fields: []Field{f("number", "Number", "phone").R().L().H("Exactly as the provider sends it, for example 922135550100."), f("label", "Label", "text").L(), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("dest_type", "Calls go to", "enum").E("flow", "queue", "extension").L(), f("dest_id", "Destination", "int")},
+		Before: func(h *hook) error {
+			ctx := h.R.Context()
+			if v, ok := h.Vals["number"].(string); ok {
+				v = strings.TrimPrefix(regexp.MustCompile(`[\s()-]`).ReplaceAllString(v, ""), "+")
+				if !regexp.MustCompile(`^[0-9]{3,15}$`).MatchString(v) {
+					return badField("number", "Enter 3 to 15 digits.")
+				}
+				h.Vals["number"] = v
+			}
+			if v := h.str("trunk_id"); v != "" {
+				var own bool
+				if h.Tx.QueryRow(ctx, "SELECT company_id IS NOT NULL FROM trunks WHERE id=$1::text::bigint", v).Scan(&own); !own && !h.ID.Super {
+					var same bool
+					h.Tx.QueryRow(ctx, "SELECT trunk_id::text=$2 AND ($3='' OR number=$3) FROM numbers WHERE id=$1", h.Row, v, h.str("number")).Scan(&same)
+					if !same {
+						return badField("trunk_id", "Numbers on a shared trunk are assigned by your provider.")
+					}
+				}
+			}
+			t, hasT := h.Vals["dest_type"].(string)
+			d := h.str("dest_id")
+			if hasT && t != "" {
+				tbl := map[string]string{"flow": "flows", "queue": "queues", "extension": "extensions"}[t]
+				var ok bool
+				if h.Tx.QueryRow(ctx, "SELECT true FROM "+tbl+" WHERE id=$1::text::bigint", d).Scan(&ok); !ok {
+					return badField("dest_id", "Choose where calls to this number go.")
+				}
+			} else if d != "" && !hasT {
+				return badField("dest_type", "Choose the kind of destination too.")
+			}
+			return nil
+		}})
+	define(&Resource{Name: "outbound_routes", Label: "Outbound routes", One: "route", Table: "outbound_routes", View: "telephony.view", Edit: "telephony.edit", Order: "t.priority,length(t.prefix) DESC", Empty: "Add a route to choose the trunk for outgoing calls.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Number starts with", "text").L().H("Empty matches every number."), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("strip_digits", "Remove first digits", "int").D(0).B(0, 15), f("prepend", "Then add", "text"), f("caller_id", "Caller ID", "phone").L(), f("priority", "Priority", "int").D(10).L().H("Lower is tried first."), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			for _, k := range []string{"prefix", "prepend", "caller_id"} {
+				if !provision.ValidNumber(h.str(k)) {
+					return badField(k, "Enter digits only, with an optional +.")
+				}
+			}
+			return nil
+		}})
+	define(&Resource{Name: "schedules", Label: "Opening hours", One: "schedule", Table: "schedules", View: "", Edit: "telephony.edit", Order: "t.name", Empty: "Add opening hours to use in call flows.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("timezone", "Time zone", "text").D("UTC").R().L(), f("weekly", "Weekly hours", "json").D(map[string]any{}), f("holidays", "Closed on", "json").D([]any{})}, Before: validTZ})
+	define(&Resource{Name: "audio_files", Label: "Audio", One: "audio file", Table: "audio_files", View: "", Edit: "telephony.edit", Search: []string{"name"}, Order: "t.name", NoCreate: true, Empty: "Upload a recording or type text to turn into speech.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Type", "text").RO().L(), f("tts_text", "Text", "long").RO(), f("tts_lang", "Language", "text").RO(), f("seconds", "Length", "num").RO().L(), f("created_at", "Added", "ts").RO().L()}})
+
+	// ── queues ──
+	define(&Resource{Name: "queues", Label: "Queues", One: "queue", Table: "queues", View: "queues.view", Edit: "queues.edit", Search: []string{"name"}, Order: "t.name", Empty: "Create a queue and add agents to it.",
+		Extra: "(SELECT count(*) FROM queue_members m WHERE m.queue_id=t.id) AS members",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("Agents can dial or transfer to it."), f("strategy", "Ring order", "enum").E("longest_idle", "round_robin", "fewest_calls", "ring_all", "skills", "linear", "random").D("longest_idle").L(),
+			f("ring_seconds", "Ring each agent for (seconds)", "int").D(20).B(5, 120), f("wrapup_seconds", "Wrap-up after a call (seconds)", "int").D(20).B(0, 900), f("sla_seconds", "Answer target (seconds)", "int").D(20).B(1, 3600).L(), f("max_wait_seconds", "Longest wait (seconds)", "int").D(300).B(5, 7200), f("max_waiting", "Most callers waiting", "int").D(50).B(1, 1000),
+			f("priority", "Priority", "int").D(0).B(-100, 100).H("Higher is served first when agents work in several queues."), f("required_skill", "Skill needed", "text").When("strategy=skills"), f("moh_class", "Music on hold", "text").D("default"), f("welcome_audio_id", "Welcome message", "ref").To("audio_files"),
+			f("announce_position", "Tell callers their position", "bool").D(true), f("announce_seconds", "Every (seconds)", "int").D(45).B(15, 600), f("callback_enabled", "Offer a call back", "bool").D(false).H("Callers can press 1 to keep their place and be called back."), f("record_calls", "Record calls", "bool").D(true), f("script", "Agent script", "long").H("Shown to the agent. Use {{name}}, {{phone}} or any call variable."), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			if !regexp.MustCompile(`^[A-Za-z0-9_-]*$`).MatchString(h.str("moh_class")) {
+				return badField("moh_class", "Use letters, digits, - and _ only.")
+			}
+			if n := h.str("number"); n != "" {
+				var taken bool
+				h.Tx.QueryRow(h.R.Context(), "SELECT exists(SELECT 1 FROM extensions WHERE number=$1) OR exists(SELECT 1 FROM queues WHERE number=$1 AND id<>$2)", n, h.Row).Scan(&taken)
+				if taken || !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(n) {
+					return badField("number", "Use 2 to 6 digits that no extension or queue uses.")
+				}
+			}
+			return nil
+		}})
+	define(&Resource{Name: "queue_members", Label: "Agents", One: "agent", Table: "queue_members", View: "queues.view", Edit: "queues.edit", Order: "t.level,t.id", Empty: "Nobody answers this queue yet.",
+		Fields: []Field{f("queue_id", "Queue", "ref").To("queues").R().O(), f("user_id", "Person", "ref").To("users").R().L().O(), f("level", "Level", "int").D(1).B(1, 10).L().H("Level 1 rings first.")}})
+	define(&Resource{Name: "callbacks", Label: "Callbacks", One: "callback", Table: "callbacks", View: "callbacks.view", Edit: "callbacks.view", NoCreate: true, Order: "t.status='done', t.due_at", Empty: "Callers who asked for a call back appear here.",
+		Fields: []Field{f("phone", "Phone", "phone").RO().L(), f("queue_id", "Queue", "ref").To("queues").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("due_at", "Due", "ts").L()}})
+
+	// ── dialer ──
+	define(&Resource{Name: "campaigns", Label: "Campaigns", One: "campaign", Table: "campaigns", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"name"}, Empty: "Create a campaign, load a list and start dialing.",
+		Extra: `(SELECT json_build_object('total',count(*),'pending',count(*) FILTER (WHERE x.status='pending'),'dialing',count(*) FILTER (WHERE x.status='dialing'),'done',count(*) FILTER (WHERE x.status='done'),'failed',count(*) FILTER (WHERE x.status IN ('failed','dnc'))) FROM campaign_contacts x WHERE x.campaign_id=t.id) AS stats`,
+		Fields: []Field{f("name", "Name", "text").R().L(), f("mode", "Dialing", "enum").E("preview", "progressive", "power", "predictive", "broadcast").D("progressive").L().H("preview: agent looks first, then dials. progressive: one call per free agent. power: fixed ratio. predictive: adjusts itself under the abandon limit. broadcast: plays a call flow, no agent."),
+			f("status", "Status", "enum").E("draft", "running", "paused", "finished").RO().L(), f("queue_id", "Agents from queue", "ref").To("queues").When("mode=preview|progressive|power|predictive"), f("flow_id", "Call flow", "ref").To("flows").When("mode=broadcast"),
+			f("caller_id", "Caller ID", "phone"), f("dial_ratio", "Calls per free agent", "num").D(1.5).B(1, 10).When("mode=power|predictive"), f("abandon_cap", "Abandon limit (%)", "num").D(3).B(0.1, 20).When("mode=predictive"), f("max_channels", "Most calls at once", "int").D(5).B(1, 500),
+			f("ring_seconds", "Ring for (seconds)", "int").D(25).B(10, 90), f("max_attempts", "Tries per number", "int").D(3).B(1, 20), f("retry_minutes", "Wait between tries (minutes)", "int").D(60).B(1, 20160), f("window_start", "Call from", "time").D("09:00"), f("window_end", "Call until", "time").D("20:00"),
+			f("days", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6}).H("1 is Monday, 7 is Sunday."), f("timezone", "Time zone", "text").D("UTC"), f("amd", "Hang up on answering machines", "bool").D(false), f("abandon_audio_id", "Message when no agent is free", "ref").To("audio_files"), f("script", "Agent script", "long")},
+		Before: func(h *hook) error {
+			if h.New {
+				if h.str("mode") == "broadcast" && h.str("flow_id") == "" {
+					return badField("flow_id", "A broadcast needs a call flow to play.")
+				}
+				if h.str("mode") != "broadcast" && h.str("queue_id") == "" {
+					return badField("queue_id", "Choose the queue whose agents take these calls.")
+				}
+			}
+			if !provision.ValidNumber(h.str("caller_id")) {
+				return badField("caller_id", "Enter digits only, with an optional +.")
+			}
+			return validTZ(h)
+		}})
+	define(&Resource{Name: "campaign_contacts", Label: "List", One: "entry", Table: "campaign_contacts", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"name", "phone"}, Order: "t.id", NoCreate: true, Empty: "Import a list to fill this campaign.",
+		Fields: []Field{f("campaign_id", "Campaign", "ref").To("campaigns").RO(), f("name", "Name", "text").L(), f("phone", "Phone", "phone").RO().L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed", "dnc").RO().L(), f("result", "Last result", "text").RO().L(), f("attempts", "Tries", "int").RO().L(), f("next_attempt_at", "Next try", "ts").RO().L(), f("data", "Extra fields", "json").RO()}})
+	define(&Resource{Name: "dnc", Label: "Do not call", One: "number", Table: "dnc", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"phone"}, Empty: "Numbers here are never dialed by campaigns or robo calls.",
+		Fields: []Field{f("phone", "Phone", "phone").R().L(), f("reason", "Reason", "text").L(), f("created_at", "Added", "ts").RO().L()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["phone"].(string); ok {
+				h.Vals["phone"] = NormPhone(v, h.S.country(h))
+				if h.str("phone") == "" {
+					return badField("phone", "Enter a phone number.")
+				}
+			}
+			return nil
+		}})
+
+	// ── order confirmation ──
+	define(&Resource{Name: "robocall_templates", Label: "Call scripts", One: "script", Table: "robocall_templates", View: "orders.view", Edit: "orders.edit", Order: "t.name", Empty: "Write what customers hear and what each key does.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("lang", "Language", "text").D("en").L(), f("greeting", "Message", "long").R().H("Use {{customer_name}}, {{order_number}}, {{amount}}, {{currency}}, {{items}}, {{store}}."), f("keys", "Keys", "json").D([]any{}), f("queue_id", "Talk to agents in", "ref").To("queues").L(), f("flow_id", "Use a call flow instead", "ref").To("flows"),
+			f("repeat_times", "Repeat the message", "int").D(2).B(1, 5), f("caller_id", "Caller ID", "phone"), f("max_attempts", "Tries", "int").D(3).B(1, 10).L(), f("retry_minutes", "Wait between tries (minutes)", "int").D(30).B(1, 1440), f("delay_minutes", "Wait after the order (minutes)", "int").D(0).B(0, 1440), f("window_start", "Call from", "time").D("09:00"), f("window_end", "Call until", "time").D("21:00"), f("is_default", "Default script", "bool").D(false).L()},
+		Before: func(h *hook) error {
+			v, ok := h.Vals["keys"].(string)
+			if !ok {
+				return nil
+			}
+			var keys []struct{ Key, Action, Say string }
+			if json.Unmarshal([]byte(v), &keys) != nil {
+				return badField("keys", "The keys are not in the right format.")
+			}
+			seen := map[string]bool{}
+			for _, k := range keys {
+				if !regexp.MustCompile(`^[0-9]$`).MatchString(k.Key) || seen[k.Key] {
+					return badField("keys", "Use each key from 0 to 9 once.")
+				}
+				seen[k.Key] = true
+				if !slices.Contains([]string{"confirm", "cancel", "change", "agent", "repeat"}, k.Action) {
+					return badField("keys", "Choose what key "+k.Key+" does.")
+				}
+			}
+			return nil
+		},
+		After: func(h *hook) error {
+			if h.str("is_default") == "true" {
+				_, err := h.Tx.Exec(h.R.Context(), "UPDATE robocall_templates SET is_default=false WHERE id<>$1 AND is_default", h.Row)
+				return err
+			}
+			return nil
+		}})
+	define(&Resource{Name: "stores", Label: "Stores", One: "store", Table: "stores", View: "orders.view", Edit: "orders.edit", Order: "t.name", Empty: "Connect a shop so that new orders are confirmed by phone.",
+		Extra: "t.public_id, t.last_event_at",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Platform", "enum").E("shopify", "woocommerce", "custom").R().O().L(), f("base_url", "Shop address", "text").L().H("For example https://my-shop.myshopify.com"), f("webhook_secret", "Webhook secret", "secret").H("Shopify: the signing secret. WooCommerce: the secret you typed there. Empty: we create one."),
+			f("credentials", "API access", "secret").H("Used to write the result back. Shopify: Admin API access token. WooCommerce: consumer_key:consumer_secret."), f("template_id", "Call script", "ref").To("robocall_templates").L(), f("only_cod", "Only cash on delivery", "bool").D(true).L(), f("write_back", "Update the order in the shop", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			if h.New && h.str("webhook_secret") == "" {
+				h.Vals["webhook_secret"] = secure.Token(24)
+				h.Out["webhook_secret"] = h.Vals["webhook_secret"]
+			}
+			return httpURL("base_url", h.str("base_url"))
+		}})
+	define(&Resource{Name: "orders", Label: "Orders", One: "order", Table: "orders", View: "orders.view", Edit: "orders.edit", NoCreate: true, Search: []string{"number", "customer_name", "phone", "external_id"}, Empty: "Orders appear here when a connected shop or the API sends them.",
+		Extra: "t.items, t.address, t.last_call_id, t.variables",
+		Fields: []Field{f("number", "Order", "text").RO().L(), f("customer_name", "Customer", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("store_id", "Store", "ref").To("stores").RO().L(),
+			f("status", "Status", "enum").E("pending", "calling", "confirmed", "cancelled", "change_requested", "agent", "no_answer", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("next_attempt_at", "Next try", "ts").RO(), f("decided_at", "Decided", "ts").RO(), f("created_at", "Received", "ts").RO().L()},
+		Done: func(h *hook) error {
+			if h.str("status") != "" && h.S.OrderDecided != nil {
+				h.S.OrderDecided(h.Row, "agent")
+			}
+			return nil
+		}})
+
+	define(&Resource{Name: "api_keys", Label: "API keys", One: "API key", Table: "api_keys", View: "api.edit", Edit: "api.edit", Empty: "Create a key to send orders, start calls or embed the dialer.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Starts with", "text").RO().L(), f("scopes", "Can", "tags").R().L().H("orders: send orders. calls: start calls. contacts: read and write contacts. dialer: sign agents in to the embedded dialer."), f("allowed_origins", "Allowed websites", "tags").D([]string{}).H("Sites that may embed the dialer, for example https://crm.example.com"), f("last_used_at", "Last used", "ts").RO().L(), f("revoked_at", "Revoked", "ts")},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["scopes"].(string); ok {
+				var sc []string
+				json.Unmarshal([]byte(v), &sc)
+				if len(sc) == 0 {
+					return badField("scopes", "Choose at least one.")
+				}
+				for _, x := range sc {
+					if !slices.Contains([]string{"orders", "calls", "contacts", "dialer"}, x) {
+						return badField("scopes", "Unknown scope: "+x)
+					}
+				}
+			}
+			if v, ok := h.Vals["allowed_origins"].(string); ok {
+				var o []string
+				json.Unmarshal([]byte(v), &o)
+				for _, x := range o {
+					if !regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]+)?$`).MatchString(x) {
+						return badField("allowed_origins", "Write sites as https://example.com without a path.")
+					}
+				}
+			}
+			if h.New {
+				k := "sy_" + secure.Token(30)
+				h.Out["key"] = k
+				h.Vals["_key"] = k
+			}
+			return nil
+		}})
+	define(&Resource{Name: "webhooks", Label: "Webhooks", One: "webhook", Table: "webhooks", View: "api.edit", Edit: "api.edit", Empty: "Get a signed request when something happens.",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("url", "Address", "text").R().L(), f("events", "Events", "tags").R().L().H(strings.Join(WebhookEvents, ", ")), f("secret", "Signing secret", "secret"), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["events"].(string); ok {
+				var ev []string
+				json.Unmarshal([]byte(v), &ev)
+				for _, x := range ev {
+					if !slices.Contains(WebhookEvents, x) {
+						return badField("events", "Unknown event: "+x)
+					}
+				}
+			}
+			if h.New && h.str("secret") == "" {
+				h.Vals["secret"] = "whsec_" + secure.Token(24)
+				h.Out["secret"] = h.Vals["secret"]
+			}
+			return httpURL("url", h.str("url"))
+		}})
+	define(&Resource{Name: "webhook_deliveries", Label: "Deliveries", One: "delivery", Table: "webhook_deliveries", View: "api.edit", Edit: "api.edit", NoCreate: true, NoDelete: true, Empty: "Nothing sent yet.",
+		Fields: []Field{f("event", "Event", "text").RO().L(), f("url", "Address", "text").RO().L(), f("status", "Status", "enum").E("pending", "delivered", "failed").RO().L(), f("attempts", "Tries", "int").RO().L(), f("response_code", "Reply", "int").RO().L(), f("response", "Reply text", "long").RO(), f("payload", "Payload", "json").RO(), f("created_at", "Created", "ts").RO().L()}})
+	define(&Resource{Name: "audit_logs", Label: "Audit log", One: "entry", Table: "audit_logs", View: "audit.view", Edit: "audit.view", NoCreate: true, NoDelete: true, Search: []string{"user_name", "action", "entity"}, Empty: "Nothing recorded yet.",
+		Fields: []Field{f("created_at", "When", "ts").RO().L(), f("user_name", "Who", "text").RO().L(), f("action", "Did", "text").RO().L(), f("entity", "To", "text").RO().L(), f("entity_id", "ID", "text").RO().L(), f("detail", "Details", "json").RO().L(), f("ip", "IP", "text").RO().L()}})
+
+	// ── platform ──
+	define(&Resource{Name: "plans", Label: "Plans", One: "plan", Table: "plans", Platform: true, Order: "t.price_month", Empty: "Create plans to give companies the same limits and modules.",
+		Extra:  "(SELECT count(*) FROM companies c WHERE c.plan_id=t.id) AS companies",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("price_month", "Price per month", "num").D(0).B(0, 1e9).L(), f("currency", "Currency", "text").D("USD"), f("max_users", "Users", "int").D(10).B(1, 100000).L(), f("max_channels", "Calls at once", "int").D(10).B(1, 100000).L(), f("modules", "Modules", "tags").D([]string{}).L()}})
+	define(&Resource{Name: "companies", Label: "Companies", One: "company", Table: "companies", Platform: true, Search: []string{"name", "slug"}, NoCreate: true, Order: "t.name", Empty: "Create your first customer.",
+		Extra: `(SELECT count(*) FROM users u WHERE u.company_id=t.id AND u.status='active') AS users,(SELECT count(*) FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS calls_30d,
+			(SELECT coalesce(sum(talk_seconds),0)/60 FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS minutes_30d`,
+		Fields: []Field{f("name", "Name", "text").R().L(), f("slug", "Short name", "text").RO().L(), f("status", "Status", "enum").E("trial", "active", "suspended").D("active").L(), f("plan_id", "Plan", "ref").To("plans").L(), f("modules", "Modules", "tags"), f("max_users", "Users", "int").B(1, 100000), f("max_channels", "Calls at once", "int").B(1, 100000), f("timezone", "Time zone", "text"), f("country_code", "Country code", "text"), f("trial_ends_at", "Trial ends", "ts"), f("created_at", "Created", "ts").RO().L()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["modules"].(string); ok {
+				var m []string
+				json.Unmarshal([]byte(v), &m)
+				for _, x := range m {
+					if !slices.Contains(AllModules(), x) {
+						return badField("modules", "Unknown module: "+x)
+					}
+				}
+			}
+			return validTZ(h)
+		},
+		Remove: func(h *hook) error {
+			var live int
+			h.Tx.QueryRow(h.R.Context(), "SELECT count(*) FROM companies WHERE id=$1 AND status<>'suspended'", h.Row).Scan(&live)
+			if live > 0 {
+				return conflict("Suspend the company first. Deleting removes all of its data.")
+			}
+			rows, err := h.Tx.Query(h.R.Context(), "SELECT endpoint_id FROM extensions WHERE company_id=$1 AND endpoint_id IS NOT NULL UNION SELECT endpoint_id FROM trunks WHERE company_id=$1 AND endpoint_id IS NOT NULL", h.Row)
+			if err != nil {
+				return err
+			}
+			eps := []string{}
+			for rows.Next() {
+				var e string
+				rows.Scan(&e)
+				eps = append(eps, e)
+			}
+			rows.Close()
+			for _, e := range eps {
+				for _, t := range []string{"ps_endpoints", "ps_auths", "ps_aors", "ps_registrations", "ps_endpoint_id_ips"} {
+					if _, err := h.Tx.Exec(h.R.Context(), "DELETE FROM "+t+" WHERE id=$1", e); err != nil {
+						return err
+					}
+				}
+			}
+			// Deals point at stages without cascade, and users at roles.
+			for _, q := range []string{"DELETE FROM deals WHERE company_id=$1", "DELETE FROM numbers WHERE company_id=$1", "UPDATE users SET role_id=NULL WHERE company_id=$1"} {
+				if _, err := h.Tx.Exec(h.R.Context(), q, h.Row); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Done: func(h *hook) error { h.S.idents.Clear(); return nil }})
+
+	metaResources()
+	// api_keys stores a hash; the key itself is only in the reply.
+	resources["api_keys"].After = func(h *hook) error {
+		k, ok := h.Vals["_key"].(string)
+		if !ok {
+			return nil
+		}
+		_, err := h.Tx.Exec(h.R.Context(), "UPDATE api_keys SET prefix=$2, key_hash=$3 WHERE id=$1", h.Row, k[:9], secure.SHA(k))
+		return err
+	}
+}
+
+// WebhookEvents a customer can subscribe to.
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "contact.created", "message.received", "lead.received"}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

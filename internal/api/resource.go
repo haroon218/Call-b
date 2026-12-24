@@ -34,6 +34,7 @@ type Resource struct {
 	Before func(*hook) error `json:"-"` // inside the transaction, may change Vals
 	After  func(*hook) error `json:"-"` // inside the transaction, row is written
 	Remove func(*hook) error `json:"-"` // inside the transaction, before delete
+	Done   func(*hook) error `json:"-"` // after commit, for save (Row set) and delete (Vals nil)
 }
 
 type Field struct {
@@ -451,6 +452,11 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if res.Done != nil {
+		if err = res.Done(h); err != nil {
+			return nil, err
+		}
+	}
 	changed := []string{}
 	for k := range h.Vals {
 		changed = append(changed, k)
@@ -519,6 +525,11 @@ func (s *Server) remove(r *http.Request, id *Ident) (any, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if res.Done != nil {
+		if err = res.Done(&hook{S: s, R: r, ID: id, Row: n}); err != nil {
+			return nil, err
+		}
 	}
 	s.audit(r, id, "deleted", res.Name, n, nil)
 	s.changed(res.Name, id.Company)

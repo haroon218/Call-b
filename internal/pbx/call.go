@@ -1,0 +1,466 @@
+package pbx
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/haroon218/call-b/internal/ari"
+)
+
+// Leg is one channel.
+type Leg struct {
+	ID, Endpoint string
+	Trunk        int64
+	ctx          context.Context
+	cancel       context.CancelFunc
+	up           chan struct{}
+	upOnce       sync.Once
+	digits       chan string
+	amd          chan string
+	ringing      atomic.Bool
+	answered     atomic.Bool
+	cause        atomic.Int32
+	made         time.Time
+}
+
+func (l *Leg) markUp()               { l.upOnce.Do(func() { l.answered.Store(true); close(l.up) }) }
+func (l *Leg) Done() <-chan struct{} { return l.ctx.Done() }
+func (l *Leg) Alive() bool           { return l != nil && l.ctx.Err() == nil }
+
+func stack() string { return string(debug.Stack()) }
+
+func newID(p string) string { b := make([]byte, 9); rand.Read(b); return p + hex.EncodeToString(b) }
+
+func (e *Engine) newLeg(id, endpoint string) *Leg {
+	ctx, cancel := context.WithCancel(e.ctx)
+	l := &Leg{ID: id, Endpoint: endpoint, ctx: ctx, cancel: cancel, up: make(chan struct{}), digits: make(chan string, 128), amd: make(chan string, 1), made: time.Now()}
+	e.mu.Lock()
+	e.legs[id] = l
+	e.mu.Unlock()
+	return l
+}
+
+func (e *Engine) dropLeg(l *Leg, cause int) {
+	e.mu.Lock()
+	delete(e.legs, l.ID)
+	e.mu.Unlock()
+	l.cause.CompareAndSwap(0, int32(cause))
+	l.cancel()
+}
+
+func (e *Engine) hangup(l *Leg) {
+	if !l.Alive() {
+		return
+	}
+	if err := e.ARI.Delete(e.ctx, "/channels/"+l.ID, Q{"reason_code": "16"}); err != nil {
+		e.dropLeg(l, 0) // it was already gone, or never created
+	}
+}
+
+type Q = ari.Q
+
+type origin struct {
+	endpoint string // dial string, for example PJSIP/c3x101
+	callerID string
+	account  int64
+	timeout  int
+	trunk    int64
+	headers  map[string]string
+}
+
+// originate starts an outgoing channel. The leg exists before the request, so no event can be missed.
+func (e *Engine) originate(o origin) *Leg {
+	l := e.newLeg(newID("sy-"), "")
+	l.Trunk = o.trunk
+	vars := map[string]string{"CHANNEL(accountcode)": fmt.Sprint(o.account)}
+	for k, v := range o.headers {
+		vars["PJSIP_HEADER(add,"+k+")"] = v
+	}
+	go func() {
+		err := e.ARI.Do(e.ctx, "POST", "/channels", Q{"endpoint": o.endpoint, "app": "switchyard", "appArgs": "leg", "callerId": o.callerID, "timeout": fmt.Sprint(o.timeout), "channelId": l.ID},
+			map[string]any{"variables": vars}, nil)
+		if err != nil {
+			slog.Info("originate failed", "endpoint", o.endpoint, "err", err)
+			e.dropLeg(l, 20)
+		}
+	}()
+	return l
+}
+
+var (
+	errHangup = errors.New("caller hung up")
+	numberRe  = regexp.MustCompile(`^\+?[0-9]{2,20}$`)
+)
+
+// moved carries a new destination out of a flow or a conversation.
+type moved struct{ to Dest }
+
+func (moved) Error() string { return "call moved" }
+
+// Dest is where a call goes next.
+type Dest struct {
+	Type     string `json:"type"` // flow queue extension user number park
+	ID       int64  `json:"id"`
+	Number   string `json:"number"`
+	CallerID string `json:"-"`
+	Priority int    `json:"-"`
+	By       int64  `json:"-"`
+}
+
+// Call is one conversation from first ring to the end.
+type Call struct {
+	ID, Company       int64
+	Dir, Source       string
+	From, To          string
+	Vars              map[string]string
+	Started           time.Time
+	Campaign, Order   int64
+	FlowID            int64
+	co                *Company
+	cust              *Leg // the outside party, or the caller of an internal call
+	cmds              chan cmd
+	onConnect         func()
+	onEnd             func(c *Call)
+	priority          int
+	noAgentWithin     time.Duration // campaigns: play a message when no agent is free in time
+
+	mu         sync.Mutex // guards the fields below
+	status     string     // ringing ivr queued talking held parked ended
+	result     string
+	contact    int64
+	name       string
+	queue      int64
+	queuedAt   time.Time
+	user       int64 // agent
+	peerUser   int64 // other colleague on an internal call
+	agent      *Leg
+	bridge     string
+	connected  time.Time
+	talk, hold time.Duration
+	heldAt     time.Time
+	muted      bool
+	recording  bool
+	consult    string // "", ringing, talking
+	consultTo  string
+	members    int // people in a conference besides the agent and customer
+	slot       int
+	hangupBy   string
+	monitors   map[int64]*monitor
+	answeredAt time.Time
+	disp       int64
+}
+
+type cmd struct {
+	op    string
+	dest  Dest
+	user  int64
+	leg   *Leg
+	reply chan error
+}
+
+func (e *Engine) newCall(company int64, dir, source, from, to string) (*Call, error) {
+	co, err := e.company(company)
+	if err != nil {
+		return nil, err
+	}
+	c := &Call{Company: company, Dir: dir, Source: source, From: from, To: to, co: co, Vars: map[string]string{}, Started: time.Now(), cmds: make(chan cmd), status: "ringing", monitors: map[int64]*monitor{}}
+	if err = e.DB.Sys.QueryRow(e.ctx, "INSERT INTO calls(company_id,direction,source,from_number,to_number) VALUES($1,$2,$3,$4,$5) RETURNING id", company, dir, source, from, to).Scan(&c.ID); err != nil {
+		return nil, err
+	}
+	c.Vars["call_id"], c.Vars["caller"], c.Vars["dialed"], c.Vars["phone"] = fmt.Sprint(c.ID), from, to, c.Outside()
+	e.mu.Lock()
+	e.calls[c.ID] = c
+	e.dirty[company] = true
+	e.mu.Unlock()
+	return c, nil
+}
+
+// Outside is the number of the customer.
+func (c *Call) Outside() string {
+	if c.Dir == "inbound" {
+		return c.From
+	}
+	return c.To
+}
+
+func (c *Call) log(e *Engine, typ string, detail map[string]any) {
+	b, _ := json.Marshal(detail)
+	if detail == nil {
+		b = []byte("{}")
+	}
+	if _, err := e.DB.Sys.Exec(e.ctx, "INSERT INTO call_events(company_id,call_id,type,detail) VALUES($1,$2,$3,$4)", c.Company, c.ID, typ, b); err != nil {
+		slog.Error("call event", "err", err)
+	}
+}
+
+// matchContact links the call to the CRM.
+func (e *Engine) matchContact(c *Call) {
+	phone := Norm(c.Outside(), c.co.Country)
+	if len(phone) < 5 {
+		return
+	}
+	var id int64
+	var name string
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT id,name FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", c.Company, phone).Scan(&id, &name) == nil {
+		c.mu.Lock()
+		c.contact, c.name = id, name
+		c.mu.Unlock()
+		c.Vars["name"], c.Vars["contact_id"] = name, fmt.Sprint(id)
+		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET contact_id=$2 WHERE id=$1", c.ID, id)
+	}
+}
+
+var nonDigit = regexp.MustCompile(`[^0-9]`)
+
+// Norm makes phone numbers comparable. It follows the same rules as the contact list.
+func Norm(raw, country string) string {
+	raw = strings.TrimSpace(raw)
+	d := nonDigit.ReplaceAllString(raw, "")
+	switch {
+	case strings.HasPrefix(raw, "+"):
+		return d
+	case strings.HasPrefix(d, "00"):
+		return d[2:]
+	case strings.HasPrefix(d, "0") && country != "" && len(d) >= 7:
+		return country + d[1:]
+	}
+	return d
+}
+
+func (c *Call) setStatus(e *Engine, s string) {
+	c.mu.Lock()
+	c.status = s
+	c.mu.Unlock()
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET status=$2 WHERE id=$1", c.ID, s)
+	e.show(c)
+}
+
+// View is what the browser sees of a call.
+type View struct {
+	ID        int64             `json:"id"`
+	Dir       string            `json:"direction"`
+	Source    string            `json:"source"`
+	From      string            `json:"from"`
+	To        string            `json:"to"`
+	Phone     string            `json:"phone"`
+	Name      string            `json:"name"`
+	Contact   int64             `json:"contact_id"`
+	Status    string            `json:"status"`
+	Queue     int64             `json:"queue_id"`
+	QueueName string            `json:"queue"`
+	User      int64             `json:"user_id"`
+	UserName  string            `json:"user"`
+	Campaign  int64             `json:"campaign_id"`
+	Order     int64             `json:"order_id"`
+	Started   time.Time         `json:"started"`
+	Queued    *time.Time        `json:"queued,omitempty"`
+	Connected *time.Time        `json:"connected,omitempty"`
+	Consult   string            `json:"consult"`
+	ConsultTo string            `json:"consult_to"`
+	Members   int               `json:"members"`
+	Recording bool              `json:"recording"`
+	Slot      int               `json:"slot,omitempty"`
+	Monitors  []int64           `json:"monitors"`
+	Vars      map[string]string `json:"vars"`
+}
+
+func (e *Engine) view(c *Call) View {
+	e.mu.Lock()
+	qn := ""
+	c.mu.Lock()
+	if q := e.queues[c.queue]; q != nil {
+		qn = q.Name
+	}
+	un := ""
+	if a := e.agents[c.user]; a != nil {
+		un = a.Name
+	}
+	v := View{ID: c.ID, Dir: c.Dir, Source: c.Source, From: c.From, To: c.To, Phone: c.Outside(), Name: c.name, Contact: c.contact, Status: c.status, Queue: c.queue, QueueName: qn, User: c.user, UserName: un,
+		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Monitors: []int64{}, Vars: map[string]string{}}
+	if !c.queuedAt.IsZero() {
+		t := c.queuedAt
+		v.Queued = &t
+	}
+	if !c.connected.IsZero() {
+		t := c.connected
+		v.Connected = &t
+	}
+	for u := range c.monitors {
+		v.Monitors = append(v.Monitors, u)
+	}
+	c.mu.Unlock()
+	e.mu.Unlock()
+	return v
+}
+
+// show pushes the call to the people on it and refreshes the live floor.
+func (e *Engine) show(c *Call) {
+	c.mu.Lock()
+	user, peer, ended := c.user, c.peerUser, c.status == "ended"
+	c.mu.Unlock()
+	e.touch(c.Company)
+	if ended {
+		return
+	}
+	v := e.view(c)
+	for _, u := range []int64{user, peer} {
+		if u != 0 {
+			e.Hub.ToUser(u, "call", v)
+		}
+	}
+}
+
+// finish closes the call once. It always runs last.
+func (e *Engine) finish(c *Call, by string) {
+	c.mu.Lock()
+	if c.status == "ended" {
+		c.mu.Unlock()
+		return
+	}
+	c.status = "ended"
+	if c.hangupBy == "" {
+		c.hangupBy = by
+	}
+	if c.result == "" {
+		switch {
+		case !c.connected.IsZero():
+			c.result = "answered"
+		case !c.queuedAt.IsZero():
+			c.result = "abandoned"
+		case !c.answeredAt.IsZero():
+			c.result = "ivr"
+		default:
+			c.result = "no_answer"
+		}
+	}
+	agent, bridge, user, peer, mons := c.agent, c.bridge, c.user, c.peerUser, c.monitors
+	c.monitors = map[int64]*monitor{}
+	cause := 0
+	if c.cust != nil {
+		cause = int(c.cust.cause.Load())
+	}
+	vars, _ := json.Marshal(c.Vars)
+	res, hb, talk, hold := c.result, c.hangupBy, int(c.talk.Seconds()), int(c.hold.Seconds())
+	c.mu.Unlock()
+	for _, m := range mons {
+		e.hangup(m.leg)
+	}
+	e.hangup(agent)
+	if c.cust != nil {
+		e.hangup(c.cust)
+	}
+	if bridge != "" {
+		e.ARI.Delete(e.ctx, "/bridges/"+bridge, nil)
+	}
+	linked := ""
+	if c.cust != nil {
+		linked = c.cust.ID
+		if c.Dir != "inbound" && agent != nil && !strings.HasPrefix(agent.ID, "sy-") {
+			linked = agent.ID
+		}
+	}
+	if _, err := e.DB.Sys.Exec(e.ctx, `UPDATE calls SET status='ended', result=$2, ended_at=now(), hangup_by=$3, hangup_cause=$4, talk_seconds=$5, hold_seconds=$6, variables=$7, linkedid=$8,
+		wait_seconds=CASE WHEN queued_at IS NULL THEN 0 ELSE extract(epoch FROM coalesce(connected_at,now())-queued_at)::int END WHERE id=$1`, c.ID, res, hb, cause, talk, hold, vars, linked); err != nil {
+		slog.Error("finish call", "err", err)
+	}
+	c.log(e, "ended", map[string]any{"by": hb, "result": res})
+	e.mu.Lock()
+	delete(e.calls, c.ID)
+	e.dirty[c.Company] = true
+	e.mu.Unlock()
+	for _, u := range []int64{user, peer} {
+		if u != 0 {
+			e.Hub.ToUser(u, "call_end", map[string]any{"id": c.ID, "result": res})
+		}
+	}
+	if c.onEnd != nil {
+		c.onEnd(c)
+	}
+	e.Emit(c.Company, "call.ended", map[string]any{"id": c.ID, "direction": c.Dir, "from": c.From, "to": c.To, "result": res, "talk_seconds": talk, "user_id": user, "campaign_id": c.Campaign, "order_id": c.Order})
+}
+
+func (e *Engine) answer(c *Call, l *Leg) error {
+	if l.answered.Load() {
+		return nil
+	}
+	if err := e.ARI.Post(e.ctx, "/channels/"+l.ID+"/answer", nil); err != nil {
+		return errHangup
+	}
+	l.markUp()
+	c.mu.Lock()
+	first := c.answeredAt.IsZero()
+	if first {
+		c.answeredAt = time.Now()
+	}
+	c.mu.Unlock()
+	if first {
+		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
+		e.Emit(c.Company, "call.answered", map[string]any{"id": c.ID, "from": c.From, "to": c.To})
+	}
+	return nil
+}
+
+// play plays media on a leg. With keys set, one of those keys stops it and is returned.
+func (e *Engine) play(ctx context.Context, l *Leg, media []string, keys string) (string, error) {
+	if keys != "" { // the caller may already have pressed something
+		select {
+		case d := <-l.digits:
+			if strings.Contains(keys, d) {
+				return d, nil
+			}
+		default:
+		}
+	}
+	id := newID("pb-")
+	ch := e.expect(id)
+	defer e.unexpect(id)
+	if err := e.ARI.Post(e.ctx, "/channels/"+l.ID+"/play", Q{"media": strings.Join(media, ","), "playbackId": id}); err != nil {
+		if !l.Alive() || ari.Gone(err) {
+			return "", errHangup
+		}
+		return "", err
+	}
+	stop := func() { e.ARI.Delete(e.ctx, "/playbacks/"+id, nil) }
+	limit := time.After(15 * time.Minute)
+	for {
+		select {
+		case <-ch:
+			return "", nil
+		case <-l.Done():
+			return "", errHangup
+		case <-ctx.Done():
+			stop()
+			return "", ctx.Err()
+		case <-limit:
+			stop()
+			return "", nil
+		case d := <-l.digits:
+			if strings.Contains(keys, d) {
+				stop()
+				return d, nil
+			}
+		}
+	}
+}
+
+func (e *Engine) moh(l *Leg, class string, on bool) {
+	if !l.Alive() {
+		return
+	}
+	if on {
+		e.ARI.Post(e.ctx, "/channels/"+l.ID+"/moh", Q{"mohClass": class})
+	} else {
+		e.ARI.Delete(e.ctx, "/channels/"+l.ID+"/moh", nil)
+	}
+}

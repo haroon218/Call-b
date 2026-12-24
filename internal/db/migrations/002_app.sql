@@ -19,7 +19,7 @@ CREATE TABLE roles (
 );
 CREATE TABLE users (
   id bigserial PRIMARY KEY, company_id bigint REFERENCES companies(id) ON DELETE CASCADE, role_id bigint REFERENCES roles(id),
-  name text NOT NULL, email text NOT NULL, password_hash text NOT NULL, is_super boolean NOT NULL DEFAULT false,
+  name text NOT NULL, email text NOT NULL, password_hash text NOT NULL DEFAULT '', is_super boolean NOT NULL DEFAULT false,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')), must_change_password boolean NOT NULL DEFAULT false,
   totp_secret text, totp_enabled boolean NOT NULL DEFAULT false, totp_last_step bigint NOT NULL DEFAULT 0,
   failed_logins int NOT NULL DEFAULT 0, locked_until timestamptz, last_login_at timestamptz,
@@ -40,7 +40,7 @@ CREATE TABLE audit_logs (
 CREATE INDEX ON audit_logs(company_id, created_at DESC);
 CREATE TABLE api_keys (
   id bigserial PRIMARY KEY, company_id bigint NOT NULL REFERENCES companies(id) ON DELETE CASCADE, name text NOT NULL,
-  prefix text NOT NULL, key_hash bytea NOT NULL UNIQUE, scopes text[] NOT NULL DEFAULT '{}', allowed_origins text[] NOT NULL DEFAULT '{}',
+  prefix text NOT NULL DEFAULT '', key_hash bytea UNIQUE, scopes text[] NOT NULL DEFAULT '{}', allowed_origins text[] NOT NULL DEFAULT '{}',
   last_used_at timestamptz, revoked_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -135,8 +135,8 @@ CREATE TABLE queue_members (
 );
 CREATE TABLE numbers (
   id bigserial PRIMARY KEY, company_id bigint REFERENCES companies(id) ON DELETE SET NULL, trunk_id bigint REFERENCES trunks(id) ON DELETE SET NULL,
-  number text NOT NULL UNIQUE, label text NOT NULL DEFAULT '', dest_type text NOT NULL DEFAULT '' CHECK (dest_type IN ('','flow','queue','extension')), dest_id bigint,
-  created_at timestamptz NOT NULL DEFAULT now()
+  number text NOT NULL, label text NOT NULL DEFAULT '', dest_type text NOT NULL DEFAULT '' CHECK (dest_type IN ('','flow','queue','extension')), dest_id bigint,
+  created_at timestamptz NOT NULL DEFAULT now(), UNIQUE NULLS NOT DISTINCT (trunk_id, number)
 );
 CREATE TABLE outbound_routes (
   id bigserial PRIMARY KEY, company_id bigint NOT NULL REFERENCES companies(id) ON DELETE CASCADE, name text NOT NULL, prefix text NOT NULL DEFAULT '',

@@ -50,7 +50,8 @@ func staticSections(c *config.Config) []section {
 	return s
 }
 
-// Static rewrites the static realtime rows from the current settings. Transports are only created when missing.
+// Static fills in Asterisk's settings on first run. Sections edited in the panel are left alone;
+// only the ARI login and the HTTP address always follow the environment, because the API depends on them.
 func Static(ctx context.Context, owner string, c *config.Config) error {
 	pool, err := pgxpool.New(ctx, owner)
 	if err != nil {
@@ -58,10 +59,17 @@ func Static(ctx context.Context, owner string, c *config.Config) error {
 	}
 	defer pool.Close()
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM ast_config_static"); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM ast_config_static WHERE filename IN ('ari.conf','http.conf')"); err != nil {
 			return err
 		}
 		for i, s := range staticSections(c) {
+			var have bool
+			if err := tx.QueryRow(ctx, "SELECT exists(SELECT 1 FROM ast_config_static WHERE filename=$1 AND category=$2)", s.file, s.name).Scan(&have); err != nil {
+				return err
+			}
+			if have {
+				continue
+			}
 			for j, v := range s.vars {
 				// Asterisk reads categories in descending cat_metric order.
 				if _, err := tx.Exec(ctx, "INSERT INTO ast_config_static(cat_metric,var_metric,filename,category,var_name,var_val) VALUES($1,$2,$3,$4,$5,$6)", 500-i, j, s.file, s.name, v.k, v.v); err != nil {

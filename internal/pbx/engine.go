@@ -1,0 +1,346 @@
+// Package pbx is the call engine. It controls every call through ARI: routing, queues, agents, transfers, dialer and robo calls.
+package pbx
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/haroon218/call-b/internal/ari"
+	"github.com/haroon218/call-b/internal/config"
+	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/flow"
+	"github.com/haroon218/call-b/internal/hub"
+	"github.com/haroon218/call-b/internal/secure"
+	"github.com/haroon218/call-b/internal/tts"
+)
+
+type Engine struct {
+	ARI *ari.Client
+	DB  *db.DB
+	Hub *hub.Hub
+	Cfg *config.Config
+	Box *secure.Box
+	TTS *tts.Engine
+	// Emit queues a webhook event for the customer.
+	Emit func(company int64, event string, data any)
+	// SendTemplate sends a WhatsApp template (set by the Meta module).
+	SendTemplate func(ctx context.Context, company, template int64, phone string, vars []string) error
+	// HTTP is the outbound client that refuses private addresses.
+	HTTP func(ctx context.Context, method, url string, headers []flow.Header, body string) (int, []byte, error)
+
+	ctx     context.Context
+	online  atomic.Bool
+	mu      sync.Mutex // guards the maps and all agent fields
+	legs    map[string]*Leg
+	waits   map[string]chan ari.Event
+	calls   map[int64]*Call
+	agents  map[int64]*Agent
+	queues  map[int64]*Queue
+	parked  map[int64]map[int]*Call
+	dirty   map[int64]bool
+	kick    chan struct{}
+	cos     sync.Map // company cache
+	version string
+}
+
+func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
+	return &Engine{ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
+		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{},
+		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, kick: make(chan struct{}, 1)}
+}
+
+func (e *Engine) Start(ctx context.Context) error {
+	e.ctx = ctx
+	// Calls that were open when the last process stopped.
+	if _, err := e.DB.Sys.Exec(ctx, "UPDATE calls SET ended_at=now(), status='ended', result=CASE WHEN result='' THEN 'interrupted' ELSE result END WHERE ended_at IS NULL"); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		"UPDATE agent_state_log SET ended_at=now() WHERE ended_at IS NULL",
+		"UPDATE campaign_contacts SET status='pending' WHERE status='dialing'",
+		"UPDATE orders SET status='pending' WHERE status='calling'",
+		"UPDATE callbacks SET status='pending' WHERE status='dialing'"} {
+		if _, err := e.DB.Sys.Exec(ctx, q); err != nil {
+			return err
+		}
+	}
+	first := true
+	go e.ARI.Listen(ctx, func() {
+		if first {
+			first = false
+			e.cleanAsterisk()
+		} else {
+			e.reconcile()
+		}
+		e.online.Store(true)
+		slog.Info("Asterisk connected")
+	}, func(error) { e.online.Store(false) }, e.onEvent)
+	go e.dispatchLoop()
+	go e.dialerLoop()
+	go e.orderLoop()
+	go e.callbackLoop()
+	go e.pushLoop()
+	return nil
+}
+
+var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+(x[0-9]+)?-|Snoop/)`)
+
+// cleanAsterisk ends channels and bridges left behind by a previous process.
+func (e *Engine) cleanAsterisk() {
+	var chans []ari.Channel
+	if e.ARI.Do(e.ctx, "GET", "/channels", nil, nil, &chans) == nil {
+		for _, c := range chans {
+			if e.leg(c.ID) == nil && ours.MatchString(c.Name) {
+				e.ARI.Delete(e.ctx, "/channels/"+c.ID, nil)
+			}
+		}
+	}
+	var bridges []struct{ ID, Name string }
+	if e.ARI.Do(e.ctx, "GET", "/bridges", nil, nil, &bridges) == nil {
+		for _, b := range bridges {
+			if strings.HasPrefix(b.Name, "sy-") {
+				e.ARI.Delete(e.ctx, "/bridges/"+b.ID, nil)
+			}
+		}
+	}
+	var info struct {
+		System struct{ Version string }
+	}
+	e.ARI.Do(e.ctx, "GET", "/asterisk/info", nil, nil, &info)
+	e.version = info.System.Version
+}
+
+// reconcile ends legs whose hangup we missed while the event link was down.
+func (e *Engine) reconcile() {
+	var chans []ari.Channel
+	if e.ARI.Do(e.ctx, "GET", "/channels", nil, nil, &chans) != nil {
+		return
+	}
+	live := map[string]bool{}
+	for _, c := range chans {
+		live[c.ID] = true
+	}
+	e.mu.Lock()
+	gone := []*Leg{}
+	for id, l := range e.legs {
+		if !live[id] && time.Since(l.made) > 5*time.Second {
+			gone = append(gone, l)
+		}
+	}
+	e.mu.Unlock()
+	for _, l := range gone {
+		e.dropLeg(l, 0)
+	}
+}
+
+func (e *Engine) Online() bool { return e.online.Load() }
+
+func (e *Engine) Health(ctx context.Context) map[string]any {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return map[string]any{"online": e.Online(), "version": e.version, "calls": len(e.calls), "channels": len(e.legs)}
+}
+
+func (e *Engine) ReloadModule(ctx context.Context, name string) error {
+	return e.ARI.Do(ctx, "PUT", "/asterisk/modules/"+name, nil, nil, nil)
+}
+
+func (e *Engine) leg(id string) *Leg { e.mu.Lock(); defer e.mu.Unlock(); return e.legs[id] }
+
+func (e *Engine) expect(id string) chan ari.Event {
+	ch := make(chan ari.Event, 4)
+	e.mu.Lock()
+	e.waits[id] = ch
+	e.mu.Unlock()
+	return ch
+}
+func (e *Engine) unexpect(id string) { e.mu.Lock(); delete(e.waits, id); e.mu.Unlock() }
+
+func (e *Engine) onEvent(ev ari.Event) {
+	switch ev.Type {
+	case "StasisStart":
+		e.onStart(ev)
+	case "ChannelDestroyed":
+		if l := e.leg(ev.Channel.ID); l != nil {
+			e.dropLeg(l, ev.Cause)
+		}
+	case "ChannelStateChange":
+		if l := e.leg(ev.Channel.ID); l != nil && ev.Channel.State == "Ringing" {
+			l.ringing.Store(true)
+		}
+	case "ChannelDtmfReceived":
+		if l := e.leg(ev.Channel.ID); l != nil {
+			select {
+			case l.digits <- ev.Digit:
+			default:
+			}
+		}
+	case "PlaybackFinished":
+		e.wake(ev.Playback.ID, ev)
+	case "RecordingFinished", "RecordingFailed":
+		e.wake("rec:"+ev.Recording.Name, ev)
+	case "ContactStatusChange", "EndpointStateChange":
+		if ev.Endpoint != nil && strings.HasPrefix(ev.Endpoint.Resource, "c") {
+			go e.refreshPhone(ev.Endpoint.Resource)
+		}
+	}
+}
+
+func (e *Engine) wake(id string, ev ari.Event) {
+	e.mu.Lock()
+	ch := e.waits[id]
+	e.mu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- ev:
+		default:
+		}
+	}
+}
+
+func (e *Engine) onStart(ev ari.Event) {
+	kind, arg := "", ""
+	if len(ev.Args) > 0 {
+		kind = ev.Args[0]
+	}
+	if len(ev.Args) > 1 {
+		arg = ev.Args[1]
+	}
+	switch kind {
+	case "leg", "snoop":
+		if l := e.leg(ev.Channel.ID); l != nil {
+			l.markUp()
+		} else {
+			go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)
+		}
+	case "amd":
+		if l := e.leg(ev.Channel.ID); l != nil {
+			select {
+			case l.amd <- arg:
+			default:
+			}
+		}
+	case "trunk", "extension":
+		l := e.newLeg(ev.Channel.ID, endpointOf(ev.Channel.Name))
+		if kind == "trunk" {
+			go e.guard(func() { e.fromTrunk(l, ev.Channel, arg) }, l)
+		} else {
+			go e.guard(func() { e.fromExtension(l, ev.Channel, arg) }, l)
+		}
+	}
+}
+
+// guard keeps one broken call from taking the whole engine down.
+func (e *Engine) guard(fn func(), legs ...*Leg) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("call handler panicked", "err", p, "stack", stack())
+			for _, l := range legs {
+				e.hangup(l)
+			}
+		}
+	}()
+	fn()
+}
+
+// endpointOf takes "t5" out of "PJSIP/t5-0000001a".
+func endpointOf(name string) string {
+	s := strings.TrimPrefix(name, "PJSIP/")
+	if i := strings.LastIndexByte(s, '-'); i > 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+// Company settings, cached for a few seconds.
+type Company struct {
+	ID          int64
+	Name        string
+	Timezone    string
+	Country     string
+	MaxChannels int
+	Status      string
+	Modules     map[string]bool
+	Settings    struct {
+		Lang       string `json:"lang"`
+		RecordNote string `json:"record_note"`
+	}
+	at time.Time
+}
+
+func (e *Engine) company(id int64) (*Company, error) {
+	if v, ok := e.cos.Load(id); ok && time.Since(v.(*Company).at) < 10*time.Second {
+		return v.(*Company), nil
+	}
+	c := &Company{ID: id, at: time.Now(), Modules: map[string]bool{}}
+	var mods []string
+	var raw json.RawMessage
+	if err := e.DB.Sys.QueryRow(e.ctx, "SELECT name,timezone,country_code,max_channels,status,modules,settings FROM companies WHERE id=$1", id).Scan(&c.Name, &c.Timezone, &c.Country, &c.MaxChannels, &c.Status, &mods, &raw); err != nil {
+		return nil, err
+	}
+	for _, m := range mods {
+		c.Modules[m] = true
+	}
+	json.Unmarshal(raw, &c.Settings)
+	if c.Settings.Lang == "" {
+		c.Settings.Lang = "en"
+	}
+	e.cos.Store(id, c)
+	return c, nil
+}
+
+func (c *Company) Zone() *time.Location {
+	if l, err := time.LoadLocation(c.Timezone); err == nil {
+		return l
+	}
+	return time.UTC
+}
+
+// Changed drops cached settings after an edit in the panel.
+func (e *Engine) Changed(resource string, company int64) {
+	switch resource {
+	case "companies":
+		e.cos.Clear()
+	case "queues", "queue_members", "users", "extensions":
+		e.reloadQueues(company)
+		e.reloadAgents(company)
+		e.Kick()
+	case "trunks", "shared_trunks":
+		if e.Online() {
+			go e.ReloadModule(e.ctx, "res_pjsip_outbound_registration.so")
+		}
+	}
+	e.touch(company)
+}
+
+func (e *Engine) Kick() {
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Engine) touch(company int64) { e.mu.Lock(); e.dirty[company] = true; e.mu.Unlock() }
+
+func (e *Engine) liveCalls(company int64) (n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, c := range e.calls {
+		if c.Company == company {
+			n++
+		}
+	}
+	return
+}
+
+func atoi(s string) int64 { n, _ := strconv.ParseInt(s, 10, 64); return n }
+
+var ErrOffline = errors.New("the phone system is not connected right now")
