@@ -32,6 +32,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err != nil {
 		return err
 	}
+	if _, err = d.Sys.Exec(ctx, `UPDATE companies SET settings=settings||'{"currency":"PKR"}' WHERE id=$1`, co); err != nil {
+		return err
+	}
 	if _, _, err = CreateCompany(ctx, d, NewCompany{Name: "Bluebird Travel", Slug: "bluebird", Timezone: "Asia/Dubai", CountryCode: "971", AdminName: "Omar Aziz", AdminEmail: "admin@bluebird.test", AdminPassword: password, Modules: []string{"crm", "calls", "telephony", "reports"}, TrialDays: 14}); err != nil {
 		return err
 	}

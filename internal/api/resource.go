@@ -286,9 +286,7 @@ func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 		size = 50
 	}
 	page, _ := strconv.Atoi(q.Get("page"))
-	if page < 1 {
-		page = 1
-	}
+	page = min(max(page, 1), 1_000_000)
 	w := " WHERE " + strings.Join(where, " AND ")
 	var total int64
 	var rows json.RawMessage
@@ -354,7 +352,9 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 				if !h.New {
 					continue
 				}
-				if f.Default != nil {
+				if d := companyDefault(h, f); d != nil {
+					v = d
+				} else if f.Default != nil {
 					v = f.Default
 				} else if !f.Req {
 					continue
@@ -467,6 +467,7 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 	if len(h.Out) > 0 {
 		m := M{}
 		json.Unmarshal(out, &m)
+		m["once"] = h.Out // the form shows these one time
 		for k, v := range h.Out {
 			m[k] = v
 		}

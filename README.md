@@ -1,0 +1,36 @@
+# Switchyard server
+
+The Go server of Switchyard: a sales CRM and call centre for many companies on one installation. It controls Asterisk through ARI, keeps every Asterisk setting in PostgreSQL, and serves the web app from [call-f](https://github.com/haroon218/Call-f).
+
+| | |
+|---|---|
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Put it on a server |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the parts work together |
+| [docs/ASTERISK.md](docs/ASTERISK.md) | Which Asterisk tables exist and what fills them |
+| [docs/FEATURES.md](docs/FEATURES.md) | Features, and the products they were compared with |
+| [docs/PLAN.md](docs/PLAN.md) | The plan |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | What is done and how it was tested |
+
+## Run it on your computer
+
+Ubuntu 24.04, Go 1.27, Node 24 and PostgreSQL 16. Clone both repositories next to each other as `call-b` and `call-f`.
+
+```sh
+(cd ../call-f && npm ci && npm run build)
+scripts/dev-up.sh --seed     # installs Asterisk, creates the database with two sample companies
+scripts/restart.sh           # builds and starts the server on http://localhost:8080
+```
+
+`run/dev.env` holds the generated passwords. All sample people share `SEED_PASSWORD`:
+`super@switchyard.test` owns the platform, `admin@northwind.test` runs a company, `bilal@northwind.test` is a supervisor and `ayesha@northwind.test` an agent.
+
+## Tests
+
+| Command | Checks |
+|---|---|
+| `go test ./...` | Rights, separation of companies, sign-in, flow engine, queue order, dialer pace |
+| `tests/world/up.sh`, `tests/live.py` | Real SIP calls from a second Asterisk that plays the outside world |
+| `tests/security.py` | Every route without sign-in, without rights and from another company; hostile input |
+| `tests/metamock.py &`, `tests/meta.py`, `tests/hooks.py` | WhatsApp, Messenger, Instagram, ads, web forms, webhooks, against a stand-in for Meta |
+| `tests/load.py` | Many callers while the panel is in use |
+| `call-f/tests/*.cjs` | The web app and the dialer SDK in Chromium, with real calls |

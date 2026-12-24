@@ -191,7 +191,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := body(r, &in); err != nil {
 		return err
 	}
-	if !s.limits.ok("login:"+s.ip(r), 30, 5*time.Minute) {
+	// A whole office can share one address, so only failures count towards the small limit.
+	if !s.limits.ok("logins:"+s.ip(r), 600, 5*time.Minute) || !s.limits.ok("login:"+s.ip(r), 30, 5*time.Minute) {
 		return &Err{429, "slow_down", "Too many attempts. Wait a few minutes and try again.", ""}
 	}
 	ctx := r.Context()
@@ -242,6 +243,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err = s.newSession(ctx, w, r, uid, ""); err != nil {
 		return err
 	}
+	s.limits.forgive("login:" + s.ip(r))
 	s.audit(r, id, "login", "user", uid, nil)
 	writeJSON(w, 200, M{"access": s.accessToken(uid)})
 	return nil

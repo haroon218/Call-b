@@ -1,0 +1,5 @@
+# Certificates come from Let's Encrypt by themselves. Ports 80 and 443 must be reachable.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:{$HTTP_PORT}
+}

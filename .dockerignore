@@ -1,0 +1,8 @@
+.git
+bin
+run
+tests
+docs
+**/*.log
+.env
+deploy/docker/.env

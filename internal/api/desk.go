@@ -94,7 +94,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 
 // sipWS passes the softphone's SIP connection to Asterisk, so browsers need only one address.
 func (s *Server) sipWS(w http.ResponseWriter, r *http.Request) error {
-	if !s.limits.ok("sip:"+s.ip(r), 60, time.Minute) {
+	if !s.limits.ok("sip:"+s.ip(r), 600, time.Minute) {
 		return &Err{429, "slow_down", "Too many connections.", ""}
 	}
 	in, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"sip"}, InsecureSkipVerify: true}) // SIP has its own sign-in
@@ -385,7 +385,7 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	page, _ := strconv.Atoi(q.Get("page"))
-	page = max(page, 1)
+	page = min(max(page, 1), 1_000_000)
 	where := " FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE " + strings.Join(w, " AND ")
 	var total int64
 	var rows json.RawMessage

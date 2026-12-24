@@ -1,0 +1,70 @@
+# One server. Start it with deploy/docker/install.sh, which writes .env first.
+# The server and Asterisk use the network of the host: phone audio needs thousands of UDP ports,
+# and everything they share stays on 127.0.0.1.
+name: switchyard
+x-env: &env
+  DB_OWNER_URL: postgres://sy_owner:${OWNER_PASSWORD}@127.0.0.1:${DB_PORT:-5432}/switchyard
+  DB_APP_URL: postgres://sy_app:${APP_PASSWORD}@127.0.0.1:${DB_PORT:-5432}/switchyard?pool_max_conns=40
+  DB_SYS_URL: postgres://sy_sys:${SYS_PASSWORD}@127.0.0.1:${DB_PORT:-5432}/switchyard?pool_max_conns=40
+  DB_ASTERISK_URL: postgres://sy_asterisk:${ASTERISK_DB_PASSWORD}@127.0.0.1:${DB_PORT:-5432}/switchyard
+  SECRET_KEY: ${SECRET_KEY}
+  ARI_PASSWORD: ${ARI_PASSWORD}
+  ADDR: 127.0.0.1:${HTTP_PORT:-8080}
+  ARI_URL: http://127.0.0.1:${ASTERISK_HTTP_PORT:-8088}
+  ASTERISK_HTTP_PORT: ${ASTERISK_HTTP_PORT:-8088}
+  SIP_BIND: 0.0.0.0:${SIP_PORT:-5060}
+  PUBLIC_URL: https://${DOMAIN}
+  TRUST_PROXY: "1"
+  EXTERNAL_IP: ${EXTERNAL_IP:-}
+  LOCAL_NET: ${LOCAL_NET:-}
+  RTP_START: ${RTP_START:-10000}
+  RTP_END: ${RTP_END:-20000}
+  STUN_SERVER: ${STUN_SERVER:-}
+  TURN_SERVER: ${TURN_SERVER:-}
+  TURN_USER: ${TURN_USER:-}
+  TURN_PASSWORD: ${TURN_PASSWORD:-}
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+services:
+  db:
+    <<: *common
+    image: postgres:16
+    environment: { POSTGRES_USER: sy_owner, POSTGRES_PASSWORD: "${OWNER_PASSWORD}", POSTGRES_DB: switchyard }
+    ports: ["127.0.0.1:${DB_PORT:-5432}:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    shm_size: 256m
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U sy_owner -d switchyard"], interval: 3s, timeout: 3s, retries: 40 }
+  migrate:
+    image: switchyard-server
+    build: &build { context: ../.., additional_contexts: { web: "${FRONTEND_DIR:-../../../Call-f}" } }
+    network_mode: host
+    environment: *env
+    command: migrate
+    depends_on: { db: { condition: service_healthy } }
+  asterisk:
+    <<: *common
+    image: switchyard-asterisk
+    build: { context: ../.., dockerfile: deploy/docker/asterisk.Dockerfile }
+    network_mode: host
+    environment: { ASTERISK_DB_PASSWORD: "${ASTERISK_DB_PASSWORD}", DB_PORT: "${DB_PORT:-5432}" }
+    volumes: ["media:/data"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  server:
+    <<: *common
+    image: switchyard-server
+    build: *build
+    network_mode: host
+    environment: *env
+    volumes: ["media:/data"]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${HTTP_PORT:-8080}/healthz"], interval: 10s, timeout: 4s, start_period: 40s, retries: 5 }
+    depends_on: { migrate: { condition: service_completed_successfully } }
+  caddy:
+    <<: *common
+    image: caddy:2
+    network_mode: host
+    environment: { DOMAIN: "${DOMAIN}", HTTP_PORT: "${HTTP_PORT:-8080}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [server]
+volumes: { db: {}, media: {}, caddy: {} }

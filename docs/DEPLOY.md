@@ -1,0 +1,70 @@
+# Put it on a server
+
+One server with Docker carries everything: PostgreSQL, Asterisk, the Go server and Caddy for HTTPS.
+
+## You need
+
+- Ubuntu 22.04 or newer with a public address, 4 cores, 8 GB memory, and disk for recordings (about 1 MB a minute of talk).
+- [Docker](https://docs.docker.com/engine/install/) with Compose 2.17 or newer.
+- A domain that points to the server. Browsers give the microphone only to HTTPS pages.
+
+## Open these ports
+
+| Port | For |
+|---|---|
+| 80, 443 TCP | Web app, API, browser phones |
+| 5060 UDP and TCP | Your carrier and desk phones. **Allow only the addresses of your carrier and offices**; scanners try every open SIP port |
+| 10000 to 20000 UDP | Audio |
+
+Keep 5432, 8080 and 8088 closed. They listen on 127.0.0.1 only.
+
+## Install
+
+```sh
+git clone https://github.com/haroon218/Call-b && git clone https://github.com/haroon218/Call-f
+cd Call-b/deploy/docker
+EXTERNAL_IP=203.0.113.10 LOCAL_NET=10.0.0.0/8 ./install.sh calls.example.com
+```
+
+`EXTERNAL_IP` and `LOCAL_NET` are needed when the server has a private address behind NAT, as on AWS, Google Cloud and Azure. Without them callers hear nothing. The script writes `.env` with new passwords, builds, starts, and asks for the first administrator.
+
+**Keep a copy of `.env`.** `SECRET_KEY` encrypts the access keys of your customers. Without it they cannot be read again.
+
+## First steps
+
+1. Platform, Shared trunks: add your carrier. Numbers: add the numbers and give each to a company.
+2. Platform, Companies: create a company. Its administrator gets a one-time password.
+3. The company adds people, extensions, queues and a call flow, and points a number at the flow.
+
+## Agents behind strict firewalls
+
+Audio goes directly to the server over UDP. Where offices block that, run a TURN server such as [coturn](https://github.com/coturn/coturn) and fill `TURN_SERVER`, `TURN_USER` and `TURN_PASSWORD` in `.env`, then `docker compose up -d`.
+
+## Meta, Shopify and WooCommerce
+
+Each company connects its own accounts under Integrations. The page shows the webhook address and the values to paste. A Meta app must pass App Review for the permissions it uses before other people's pages and numbers work.
+
+## Update
+
+```sh
+(cd Call-b && git pull); (cd Call-f && git pull); Call-b/deploy/docker/install.sh
+```
+
+Changes to the database run by themselves. Running calls end when Asterisk restarts, so update when it is quiet.
+
+## Back up and restore
+
+`deploy/docker/backup.sh /backups` saves the database, recordings and `.env`. Run it every night with cron, and copy the folder to another place.
+
+```sh
+cp /backups/switchyard-…/env .env     # in deploy/docker, images built
+docker compose up -d --wait db && docker compose run --rm migrate   # makes the database users
+docker compose exec -T db psql -U sy_owner postgres -c 'drop database switchyard' -c 'create database switchyard'
+docker compose exec -T db pg_restore -U sy_owner -d switchyard < /backups/switchyard-…/database.dump
+docker compose up -d --wait server asterisk && docker compose up -d caddy
+docker compose exec -T server tar -C /data -xf - < /backups/switchyard-…/media.tar
+```
+
+## Watch it
+
+`https://your-domain/healthz` answers `{"ok":true,"asterisk":true}`. Logs: `docker compose logs -f server asterisk`.

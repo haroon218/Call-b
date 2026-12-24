@@ -51,6 +51,22 @@ func (s *Server) country(h *hook) (c string) {
 	return
 }
 
+// companyDefault fills what a company has chosen for itself: its currency, and the first stage of its pipeline.
+func companyDefault(h *hook, f *Field) any {
+	var v any
+	switch {
+	case h.ID.Company == 0:
+	case f.Name == "currency":
+		h.Tx.QueryRow(h.R.Context(), "SELECT nullif(settings->>'currency','') FROM companies WHERE id=$1", h.ID.Company).Scan(&v)
+	case f.Name == "stage_id":
+		var id *int64
+		if h.Tx.QueryRow(h.R.Context(), "SELECT id FROM stages WHERE kind='open' ORDER BY position,id LIMIT 1").Scan(&id); id != nil {
+			return *id
+		}
+	}
+	return v
+}
+
 func validTZ(h *hook) error {
 	if v, ok := h.Vals["timezone"].(string); ok {
 		if _, err := time.LoadLocation(v); err != nil || v == "" || v == "Local" {

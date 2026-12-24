@@ -346,3 +346,12 @@ func (l *limiter) ok(key string, max int, per time.Duration) bool {
 	w.n++
 	return w.n <= max
 }
+
+// forgive takes back one counted attempt.
+func (l *limiter) forgive(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if w := l.m[key]; w != nil && w.n > 0 {
+		w.n--
+	}
+}

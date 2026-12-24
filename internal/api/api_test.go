@@ -238,6 +238,24 @@ func TestLoginLock(t *testing.T) {
 	e.deny(401, "nonsense", "GET", "/api/me", nil)
 }
 
+// Many agents behind one office address start their shift together.
+func TestOfficeSignsIn(t *testing.T) {
+	e := setup(t)
+	for i := range 45 {
+		if c, b := e.do("", "POST", "/api/auth/login", M{"email": e.tag + "-0@t.test", "password": pass}); c != 200 {
+			t.Fatalf("sign-in %d of the same office: %d %v", i, c, b)
+		}
+	}
+	codes := map[int]int{}
+	for range 40 {
+		c, _ := e.do("", "POST", "/api/auth/login", M{"email": "nobody@t.test", "password": "wrong"})
+		codes[c]++
+	}
+	if codes[429] == 0 {
+		t.Error("guessing must be slowed down", codes)
+	}
+}
+
 func TestSessionReuse(t *testing.T) {
 	e := setup(t)
 	call := func(path, cookie string) (int, string) {
@@ -368,5 +386,14 @@ func TestImport(t *testing.T) {
 	rows := e.must(adm, "GET", "/api/r/contacts?q=Quoted", nil)["rows"].([]any)
 	if len(rows) != 1 || rows[0].(M)["name"] != "Quoted; name" {
 		t.Errorf("%v", rows)
+	}
+}
+
+// The form shows only what the server marks as shown one time, never a whole row.
+func TestOnce(t *testing.T) {
+	e := setup(t)
+	b := e.must(e.login(e.tag+"-0@t.test"), "POST", "/api/r/tickets", M{"subject": "x"})
+	if b["once"] != nil {
+		t.Error("a ticket has nothing to show once", b)
 	}
 }

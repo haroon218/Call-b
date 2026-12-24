@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -223,6 +224,9 @@ func (s *Server) settingsSave(r *http.Request, id *Ident) (any, error) {
 	}
 	if _, err := time.LoadLocation(in.Timezone); err != nil || in.Timezone == "" {
 		return nil, badField("timezone", "Use a time zone such as Asia/Karachi.")
+	}
+	if c, ok := in.Settings["currency"].(string); ok && c != "" && !regexp.MustCompile("^[A-Z]{3}$").MatchString(c) {
+		return nil, badField("currency", "Use the three letters of the currency, such as PKR.")
 	}
 	st, _ := json.Marshal(in.Settings)
 	if in.Settings == nil {
