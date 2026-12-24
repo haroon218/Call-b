@@ -23,10 +23,10 @@ func rateFields(prefix bool) []Field {
 	fs := []Field{}
 	if prefix {
 		fs = append(fs, f("deck_id", "Price list", "ref").To("rate_decks").R().O(), f("direction", "Calls", "enum").E("out", "in").D("out").L().H("out: calls to this number. in: calls that arrive on it."),
-			f("prefix", "Number starts with", "text").L().H("Digits with the country code, for example 923. Empty: every other number. The longest match counts."), f("destination", "Destination", "text").L())
+			f("prefix", "Starts with", "text").L().H("Digits with the country code, for example 923. Empty: every other number. The longest match counts."), f("destination", "Destination", "text").L())
 	}
-	return append(fs, f("per_minute", "Price per minute", "num").D(0).B(0, 1e5).L(), f("connect_fee", "Fee per call", "num").D(0).B(0, 1e5).L(),
-		f("first_block", "First block, s", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("Always charged in full once the call is answered."), f("next_block", "Next blocks, s", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("60 and 60 is per minute, 30 and 6 is half a minute and then every 6 seconds, 1 and 1 is per second."))
+	return append(fs, f("per_minute", "Per minute", "num").D(0).B(0, 1e5).L(), f("connect_fee", "Fee per call", "num").D(0).B(0, 1e5).L(),
+		f("first_block", "First block", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("Seconds. Always charged in full once the call is answered."), f("next_block", "Next blocks", "int").D(map[bool]int{true: 60, false: 30}[prefix]).B(1, 3600).L().H("Seconds. 60 and 60 is per minute, 30 and 6 is half a minute and then every 6 seconds, 1 and 1 is per second."))
 }
 
 func billingResources() {
