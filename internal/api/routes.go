@@ -96,6 +96,7 @@ func (s *Server) routes() {
 	h("POST /api/calls/{id}/wrapup", "agent.use", s.wrapup)
 	h("GET /api/recordings/{id}/audio", "", s.recordingAudio)
 	h("DELETE /api/recordings/{id}", "recordings.delete", s.recordingDelete)
+	h("GET /api/telephony/status", "telephony.view", s.telephonyStatus)
 	h("POST /api/audio/upload", "telephony.edit", s.audioUpload)
 	h("POST /api/audio/tts", "telephony.edit", s.audioTTS)
 	h("GET /api/audio/{id}/play", "", s.audioPlay)

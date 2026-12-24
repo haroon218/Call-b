@@ -582,3 +582,32 @@ func (s *Server) audioPlay(r *http.Request, id *Ident) (any, error) {
 		http.ServeFile(w, r, filepath.Join(s.Cfg.SoundsDir, rel+".wav"))
 	}), nil
 }
+
+// telephonyStatus tells which phones and trunks of the company Asterisk can reach now, by the ID of the row.
+func (s *Server) telephonyStatus(r *http.Request, id *Ident) (any, error) {
+	var eps []struct{ Resource, State string }
+	if err := s.PBX.ARI.Do(r.Context(), "GET", "/endpoints/PJSIP", nil, nil, &eps); err != nil {
+		return M{"online": false, "trunks": M{}, "extensions": M{}}, nil
+	}
+	state := map[string]string{}
+	for _, e := range eps {
+		state[e.Resource] = e.State
+	}
+	out := M{"online": true}
+	return out, s.tenant(r, id, func(tx pgx.Tx) error {
+		for _, t := range []string{"trunks", "extensions"} {
+			rows, err := tx.Query(r.Context(), "SELECT id,endpoint_id FROM "+t+" WHERE endpoint_id IS NOT NULL")
+			if err != nil {
+				return err
+			}
+			m := map[string]string{}
+			var n int64
+			var ep string
+			if _, err = pgx.ForEachRow(rows, []any{&n, &ep}, func() error { m[itoa(n)] = state[ep]; return nil }); err != nil {
+				return err
+			}
+			out[t] = m
+		}
+		return nil
+	})
+}

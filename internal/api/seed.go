@@ -97,18 +97,18 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 		menu := say("Welcome to Northwind Living. For sales press 1. For support press 2. To leave a message press 3.")
 		menu["options"], menu["tries"], menu["timeout"] = []M{{"key": "1", "label": "Sales"}, {"key": "2", "label": "Support"}, {"key": "3", "label": "Message"}}, 3, 6
 		graph := M{"nodes": []M{
-			n("start", "start", "", 60, 240, M{}), n("hours", "hours", "Open now?", 300, 240, M{"schedule_id": sch}), n("menu", "menu", "Main menu", 560, 120, menu),
-			n("vip", "condition", "Is a customer?", 830, 20, M{"var": "stage", "op": "eq", "value": "customer"}), n("who", "contact", "Look up caller", 560, -60, M{"create": true}),
-			n("salesq", "queue", "Sales, first in line", 1110, -60, M{"queue_id": sales, "priority": 10}), n("salesn", "queue", "Sales", 1110, 100, M{"queue_id": sales}),
-			n("supq", "queue", "Support", 830, 240, M{"queue_id": support}), n("vm", "voicemail", "Take a message", 830, 420, M{"extension_id": exts[0], "text": "Please leave a message after the tone.", "lang": "en"}),
-			n("closed", "say", "We are closed", 560, 420, say("Our shop is closed right now. Please leave a message and we will call you back.")),
+			n("start", "start", "", 60, 246, M{}), n("hours", "hours", "Open now?", 676, 233, M{"schedule_id": sch}), n("menu", "menu", "Main menu", 984, 137, menu),
+			n("vip", "condition", "Is a customer?", 1292, 137, M{"var": "stage", "op": "eq", "value": "customer"}), n("who", "contact", "Look up caller", 368, 233, M{"create": true}),
+			n("salesq", "queue", "Sales, first in line", 1600, 124, M{"queue_id": sales, "priority": 10}), n("salesn", "queue", "Sales", 1600, 317, M{"queue_id": sales}),
+			n("supq", "queue", "Support", 1292, 305, M{"queue_id": support}), n("vm", "voicemail", "Take a message", 1908, 246, M{"extension_id": exts[0], "text": "Please leave a message after the tone.", "lang": "en"}),
+			n("closed", "say", "We are closed", 984, 355, say("Our shop is closed right now. Please leave a message and we will call you back.")),
 		}, "edges": []M{e("start", "next", "who"), e("who", "known", "hours"), e("who", "new", "hours"), e("hours", "open", "menu"), e("hours", "closed", "closed"), e("menu", "key:1", "vip"), e("menu", "key:2", "supq"), e("menu", "key:3", "vm"), e("menu", "none", "salesn"), e("salesq", "timeout", "vm"), e("salesn", "timeout", "vm"), e("supq", "timeout", "vm"),
 			e("vip", "yes", "salesq"), e("vip", "no", "salesn"), e("closed", "next", "vm")}}
 		main := ins("INSERT INTO flows(company_id,name,description,draft,published,version,published_at) VALUES($1,'Main line','Greets callers, checks the hours and sends them to the right team',$2,$2,1,now())", co, js(graph))
 		run("INSERT INTO flow_versions(company_id,flow_id,version,graph,user_id) VALUES($1,$2,1,$3,$4)", co, main, js(graph), adm)
 		poll := say("Hello from Northwind Living. Our winter sale starts tomorrow. Press 1 to talk to our team. Press 2 to stop these calls.")
 		poll["options"], poll["tries"], poll["timeout"] = []M{{"key": "1", "label": "Talk"}, {"key": "2", "label": "Stop"}}, 1, 6
-		bg := M{"nodes": []M{n("start", "start", "", 60, 200, M{}), n("m", "menu", "Offer", 320, 200, poll), n("q", "queue", "Sales", 620, 100, M{"queue_id": sales}), n("t", "tag", "No more calls", 620, 280, M{"tag": "no-promo"}), n("h", "hangup", "", 880, 280, M{})}, "edges": []M{e("start", "next", "m"), e("m", "key:1", "q"), e("m", "key:2", "t"), e("t", "next", "h"), e("m", "none", "h")}}
+		bg := M{"nodes": []M{n("start", "start", "", 60, 246, M{}), n("m", "menu", "Offer", 368, 221, poll), n("q", "queue", "Sales", 676, 149, M{"queue_id": sales}), n("t", "tag", "No more calls", 676, 342, M{"tag": "no-promo"}), n("h", "hangup", "", 984, 258, M{})}, "edges": []M{e("start", "next", "m"), e("m", "key:1", "q"), e("m", "key:2", "t"), e("t", "next", "h"), e("m", "none", "h")}}
 		bflow := ins("INSERT INTO flows(company_id,name,description,draft,published,version,published_at) VALUES($1,'Sale announcement','Played by the winter broadcast campaign',$2,$2,1,now())", co, js(bg))
 		run("INSERT INTO numbers(company_id,trunk_id,number,label,dest_type,dest_id) VALUES($1,$2,'922135550100','Main line','flow',$3),($1,$2,'922135550101','Sales direct','queue',$4),($1,$2,'922135550102','Bilal','extension',$5)", co, trunk, main, sales, exts[0])
 
@@ -139,7 +139,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 		what := []string{"Living room set", "Office chairs", "Kitchen fit-out", "Curtains and blinds", "Bedroom furniture", "Café tables", "Show flat furniture"}
 		for i := range 26 {
 			st := []int{0, 0, 1, 1, 2, 2, 3, 3, 4}[rnd.IntN(9)]
-			run("INSERT INTO deals(company_id,title,contact_id,stage_id,amount,currency,owner_id,expected_close,position,closed_at,created_at) VALUES($1,$2,$3,$4,$5,'PKR',$6,current_date+$7::int,$8,CASE WHEN $9 THEN now()-make_interval(days=>$10) END,now()-interval '20 days')", co, what[i%len(what)]+" — "+names[i], cs[i], stage[st], 15000+rnd.IntN(60)*5000, users[i%len(users)], 3+rnd.IntN(60), i, st > 2, rnd.IntN(14))
+			run("INSERT INTO deals(company_id,title,contact_id,stage_id,amount,currency,owner_id,expected_close,position,closed_at,created_at) VALUES($1,$2,$3,$4,$5,'PKR',$6,current_date+$7::int,$8,CASE WHEN $9 THEN now()-make_interval(days=>$10) END,now()-interval '20 days')", co, what[i%len(what)]+", "+names[i], cs[i], stage[st], 15000+rnd.IntN(60)*5000, users[i%len(users)], 3+rnd.IntN(60), i, st > 2, rnd.IntN(14))
 		}
 		for i := range 9 {
 			run("INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id) VALUES($1,$2,$3,now()+make_interval(hours=>$4),$5,$6)", co, []string{"Send fabric samples", "Call about delivery day", "Confirm measurements"}[i%3], []string{"todo", "call", "meeting"}[i%3], i*5-6, cs[i], users[i%len(users)])
