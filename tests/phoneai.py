@@ -64,6 +64,8 @@ def t_talks():
     x = wait("the note", lambda: (x := ai_call(c.id)) and x["topic"] and x); assert x["outcome"] == "done" and x["mood"] == "happy" and x["questions"] == 2 and x["summary"], x
     assert x["price"] == 3 * -(-x["seconds"] // 60) and x["cost"] > 0, x
     assert sql(f"SELECT amount::float8 FROM ledger WHERE reference='AI call {x['id']}'") == str(-int(x["price"])) and sql(f"SELECT count(*) FROM ai_runs WHERE call_id={c.id} AND price>0") == "0", "one price for all"
+    s = [r for r in api("admin", "GET", "/call-texts?q=furniture")["rows"] if r["id"] == c.id]; assert s and s[0]["lines"], "the call search finds what was said with the AI"
+    t = api("admin", "GET", f"/calls/{c.id}/text")["lines"]; assert [x["who"] for x in t[:2]] == ["ai", "customer"], t
     assert max(c.loud()) > 500, "the caller hears the voice"; print("  answer after", x["wait_ms"], "ms;", r["result"], r["status"])
 
 def t_interrupt():

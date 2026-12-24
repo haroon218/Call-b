@@ -2,7 +2,7 @@
 """Calls in writing: real calls with real sound, written down by speaker, summed up, searched and scored.
 Needs tests/world/up.sh and tests/aimock.py on :9200. Every sentence is a tone of its own pitch, and the mock knows which text belongs to which pitch.
 Run all, or name parts: tests/calltext.py talk scores"""
-import json, math, os, struct, sys, time, urllib.request, wave
+import json, math, os, struct, subprocess, sys, time, urllib.request, wave
 from urllib.parse import urlencode
 from live import AG, BASE, ROOT, act, agent, api, call_in, call_row, ended, events, http_, last_id, new_call, quiet, setup, sql, state, status, tokens, wait, world
 from ai import U, aim
@@ -145,13 +145,24 @@ def t_api():
     assert v1(k, "GET", "/calls/999999999/text")[0] == 404 and v1(key("contacts"), "GET", f"/calls/{n}/text")[0] == 403
     e = sql("SELECT payload FROM webhook_deliveries WHERE event='call.written' ORDER BY id LIMIT 1") if sql("SELECT 1 FROM webhooks WHERE 'call.written'=ANY(events)") else "{}"; json.loads(e or "{}")
 
+def t_old():
+    "Texts go when the company says so, the call itself and newer texts stay"
+    mk = lambda days: sql(f"WITH c AS (INSERT INTO calls(company_id,direction,from_number,to_number,status,started_at,ended_at) VALUES(1,'inbound','923005550999','600','completed',now(),now()) RETURNING id), t AS (INSERT INTO call_texts(company_id,call_id,state,heard,body,at) SELECT 1,id,'done',true,'t old words',now()-interval '{days} days' FROM c), l AS (INSERT INTO call_lines(company_id,call_id,who,at,ms,body) SELECT 1,id,'customer',now(),500,'t old words' FROM c) SELECT id FROM c")
+    a, b = mk(40), mk(10); left = lambda t: sql(f"SELECT coalesce(string_agg(call_id::text,',' ORDER BY call_id),'') FROM {t} WHERE call_id IN ({a},{b})"); k = sql("SELECT keep_days FROM call_text_setup WHERE company_id=1")
+    run = lambda: subprocess.run(["go", "test", "./internal/api", "-run", "TestSweepRecordings", "-count=1"], cwd=ROOT, check=True, capture_output=True, env={**os.environ, "SWEEP_LIVE": "1"})
+    try:
+        sql("UPDATE call_text_setup SET keep_days=0 WHERE company_id=1"); run(); assert left("call_texts") == left("call_lines") == f"{a},{b}", "0 days means for ever"
+        sql("UPDATE call_text_setup SET keep_days=30 WHERE company_id=1"); run(); assert left("call_texts") == left("call_lines") == b, (left("call_texts"), left("call_lines"))
+        assert sql(f"SELECT count(*) FROM calls WHERE id IN ({a},{b})") == "2"
+    finally: sql(f"UPDATE call_text_setup SET keep_days={k} WHERE company_id=1; DELETE FROM calls WHERE id IN ({a},{b})")
+
 def after():
     aim("/_tones", {}); aim("/_broken", {}); sql("UPDATE call_text_setup SET enabled=false,directions='{inbound,outbound}',queues='{}',min_seconds=20 WHERE company_id=1; DELETE FROM qa_forms WHERE name LIKE 'T %'; DELETE FROM call_words WHERE name LIKE 'T %'; UPDATE qa_forms SET auto=true WHERE company_id=1; UPDATE call_words SET active=true WHERE company_id=1"); quiet()
     for e in api("admin", "GET", "/r/extensions")["rows"]:
         if e["number"] in AG.values(): api("admin", "PATCH", f"/r/extensions/{e['id']}", {"kind": "webrtc"})
 
 if __name__ == "__main__":
-    os.makedirs(HEARD, exist_ok=True); todo = sys.argv[1:] or ["talk", "search", "scores", "cards", "trouble", "rules", "rights", "api"]
+    os.makedirs(HEARD, exist_ok=True); todo = sys.argv[1:] or ["talk", "search", "scores", "cards", "trouble", "rules", "rights", "api", "old"]
     try:
         for n in ["setup"] + [x for x in todo if x != "setup"]:
             s = time.time(); globals()["t_" + n](); print("PASS", n, f"{time.time() - s:.0f}s", flush=True)
