@@ -36,7 +36,9 @@ func (s *Server) Emit(company int64, event string, data any) {
 			slog.Error("webhook", "err", err)
 		}
 		s.wakeWorker()
-		s.automate(ctx, company, event, b)
+		if !slices.Contains(loud, event) {
+			s.automate(ctx, company, event, b)
+		}
 	}()
 }
 
@@ -102,6 +104,7 @@ func (s *Server) cleanup(ctx context.Context) {
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
+		"DELETE FROM api_replies WHERE created_at<now()-interval '2 days'",
 		"DELETE FROM chat_rule_runs WHERE at<now()-interval '400 days'",
 	} {
 		if _, err := s.DB.Sys.Exec(ctx, q); err != nil {
@@ -122,13 +125,14 @@ type delivery struct {
 	Created  time.Time
 	Secret   string
 	Hook     *int64
+	Format   string
 }
 
 // deliver sends waiting webhooks, up to 10 at the same time.
 func (s *Server) deliver(ctx context.Context) {
 	for {
 		rows, err := s.DB.Sys.Query(ctx, `UPDATE webhook_deliveries d SET attempts=attempts+1, next_attempt_at=now()+interval '2 minutes' WHERE id IN (SELECT id FROM webhook_deliveries WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED)
-			RETURNING id,company_id,url,event,payload,attempts,created_at,coalesce((SELECT secret_enc FROM webhooks w WHERE w.id=d.webhook_id),''),webhook_id`)
+			RETURNING id,company_id,url,event,payload,attempts,created_at,coalesce((SELECT secret_enc FROM webhooks w WHERE w.id=d.webhook_id),''),webhook_id,coalesce((SELECT format FROM webhooks w WHERE w.id=d.webhook_id),'json')`)
 		if err != nil {
 			slog.Error("webhooks", "err", err)
 			return
@@ -154,6 +158,9 @@ func (s *Server) send(ctx context.Context, d delivery) {
 		secret, _ = s.Box.Open(d.Secret)
 	}
 	b, _ := json.Marshal(M{"id": fmt.Sprintf("evt_%d", d.ID), "event": d.Event, "created_at": d.Created.UTC(), "data": d.Payload})
+	if d.Format != "json" {
+		b, _ = json.Marshal(chatBody(d.Format, d.Event, d.Payload))
+	}
 	code, reply, err := s.Out.Do(ctx, "POST", d.URL, []flow.Header{{Name: "X-Switchyard-Event", Value: d.Event}, {Name: "X-Switchyard-Signature", Value: Signature(secret, time.Now().Unix(), b)}}, string(b))
 	text := strings.ToValidUTF8(string(reply), "")
 	if err != nil {
@@ -163,6 +170,10 @@ func (s *Server) send(ctx context.Context, d delivery) {
 		text = strings.ToValidUTF8(text[:1000], "")
 	}
 	status, wait := "delivered", time.Duration(0)
+	if code == http.StatusGone && d.Hook != nil { // the other side has ended the subscription
+		s.DB.Sys.Exec(ctx, "UPDATE webhooks SET enabled=false WHERE id=$1", *d.Hook)
+		d.Attempts = len(backoff) + 1
+	}
 	if err != nil || code < 200 || code > 299 {
 		status = "failed"
 		if d.Attempts <= len(backoff) {
@@ -174,13 +185,31 @@ func (s *Server) send(ctx context.Context, d delivery) {
 	}
 }
 
+// webhookTest sends an example of an event, so that the other system can be set up before something real happens.
 func (s *Server) webhookTest(r *http.Request, id *Ident) (any, error) {
 	n, err := pathID(r, "id")
 	if err != nil {
 		return nil, err
 	}
+	var in struct{ Event string }
+	if err = body(r, &in); err != nil {
+		return nil, err
+	}
+	data := M{"hello": "This is a test."}
+	if in.Event == "" {
+		in.Event = "test"
+	} else if x, ok := eventInfo[in.Event]; ok {
+		data = M{}
+		for k, v := range x.Sample {
+			data[k] = v
+		}
+		data["test"] = true
+	} else {
+		return nil, badField("event", "Unknown event.")
+	}
+	b, _ := json.Marshal(data)
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), "INSERT INTO webhook_deliveries(company_id,webhook_id,url,event,payload) SELECT company_id,id,url,'test','{\"hello\":\"This is a test.\"}' FROM webhooks WHERE id=$1", n)
+		tag, err := tx.Exec(r.Context(), "INSERT INTO webhook_deliveries(company_id,webhook_id,url,event,payload) SELECT company_id,id,url,$2::text,$3::jsonb FROM webhooks WHERE id=$1", n, in.Event, b)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = notFound()
 		}

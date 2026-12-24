@@ -537,6 +537,14 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),unread=CASE WHEN $3 OR ai_state<>'handed' THEN 0 ELSE unread END,ai_state=CASE WHEN $3 AND ai_state='on' THEN 'off' ELSE ai_state END,ai_due_at=CASE WHEN $3 THEN NULL ELSE ai_due_at END,ai_draft=CASE WHEN $3 THEN '' ELSE ai_draft END WHERE id=$1", conv, last, user != nil)
 	}
 	s.Hub.ToPerm(company, "inbox.view", "inbox", M{"id": conv, "direction": dir, "text": last})
+	if dir == "out" {
+		var id int64
+		var channel, to, vk string
+		var contact *int64
+		if e := s.DB.Sys.QueryRow(ctx, "SELECT m.id,a.channel,v.peer_id,v.kind,v.contact_id FROM messages m JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id WHERE m.conversation_id=$1 AND m.direction='out' AND ($2='' OR m.external_id=$2) ORDER BY m.id DESC LIMIT 1", conv, ext).Scan(&id, &channel, &to, &vk, &contact); e == nil {
+			s.Emit(company, "message.sent", M{"message_id": id, "conversation_id": conv, "contact_id": contact, "channel": channel, "kind": vk, "to": to, "text": text, "type": kind, "by_person": user != nil})
+		}
+	}
 	return err
 }
 
@@ -1178,7 +1186,11 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	if err = s.addMessage(ctx, a.Company, conv, dir, mkind, text, ext, media, nil); err != nil || seen || dir == "out" {
 		return err
 	}
-	data := M{"conversation_id": conv, "channel": a.Channel, "kind": kind, "from": peer, "name": name, "text": text}
+	data := M{"conversation_id": conv, "channel": a.Channel, "kind": kind, "from": peer, "name": name, "text": text, "type": mkind}
+	var msg int64
+	if s.DB.Sys.QueryRow(ctx, "SELECT id FROM messages WHERE conversation_id=$1 AND direction='in' AND ($2='' OR external_id=$2) ORDER BY id DESC LIMIT 1", conv, ext).Scan(&msg) == nil {
+		data["message_id"] = msg
+	}
 	if a.Channel == "whatsapp" {
 		data["phone"] = peer
 		// Someone new on WhatsApp becomes a contact.
@@ -1230,9 +1242,10 @@ func (s *Server) messageStatus(ctx context.Context, company int64, ext, status, 
 	if n == 0 {
 		return
 	}
-	var conv int64
-	if s.DB.Sys.QueryRow(ctx, "UPDATE messages SET status=$3,error=$4 WHERE company_id=$1 AND external_id=$2 AND direction='out' AND (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 4 ELSE 1 END)<$5 RETURNING conversation_id", company, ext, status, problem, n).Scan(&conv) == nil {
+	var conv, msg int64
+	if s.DB.Sys.QueryRow(ctx, "UPDATE messages SET status=$3,error=$4 WHERE company_id=$1 AND external_id=$2 AND direction='out' AND (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 4 ELSE 1 END)<$5 RETURNING conversation_id,id", company, ext, status, problem, n).Scan(&conv, &msg) == nil {
 		s.Hub.ToPerm(company, "inbox.view", "inbox", M{"id": conv, "status": status})
+		s.Emit(company, "message.status", M{"message_id": msg, "conversation_id": conv, "status": status, "error": problem})
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status=$3,error=$4,read_at=CASE WHEN $3='read' THEN now() ELSE read_at END,updated_at=now() WHERE company_id=$1 AND external_id=$2 AND status<>'pending' AND (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 4 WHEN 'replied' THEN 5 ELSE 0 END)<$5", company, ext, status, problem, n)
 }

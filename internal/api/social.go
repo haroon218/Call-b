@@ -207,7 +207,7 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 			if _, err = tx.Exec(ctx, "DELETE FROM post_targets WHERE post_id=$1", n); err != nil {
 				return err
 			}
-		} else if err := tx.QueryRow(ctx, "INSERT INTO posts(company_id,kind,body,link,files,first_comment,draft,publish_at,user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id", id.Company, in.Kind, in.Text, in.Link, in.Files, in.First, in.Draft, at, id.User).Scan(&n); err != nil {
+		} else if err := tx.QueryRow(ctx, "INSERT INTO posts(company_id,kind,body,link,files,first_comment,draft,publish_at,user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id", id.Company, in.Kind, in.Text, in.Link, in.Files, in.First, in.Draft, at, null(id.User)).Scan(&n); err != nil {
 			return err
 		}
 		for _, x := range in.Accounts {
@@ -893,7 +893,7 @@ func (s *Server) commentReply(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, metaErr(err)
 	}
-	if err = s.addMessage(ctx, a.Company, c.conv, "out", kind, in.Text, out.id(), M{}, id.User); err != nil {
+	if err = s.addMessage(ctx, a.Company, c.conv, "out", kind, in.Text, out.id(), M{}, null(id.User)); err != nil {
 		return nil, err
 	}
 	_, err = s.DB.Sys.Exec(ctx, "UPDATE messages SET reply_to=$3 WHERE company_id=$1 AND external_id=$2", a.Company, out.id(), c.id)

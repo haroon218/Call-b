@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -27,9 +28,14 @@ import (
 
 type apiKey struct {
 	ID, Company, Client int64
-	Scopes              []string
+	Name                string
+	Scopes, modules     []string
 }
 
+// What each permission of a key needs. An empty module means that every company has it.
+var scopeModule = map[string]string{"orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm|meta", "messages": "meta", "posts": "meta", "knowledge": "ai", "data": "", "events": ""}
+
+// v1 adds an address of the public API. One of the permissions in "a|b" is enough; an empty scope takes every key.
 func (s *Server) v1(pattern, scope string, h func(r *http.Request, k *apiKey) (any, error)) {
 	s.public(pattern, func(w http.ResponseWriter, r *http.Request) error {
 		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -37,35 +43,91 @@ func (s *Server) v1(pattern, scope string, h func(r *http.Request, k *apiKey) (a
 			tok = r.Header.Get("X-Api-Key")
 		}
 		k := &apiKey{}
-		var modules []string
-		err := s.DB.Sys.QueryRow(r.Context(), "SELECT k.id,k.company_id,coalesce(k.client_id,0),k.scopes,c.modules FROM api_keys k JOIN companies c ON c.id=k.company_id AND c.status<>'suspended' AND NOT (c.status='trial' AND coalesce(c.trial_ends_at<now(),false)) WHERE k.key_hash=$1 AND k.revoked_at IS NULL", secure.SHA(tok)).Scan(&k.ID, &k.Company, &k.Client, &k.Scopes, &modules)
+		err := s.DB.Sys.QueryRow(r.Context(), "SELECT k.name,k.id,k.company_id,coalesce(k.client_id,0),k.scopes,c.modules FROM api_keys k JOIN companies c ON c.id=k.company_id AND c.status<>'suspended' AND NOT (c.status='trial' AND coalesce(c.trial_ends_at<now(),false)) WHERE k.key_hash=$1 AND k.revoked_at IS NULL", secure.SHA(tok)).Scan(&k.Name, &k.ID, &k.Company, &k.Client, &k.Scopes, &k.modules)
 		if err != nil {
 			if !s.limits.ok("badkey:"+s.ip(r), 30, time.Minute) {
 				return &Err{429, "slow_down", "Too many requests. Wait a minute.", ""}
 			}
 			return &Err{401, "bad_key", "The API key is missing, wrong or revoked.", ""}
 		}
-		if !slices.Contains(k.Scopes, scope) || k.Client != 0 && scope != "orders" {
-			return &Err{403, "scope", "This API key does not have the “" + scope + "” permission.", ""}
-		}
-		if m := map[string]string{"orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm"}[scope]; !slices.Contains(modules, m) {
-			return &Err{403, "module", "This feature is not part of the company's plan.", ""}
+		if scope != "" {
+			has := slices.DeleteFunc(strings.Split(scope, "|"), func(x string) bool { return !slices.Contains(k.Scopes, x) || k.Client != 0 && x != "orders" })
+			if len(has) == 0 {
+				return &Err{403, "scope", "This API key does not have the “" + strings.ReplaceAll(scope, "|", "” or “") + "” permission.", ""}
+			}
+			if !slices.ContainsFunc(has, func(x string) bool { return allows(k.modules, scopeModule[x]) }) {
+				return &Err{403, "module", "This feature is not part of the company's plan.", ""}
+			}
 		}
 		if !s.limits.ok("key:"+itoa(k.ID), 600, time.Minute) {
 			w.Header().Set("Retry-After", "60")
 			return &Err{429, "slow_down", "Too many requests. At most 600 a minute.", ""}
 		}
 		s.DB.Sys.Exec(r.Context(), "UPDATE api_keys SET last_used_at=now() WHERE id=$1 AND (last_used_at IS NULL OR last_used_at<now()-interval '1 minute')", k.ID)
-		v, err := h(r, k)
-		if err != nil {
+		idem := r.Header.Get("Idempotency-Key")
+		if idem == "" || r.Method != http.MethodPost || strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			v, err := h(r, k)
+			if err != nil {
+				return err
+			}
+			if v == nil {
+				v = M{"ok": true}
+			}
+			writeJSON(w, 200, v)
+			return nil
+		}
+		return s.once(w, r, k, idem, h)
+	})
+}
+
+// once answers a repeated request with the first answer, so that a retry never sends a message twice.
+func (s *Server) once(w http.ResponseWriter, r *http.Request, k *apiKey, idem string, h func(r *http.Request, k *apiKey) (any, error)) error {
+	if len(idem) > 200 {
+		return bad("The Idempotency-Key is too long.")
+	}
+	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 2<<20))
+	if err != nil {
+		return &Err{413, "too_large", "The request is too large.", ""}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	sum, ctx := secure.SHA(r.URL.Path+"\n"+string(b)), context.WithoutCancel(r.Context())
+	t, err := s.DB.Sys.Exec(ctx, "INSERT INTO api_replies(key_id,idem,company_id,sum) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", k.ID, idem, k.Company, sum)
+	if err != nil {
+		return err
+	}
+	if t.RowsAffected() == 0 {
+		var same bool
+		var old json.RawMessage
+		if err = s.DB.Sys.QueryRow(ctx, "SELECT sum=$3,coalesce(reply,'null') FROM api_replies WHERE key_id=$1 AND idem=$2", k.ID, idem, sum).Scan(&same, &old); err != nil {
 			return err
 		}
-		if v == nil {
-			v = M{"ok": true}
+		if !same {
+			return &Err{422, "key_reused", "This Idempotency-Key was used for a different request.", ""}
 		}
-		writeJSON(w, 200, v)
+		if string(old) == "null" {
+			return &Err{409, "in_progress", "The first request with this Idempotency-Key has no answer yet. Try again in a moment.", ""}
+		}
+		w.Header().Set("Idempotency-Replayed", "true")
+		writeJSON(w, 200, old)
 		return nil
-	})
+	}
+	v, err := h(r, k)
+	if err != nil {
+		s.DB.Sys.Exec(ctx, "DELETE FROM api_replies WHERE key_id=$1 AND idem=$2", k.ID, idem)
+		return err
+	}
+	if v == nil {
+		v = M{"ok": true}
+	}
+	reply, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err = s.DB.Sys.Exec(ctx, "UPDATE api_replies SET reply=$3 WHERE key_id=$1 AND idem=$2", k.ID, idem, reply); err != nil {
+		return err
+	}
+	writeJSON(w, 200, json.RawMessage(reply))
+	return nil
 }
 
 // OrderIn is an order from any source.

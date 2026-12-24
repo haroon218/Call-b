@@ -523,7 +523,7 @@ func init() {
 		}})
 
 	define(&Resource{Name: "api_keys", Label: "API keys", One: "API key", Table: "api_keys", View: "api.edit", Edit: "api.edit", Empty: "Create a key to send orders, start calls or embed the dialer.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Starts with", "text").RO().L(), f("scopes", "Can", "tags").R().L().H("orders: send orders. calls: start calls. contacts: read and write contacts. dialer: sign agents in to the embedded dialer."), f("allowed_origins", "Allowed websites", "tags").D([]string{}).H("Sites that may embed the dialer, for example https://crm.example.com"), f("last_used_at", "Last used", "ts").RO().L(), f("revoked_at", "Revoked", "ts")},
+		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Starts with", "text").RO().L(), f("scopes", "Can", "tags").R().L().H("messages: read and send messages. contacts: read and write contacts. posts: plan posts. knowledge: fill and ask the knowledge base. data: read lists and reports. events: subscribe to events. orders: send orders. calls: start calls. dialer: sign agents in to the embedded dialer."), f("allowed_origins", "Allowed websites", "tags").D([]string{}).H("Sites that may embed the dialer, for example https://crm.example.com"), f("last_used_at", "Last used", "ts").RO().L(), f("revoked_at", "Revoked", "ts")},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["scopes"].(string); ok {
 				var sc []string
@@ -532,7 +532,7 @@ func init() {
 					return badField("scopes", "Choose at least one.")
 				}
 				for _, x := range sc {
-					if !slices.Contains([]string{"orders", "calls", "contacts", "dialer"}, x) {
+					if !slices.Contains(scopeNames, x) {
 						return badField("scopes", "Unknown scope: "+x)
 					}
 				}
@@ -554,7 +554,7 @@ func init() {
 			return nil
 		}})
 	define(&Resource{Name: "webhooks", Label: "Webhooks", One: "webhook", Table: "webhooks", View: "api.edit", Edit: "api.edit", Empty: "Get a signed request when something happens.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("url", "Address", "text").R().L(), f("events", "Events", "tags").R().L().H(strings.Join(WebhookEvents, ", ")), f("secret", "Signing secret", "secret"), f("enabled", "Enabled", "bool").D(true).L()},
+		Fields: []Field{f("name", "Name", "text").R().L(), f("url", "Address", "text").R().L(), f("events", "Events", "tags").R().L().H("What we tell the other system."), f("format", "Written for", "enum").E("json", "slack", "discord", "teams").D("json").L().H("json is for your own software and tools like Zapier, Make and n8n. The others write a sentence into a channel."), f("secret", "Signing secret", "secret"), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["events"].(string); ok {
 				var ev []string
@@ -640,6 +640,7 @@ func init() {
 	richResources()
 	growthResources()
 	adsResources()
+	openResources()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)
@@ -652,6 +653,11 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received", "ads.rule", "post.published", "post.failed"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+
+// loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
+var loud = []string{"message.sent", "message.status"}
+
+var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

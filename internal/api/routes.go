@@ -34,7 +34,18 @@ func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 			out[n] = M{"def": res, "can_edit": res.Platform || id.Can(res.Edit)}
 		}
 	}
-	return M{"resources": out, "flow_nodes": flow.Specs, "events": WebhookEvents, "actions": automationActions}, nil
+	mods, events, scopes := id.mods(), []string{}, []string{}
+	for _, e := range WebhookEvents {
+		if allows(mods, eventInfo[e].module) {
+			events = append(events, e)
+		}
+	}
+	for _, x := range scopeNames {
+		if allows(mods, scopeModule[x]) {
+			scopes = append(scopes, x)
+		}
+	}
+	return M{"resources": out, "flow_nodes": flow.Specs, "events": events, "loud": loud, "scopes": scopes, "actions": automationActions}, nil
 }
 
 func (s *Server) routes() {
@@ -168,4 +179,5 @@ func (s *Server) routes() {
 	s.socialRoutes()
 	s.aiRoutes()
 	s.publicRoutes()
+	s.openRoutes()
 }

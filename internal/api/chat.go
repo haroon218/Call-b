@@ -202,7 +202,7 @@ func (s *Server) takeFile(r *http.Request, id *Ident, library bool) (*mediaFile,
 		return nil, err
 	}
 	err = s.DB.Tenant(r.Context(), id.Company, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(r.Context(), "INSERT INTO media_files(company_id,name,mime,size,library,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,token", id.Company, m.Name, m.Mime, m.Size, library, id.User).Scan(&m.ID, &m.Token); err != nil {
+		if err := tx.QueryRow(r.Context(), "INSERT INTO media_files(company_id,name,mime,size,library,user_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,token", id.Company, m.Name, m.Mime, m.Size, library, null(id.User)).Scan(&m.ID, &m.Token); err != nil {
 			return err
 		}
 		out, err := os.OpenFile(s.mediaPath(m.Token), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)

@@ -1117,43 +1117,12 @@ func (s *Server) aiTry(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	var in struct {
-		Messages []struct {
-			Me   bool   `json:"me"`
-			Text string `json:"text"`
-		} `json:"messages"`
+		Messages []aiLine `json:"messages"`
 	}
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
-	if len(in.Messages) == 0 || len(in.Messages) > 60 || !in.Messages[len(in.Messages)-1].Me {
-		return nil, badField("text", "Write a message.")
-	}
-	l, err := s.agents(r.Context(), "a.id=$1 AND a.company_id=$2", n, id.Company)
-	if err != nil {
-		return nil, err
-	}
-	if len(l) == 0 {
-		return nil, notFound()
-	}
-	turns := []ai.Turn{}
-	for _, m := range in.Messages {
-		if strings.TrimSpace(m.Text) != "" {
-			turns = addTurn(turns, m.Me, ai.Part{Text: cutRunes(m.Text, 4000)})
-		}
-	}
-	g := &l[0]
-	if turns, err = s.ground(r.Context(), g, turns, "This is a test chat with a member of the company who plays a customer."); err != nil {
-		return nil, bad(upper(err.Error()) + ".")
-	}
-	w := &agentWork{s: s, g: g, dry: true}
-	res, err := s.aiRun(r.Context(), aiJob{company: id.Company, agent: n, user: id.User, purpose: "test", outcome: func(*ai.Result) string { return w.outcome() }}, ai.Request{System: g.system(""), Turns: turns, Tools: w.tools(r.Context())})
-	if err != nil {
-		return nil, aiErr(err)
-	}
-	if w.steps == nil {
-		w.steps = []aiStep{}
-	}
-	return M{"text": res.Text, "sources": w.cited(res.Sources), "steps": w.steps, "handed": w.why, "summary": w.summary}, nil
+	return s.aiAsk(r.Context(), id.Company, id.User, n, "test", "This is a test chat with a member of the company who plays a customer.", in.Messages)
 }
 
 // ── open questions ──

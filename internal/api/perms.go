@@ -165,8 +165,11 @@ var Menu = []MenuItem{
 	{"automations", "Automations", "bolt", "/automations", "Integrations", Core, "api.edit"},
 	{"forms", "Website forms", "form", "/website-forms", "Integrations", "crm", "api.edit"},
 	{"sdk", "Dialer for your site", "code", "/dialer-sdk", "Integrations", "calls|dialer", "api.edit"},
+	{"connect", "Connect other tools", "branch", "/connect", "Integrations", Core, "api.edit"},
+	{"feeds", "Live data", "columns", "/live-data", "Integrations", Core, "api.edit"},
 	{"keys", "API keys", "key", "/api-keys", "Integrations", Core, "api.edit"},
 	{"webhooks", "Webhooks", "plug", "/webhooks", "Integrations", Core, "api.edit"},
+	{"api-guide", "API guide", "book", "/api-guide", "Integrations", Core, "api.edit"},
 
 	{"settings", "Company settings", "gear", "/settings", "Company", Core, "settings.edit"},
 	{"billing", "Balance and usage", "card", "/billing", "Company", Core, "billing.view"},

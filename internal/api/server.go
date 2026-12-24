@@ -201,7 +201,7 @@ func (s *Server) audit(r *http.Request, id *Ident, action, entity string, entity
 		company = &id.Company
 	}
 	_, err := s.DB.Sys.Exec(context.WithoutCancel(r.Context()), "INSERT INTO audit_logs(company_id,user_id,user_name,action,entity,entity_id,detail,ip) VALUES($1,$2,$3,$4,$5,$6::text,$7,$8)",
-		company, id.User, id.Name, action, entity, toText(entityID), d, s.ip(r))
+		company, null(id.User), id.Name, action, entity, toText(entityID), d, s.ip(r))
 	if err != nil {
 		slog.Error("audit", "err", err)
 	}

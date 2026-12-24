@@ -74,7 +74,7 @@ func moreResources() {
 		Before: func(h *hook) error { return httpURL("redirect_url", h.str("redirect_url")) }})
 	define(&Resource{Name: "automations", Label: "Automations", One: "automation", Table: "automations", View: "api.edit", Edit: "api.edit", Order: "t.name", Empty: "When something happens, do the next step by itself.",
 		Extra:  "t.runs, t.last_run_at, t.last_error",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("event", "When", "enum").E(append(slices.Clone(WebhookEvents), "deal.won", "deal.lost")...).R().L(), f("conditions", "Only if", "json").D([]any{}), f("actions", "Do", "json").D([]any{}), f("enabled", "Enabled", "bool").D(true).L()},
+		Fields: []Field{f("name", "Name", "text").R().L(), f("event", "When", "enum").E(slices.DeleteFunc(slices.Clone(WebhookEvents), func(e string) bool { return slices.Contains(loud, e) })...).R().L(), f("conditions", "Only if", "json").D([]any{}), f("actions", "Do", "json").D([]any{}), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["actions"].(string); ok {
 				var as []struct{ Type string }

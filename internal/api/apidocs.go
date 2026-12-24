@@ -1,0 +1,235 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+// The guide in the panel and /v1/openapi.json come from this list. A test checks that every address of the API is in it.
+
+type apiDoc struct {
+	Call  string      `json:"call"` // METHOD /v1/path
+	Scope string      `json:"scope"`
+	Group string      `json:"group"`
+	Title string      `json:"title"`
+	About string      `json:"about"`
+	Query [][2]string `json:"query"` // name, meaning
+	Body  string      `json:"body"`
+	Reply string      `json:"reply"`
+}
+
+const (
+	gStart, gMsg, gPeople, gPosts = "Start", "Messages", "Contacts and groups", "Posts and comments"
+	gKnow, gData, gEvents, gPhone = "Knowledge and AI", "Lists and reports", "Events", "Calls and orders"
+	exMsg                         = `{"message":{"id":8841,"conversation_id":312,"direction":"out","kind":"text","text":"Your parcel is on its way.","status":"sent","created_at":"2026-05-04T09:12:44Z"}}`
+	exConv                        = `{"id":312,"kind":"dm","channel":"whatsapp","account_id":4,"contact_id":97,"customer":"923005551000","name":"Rabia Sheikh","status":"open","assignee_email":"ayesha@example.com","labels":["Delivery"],"unread":1,"last_text":"Where is my parcel?","free_text_until":"2026-05-05T09:11:02Z","rating":null}`
+	exContact                     = `{"id":97,"name":"Rabia Sheikh","phone":"923005551000","email":"rabia@example.com","city":"Lahore","tags":["vip"],"offers_allowed":true}`
+	page, limitHelp               = "Take “next” of the last answer to get the next page.", "How many at most."
+)
+
+var apiDocs = []apiDoc{
+	{"GET /v1/me", "", gStart, "Check the key", "Tells you which company the key belongs to and what it may do. Tools use it to test a connection.", nil, "", `{"company":{"name":"Northwind Living","timezone":"Asia/Karachi","currency":"PKR","modules":["crm","meta","ai"]},"key":"Website","scopes":["messages","contacts"]}`},
+
+	{"POST /v1/messages", "messages", gMsg, "Send a message", "Within 24 hours after the customer wrote, send free text, with buttons, a link or a file if you like. Later, WhatsApp only takes an approved template. If a text is too late, the answer is 409 with the code “window”. Send an Idempotency-Key header, so that a retry never sends the message twice.", nil,
+		`{"to":"923005551000","template":{"name":"order_shipped","language":"en_US","values":["Rabia","1001"]}}`, exMsg},
+	{"GET /v1/messages/{id}", "messages", gMsg, "Look at one message", "The status is sent, delivered, read or failed. The event message.status tells you without asking.", nil, "", exMsg},
+	{"GET /v1/conversations", "messages", gMsg, "List conversations", "The last changed ones come first. " + page, [][2]string{{"channel", "whatsapp, facebook or instagram"}, {"status", "open or closed"}, {"phone", "The number of a customer"}, {"contact_id", "One contact"}, {"updated_after", "Only what changed after this time"}, {"before", "“next” of the last answer"}, {"limit", "At most 100"}}, "", `{"conversations":[` + exConv + `],"next":null}`},
+	{"GET /v1/conversations/{id}", "messages", gMsg, "Look at one conversation", "free_text_until says until when you may write without a template.", nil, "", `{"conversation":` + exConv + `}`},
+	{"GET /v1/conversations/{id}/messages", "messages", gMsg, "Read a conversation", "The oldest message comes first. " + page, [][2]string{{"after", "The ID of the last message you have"}, {"limit", "At most 200"}}, "", `{"messages":[{"id":8840,"direction":"in","kind":"text","text":"Where is my parcel?","status":"sent","created_at":"2026-05-04T09:11:02Z"}],"next":null}`},
+	{"PATCH /v1/conversations/{id}", "messages", gMsg, "Change a conversation", "Close it, give it to a colleague, set labels or leave a note for the team. Send only what should change.", nil, `{"status":"closed","assignee_email":"ayesha@example.com","labels":["Delivery"],"note":"Refund paid in our shop system."}`, `{"conversation":` + exConv + `}`},
+	{"GET /v1/accounts", "messages|posts", gMsg, "List connected accounts", "WhatsApp numbers, Facebook pages, Instagram and ad accounts with their IDs.", nil, "", `{"accounts":[{"id":4,"channel":"whatsapp","name":"Sales","external_id":"1000001","enabled":true}]}`},
+	{"GET /v1/templates", "messages", gMsg, "List WhatsApp templates", "Only approved ones can be sent.", [][2]string{{"status", "For example approved"}}, "", `{"templates":[{"id":12,"account_id":4,"name":"order_shipped","language":"en_US","category":"UTILITY","body":"Hello {{1}}, order {{2}} is on its way.","status":"APPROVED"}]}`},
+	{"GET /v1/series", "messages", gMsg, "List message series", "Series of messages that were made in the panel.", nil, "", `{"series":[{"id":3,"name":"Welcome","enabled":true,"start_on":"hand","steps":3,"people":41}]}`},
+	{"POST /v1/series/{id}/people", "messages", gMsg, "Start a series for somebody", "Send “contact_id”, or a phone number that becomes a contact. The values can be used in the messages.", nil, `{"phone":"923005551000","name":"Rabia Sheikh","values":{"product":"Desk lamp"}}`, `{"contact_id":97,"started":true}`},
+	{"DELETE /v1/series/{id}/people/{contact}", "messages", gMsg, "Stop a series for somebody", "", nil, "", `{"stopped":true}`},
+
+	{"GET /v1/contacts", "contacts", gPeople, "Find contacts", "At most 100. To get the next page, send the ID of the last one as “after”.", [][2]string{{"phone", "A phone number"}, {"email", "An email address"}, {"after", "The ID of the last contact you have"}}, "", `{"contacts":[` + exContact + `]}`},
+	{"GET /v1/contacts/{id}", "contacts", gPeople, "Look at one contact", "offers_allowed is false when the person wrote STOP.", nil, "", `{"contact":` + exContact + `}`},
+	{"POST /v1/contacts", "contacts", gPeople, "Add or complete a contact", "A contact with the same phone number is completed, not added twice.", nil, `{"name":"Rabia Sheikh","phone":"923005551000","email":"rabia@example.com","city":"Lahore","tags":["web"],"custom":{"plan":"gold"}}`, `{"id":97,"created":false}`},
+	{"POST /v1/contacts/{id}/tags", "contacts", gPeople, "Add and remove tags", "", nil, `{"add":["vip"],"remove":["new"]}`, `{"contact":{"id":97,"tags":["vip","web"]}}`},
+	{"POST /v1/contacts/{id}/offers", "contacts", gPeople, "Allow or stop offers", "When you allow offers, say in “from” where the person agreed. Keep the proof.", nil, `{"on":true,"from":"Checkout of our shop"}`, `{"ok":true}`},
+	{"GET /v1/groups", "contacts", gPeople, "List groups", "Groups are made in the panel, for example “Bought in the last 30 days”. The people are counted when you ask.", nil, "", `{"rows":[{"id":5,"name":"Good customers","people":214,"reach":198}]}`},
+	{"GET /v1/groups/{id}/contacts", "contacts", gPeople, "List the people of a group", page, [][2]string{{"after", "“next” of the last answer"}, {"limit", "At most 1000"}}, "", `{"contacts":[` + exContact + `],"next":97}`},
+
+	{"POST /v1/posts", "posts", gPosts, "Plan a post", "Publishes on Facebook pages and Instagram accounts. Leave out “at” to publish now. “kind” is post, reel or story. Upload pictures and films first.", nil, `{"accounts":[5,6],"kind":"post","text":"New in our shop.","files":[31],"at":"2026-05-06T15:00:00Z"}`, `{"id":77}`},
+	{"GET /v1/posts/{id}", "posts", gPosts, "Look at a post", "Shows for each account if the post is waiting, done or failed, and why.", nil, "", `{"post":{"id":77,"kind":"post","text":"New in our shop.","publish_at":"2026-05-06T15:00:00Z","targets":[{"account_id":5,"state":"done","post_id":"3000001_91","problem":""}]}}`},
+	{"DELETE /v1/posts/{id}", "posts", gPosts, "Delete a planned post", "Only before it is published.", nil, "", `{"ok":true}`},
+	{"POST /v1/files", "messages|posts", gPosts, "Upload a file", "Send the file as a form field with the name “file”. Use the ID in messages and posts.", nil, "", `{"file":{"id":31,"name":"lamp.jpg","type":"image/jpeg","size":48211,"url":"https://…/m/…"}}`},
+	{"POST /v1/comments/{id}/{act}", "messages", gPosts, "Work on a comment", "“act” is reply, hide, show or delete. A reply needs a text; with “private” it goes to the person as a direct message. The IDs come from GET /v1/data/comments.", nil, `{"text":"It is 1.9 m high.","private":false}`, `{"ok":true}`},
+
+	{"PUT /v1/knowledge/{ref}", "knowledge", gKnow, "Write an article", "Keeps the knowledge base in step with your own system. “ref” is your own ID: the same ID is replaced, not added twice.", nil, `{"title":"Delivery times","text":"Lahore: 1 day. Other cities: 2 to 4 days.","folder":"Delivery","url":"https://shop.example.com/delivery"}`, `{"id":18,"ref":"delivery","created":true}`},
+	{"GET /v1/knowledge", "knowledge", gKnow, "List the knowledge base", page, [][2]string{{"folder", "One folder"}, {"after", "“next” of the last answer"}, {"limit", "At most 200"}}, "", `{"articles":[{"id":18,"ref":"delivery","kind":"article","title":"Delivery times","folder":"Delivery","enabled":true,"status":"ready"}],"next":null}`},
+	{"DELETE /v1/knowledge/{ref}", "knowledge", gKnow, "Delete an article", "Works for articles that were written through the API.", nil, "", `{"ok":true}`},
+	{"POST /v1/knowledge/search", "knowledge", gKnow, "Search the knowledge base", "Finds the best passages, without AI and without costs. Good for a search box on your help page.", nil, `{"q":"How long does delivery take?","limit":5}`, `{"results":[{"source_id":18,"title":"Delivery times","url":"https://shop.example.com/delivery","text":"Lahore: 1 day.","score":0.8}]}`},
+	{"POST /v1/ai/answer", "knowledge", gKnow, "Ask your AI agent", "Gives the answer of your AI agent, with the articles it used. Use it for a chat on your website. “me” is true for what the visitor wrote. When “handed” has a text, a person should take over. Each answer counts towards your AI limit.", nil, `{"messages":[{"me":true,"text":"How long does delivery to Lahore take?"}]}`, `{"text":"One day.","sources":[{"title":"Delivery times"}],"steps":[],"handed":"","summary":""}`},
+
+	{"GET /v1/data", "data", gData, "See which lists there are", "With their columns.", nil, "", `{"data":[{"key":"ads","label":"Ad results by day","columns":[{"name":"day"},{"name":"spend"}]}]}`},
+	{"GET /v1/data/{set}", "data", gData, "Read a list", "For example messages, leads, ads, posts, comments, broadcasts, conversations or chat_orders. The oldest row comes first. " + page, [][2]string{{"from", "From this day, for example 2026-05-01"}, {"to", "Up to and without this day"}, {"after", "“next” of the last answer"}, {"limit", "At most 1000"}}, "", `{"rows":[{"id":501,"day":"2026-05-03","campaign":"Spring lamps","currency":"PKR","spend":4200.00,"clicks":310,"leads":18}],"next":null}`},
+
+	{"GET /v1/events", "events", gEvents, "See which events there are", "With an example of each.", nil, "", `{"events":[{"name":"message.received","about":"A customer wrote.","sample":{"message_id":8840,"text":"Where is my parcel?"}}]}`},
+	{"POST /v1/hooks", "events", gEvents, "Subscribe to events", "We send a signed POST to your address when something happens. Keep the secret to check the signature. If your address answers 410, the subscription ends. Zapier, Make and n8n use this.", nil, `{"url":"https://hooks.example.com/abc","events":["message.received","lead.received"]}`, `{"id":9,"url":"https://hooks.example.com/abc","events":["lead.received","message.received"],"secret":"whsec_…"}`},
+	{"GET /v1/hooks", "events", gEvents, "List your subscriptions", "Those that were made with this key.", nil, "", `{"hooks":[{"id":9,"url":"https://hooks.example.com/abc","events":["lead.received"],"enabled":true}]}`},
+	{"DELETE /v1/hooks/{id}", "events", gEvents, "End a subscription", "", nil, "", `{"ok":true}`},
+
+	{"POST /v1/orders", "orders", gPhone, "Confirm an order by phone", "We call the customer and tell your callback_url what they decided: confirmed, cancelled, change_requested, agent or no_answer. Sending the same ID again changes nothing.", nil, `{"id":"1001","customer_name":"Rabia Sheikh","phone":"923005551000","amount":2499,"currency":"PKR","items":[{"name":"Desk lamp","qty":1}],"callback_url":"https://shop.example.com/orders/hook"}`, `{"order":{"id":55,"external_id":"1001","status":"pending","attempts":0},"created":true}`},
+	{"GET /v1/orders/{id}", "orders", gPhone, "Look at an order", "With the ID of your shop.", nil, "", `{"order":{"id":55,"external_id":"1001","status":"confirmed","attempts":1}}`},
+	{"POST /v1/orders/{id}/cancel", "orders", gPhone, "Stop calling for an order", "", nil, "", `{"ok":true}`},
+	{"POST /v1/calls", "calls", gPhone, "Call with one click", "Rings the agent first, then the customer.", nil, `{"agent_email":"agent@example.com","number":"923005551000"}`, `{"ok":true}`},
+	{"GET /v1/calls/{id}", "calls", gPhone, "Look at a call", "", nil, "", `{"call":{"id":901,"direction":"outbound","result":"answered","talk_seconds":84}}`},
+	{"POST /v1/dialer/token", "dialer", gPhone, "Sign an agent in to the embedded dialer", "Ask for it on your server, never in the browser.", nil, `{"agent_email":"agent@example.com"}`, `{"token":"…","expires_in":3600}`},
+}
+
+type eventDoc struct {
+	About, module string
+	Sample        M
+}
+
+const phoneMods = "calls|dialer|robocall"
+
+func orderSample(status string) M {
+	return M{"id": "1001", "order_id": 55, "number": "1001", "customer_name": "Rabia Sheikh", "phone": "923005551000", "amount": 2499, "currency": "PKR", "status": status, "by": "customer", "contact_id": 97}
+}
+
+var eventInfo = map[string]eventDoc{
+	"message.received":         {"A customer wrote, or commented on a post.", "meta", M{"message_id": 8840, "conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "kind": "dm", "type": "text", "from": "923005551000", "phone": "923005551000", "name": "Rabia Sheikh", "text": "Where is my parcel?"}},
+	"message.sent":             {"You wrote to a customer: a person, the AI, a broadcast or another system.", "meta", M{"message_id": 8841, "conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "kind": "dm", "type": "text", "to": "923005551000", "text": "It arrives tomorrow.", "by_person": true}},
+	"message.status":           {"A message was delivered or read, or it failed.", "meta", M{"message_id": 8841, "conversation_id": 312, "status": "read", "error": ""}},
+	"conversation.handed_over": {"The AI gave a conversation to a person.", "meta", M{"conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "from": "923005551000", "name": "Rabia Sheikh", "reason": "The customer asked for a person", "summary": "Wants to change the address of order 1001."}},
+	"conversation.closed":      {"Someone closed a conversation.", "meta", M{"conversation_id": 312, "user_id": 3}},
+	"conversation.rated":       {"A customer rated the service.", "meta", M{"conversation_id": 312, "contact_id": 97, "channel": "whatsapp", "rating": 5}},
+	"form.answered":            {"A customer filled in a WhatsApp form.", "meta", M{"form": "Book a visit", "form_id": 2, "conversation_id": 312, "contact_id": 97, "answers": M{"day": "Friday", "people": "2"}}},
+	"link.clicked":             {"Someone opened the link in a message.", "meta", M{"contact_id": 97, "phone": "923005551000", "url": "https://shop.example.com/sale"}},
+	"chat.order":               {"A customer ordered from your catalogue in WhatsApp.", "meta", M{"order_id": 14, "conversation_id": 312, "contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "items": []M{{"id": "LAMP-1", "name": "Desk lamp", "quantity": 1, "price": 2499}}, "amount": 2499, "currency": "PKR", "note": ""}},
+	"chat.order_changed":       {"The status of such an order changed.", "meta", M{"order_id": 14, "status": "sent"}},
+	"contact.created":          {"There is a new contact.", "", M{"id": 97, "contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "source": "whatsapp"}},
+	"contact.opted_out":        {"Someone wants no more offers.", "", M{"contact_id": 97, "phone": "923005551000", "by": "customer"}},
+	"contact.opted_in":         {"Someone wants offers again.", "", M{"contact_id": 97, "phone": "923005551000", "by": "customer"}},
+	"lead.received":            {"Someone filled in a lead form in an ad, or a form on your website.", "", M{"contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "email": "rabia@example.com", "campaign": "Spring lamps", "form_id": "555", "answers": M{"budget": "Up to 5,000"}}},
+	"ads.rule":                 {"An ad rule did something, for example stopped a campaign.", "meta", M{"rule": "Stop expensive ads", "campaign": "Spring lamps", "campaign_id": 8, "text": "Paused, a lead cost 910 PKR.", "ok": true}},
+	"post.published":           {"A post is online.", "meta", M{"post_id": 77, "account_id": 5, "channel": "facebook", "kind": "post", "external_id": "3000001_91", "text": "New in our shop."}},
+	"post.failed":              {"Meta did not take a post.", "meta", M{"post_id": 77, "account_id": 6, "channel": "instagram", "problem": "The picture is too narrow."}},
+	"whatsapp.number_changed":  {"Meta changed the quality or the limit of your number.", "meta", M{"account_id": 4, "text": "The quality of your number is now medium."}},
+	"deal.won":                 {"A deal was won.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "contact_id": 97}},
+	"deal.lost":                {"A deal was lost.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "contact_id": 97}},
+	"call.started":             {"A call began.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100"}},
+	"call.answered":            {"Someone picked up.", phoneMods, M{"id": 901, "from": "923005551000", "to": "924235550100"}},
+	"call.ended":               {"A call ended.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100", "result": "answered", "talk_seconds": 84, "user_id": 3, "campaign_id": 0, "order_id": 0}},
+	"order.confirmed":          {"The customer confirmed the order.", "robocall", orderSample("confirmed")},
+	"order.cancelled":          {"The customer cancelled the order.", "robocall", orderSample("cancelled")},
+	"order.change_requested":   {"The customer wants to change the order.", "robocall", orderSample("change_requested")},
+	"order.agent":              {"The customer wants to talk to somebody.", "robocall", orderSample("agent")},
+	"order.no_answer":          {"Nobody picked up after all tries.", "robocall", orderSample("no_answer")},
+	"order.failed":             {"The order could not be called.", "robocall", orderSample("failed")},
+	"balance.low":              {"Your balance is low.", "", M{"balance": 180.5, "currency": "PKR"}},
+	"balance.empty":            {"Your balance is used up.", "", M{"balance": 0, "currency": "PKR"}},
+}
+
+func eventsFor(modules []string) []M {
+	out := []M{}
+	for _, e := range WebhookEvents {
+		if x := eventInfo[e]; allows(modules, x.module) {
+			out = append(out, M{"name": e, "about": x.About, "sample": x.Sample})
+		}
+	}
+	return out
+}
+
+func (id *Ident) mods() []string {
+	out := []string{}
+	for m, on := range id.Modules {
+		if on {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (s *Server) openGuide(r *http.Request, id *Ident) (any, error) {
+	mods := id.mods()
+	calls := []apiDoc{}
+	for _, d := range apiDocs {
+		for _, x := range strings.Split(d.Scope, "|") {
+			if x == "" || allows(mods, scopeModule[x]) {
+				calls = append(calls, d)
+				break
+			}
+		}
+	}
+	sets := []dataSet{}
+	for _, d := range dataSets {
+		if allows(mods, d.Module) {
+			sets = append(sets, d)
+		}
+	}
+	scopes := []string{}
+	for _, x := range scopeNames {
+		if allows(mods, scopeModule[x]) {
+			scopes = append(scopes, x)
+		}
+	}
+	return M{"url": s.Cfg.PublicURL, "calls": calls, "events": eventsFor(mods), "data": sets, "scopes": scopes}, nil
+}
+
+var pathParam = regexp.MustCompile(`\{(\w+)\}`)
+
+// schemaOf describes an example.
+func schemaOf(v any) M {
+	switch x := v.(type) {
+	case map[string]any:
+		p := M{}
+		for k, y := range x {
+			p[k] = schemaOf(y)
+		}
+		return M{"type": "object", "properties": p}
+	case []any:
+		if len(x) == 0 {
+			return M{"type": "array", "items": M{}}
+		}
+		return M{"type": "array", "items": schemaOf(x[0])}
+	case string:
+		return M{"type": "string"}
+	case float64:
+		return M{"type": "number"}
+	case bool:
+		return M{"type": "boolean"}
+	}
+	return M{}
+}
+
+// openAPI is the same list in the format that Postman, Make, Power Automate and code generators read.
+func openAPI(base string) M {
+	content := func(ex string) M {
+		var v any
+		json.Unmarshal([]byte(ex), &v)
+		return M{"application/json": M{"schema": schemaOf(v), "example": v}}
+	}
+	paths := map[string]M{}
+	for _, d := range apiDocs {
+		method, path, _ := strings.Cut(d.Call, " ")
+		params := []M{}
+		for _, m := range pathParam.FindAllStringSubmatch(path, -1) {
+			params = append(params, M{"name": m[1], "in": "path", "required": true, "schema": M{"type": "string"}})
+		}
+		for _, q := range d.Query {
+			params = append(params, M{"name": q[0], "in": "query", "description": q[1], "schema": M{"type": "string"}})
+		}
+		if method == "POST" && path != "/v1/files" {
+			params = append(params, M{"name": "Idempotency-Key", "in": "header", "description": "A retry with the same value gets the first answer again.", "schema": M{"type": "string", "maxLength": 200}})
+		}
+		op := M{"operationId": strings.ToLower(method) + strings.NewReplacer("/v1", "", "/", "_", "{", "", "}", "").Replace(path), "summary": d.Title, "description": d.About, "tags": []string{d.Group}, "parameters": params,
+			"responses": M{"200": M{"description": "Done", "content": content(d.Reply)}, "default": M{"description": "A problem", "content": M{"application/json": M{"schema": M{"$ref": "#/components/schemas/Error"}}}}}}
+		if d.Body != "" {
+			op["requestBody"] = M{"required": true, "content": content(d.Body)}
+		} else if path == "/v1/files" {
+			op["requestBody"] = M{"required": true, "content": M{"multipart/form-data": M{"schema": M{"type": "object", "required": []string{"file"}, "properties": M{"file": M{"type": "string", "format": "binary"}}}}}}
+		}
+		if paths[path] == nil {
+			paths[path] = M{}
+		}
+		paths[path][strings.ToLower(method)] = op
+	}
+	return M{"openapi": "3.0.3", "info": M{"title": "Switchyard API", "version": "1", "description": "Messages, contacts, posts, knowledge, lists and events. Send the API key as a bearer token."}, "servers": []M{{"url": base}}, "security": []M{{"key": []string{}}}, "paths": paths,
+		"components": M{"securitySchemes": M{"key": M{"type": "http", "scheme": "bearer"}}, "schemas": M{"Error": M{"type": "object", "properties": M{"error": M{"type": "object", "properties": M{"code": M{"type": "string"}, "message": M{"type": "string"}, "field": M{"type": "string"}}}}}}}}
+}
