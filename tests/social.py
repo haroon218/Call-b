@@ -64,7 +64,7 @@ def t_comments():
     api("admin", "PUT", f"/social/hiding/{PG}", {"hide_words": ["scam", "fake"], "hide_links": True, "hide_numbers": False})
 
 def t_report():
-    d = api("admin", "GET", "/reports/posts?range=30d"); t = d["totals"]; assert t["reach"] > 5000 and t["followers"] > 20000 and len(d["best"]) == 6 and d["talk"]["received"] >= 7 and d["talk"]["seconds"] > 0, d["talk"]; assert all(x["gained"] > 0 for x in d["rows"]), d["rows"]
+    d = api("admin", "GET", "/reports/posts?range=30d"); t = d["totals"]; assert t["reach"] > 5000 and t["followers"] > 20000 and len(d["best"]) == 6 and d["talk"]["received"] >= 7 and d["talk"]["answered"] >= 3, d["talk"]; assert all(x["gained"] > 0 for x in d["rows"]), d["rows"]
     api("admin", "POST", f"/social/accounts/{IG}/sync"); r = next(x for x in api("admin", "GET", "/social/feed")["rows"] if x["channel"] == "facebook" and U in x["text"]); api("admin", "DELETE", f"/social/feed/{r['id']}"); assert all(x["id"] != r["id"] for x in api("admin", "GET", "/social/feed")["rows"])
     i = next(x for x in api("admin", "GET", "/social/feed")["rows"] if x["channel"] == "instagram"); assert api("admin", "DELETE", f"/social/feed/{i['id']}", ok=False)[0] == 400
 
