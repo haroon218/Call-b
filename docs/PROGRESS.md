@@ -68,7 +68,7 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 
 ## Not tested, because no accounts were available
 
-- Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation.
+- Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - The AI ran only against a stand-in for the Claude API. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server.

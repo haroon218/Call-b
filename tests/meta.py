@@ -58,6 +58,10 @@ def t_facebook_instagram():
         c = conv(peer); assert api("bilal", "GET", f"/inbox/{c}")["conversation"]["peer_name"] == name
         api("bilal", "POST", f"/inbox/{c}/messages", {"text": "Hi!"}); assert last("me/messages")["body"]["recipient"]["id"] == peer
         sql(f"UPDATE conversations SET last_inbound_at=now()-interval '2 days' WHERE id={c}"); api("bilal", "POST", f"/inbox/{c}/messages", {"text": "Later"}); assert last("me/messages")["body"]["tag"] == "HUMAN_AGENT"
+    w = "97" + N; at = [{"type": "image", "payload": {"url": "https://x.example.com/1.jpg"}}, {"type": "image", "payload": {"url": "https://x.example.com/2.jpg"}}, {"type": "sticker", "payload": {"url": "https://x.example.com/s.png", "sticker_id": 1}}, {"type": "ig_post", "payload": {"url": "https://x.example.com/p", "title": "Oak table"}}]
+    for _ in range(2): hook("instagram", {"object": "instagram", "entry": [{"id": "4000001", "messaging": [{"sender": {"id": w}, "recipient": {"id": "4000001"}, "message": {"mid": "many" + U, "attachments": at}}]}]})
+    m = [(x["kind"], x["body"], x["media"].get("url")) for x in api("bilal", "GET", f"/inbox/{conv(w)}")["messages"] if x["direction"] == "in"]
+    assert m == [("image", "", at[0]["payload"]["url"]), ("image", "", at[1]["payload"]["url"]), ("image", "", at[2]["payload"]["url"]), ("link", "Shared a post: Oak table", at[3]["payload"]["url"])], m
     hook("facebook", {"object": "page", "entry": [{"id": "3000001", "changes": [{"field": "feed", "value": {"item": "comment", "verb": "add", "comment_id": "3_" + U, "post_id": "3_1", "from": {"id": "77" + N, "name": "Comment Person"}, "message": "Price?"}}]}]})
     c = int(sql(f"SELECT id FROM conversations WHERE peer_id='77{N}' AND kind='comment'")); api("bilal", "POST", f"/inbox/{c}/messages", {"text": "4500"}); assert last("/comments")["path"] == f"3_{U}/comments"
     api("bilal", "POST", f"/inbox/{c}/messages", {"text": "Details here", "private": True}); assert last("me/messages")["body"]["recipient"]["comment_id"] == "3_" + U

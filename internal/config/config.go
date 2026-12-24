@@ -46,7 +46,7 @@ func Load() (*Config, error) {
 		SIPBind: env("SIP_BIND", "0.0.0.0:5060"), ExternalIP: os.Getenv("EXTERNAL_IP"), LocalNet: os.Getenv("LOCAL_NET"),
 		RTPStart: env("RTP_START", "10000"), RTPEnd: env("RTP_END", "20000"),
 		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), MediaDir: env("MEDIA_DIR", filepath.Join(filepath.Dir(env("SOUNDS_DIR", "/var/lib/switchyard/sounds")), "media")), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
-		GraphURL: strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v25.0"),
+		GraphURL: strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v27.0"),
 		AIURL: os.Getenv("AI_BASE_URL"), AIKey: os.Getenv("ANTHROPIC_API_KEY"),
 		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",
 		TTSCommand: env("TTS_COMMAND", "espeak-ng -v {lang} -s 150 -w {out} --stdin"), StaticDir: os.Getenv("STATIC_DIR"),

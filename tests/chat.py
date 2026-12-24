@@ -102,7 +102,7 @@ def t_setup():
     for ch in ("whatsapp", "facebook", "instagram"):
         api("admin", "PUT", f"/meta/accounts/{A[ch]}/chat", base)
     x = last("messenger_profile"); assert x["query"]["platform"] == "instagram" and x["body"]["ice_breakers"][0]["call_to_actions"][0]["payload"] == "start:0", x
-    assert last("conversational_automation")["body"]["commands"][0]["command_name"] == "opening_hours"
+    assert last("conversational_automation")["body"]["commands"][0]["command_name"] == "opening_hours" and "enable_welcome_message" not in last("conversational_automation")["body"]
     p = phone(); c = write(p, "I need help"); d = api("admin", "GET", f"/inbox/{c}")["conversation"]; assert d["assignee_id"] in (ay, ha), d
     c2 = write(phone(), "Me too"); d2 = api("admin", "GET", f"/inbox/{c2}")["conversation"]; assert d2["assignee_id"] in (ay, ha)
     write(p, "Where is my order?"); assert msgs(c)[-1]["body"] == "Send us your order number."

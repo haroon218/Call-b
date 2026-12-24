@@ -63,7 +63,7 @@ func adsResources() {
 	define(&Resource{Name: "ad_audiences", Module: "meta", Label: "Audiences", One: "audience", Table: "ad_audiences", View: "ads.view", Edit: "ads.edit", Search: []string{"name"}, Order: "t.name", Empty: "Turn a customer group into an audience for your ads.",
 		Extra: "t.external_id,t.people,t.size_from,t.size_to,t.state,t.problem,t.sent_at",
 		Fields: []Field{f("account_id", "Ad account", "ref").To("meta_accounts").R().O(), f("name", "Name", "text").R().L(), f("kind", "Kind", "enum").E("group", "similar", "other").D("group").O().L(), f("segment_id", "Customer group", "ref").To("segments").O().L(), f("origin_id", "Similar to", "ref").To("ad_audiences").O().L(),
-			f("country", "Country", "text").O(), f("share", "Size in percent of the country", "int").D(1).B(1, 10).O(), f("daily", "Send changes every day", "bool").D(true), f("created_at", "Created", "ts").RO()},
+			f("share", "Size in percent of the country", "int").D(1).B(1, 10).O(), f("daily", "Send changes every day", "bool").D(true), f("created_at", "Created", "ts").RO()},
 		Before: func(h *hook) error {
 			if !h.New {
 				return nil
@@ -81,9 +81,6 @@ func adsResources() {
 				h.Tx.QueryRow(h.R.Context(), "SELECT external_id<>'' FROM ad_audiences WHERE id=$1 AND account_id=$2 AND kind<>'similar'", h.Vals["origin_id"], h.Vals["account_id"]).Scan(&ok)
 				if !ok {
 					return badField("origin_id", "Choose an audience of this ad account that is ready.")
-				}
-				if !countryCode.MatchString(h.str("country")) {
-					return badField("country", "Enter a country with two capital letters, for example PK.")
 				}
 			default:
 				return badField("kind", "Choose a customer group or a similar audience.")
@@ -109,7 +106,7 @@ func adsResources() {
 	define(&Resource{Name: "lead_forms", Module: "meta", Label: "Lead forms", One: "lead form", Table: "lead_forms", View: "ads.view", Edit: "ads.edit", Search: []string{"name"}, Order: "t.name", Empty: "A form that opens inside Facebook and Instagram. The answers become contacts at once.",
 		Extra: "t.external_id,(SELECT count(*) FROM ad_leads l WHERE l.account_id=t.account_id AND l.form=t.external_id AND t.external_id<>'') AS leads",
 		Fields: []Field{f("account_id", "Facebook page", "ref").To("meta_accounts").R().O().L(), f("name", "Name", "text").R().L(), f("intro_title", "Title", "text"), f("intro", "Introduction", "long"), f("questions", "Questions", "json").D([]any{}), f("privacy_url", "Privacy policy", "text").R(), f("thanks_title", "Title at the end", "text"), f("thanks", "Text at the end", "long"),
-			f("website", "Your website", "text").R().H("The button at the end opens it."), f("tags", "Tags for the contact", "tags").D([]string{}), f("owner_id", "Belongs to", "ref").To("users"), f("campaign_id", "Call them in", "ref").To("campaigns"), f("status", "Status", "text").RO().L(), f("created_at", "Created", "ts").RO()},
+			f("website", "Your website", "text").R().H("The button at the end opens it."), f("check_phone", "Meta checks the phone number", "bool").D(false).H("People enter a code from an SMS before they send the form."), f("tags", "Tags for the contact", "tags").D([]string{}), f("owner_id", "Belongs to", "ref").To("users"), f("campaign_id", "Call them in", "ref").To("campaigns"), f("status", "Status", "text").RO().L(), f("created_at", "Created", "ts").RO()},
 		Before: func(h *hook) error {
 			if err := channel(h, "account_id", "facebook", "Choose a Facebook page."); err != nil {
 				return err
@@ -118,7 +115,7 @@ func adsResources() {
 				var st string
 				h.Tx.QueryRow(h.R.Context(), "SELECT status FROM lead_forms WHERE id=$1", h.Row).Scan(&st)
 				if st != "DRAFT" { // Meta does not change a form that people may be filling in
-					for _, k := range []string{"intro_title", "intro", "questions", "privacy_url", "thanks_title", "thanks", "website", "name"} {
+					for _, k := range []string{"intro_title", "intro", "questions", "privacy_url", "thanks_title", "thanks", "website", "name", "check_phone"} {
 						delete(h.Vals, k)
 					}
 				}
@@ -555,7 +552,7 @@ func (s *Server) adBuild(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return fail(err)
 	}
-	art, err := post(act+"/adcreatives", M{"name": in.Name, "object_story_spec": story})
+	art, err := post(act+"/adcreatives", M{"name": in.Name, "object_story_spec": story, "degrees_of_freedom_spec": noExtras})
 	if err != nil {
 		return fail(err)
 	}
@@ -771,6 +768,9 @@ func (s *Server) syncAudiences(ctx context.Context, a *metaAccount) (n int, err 
 		if x.Operation.Code == 300 || x.Operation.Code == 441 {
 			st, why = "filling", x.Operation.Text
 		}
+		if st == "ready" && x.Operation.Code >= 400 { // it can be used, but Meta has something to say, for example 411 few matches or 471 flagged
+			why = x.Operation.Text
+		}
 		kind := "other"
 		if x.Subtype == "LOOKALIKE" {
 			kind = "similar"
@@ -783,6 +783,9 @@ func (s *Server) syncAudiences(ctx context.Context, a *metaAccount) (n int, err 
 	})
 	return
 }
+
+// noExtras: what the person sees in the preview is what runs. Since v27.0 Meta otherwise adds products of the catalogue by itself.
+var noExtras = M{"creative_features_spec": M{"product_extensions": M{"enroll_status": "OPT_OUT", "action_metadata": M{"type": "MANUAL"}}}}
 
 func nonNeg(n int64) any {
 	if n <= 0 {
@@ -821,10 +824,10 @@ func (s *Server) audienceTick(ctx context.Context) {
 
 func (s *Server) fillAudience(ctx context.Context, id int64) error {
 	var acc int64
-	var ext, name, kind, country string
+	var ext, name, kind string
 	var seg, origin *int64
 	var share int
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT account_id,external_id,name,kind,country,segment_id,origin_id,share FROM ad_audiences WHERE id=$1", id).Scan(&acc, &ext, &name, &kind, &country, &seg, &origin, &share); err != nil {
+	if err := s.DB.Sys.QueryRow(ctx, "SELECT account_id,external_id,name,kind,segment_id,origin_id,share FROM ad_audiences WHERE id=$1", id).Scan(&acc, &ext, &name, &kind, &seg, &origin, &share); err != nil {
 		return err
 	}
 	a, err := s.account(ctx, "a.id=$1 AND a.enabled", acc)
@@ -838,7 +841,7 @@ func (s *Server) fillAudience(ctx context.Context, id int64) error {
 			if origin == nil || s.DB.Sys.QueryRow(ctx, "SELECT external_id FROM ad_audiences WHERE id=$1", *origin).Scan(&from) != nil || from == "" {
 				return errors.New("The audience it should be similar to is gone.")
 			}
-			spec, _ := json.Marshal(M{"type": "similarity", "country": country, "ratio": float64(share) / 100})
+			spec, _ := json.Marshal(M{"ratio": float64(share) / 100})
 			if err = s.g(ctx, a.Token, "POST", "act_"+a.External+"/customaudiences", nil, M{"name": name, "subtype": "LOOKALIKE", "origin_audience_id": from, "lookalike_spec": string(spec)}, &out); err != nil {
 				return err
 			}
@@ -930,7 +933,8 @@ func (s *Server) leadFormPublish(r *http.Request, id *Ident) (any, error) {
 	}
 	var name, it, intro, privacy, tt, thanks, site string
 	var qb []byte
-	if err = s.DB.Sys.QueryRow(r.Context(), "SELECT name,intro_title,intro,privacy_url,thanks_title,thanks,website,questions FROM lead_forms WHERE id=$1", n).Scan(&name, &it, &intro, &privacy, &tt, &thanks, &site, &qb); err != nil {
+	var sms bool
+	if err = s.DB.Sys.QueryRow(r.Context(), "SELECT name,intro_title,intro,privacy_url,thanks_title,thanks,website,questions,check_phone FROM lead_forms WHERE id=$1", n).Scan(&name, &it, &intro, &privacy, &tt, &thanks, &site, &qb, &sms); err != nil {
 		return nil, err
 	}
 	var l []leadQuestion
@@ -952,6 +956,9 @@ func (s *Server) leadFormPublish(r *http.Request, id *Ident) (any, error) {
 	}
 	m := M{"name": name, "questions": qs, "privacy_policy": M{"url": privacy, "link_text": "Privacy policy"}, "follow_up_action_url": site,
 		"thank_you_page": M{"title": first(tt, "Thank you"), "body": first(thanks, "We will contact you soon."), "button_type": "VIEW_WEBSITE", "button_text": "Visit our website", "website_url": site}}
+	if sms && slices.ContainsFunc(l, func(q leadQuestion) bool { return q.Type == "PHONE" }) {
+		m["phone_otp_verification_type"] = "OTP_REQUIRED"
+	}
 	if intro != "" || it != "" {
 		c := M{"title": first(it, name), "style": "PARAGRAPH_STYLE"}
 		if intro != "" {

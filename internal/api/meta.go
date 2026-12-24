@@ -1108,8 +1108,18 @@ func (s *Server) metaHandle(ctx context.Context, via *metaAccount, ev *metaEvent
 			case m.Message != nil:
 				text, mid = m.Message.Text, m.Message.MID
 				if len(m.Message.Attachments) > 0 {
-					x := m.Message.Attachments[0]
-					kind, media = first(x.Type, "file"), M{"url": x.Payload.URL, "name": x.Payload.Title}
+					more := []M{}
+					for i, x := range m.Message.Attachments {
+						k, d, say := attached(x.Type, x.Payload.URL, x.Payload.Title)
+						if i == 0 {
+							kind, media, text = k, d, first(text, say)
+						} else if i < 30 {
+							more = append(more, M{"kind": k, "media": d, "text": say})
+						}
+					}
+					if len(more) > 0 {
+						media["more"] = more
+					}
 				}
 				if m.Message.Quick != nil {
 					kind, media["payload"] = "button", m.Message.Quick.Payload
@@ -1165,6 +1175,26 @@ func (s *Server) metaHandle(ctx context.Context, via *metaAccount, ev *metaEvent
 	return nil
 }
 
+// attached turns one attachment of Messenger or Instagram into the kind we store, and into words when it is something people shared.
+func attached(kind, link, title string) (string, M, string) {
+	d := M{"url": link, "name": title}
+	switch kind {
+	case "sticker":
+		d["name"] = "Sticker"
+		return "image", d, ""
+	case "post", "ig_post", "share", "reel", "ig_reel", "fallback":
+		what := map[string]string{"reel": "Shared a reel", "ig_reel": "Shared a reel", "fallback": "Shared a link"}[kind]
+		if what = first(what, "Shared a post"); title != "" {
+			what += ": " + cutRunes(title, 200)
+		}
+		return "link", d, what
+	case "story_mention":
+		d["name"] = "Story"
+		return kind, d, "Mentioned you in a story"
+	}
+	return first(kind, "file"), d, ""
+}
+
 func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, dir, mkind, text, ext string, media, about M) error {
 	conv, err := s.talk(ctx, a, kind, peer, name)
 	if err != nil {
@@ -1183,8 +1213,19 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	if ext != "" {
 		s.DB.Sys.QueryRow(ctx, "SELECT true FROM messages WHERE company_id=$1 AND external_id=$2", a.Company, ext).Scan(&seen)
 	}
-	if err = s.addMessage(ctx, a.Company, conv, dir, mkind, text, ext, media, nil); err != nil || seen || dir == "out" {
+	more, _ := media["more"].([]M)
+	delete(media, "more")
+	if err = s.addMessage(ctx, a.Company, conv, dir, mkind, text, ext, media, nil); err != nil || seen {
 		return err
+	}
+	for i, x := range more { // several pictures in one message
+		m, _ := x["media"].(M)
+		if err = s.addMessage(ctx, a.Company, conv, dir, fmt.Sprint(x["kind"]), fmt.Sprint(x["text"]), fmt.Sprintf("%s#%d", ext, i+2), m, nil); err != nil {
+			return err
+		}
+	}
+	if dir == "out" {
+		return nil
 	}
 	data := M{"conversation_id": conv, "channel": a.Channel, "kind": kind, "from": peer, "name": name, "text": text, "type": mkind}
 	var msg int64
@@ -1446,6 +1487,8 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 			case 131050:
 				s.consent(ctx, a.Company, x.To, false, "meta")
 				p = "This person stopped offers from you in WhatsApp."
+			case 131066: // from March 2027; before that it came as 131049
+				p = "WhatsApp held this offer back because people did not like this template, or because of its price limit. Improve the text before you send it again."
 			case 131049:
 				p = "WhatsApp limits how many offers a person gets. Try again after a day or more."
 				s.tryLater(ctx, a.Company, x.ID, p)

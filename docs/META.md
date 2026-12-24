@@ -2,8 +2,8 @@
 
 Everything here is about WhatsApp, Messenger, Instagram, Facebook pages and Meta ads. Other modules stay as they are.
 
-How it was researched: web search, December 2026, with Meta's own developer pages first. The pages themselves could not be opened from the build
-machine, only search extracts of them, so points marked (check) must be compared with the full page before going live.
+How it was researched: web search in December 2026 first. After the build, Meta's own pages were opened in full and compared with the code
+(section "Compared with Meta's pages"). A real Meta account has not been connected yet.
 
 ## 1. What Meta changed, and what that means for us
 
@@ -91,8 +91,6 @@ What customers write is data. The tools take no customer number from the model, 
 
 ## Sources for ads and posts (items 36 and 37)
 
-Read as search results, because the pages themselves cannot be opened from the development environment.
-
 - Audiences: https://developers.facebook.com/documentation/ads-commerce/marketing-api/audiences/guides/custom-audiences
 - Lead forms: https://developers.facebook.com/docs/graph-api/reference/page/leadgen_forms/
 - Results of chats: https://developers.facebook.com/documentation/ads-commerce/conversions-api/business-messaging
@@ -102,4 +100,32 @@ Read as search results, because the pages themselves cannot be opened from the d
 - Comments on Instagram: https://developers.facebook.com/docs/instagram-platform/comment-moderation
 - Comments on pages (`is_hidden`): https://developers.facebook.com/docs/graph-api/reference/comment
 
-Not confirmed yet, to be checked with a real account: stories on pages (`photo_stories`, `video_stories`), `post_media_view` and `post_total_media_view_unique`, writing `is_hidden`, `page_welcome_message`, the thank-you page of lead forms, the smallest radius of a city.
+## Compared with Meta's pages (24 December 2026)
+
+Confirmed as built: stories on pages, `post_media_view` and `post_total_media_view_unique`, writing `is_hidden`, `page_welcome_message`, the introduction and
+thank-you page of lead forms, `FINANCIAL_PRODUCTS_SERVICES`, `advantage_audience` with `age_range`, 17 to 80 km around a city, `dsa_payor` and `dsa_beneficiary`,
+`estimate_mau_*`, audience states, datasets and events for WhatsApp and Messenger, WhatsApp forms, blocking, offers with an end, sending to a business-scoped ID.
+
+Changed because of what the pages say:
+
+| Meta | Change |
+|---|---|
+| Graph API v27.0 is out since 4 November 2026 | It is the default now (`META_GRAPH_VERSION`). Older versions do not work with similar audiences any more |
+| v27.0 refuses a country in similar audiences; all versions follow about 90 days later | The field is gone. The country is chosen in the ad |
+| v27.0 may add products of the catalogue to an ad by itself | Switched off for ads made here, so the preview is what runs |
+| Lead forms can check the phone number with a code by SMS | New switch in the lead form |
+| `enable_welcome_message` was removed from WhatsApp | Not sent any more |
+| From March 2027 error 131066 covers offers held back for the quality of the template or its price limit | Explained in the inbox and the broadcast |
+| Stickers and shared posts come as `sticker`, `ig_post`, `post`, `reel`, `ig_reel` | Shown as a picture or a link |
+| One message can carry several pictures | All of them are kept, before only the first |
+
+Known, not used yet: up to 7 days of free answers after a click on a Messenger or Instagram ad ("may", so agents use the 7-day tag as before), marketing messages in Messenger,
+trial reels, texts for blind people on Instagram pictures, WhatsApp calls (they can end on a SIP server, so on our Asterisk).
+
+Pages: [versions](https://developers.facebook.com/documentation/development/graph-api/changelog) ·
+[v27.0](https://developers.facebook.com/documentation/development/graph-api/changelog/version27.0) · [v26.0](https://developers.facebook.com/documentation/development/graph-api/changelog/version26.0) ·
+[stories](https://developers.facebook.com/documentation/video-api/page-stories-api) ·
+[audience choice](https://developers.facebook.com/documentation/ads-commerce/marketing-api/audiences/reference/targeting-expansion/advantage-audience) ·
+[places](https://developers.facebook.com/documentation/ads-commerce/marketing-api/audiences/reference/basic-targeting) ·
+[Messenger messages](https://developers.facebook.com/documentation/business-messaging/messenger-platform/webhooks/webhook-events/messages) ·
+[WhatsApp first questions and commands](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/conversational-components)

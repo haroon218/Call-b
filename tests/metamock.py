@@ -234,7 +234,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if me == "GET": return {"data": list(auds.values())}
             if b["subtype"] == "LOOKALIKE":
                 l = json.loads(b["lookalike_spec"])
-                if b["origin_audience_id"] not in auds or not .01 <= l["ratio"] <= .2 or not l["country"]: raise Bad("lookalike")
+                if b["origin_audience_id"] not in auds or not .01 <= l["ratio"] <= .2 or "country" in l or "location_spec" in l: raise Bad("lookalike")
             elif b.get("customer_file_source") != "USER_PROVIDED_ONLY": raise Bad("customer_file_source")
             i = nid(); auds[i] = {"id": i, "name": b["name"], "subtype": b["subtype"], "approximate_count_lower_bound": 90000 if b["subtype"] == "LOOKALIKE" else 1000, "approximate_count_upper_bound": 110000 if b["subtype"] == "LOOKALIKE" else 1100, "delivery_status": {"code": 200, "description": "Ready"}, "operation_status": {"code": 200}}; return {"id": i}
         if a[-1] in ("users", "usersreplace"):
@@ -244,6 +244,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if a[-1] == "leadgen_forms":
             if me == "GET": return {"data": list(lforms.values())}
             if not b["questions"] or not b["privacy_policy"]["url"] or any(x["type"] == "CUSTOM" and not x.get("label") for x in b["questions"]): raise Bad("Invalid form")
+            if b.get("phone_otp_verification_type", "NOT_ENABLED") not in ("NOT_ENABLED", "OTP_REQUIRED"): raise Bad("phone_otp_verification_type")
             i = nid(); lforms[i] = {"id": i, "name": b["name"], "status": "ACTIVE", "questions": [{**x, "label": x.get("label", x["type"].title())} for x in b["questions"]]}; return {"id": i}
         if a[-1] == "leads": return {"data": [{"id": "555002", "created_time": "2026-12-20T09:15:00+0000", "campaign_name": "Winter sofas: leads", "form_id": "66", "ad_id": "901", "field_data": [{"name": "full_name", "values": ["Late Lead"]}, {"name": "phone_number", "values": ["+923007770002"]}, {"name": "sofa_size", "values": ["2 seats"]}]}] if a[0] == "66" else []}
         if a[-1] == "dataset" and me == "POST": return {"id": "77" + a[0]}

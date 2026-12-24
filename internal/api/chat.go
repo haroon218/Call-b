@@ -813,7 +813,7 @@ func (s *Server) pushMenu(ctx context.Context, a *metaAccount, m chatMenu) error
 		for _, x := range m.Items {
 			c = append(c, M{"command_name": command(x.Title), "command_description": x.Title})
 		}
-		return s.g(ctx, a.Token, "POST", a.External+"/conversational_automation", nil, M{"enable_welcome_message": false, "prompts": p, "commands": c}, nil)
+		return s.g(ctx, a.Token, "POST", a.External+"/conversational_automation", nil, M{"prompts": p, "commands": c}, nil)
 	}
 	set, drop := M{}, []string{}
 	ice, items := []M{}, []M{}
