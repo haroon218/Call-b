@@ -24,6 +24,7 @@ const (
 // Ident is who is calling and what they may do.
 type Ident struct {
 	User, Company, Role int64
+	Client              int64 // set for the sign-in of a company's customer: the portal only
 	Name, Email         string
 	Super               bool
 	Perms               map[string]bool
@@ -36,6 +37,9 @@ type Ident struct {
 var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
 
 func (id *Ident) Can(perm string) bool {
+	if id.Client != 0 {
+		return false
+	}
 	return perm == "" || id.Super && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
 }
 func (id *Ident) moduleOn(m string) bool { return m == Core || id.Modules[m] }
@@ -44,7 +48,15 @@ func (id *Ident) allow(perm string) error {
 	if id.MustChange && perm != "self" {
 		return &Err{403, "must_change_password", "Choose a new password first.", ""}
 	}
+	if id.Client != 0 && perm != "self" && perm != "client" {
+		return forbidden()
+	}
 	switch perm {
+	case "client":
+		if id.Client != 0 && id.moduleOn("robocall") {
+			return nil
+		}
+		return forbidden()
 	case "self":
 		if id.Dialer {
 			return forbidden()
@@ -71,14 +83,14 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 		return &c, nil
 	}
 	id := &Ident{User: user, at: time.Now()}
-	var company, role *int64
+	var company, role, client *int64
 	var perms, mods []string
 	var status string
 	var cstatus *string
 	var trialOver bool
 	err := s.DB.Sys.QueryRow(ctx, `SELECT u.name,u.email,u.is_super,u.company_id,u.role_id,u.status,u.must_change_password,coalesce(r.permissions,'{}'),coalesce(c.modules,'{}'),c.status,
-		coalesce(c.status='trial' AND c.trial_ends_at<now(),false) FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
-		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &trialOver)
+		coalesce(c.status='trial' AND c.trial_ends_at<now(),false),u.client_id FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
+		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &trialOver, &client)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errAuth
 	}
@@ -99,6 +111,9 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 	}
 	if role != nil {
 		id.Role = *role
+	}
+	if client != nil {
+		id.Client, id.Super, perms = *client, false, nil
 	}
 	id.Perms, id.Modules = set(perms), set(mods)
 	s.idents.Store(user, id)
@@ -319,6 +334,11 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	out["prefs"], out["totp"] = prefs, totp
 	if id.Company == 0 {
 		return out, nil
+	}
+	if id.Client != 0 {
+		co, err := db1(ctx, s, "SELECT id,name,slug,timezone,json_build_object('currency',settings->'currency') AS settings FROM companies WHERE id=$1", id.Company)
+		out["company"], out["client"] = co, M{"id": id.Client, "name": s.clientName(ctx, id.Client)}
+		return out, err
 	}
 	co, err := db1(ctx, s, "SELECT id,name,slug,timezone,country_code,modules,settings FROM companies WHERE id=$1", id.Company)
 	if err != nil {

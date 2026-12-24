@@ -1,0 +1,62 @@
+package api
+
+// Every module has its own reports. A report can be opened when the module is on and the role may see reports.
+var reportModule = map[string]string{
+	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "lines": "telephony",
+}
+
+type query func(key, sql string, args ...any)
+
+func moduleReport(kind string, out M, sp span, one, list query, calls func(cols string) string) {
+	const w = " c.started_at>=$1 AND c.started_at<$2 "
+	fm := map[string]string{"hour": "YYYY-MM-DD HH24:00", "day": "YYYY-MM-DD"}[sp.step]
+	// grid makes one row for each hour or day, also when nothing happened.
+	grid := func(cols, table, at, where string) string {
+		return "SELECT to_char(g,'" + fm + "') AS t," + cols + " FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 " + sp.step + "') g LEFT JOIN " + table + " x ON x." + at + ">=(g AT TIME ZONE $3) AND x." + at + "<((g+interval '1 " + sp.step + "') AT TIME ZONE $3)" + where + " GROUP BY g ORDER BY g"
+	}
+	switch kind {
+	case "dialer":
+		const sums = "count(*) AS attempts,count(*) FILTER (WHERE c.result IN ('answered','abandoned')) AS people,count(c.connected_at) AS connected,count(*) FILTER (WHERE c.result='abandoned') AS abandoned,count(*) FILTER (WHERE c.result='machine') AS machines,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk"
+		const from = " FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id IS NOT NULL AND c.ended_at IS NOT NULL AND" + w
+		one("totals", "SELECT "+sums+from, sp.from, sp.to)
+		list("series", grid("count(x.id) FILTER (WHERE x.result IN ('answered','abandoned')) AS people,count(x.id) FILTER (WHERE x.result NOT IN ('answered','abandoned')) AS missed", "calls", "started_at", " AND x.campaign_id IS NOT NULL AND x.ended_at IS NOT NULL"), sp.from, sp.to, sp.tz)
+		list("rows", "SELECT k.id,k.name,k.mode,k.status,y.*,(SELECT count(*) FROM campaign_contacts z WHERE z.campaign_id=k.id AND z.status='pending') AS left FROM campaigns k JOIN LATERAL (SELECT "+sums+from+" AND c.campaign_id=k.id) y ON y.attempts>0 ORDER BY y.attempts DESC", sp.from, sp.to)
+		list("results", "SELECT c.result,count(*) AS n"+from+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("agents", "SELECT u.name,count(*) AS calls,coalesce(sum(c.talk_seconds),0) AS talk,count(*) FILTER (WHERE d.kind='success') AS wins FROM calls c JOIN users u ON u.id=c.agent_id LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id IS NOT NULL AND c.connected_at IS NOT NULL AND"+w+"GROUP BY 1 ORDER BY 4 DESC,2 DESC", sp.from, sp.to)
+		// The best hour to call: how many of the tries reach a person.
+		list("hours", "SELECT extract(hour FROM c.started_at AT TIME ZONE $3)::int AS hour,count(*) AS tries,count(*) FILTER (WHERE c.result IN ('answered','abandoned')) AS people"+from+"GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
+	case "orders":
+		orderReport(out, sp, one, list, 0)
+		list("stores", "SELECT coalesce(s.name,'API and files') AS name,"+orderSums+" FROM orders o LEFT JOIN stores s ON s.id=o.store_id WHERE o.created_at>=$1 AND o.created_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 50", sp.from, sp.to)
+		list("tries", "SELECT attempts AS name,count(*) AS n FROM orders WHERE status IN ('confirmed','cancelled') AND attempts>0 AND created_at>=$1 AND created_at<$2 GROUP BY 1 ORDER BY 1 LIMIT 10", sp.from, sp.to)
+		list("hours", "SELECT extract(hour FROM c.started_at AT TIME ZONE $3)::int AS hour,count(*) AS tries,count(c.answered_at) AS people FROM calls c WHERE c.source='order' AND"+w+"GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
+	case "customers":
+		one("totals", "SELECT "+orderSums+" FROM orders WHERE client_id IS NOT NULL AND created_at>=$1 AND created_at<$2", sp.from, sp.to)
+		list("rows", "SELECT k.id,k.name,k.status,k.billing_on,k.balance::float8,k.low_balance::float8,y.*,z.* FROM clients k CROSS JOIN LATERAL (SELECT "+orderSums+" FROM orders WHERE client_id=k.id AND created_at>=$1 AND created_at<$2) y CROSS JOIN LATERAL (SELECT count(*) AS calls,coalesce(sum(client_billed_seconds),0) AS billed,coalesce(sum(client_price),0)::float8 AS price,coalesce(sum(price),0)::float8 AS paid FROM call_charges WHERE client_id=k.id AND status='done' AND started_at>=$1 AND started_at<$2) z ORDER BY y.orders DESC,k.name LIMIT 500", sp.from, sp.to)
+	case "tickets":
+		one("totals", "SELECT count(*) FILTER (WHERE created_at>=$1 AND created_at<$2) AS opened,count(*) FILTER (WHERE resolved_at>=$1 AND resolved_at<$2) AS solved,count(*) FILTER (WHERE resolved_at IS NULL) AS open,count(*) FILTER (WHERE resolved_at IS NULL AND created_at<now()-interval '3 days') AS old,coalesce(avg(extract(epoch FROM resolved_at-created_at)) FILTER (WHERE resolved_at>=$1 AND resolved_at<$2),0)::int AS avg_seconds FROM tickets", sp.from, sp.to)
+		list("series", "SELECT to_char(g,'"+fm+"') AS t,(SELECT count(*) FROM tickets WHERE created_at>=(g AT TIME ZONE $3) AND created_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $3)) AS opened,(SELECT count(*) FROM tickets WHERE resolved_at>=(g AT TIME ZONE $3) AND resolved_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $3)) AS solved FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 "+sp.step+"') g ORDER BY g", sp.from, sp.to, sp.tz)
+		list("priorities", "SELECT priority AS name,count(*) AS n FROM tickets WHERE resolved_at IS NULL GROUP BY 1 ORDER BY 2 DESC")
+		list("rows", "SELECT coalesce(u.name,'Nobody yet') AS name,count(*) FILTER (WHERE t.resolved_at IS NULL) AS open,count(*) FILTER (WHERE t.resolved_at>=$1 AND t.resolved_at<$2) AS solved,coalesce(avg(extract(epoch FROM t.resolved_at-t.created_at)) FILTER (WHERE t.resolved_at>=$1 AND t.resolved_at<$2),0)::int AS avg_seconds FROM tickets t LEFT JOIN users u ON u.id=t.assignee_id GROUP BY 1 ORDER BY 3 DESC,2 DESC", sp.from, sp.to)
+	case "messages":
+		one("totals", "SELECT count(*) FILTER (WHERE direction='in') AS received,count(*) FILTER (WHERE direction='out') AS sent,count(*) FILTER (WHERE direction='out' AND status='failed') AS failed,count(DISTINCT conversation_id) AS conversations FROM messages WHERE created_at>=$1 AND created_at<$2", sp.from, sp.to)
+		list("series", grid("count(x.id) FILTER (WHERE x.direction='in') AS received,count(x.id) FILTER (WHERE x.direction='out') AS sent", "messages", "created_at", ""), sp.from, sp.to, sp.tz)
+		list("channels", "SELECT a.channel AS name,count(*) AS n FROM messages m JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id WHERE m.created_at>=$1 AND m.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("rows", "SELECT u.name,count(*) AS sent,count(DISTINCT m.conversation_id) AS conversations FROM messages m JOIN users u ON u.id=m.user_id WHERE m.direction='out' AND m.created_at>=$1 AND m.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("broadcasts", "SELECT b.name,b.status,count(r.id) AS total,count(*) FILTER (WHERE r.status IN ('sent','delivered','read')) AS sent,count(*) FILTER (WHERE r.status IN ('delivered','read')) AS delivered,count(*) FILTER (WHERE r.status='read') AS read,count(*) FILTER (WHERE r.status='failed') AS failed FROM wa_broadcasts b LEFT JOIN wa_recipients r ON r.broadcast_id=b.id WHERE b.created_at>=$1 AND b.created_at<$2 GROUP BY b.id ORDER BY b.id DESC LIMIT 50", sp.from, sp.to)
+		// How long people waited for the first reply.
+		one("speed", "SELECT coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY s),0)::int AS median FROM (SELECT extract(epoch FROM (SELECT min(o.created_at) FROM messages o WHERE o.conversation_id=m.conversation_id AND o.direction='out' AND o.user_id IS NOT NULL AND o.created_at>m.created_at)-m.created_at) AS s FROM messages m WHERE m.direction='in' AND m.created_at>=$1 AND m.created_at<$2 AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.conversation_id=m.conversation_id AND p.id=(SELECT max(id) FROM messages q WHERE q.conversation_id=m.conversation_id AND q.id<m.id) AND p.direction='in')) y WHERE s IS NOT NULL", sp.from, sp.to)
+	case "lines":
+		one("totals", "SELECT count(*) AS calls,count(*) FILTER (WHERE direction='inbound') AS inbound,count(*) FILTER (WHERE direction='outbound') AS outbound,count(*) FILTER (WHERE direction='outbound' AND answered_at IS NOT NULL) AS out_answered,count(*) FILTER (WHERE direction='outbound' AND result IN ('failed','bad_number')) AS out_failed FROM calls c WHERE direction<>'internal' AND"+w, sp.from, sp.to)
+		list("series", calls("count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound"), sp.from, sp.to, sp.tz)
+		list("rows", "SELECT coalesce(t.name,'No line') AS name,count(*) AS calls,count(*) FILTER (WHERE c.direction='inbound') AS inbound,count(*) FILTER (WHERE c.direction='outbound') AS outbound,count(*) FILTER (WHERE c.direction='outbound' AND c.answered_at IS NOT NULL) AS out_answered,count(*) FILTER (WHERE c.direction='outbound' AND c.result='failed') AS failed,coalesce(avg(c.talk_seconds) FILTER (WHERE c.talk_seconds>0),0)::int AS avg_talk,coalesce(sum(c.talk_seconds),0) AS talk FROM calls c LEFT JOIN trunks t ON t.id=c.trunk_id WHERE c.direction<>'internal' AND"+w+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("numbers", "SELECT c.to_number AS number,coalesce(max(n.label),'') AS label,count(*) AS calls,count(c.connected_at) AS answered,count(*) FILTER (WHERE c.result='abandoned') AS abandoned FROM calls c LEFT JOIN numbers n ON n.number=c.to_number WHERE c.direction='inbound' AND"+w+"GROUP BY 1 ORDER BY 3 DESC LIMIT 100", sp.from, sp.to)
+	case "attendance":
+		list("rows", `SELECT u.id,u.name,min(l.started_at) FILTER (WHERE l.state<>'offline') AS first_at,count(DISTINCT (l.started_at AT TIME ZONE $3)::date) FILTER (WHERE l.state<>'offline') AS days,
+			coalesce(sum(secs) FILTER (WHERE l.state<>'offline'),0)::int AS signed_in,coalesce(sum(secs) FILTER (WHERE l.state IN ('on_call','ringing')),0)::int AS talk,coalesce(sum(secs) FILTER (WHERE l.state='available'),0)::int AS free,coalesce(sum(secs) FILTER (WHERE l.state='wrapup'),0)::int AS wrapup,coalesce(sum(secs) FILTER (WHERE l.state='break'),0)::int AS break,
+			(SELECT coalesce(sum(extract(epoch FROM least(s.ends_at,$2)-greatest(s.starts_at,$1))),0)::int FROM shifts s WHERE s.user_id=u.id AND s.starts_at<$2 AND s.ends_at>$1) AS planned
+			FROM users u LEFT JOIN LATERAL (SELECT state,started_at,extract(epoch FROM least(coalesce(ended_at,now()),$2)-greatest(started_at,$1)) AS secs FROM agent_state_log WHERE user_id=u.id AND started_at<$2 AND coalesce(ended_at,now())>$1) l ON true WHERE u.status='active' AND u.client_id IS NULL GROUP BY u.id ORDER BY signed_in DESC,u.name`, sp.from, sp.to, sp.tz)
+		list("breaks", "SELECT coalesce(nullif(reason,''),'Break') AS name,sum(extract(epoch FROM least(coalesce(ended_at,now()),$2)-greatest(started_at,$1)))::int/60 AS n FROM agent_state_log WHERE state='break' AND started_at<$2 AND coalesce(ended_at,now())>$1 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+	}
+}

@@ -11,6 +11,7 @@ type party struct {
 	leg  *Leg
 	user int64
 	ext  *Ext
+	out  *origin // an outside phone that has to press 1 to take the call
 }
 
 // talk connects the customer with an agent leg and handles everything that can happen during the conversation.

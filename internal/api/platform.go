@@ -156,7 +156,7 @@ func (s *Server) actAs(r *http.Request, id *Ident) (any, error) {
 func (s *Server) platformStats(r *http.Request, id *Ident) (any, error) {
 	out := M{}
 	head, err := db1(r.Context(), s, `SELECT (SELECT count(*) FROM companies) companies,(SELECT count(*) FROM companies WHERE status='active') active,(SELECT count(*) FROM companies WHERE status='trial') trial,(SELECT count(*) FROM companies WHERE status='suspended') suspended,
-		(SELECT count(*) FROM users WHERE NOT is_super AND status='active') users,(SELECT count(*) FROM calls WHERE started_at>now()-interval '24 hours') calls_24h,(SELECT count(*) FROM calls WHERE ended_at IS NULL) live_calls,
+		(SELECT count(*) FROM users WHERE NOT is_super AND status='active' AND client_id IS NULL) users,(SELECT count(*) FROM calls WHERE started_at>now()-interval '24 hours') calls_24h,(SELECT count(*) FROM calls WHERE ended_at IS NULL) live_calls,
 		(SELECT coalesce(sum(p.price_month),0) FROM companies c JOIN plans p ON p.id=c.plan_id WHERE c.status='active') mrr,(SELECT pg_database_size(current_database())) db_bytes`)
 	if err != nil {
 		return nil, err

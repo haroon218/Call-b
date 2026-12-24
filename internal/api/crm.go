@@ -17,6 +17,9 @@ import (
 // lookup finds people and items for pickers.
 func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 	res := resources[r.PathValue("res")]
+	if id.Client != 0 {
+		return nil, forbidden()
+	}
 	if res == nil || res.Platform && !id.Super {
 		return nil, notFound()
 	}
@@ -42,6 +45,10 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 		extra = "t.language||' · '||t.status"
 	case "campaigns":
 		extra = "t.mode"
+	case "rate_decks":
+		extra = "t.kind||' · '||t.currency"
+	case "ring_groups":
+		extra = "coalesce(t.number,'')"
 	}
 	w := "true"
 	if res.Where != "" {
@@ -528,10 +535,15 @@ func (s *Server) span(r *http.Request, id *Ident) span {
 func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 	sp := s.span(r, id)
 	kind := r.PathValue("kind")
+	if m, ok := reportModule[kind]; !ok {
+		return nil, notFound()
+	} else if !id.moduleOn(m) {
+		return nil, forbidden()
+	}
 	out := M{"from": sp.from, "to": sp.to, "step": sp.step}
 	const window = " c.started_at>=$1 AND c.started_at<$2 "
 	fm := map[string]string{"hour": "YYYY-MM-DD HH24:00", "day": "YYYY-MM-DD"}[sp.step]
-	series := func(ctx M, cols string) string {
+	series := func(cols string) string {
 		return `SELECT to_char(g,'` + fm + `') AS t,` + cols + ` FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 ` + sp.step + `') g LEFT JOIN calls c ON c.started_at>=(g AT TIME ZONE $3) AND c.started_at<((g+interval '1 ` + sp.step + `') AT TIME ZONE $3) GROUP BY g ORDER BY g`
 	}
 	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
@@ -550,7 +562,7 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 		case "calls":
 			one("totals", `SELECT count(*) AS calls,count(*) FILTER (WHERE direction='inbound') AS inbound,count(*) FILTER (WHERE direction='outbound') AS outbound,count(connected_at) AS answered,count(*) FILTER (WHERE result='abandoned') AS abandoned,coalesce(sum(talk_seconds),0) AS talk,coalesce(avg(talk_seconds) FILTER (WHERE connected_at IS NOT NULL),0)::int AS avg_talk,coalesce(avg(wait_seconds) FILTER (WHERE queued_at IS NOT NULL),0)::int AS avg_wait FROM calls c WHERE`+window, sp.from, sp.to)
 			one("before", `SELECT count(*) AS calls,count(connected_at) AS answered,count(*) FILTER (WHERE result='abandoned') AS abandoned,coalesce(avg(talk_seconds) FILTER (WHERE connected_at IS NOT NULL),0)::int AS avg_talk,coalesce(avg(wait_seconds) FILTER (WHERE queued_at IS NOT NULL),0)::int AS avg_wait FROM calls c WHERE`+window, sp.from.Add(sp.from.Sub(sp.to)), sp.from)
-			list("series", series(nil, "count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound,count(c.connected_at) AS answered,count(c.id) FILTER (WHERE c.result='abandoned') AS abandoned"), sp.from, sp.to, sp.tz)
+			list("series", series("count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound,count(c.connected_at) AS answered,count(c.id) FILTER (WHERE c.result='abandoned') AS abandoned"), sp.from, sp.to, sp.tz)
 			list("heat", "SELECT extract(isodow FROM started_at AT TIME ZONE $3)::int AS day,extract(hour FROM started_at AT TIME ZONE $3)::int AS hour,count(*) AS n FROM calls c WHERE"+window+"GROUP BY 1,2", sp.from, sp.to, sp.tz)
 			list("results", "SELECT result,count(*) AS n FROM calls c WHERE"+window+"AND ended_at IS NOT NULL GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 			list("dispositions", "SELECT d.name,d.kind,count(*) AS n FROM calls c JOIN dispositions d ON d.id=c.disposition_id WHERE"+window+"GROUP BY 1,2 ORDER BY 3 DESC", sp.from, sp.to)
@@ -562,16 +574,13 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 				(SELECT round(avg(score),1) FROM qa_reviews x WHERE x.agent_id=u.id AND x.created_at>=$1 AND x.created_at<$2) AS qa,
 				(SELECT json_object_agg(state,secs) FROM (SELECT state,sum(extract(epoch FROM least(coalesce(ended_at,now()),$2)-greatest(started_at,$1)))::int AS secs FROM agent_state_log l WHERE l.user_id=u.id AND l.started_at<$2 AND coalesce(l.ended_at,now())>$1 GROUP BY 1) y) AS states
 				FROM users u LEFT JOIN calls c ON c.agent_id=u.id AND c.connected_at IS NOT NULL AND`+window+"LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE u.status='active' GROUP BY u.id ORDER BY 3 DESC", sp.from, sp.to)
-		case "orders":
-			one("totals", "SELECT count(*) AS orders,count(*) FILTER (WHERE status='confirmed') AS confirmed,count(*) FILTER (WHERE status='cancelled') AS cancelled,count(*) FILTER (WHERE status IN ('pending','calling')) AS open,count(*) FILTER (WHERE status='no_answer') AS no_answer,count(*) FILTER (WHERE status IN ('agent','change_requested')) AS people,coalesce(sum(amount) FILTER (WHERE status='confirmed'),0) AS confirmed_amount,coalesce(sum(amount) FILTER (WHERE status='cancelled'),0) AS cancelled_amount FROM orders c WHERE c.created_at>=$1 AND c.created_at<$2", sp.from, sp.to)
-			list("series", "SELECT to_char(g,'"+fm+"') AS t,count(o.id) FILTER (WHERE status='confirmed') AS confirmed,count(o.id) FILTER (WHERE status='cancelled') AS cancelled,count(o.id) FILTER (WHERE status NOT IN ('confirmed','cancelled')) AS other FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 "+sp.step+"') g LEFT JOIN orders o ON o.created_at>=(g AT TIME ZONE $3) AND o.created_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $3) GROUP BY g ORDER BY g", sp.from, sp.to, sp.tz)
 		case "sales":
 			one("totals", "SELECT coalesce(sum(amount) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0) AS won,count(*) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2) AS won_n,count(*) FILTER (WHERE s.kind='lost' AND closed_at>=$1 AND closed_at<$2) AS lost_n,coalesce(sum(amount) FILTER (WHERE s.kind='open'),0) AS open FROM deals d JOIN stages s ON s.id=d.stage_id", sp.from, sp.to)
 			list("stages", "SELECT s.name,s.kind,s.color,count(d.id) AS n,coalesce(sum(d.amount),0) AS amount FROM stages s LEFT JOIN deals d ON d.stage_id=s.id GROUP BY s.id ORDER BY s.position,s.id")
 			list("owners", "SELECT coalesce(u.name,'Nobody') AS name,count(*) AS n,coalesce(sum(d.amount),0) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' LEFT JOIN users u ON u.id=d.owner_id WHERE d.closed_at>=$1 AND d.closed_at<$2 GROUP BY 1 ORDER BY 3 DESC", sp.from, sp.to)
 			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum(amount) AS amount,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) GROUP BY 1 ORDER BY 1 LIMIT 6")
 		default:
-			return notFound()
+			moduleReport(kind, out, sp, one, list, series)
 		}
 		return err
 	})

@@ -84,3 +84,26 @@ func TestScriptGraph(t *testing.T) {
 		}
 	}
 }
+
+func TestBlocks(t *testing.T) {
+	for _, x := range []struct {
+		r      Rate
+		secs   int
+		billed int
+		amount float64
+	}{
+		{Rate{0.06, 0, 60, 60}, 0, 0, 0},
+		{Rate{0.06, 0, 60, 60}, 1, 60, 0.06},
+		{Rate{0.06, 0, 60, 60}, 60, 60, 0.06},
+		{Rate{0.06, 0, 60, 60}, 61, 120, 0.12},
+		{Rate{0.06, 0, 30, 6}, 31, 36, 0.036},
+		{Rate{0.06, 0, 30, 6}, 36, 36, 0.036},
+		{Rate{0.06, 0.01, 30, 6}, 37, 42, 0.052},
+		{Rate{2.4, 0, 1, 1}, 17, 17, 0.68},
+		{Rate{0, 0.5, 30, 30}, 5, 30, 0.5},
+	} {
+		if b, a := x.r.Billed(x.secs), x.r.Amount(x.secs); b != x.billed || a != x.amount {
+			t.Errorf("%+v for %d s: %d s and %v, want %d and %v", x.r, x.secs, b, a, x.billed, x.amount)
+		}
+	}
+}

@@ -26,8 +26,8 @@ import (
 // ── API for customers' own systems ──
 
 type apiKey struct {
-	ID, Company int64
-	Scopes      []string
+	ID, Company, Client int64
+	Scopes              []string
 }
 
 func (s *Server) v1(pattern, scope string, h func(r *http.Request, k *apiKey) (any, error)) {
@@ -38,14 +38,14 @@ func (s *Server) v1(pattern, scope string, h func(r *http.Request, k *apiKey) (a
 		}
 		k := &apiKey{}
 		var modules []string
-		err := s.DB.Sys.QueryRow(r.Context(), "SELECT k.id,k.company_id,k.scopes,c.modules FROM api_keys k JOIN companies c ON c.id=k.company_id AND c.status<>'suspended' AND NOT (c.status='trial' AND coalesce(c.trial_ends_at<now(),false)) WHERE k.key_hash=$1 AND k.revoked_at IS NULL", secure.SHA(tok)).Scan(&k.ID, &k.Company, &k.Scopes, &modules)
+		err := s.DB.Sys.QueryRow(r.Context(), "SELECT k.id,k.company_id,coalesce(k.client_id,0),k.scopes,c.modules FROM api_keys k JOIN companies c ON c.id=k.company_id AND c.status<>'suspended' AND NOT (c.status='trial' AND coalesce(c.trial_ends_at<now(),false)) WHERE k.key_hash=$1 AND k.revoked_at IS NULL", secure.SHA(tok)).Scan(&k.ID, &k.Company, &k.Client, &k.Scopes, &modules)
 		if err != nil {
 			if !s.limits.ok("badkey:"+s.ip(r), 30, time.Minute) {
 				return &Err{429, "slow_down", "Too many requests. Wait a minute.", ""}
 			}
 			return &Err{401, "bad_key", "The API key is missing, wrong or revoked.", ""}
 		}
-		if !slices.Contains(k.Scopes, scope) {
+		if !slices.Contains(k.Scopes, scope) || k.Client != 0 && scope != "orders" {
 			return &Err{403, "scope", "This API key does not have the “" + scope + "” permission.", ""}
 		}
 		if m := map[string]string{"orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm"}[scope]; !slices.Contains(modules, m) {
@@ -92,7 +92,7 @@ type OrderItem struct {
 const orderCols = "SELECT id,external_id,number,customer_name,phone,amount,currency,status,attempts,decided_at,created_at FROM orders"
 
 // intake stores an order once. Sending the same ID again changes nothing.
-func (s *Server) intake(ctx context.Context, company, store int64, o OrderIn) (id int64, fresh bool, err error) {
+func (s *Server) intake(ctx context.Context, company, store, client int64, o OrderIn) (id int64, fresh bool, err error) {
 	if o.ID == "" {
 		return 0, false, badField("id", "Send the order ID of your shop as “id”.")
 	}
@@ -122,7 +122,10 @@ func (s *Server) intake(ctx context.Context, company, store int64, o OrderIn) (i
 	if o.Variables == nil {
 		vars = []byte("{}")
 	}
-	var st, tp any
+	var st, tp, cl any
+	if client != 0 {
+		cl = client
+	}
 	if store != 0 {
 		st = store
 	}
@@ -136,7 +139,7 @@ func (s *Server) intake(ctx context.Context, company, store int64, o OrderIn) (i
 				return badField("script_id", "This call script does not exist.")
 			}
 		}
-		if err := tx.QueryRow(ctx, "SELECT id FROM orders WHERE store_id IS NOT DISTINCT FROM $1 AND external_id=$2", st, o.ID).Scan(&id); err == nil {
+		if err := tx.QueryRow(ctx, "SELECT id FROM orders WHERE store_id IS NOT DISTINCT FROM $1 AND external_id=$2 AND client_id IS NOT DISTINCT FROM $3::bigint", st, o.ID, cl).Scan(&id); err == nil {
 			return nil
 		}
 		var contact int64
@@ -145,11 +148,11 @@ func (s *Server) intake(ctx context.Context, company, store int64, o OrderIn) (i
 				return err
 			}
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,template_id,external_id,number,customer_name,phone,amount,currency,items,address,callback_url,variables,contact_id,next_attempt_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()+make_interval(mins=>coalesce((SELECT delay_minutes FROM robocall_templates t WHERE t.id=coalesce($3::bigint,(SELECT template_id FROM stores WHERE id=$2::bigint)) OR ($3::bigint IS NULL AND (SELECT template_id FROM stores WHERE id=$2::bigint) IS NULL AND t.is_default) LIMIT 1),0)))
-			ON CONFLICT DO NOTHING RETURNING id`, company, st, tp, o.ID, o.Number, o.Customer, phone, o.Amount, o.Currency, items, o.Address, o.CallbackURL, vars, contact).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,template_id,external_id,number,customer_name,phone,amount,currency,items,address,callback_url,variables,contact_id,client_id,next_attempt_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now()+make_interval(mins=>coalesce((SELECT delay_minutes FROM robocall_templates t WHERE t.id=order_script($1,$3,$2,$15)),0)))
+			ON CONFLICT DO NOTHING RETURNING id`, company, st, tp, o.ID, o.Number, o.Customer, phone, o.Amount, o.Currency, items, o.Address, o.CallbackURL, vars, contact, cl).Scan(&id)
 		if db.NotFound(err) { // the same order arrived twice at the same moment
-			return tx.QueryRow(ctx, "SELECT id FROM orders WHERE store_id IS NOT DISTINCT FROM $1 AND external_id=$2", st, o.ID).Scan(&id)
+			return tx.QueryRow(ctx, "SELECT id FROM orders WHERE store_id IS NOT DISTINCT FROM $1 AND external_id=$2 AND client_id IS NOT DISTINCT FROM $3::bigint", st, o.ID, cl).Scan(&id)
 		}
 		fresh = err == nil
 		return err
@@ -161,8 +164,8 @@ func (s *Server) intake(ctx context.Context, company, store int64, o OrderIn) (i
 }
 
 // stopOrder ends calling for an order that was cancelled in the shop.
-func (s *Server) stopOrder(ctx context.Context, company int64, store any, external string) (bool, error) {
-	tag, err := s.DB.Sys.Exec(ctx, "UPDATE orders SET status='cancelled', decided_at=now() WHERE company_id=$1 AND store_id IS NOT DISTINCT FROM $2::bigint AND external_id=$3 AND status IN ('pending','no_answer','failed')", company, store, external)
+func (s *Server) stopOrder(ctx context.Context, company int64, store any, client int64, external string) (bool, error) {
+	tag, err := s.DB.Sys.Exec(ctx, "UPDATE orders SET status='cancelled', decided_at=now() WHERE company_id=$1 AND store_id IS NOT DISTINCT FROM $2::bigint AND external_id=$3 AND ($4::bigint=0 OR client_id=$4) AND status IN ('pending','no_answer','failed')", company, store, external, client)
 	return err == nil && tag.RowsAffected() > 0, err
 }
 
@@ -172,7 +175,10 @@ func (s *Server) publicRoutes() {
 		if err := body(r, &o); err != nil {
 			return nil, err
 		}
-		id, fresh, err := s.intake(r.Context(), k.Company, 0, o)
+		if k.Client != 0 && o.Template != 0 {
+			return nil, badField("script_id", "The script is chosen by your provider.")
+		}
+		id, fresh, err := s.intake(r.Context(), k.Company, 0, k.Client, o)
 		if err != nil {
 			return nil, err
 		}
@@ -180,11 +186,11 @@ func (s *Server) publicRoutes() {
 		return M{"order": one, "created": fresh}, err
 	})
 	s.v1("GET /v1/orders/{id}", "orders", func(r *http.Request, k *apiKey) (any, error) { // your own order ID
-		one, err := db.One(r.Context(), s.DB.Sys, orderCols+" WHERE company_id=$1 AND external_id=$2 ORDER BY store_id NULLS FIRST", k.Company, r.PathValue("id"))
+		one, err := db.One(r.Context(), s.DB.Sys, orderCols+" WHERE company_id=$1 AND external_id=$2 AND ($3::bigint=0 OR client_id=$3) ORDER BY client_id NULLS FIRST, store_id NULLS FIRST", k.Company, r.PathValue("id"), k.Client)
 		return M{"order": one}, err
 	})
 	s.v1("POST /v1/orders/{id}/cancel", "orders", func(r *http.Request, k *apiKey) (any, error) {
-		ok, err := s.stopOrder(r.Context(), k.Company, nil, r.PathValue("id"))
+		ok, err := s.stopOrder(r.Context(), k.Company, nil, k.Client, r.PathValue("id"))
 		return M{"stopped": ok}, err
 	})
 	agent := func(ctx context.Context, company int64, email, ext string) (id int64, err error) {
@@ -391,10 +397,10 @@ func (s *Server) lead(ctx context.Context, company int64, source string, in lead
 var hexSig = regexp.MustCompile(`^(sha256=)?([0-9a-f]{64})$`)
 
 func (s *Server) storeHook(w http.ResponseWriter, r *http.Request) error {
-	var id, company int64
+	var id, company, client int64
 	var platform, enc string
 	var cod, enabled bool
-	err := s.DB.Sys.QueryRow(r.Context(), "SELECT s.id,s.company_id,s.platform,s.webhook_secret_enc,s.only_cod,s.enabled FROM stores s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' WHERE s.public_id=$1", r.PathValue("public")).Scan(&id, &company, &platform, &enc, &cod, &enabled)
+	err := s.DB.Sys.QueryRow(r.Context(), "SELECT s.id,s.company_id,coalesce(s.client_id,0),s.platform,s.webhook_secret_enc,s.only_cod,s.enabled FROM stores s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' WHERE s.public_id=$1", r.PathValue("public")).Scan(&id, &company, &client, &platform, &enc, &cod, &enabled)
 	if err != nil {
 		return err
 	}
@@ -453,7 +459,7 @@ func (s *Server) storeHook(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if stop {
-		_, err = s.stopOrder(r.Context(), company, id, o.ID)
+		_, err = s.stopOrder(r.Context(), company, id, 0, o.ID)
 		if err != nil {
 			return err
 		}
@@ -462,7 +468,7 @@ func (s *Server) storeHook(w http.ResponseWriter, r *http.Request) error {
 	if cod && !isCOD {
 		return ok("already paid, no call needed")
 	}
-	n, _, err := s.intake(r.Context(), company, id, o)
+	n, _, err := s.intake(r.Context(), company, id, client, o)
 	var e *Err
 	if errors.As(err, &e) { // answering with an error would make the shop switch the webhook off
 		slog.Warn("shop order skipped", "store", id, "why", e.Message)
@@ -566,14 +572,14 @@ func (s *Server) orderDone(order int64, by string) {
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
 	var o struct {
-		company, store, contact, tpl                                                int64
+		company, store, contact, tpl, client                                        int64
 		ext, number, name, phone, currency, status, callback, platform, base, creds string
 		amount                                                                      float64
 		back                                                                        bool
 	}
-	err := s.DB.Sys.QueryRow(ctx, `SELECT o.company_id,coalesce(o.store_id,0),coalesce(o.contact_id,0),coalesce((SELECT wa_template_id FROM robocall_templates t WHERE t.company_id=o.company_id AND (t.id=coalesce(o.template_id,s.template_id) OR (coalesce(o.template_id,s.template_id) IS NULL AND t.is_default)) LIMIT 1),0),
+	err := s.DB.Sys.QueryRow(ctx, `SELECT o.company_id,coalesce(o.store_id,0),coalesce(o.contact_id,0),coalesce((SELECT wa_template_id FROM robocall_templates t WHERE t.id=order_script(o.company_id,o.template_id,o.store_id,o.client_id)),0),coalesce(o.client_id,0),
 		o.external_id,o.number,o.customer_name,o.phone,o.currency,o.status,o.callback_url,coalesce(s.platform,''),coalesce(s.base_url,''),coalesce(s.credentials_enc,''),o.amount::float8,coalesce(s.write_back,false) FROM orders o LEFT JOIN stores s ON s.id=o.store_id WHERE o.id=$1`, order).
-		Scan(&o.company, &o.store, &o.contact, &o.tpl, &o.ext, &o.number, &o.name, &o.phone, &o.currency, &o.status, &o.callback, &o.platform, &o.base, &o.creds, &o.amount, &o.back)
+		Scan(&o.company, &o.store, &o.contact, &o.tpl, &o.client, &o.ext, &o.number, &o.name, &o.phone, &o.currency, &o.status, &o.callback, &o.platform, &o.base, &o.creds, &o.amount, &o.back)
 	if err != nil {
 		slog.Error("order result", "err", err)
 		return
@@ -582,7 +588,7 @@ func (s *Server) orderDone(order int64, by string) {
 	if o.status == "pending" || o.status == "calling" {
 		return
 	}
-	data := M{"id": o.ext, "order_id": order, "number": o.number, "customer_name": o.name, "phone": o.phone, "amount": o.amount, "currency": o.currency, "status": o.status, "by": by, "contact_id": o.contact}
+	data := M{"id": o.ext, "order_id": order, "number": o.number, "customer_name": o.name, "phone": o.phone, "amount": o.amount, "currency": o.currency, "status": o.status, "by": by, "contact_id": o.contact, "client_id": o.client}
 	s.Emit(o.company, "order."+o.status, data)
 	if o.callback != "" {
 		b, _ := json.Marshal(data)
@@ -686,7 +692,7 @@ func (s *Server) orderTest(r *http.Request, id *Ident) (any, error) {
 	if in.Amount == 0 {
 		in.Amount, in.Currency = 4500, "PKR"
 	}
-	n, _, err := s.intake(r.Context(), id.Company, 0, in)
+	n, _, err := s.intake(r.Context(), id.Company, 0, 0, in)
 	return M{"id": n}, err
 }
 

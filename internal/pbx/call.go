@@ -32,9 +32,19 @@ type Leg struct {
 	answered     atomic.Bool
 	cause        atomic.Int32
 	made         time.Time
+	bill         *bill // money, for lines to the outside
+	onUp         func()
 }
 
-func (l *Leg) markUp()               { l.upOnce.Do(func() { l.answered.Store(true); close(l.up) }) }
+func (l *Leg) markUp() {
+	l.upOnce.Do(func() {
+		if l.onUp != nil {
+			l.onUp()
+		}
+		l.answered.Store(true)
+		close(l.up)
+	})
+}
 func (l *Leg) Done() <-chan struct{} { return l.ctx.Done() }
 func (l *Leg) Alive() bool           { return l != nil && l.ctx.Err() == nil }
 
@@ -57,6 +67,19 @@ func (e *Engine) dropLeg(l *Leg, cause int) {
 	e.mu.Unlock()
 	l.cause.CompareAndSwap(0, int32(cause))
 	l.cancel()
+	if l.bill != nil {
+		go e.closed(l.bill)
+	}
+}
+
+// meter counts the time of a leg for billing.
+func (e *Engine) meter(l *Leg, b *bill) {
+	if b == nil {
+		return
+	}
+	e.mu.Lock()
+	l.bill, l.onUp = b, func() { e.opened(b) }
+	e.mu.Unlock()
 }
 
 func (e *Engine) hangup(l *Leg) {
@@ -76,6 +99,7 @@ type origin struct {
 	account  int64
 	timeout  int
 	trunk    int64
+	bill     *bill
 	headers  map[string]string
 }
 
@@ -83,6 +107,7 @@ type origin struct {
 func (e *Engine) originate(o origin) *Leg {
 	l := e.newLeg(newID("sy-"), "")
 	l.Trunk = o.trunk
+	e.meter(l, o.bill)
 	vars := map[string]string{"CHANNEL(accountcode)": fmt.Sprint(o.account)}
 	for k, v := range o.headers {
 		vars["PJSIP_HEADER(add,"+k+")"] = v
@@ -126,6 +151,7 @@ type Call struct {
 	Vars            map[string]string
 	Started         time.Time
 	Campaign, Order int64
+	Client          int64 // customer of the company, for order calls
 	FlowID          int64
 	co              *Company
 	cust            *Leg // the outside party, or the caller of an internal call
@@ -134,6 +160,8 @@ type Call struct {
 	onEnd           func(c *Call)
 	priority        int
 	left            bool          // the agent hung up while the caller stays, for a survey
+	forwards        int           // how often the call was forwarded
+	grab            chan *party   // a colleague takes the call while it rings
 	noAgentWithin   time.Duration // campaigns: play a message when no agent is free in time
 
 	mu         sync.Mutex // guards the fields below
@@ -176,7 +204,7 @@ func (e *Engine) newCall(company int64, dir, source, from, to string) (*Call, er
 	if err != nil {
 		return nil, err
 	}
-	c := &Call{Company: company, Dir: dir, Source: source, From: from, To: to, co: co, Vars: map[string]string{}, Started: time.Now(), cmds: make(chan cmd), status: "ringing", monitors: map[int64]*monitor{}}
+	c := &Call{Company: company, Dir: dir, Source: source, From: from, To: to, co: co, Vars: map[string]string{}, Started: time.Now(), cmds: make(chan cmd), grab: make(chan *party), status: "ringing", monitors: map[int64]*monitor{}}
 	if err = e.DB.Sys.QueryRow(e.ctx, "INSERT INTO calls(company_id,direction,source,from_number,to_number) VALUES($1,$2,$3,$4,$5) RETURNING id", company, dir, source, from, to).Scan(&c.ID); err != nil {
 		return nil, err
 	}
@@ -424,6 +452,9 @@ func (e *Engine) finish(c *Call, by string) {
 	}
 	if c.onEnd != nil {
 		c.onEnd(c)
+	}
+	if c.Dir == "outbound" && res == "answered" { // whoever was promised a call has had it now
+		e.DB.Sys.Exec(e.ctx, "UPDATE callbacks SET status='done', done_at=now() WHERE company_id=$1 AND phone=ANY($2) AND status='pending' AND due_at<now()+interval '1 hour'", c.Company, []string{c.To, Norm(c.To, c.co.Country)})
 	}
 	e.Emit(c.Company, "call.ended", map[string]any{"id": c.ID, "direction": c.Dir, "from": c.From, "to": c.To, "result": res, "talk_seconds": talk, "user_id": user, "campaign_id": c.Campaign, "order_id": c.Order})
 }

@@ -75,6 +75,7 @@ func (e *Engine) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	e.settleOld()
 	first := true
 	go e.ARI.Listen(ctx, func() {
 		if first {
@@ -91,6 +92,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	go e.orderLoop()
 	go e.callbackLoop()
 	go e.pushLoop()
+	go e.billingLoop()
 	go e.phoneLoop()
 	return nil
 }

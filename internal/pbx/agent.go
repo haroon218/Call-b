@@ -15,6 +15,10 @@ type Ext struct {
 	Endpoint          string
 	Ring              int
 	Voicemail, Record bool
+	DND               bool
+	Also              string // rings at the same time
+
+	Always, OnBusy, OnNoAnswer, OnOffline string // forwarding
 }
 
 // Agent is a person who can take calls. All fields are guarded by Engine.mu.
@@ -189,7 +193,7 @@ func (e *Engine) ext(where string, args ...any) *Ext {
 	x := &Ext{}
 	var user *int64
 	var ep *string
-	err := e.DB.Sys.QueryRow(e.ctx, "SELECT id,company_id,user_id,number,name,endpoint_id,ring_seconds,voicemail,record_calls FROM extensions WHERE enabled AND "+where, args...).Scan(&x.ID, &x.Company, &user, &x.Number, &x.Name, &ep, &x.Ring, &x.Voicemail, &x.Record)
+	err := e.DB.Sys.QueryRow(e.ctx, "SELECT id,company_id,user_id,number,name,endpoint_id,ring_seconds,voicemail,record_calls,dnd,also_ring,fwd_always,fwd_busy,fwd_no_answer,fwd_offline FROM extensions WHERE enabled AND "+where, args...).Scan(&x.ID, &x.Company, &user, &x.Number, &x.Name, &ep, &x.Ring, &x.Voicemail, &x.Record, &x.DND, &x.Also, &x.Always, &x.OnBusy, &x.OnNoAnswer, &x.OnOffline)
 	if err != nil || ep == nil {
 		return nil
 	}

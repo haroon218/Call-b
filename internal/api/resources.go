@@ -106,7 +106,7 @@ func init() {
 			ctx := h.R.Context()
 			if h.New {
 				var n, max int
-				h.S.DB.Sys.QueryRow(ctx, "SELECT max_users,(SELECT count(*) FROM users WHERE company_id=c.id AND status='active') FROM companies c WHERE id=$1", h.ID.Company).Scan(&max, &n)
+				h.S.DB.Sys.QueryRow(ctx, "SELECT max_users,(SELECT count(*) FROM users WHERE company_id=c.id AND status='active' AND client_id IS NULL) FROM companies c WHERE id=$1", h.ID.Company).Scan(&max, &n)
 				if n >= max {
 					return conflict(fmt.Sprintf("Your plan allows %d users. Disable someone or ask your provider for more.", max))
 				}
@@ -314,7 +314,7 @@ func init() {
 		Extra: "t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
 
 	define(&Resource{Name: "numbers", Label: "Numbers", One: "number", Table: "numbers", View: "telephony.view", Edit: "telephony.edit", Search: []string{"number", "label"}, Order: "t.number", Empty: "Add your phone numbers and choose where their calls go.",
-		Fields: []Field{f("number", "Number", "phone").R().L().H("Exactly as the provider sends it, for example 922135550100."), f("label", "Label", "text").L(), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("dest_type", "Calls go to", "enum").E("flow", "queue", "extension").L(), f("dest_id", "Destination", "int")},
+		Fields: []Field{f("number", "Number", "phone").R().L().H("Exactly as the provider sends it, for example 922135550100."), f("label", "Label", "text").L(), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("dest_type", "Calls go to", "enum").E("flow", "queue", "extension", "group").L(), f("dest_id", "Destination", "int")},
 		Before: func(h *hook) error {
 			ctx := h.R.Context()
 			if v, ok := h.Vals["number"].(string); ok {
@@ -337,7 +337,7 @@ func init() {
 			t, hasT := h.Vals["dest_type"].(string)
 			d := h.str("dest_id")
 			if hasT && t != "" {
-				tbl := map[string]string{"flow": "flows", "queue": "queues", "extension": "extensions"}[t]
+				tbl := map[string]string{"flow": "flows", "queue": "queues", "extension": "extensions", "group": "ring_groups"}[t]
 				var ok bool
 				if h.Tx.QueryRow(ctx, "SELECT true FROM "+tbl+" WHERE id=$1::text::bigint", d).Scan(&ok); !ok {
 					return badField("dest_id", "Choose where calls to this number go.")
@@ -384,8 +384,9 @@ func init() {
 		}})
 	define(&Resource{Name: "queue_members", Label: "Agents", One: "agent", Table: "queue_members", View: "queues.view", Edit: "queues.edit", Order: "t.level,t.id", Empty: "Nobody answers this queue yet.",
 		Fields: []Field{f("queue_id", "Queue", "ref").To("queues").R().O(), f("user_id", "Person", "ref").To("users").R().L().O(), f("level", "Level", "int").D(1).B(1, 10).L().H("Level 1 rings first.")}})
-	define(&Resource{Name: "callbacks", Label: "Callbacks", One: "callback", Table: "callbacks", View: "callbacks.view", Edit: "callbacks.view", NoCreate: true, Order: "t.status='done', t.due_at", Empty: "Callers who asked for a call back appear here.",
-		Fields: []Field{f("phone", "Phone", "phone").RO().L(), f("queue_id", "Queue", "ref").To("queues").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("due_at", "Due", "ts").L()}})
+	define(&Resource{Name: "callbacks", Label: "Callbacks", One: "callback", Table: "callbacks", View: "callbacks.view", Edit: "callbacks.view", Order: "t.status IN ('done','failed'), t.due_at", Empty: "Callers who asked for a call back appear here.",
+		Fields: []Field{f("phone", "Phone", "phone").R().O().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("queue_id", "Queue", "ref").To("queues").L().H("The system calls as soon as an agent of this queue is free."), f("user_id", "Person", "ref").To("users").L().H("This person gets a reminder and calls."), f("due_at", "When", "ts").L(), f("note", "Note", "text").L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("done_at", "Called at", "ts").RO()},
+		Before: callbackBefore})
 
 	// ── dialer ──
 	define(&Resource{Name: "campaigns", Label: "Campaigns", One: "campaign", Table: "campaigns", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"name"}, Empty: "Create a campaign, load a list and start dialing.",
@@ -536,7 +537,7 @@ func init() {
 		Extra:  "(SELECT count(*) FROM companies c WHERE c.plan_id=t.id) AS companies",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("price_month", "Price per month", "num").D(0).B(0, 1e9).L(), f("currency", "Currency", "text").D("USD"), f("max_users", "Users", "int").D(10).B(1, 100000).L(), f("max_channels", "Calls at once", "int").D(10).B(1, 100000).L(), f("modules", "Modules", "tags").D([]string{}).L()}})
 	define(&Resource{Name: "companies", Label: "Companies", One: "company", Table: "companies", Platform: true, Search: []string{"name", "slug"}, NoCreate: true, Order: "t.name", Empty: "Create your first customer.",
-		Extra: `(SELECT count(*) FROM users u WHERE u.company_id=t.id AND u.status='active') AS users,(SELECT count(*) FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS calls_30d,
+		Extra: `(SELECT count(*) FROM users u WHERE u.company_id=t.id AND u.status='active' AND u.client_id IS NULL) AS users,(SELECT count(*) FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS calls_30d,
 			(SELECT coalesce(sum(talk_seconds),0)/60 FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS minutes_30d`,
 		Fields: []Field{f("name", "Name", "text").R().L(), f("slug", "Short name", "text").RO().L(), f("status", "Status", "enum").E("trial", "active", "suspended").D("active").L(), f("plan_id", "Plan", "ref").To("plans").L(), f("modules", "Modules", "tags"), f("max_users", "Users", "int").B(1, 100000), f("max_channels", "Calls at once", "int").B(1, 100000), f("timezone", "Time zone", "text"), f("country_code", "Country code", "text"), f("trial_ends_at", "Trial ends", "ts"), f("created_at", "Created", "ts").RO().L()},
 		Before: func(h *hook) error {
@@ -587,6 +588,9 @@ func init() {
 
 	metaResources()
 	moreResources()
+	callcentreResources()
+	billingResources()
+	clientResources()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)
@@ -599,6 +603,6 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "contact.created", "message.received", "lead.received"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "lead.received"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

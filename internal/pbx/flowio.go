@@ -150,6 +150,14 @@ func (x *callIO) Extension(ctx context.Context, id int64) (string, error) {
 	return x.e.toExtension(x.c, ext)
 }
 
+func (x *callIO) Group(ctx context.Context, id int64) (string, error) {
+	port, err := x.e.toGroup(x.c, id, false)
+	if port == "no_answer" {
+		err = nil // also when the group was removed
+	}
+	return port, err
+}
+
 func (x *callIO) Dial(ctx context.Context, number, callerID string) (string, error) {
 	return x.e.toNumber(x.c, number, callerID)
 }

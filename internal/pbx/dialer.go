@@ -162,6 +162,7 @@ func (e *Engine) dialerTick() {
 		if q != nil {
 			usedByQueue[q.ID] += p.Ringing + max(n, 0)
 		}
+		n = e.affordable(c, n)
 		if n > 0 {
 			e.dialBatch(c, n)
 		}
@@ -175,6 +176,30 @@ func (e *Engine) dialerTick() {
 			}
 		}
 	}
+}
+
+// affordable keeps numbers in the list when the balance cannot pay for calling them.
+func (e *Engine) affordable(c *campaign, n int) int {
+	left, on := e.left(c.Company, 0)
+	if !on || n <= 0 {
+		return n
+	}
+	var phone string
+	if left <= 0 || e.DB.Sys.QueryRow(e.ctx, "SELECT phone FROM campaign_contacts WHERE campaign_id=$1 AND status='pending' AND next_attempt_at<=now() ORDER BY attempts,next_attempt_at,id LIMIT 1", c.ID).Scan(&phone) != nil {
+		return map[bool]int{true: 0, false: n}[left <= 0]
+	}
+	ls := e.lines(c.Company, phone, "")
+	if len(ls) == 0 {
+		return n
+	}
+	b, err := e.quote(c.Company, 0, ls[0].trunk, "dialer", "out", phone)
+	if errors.Is(err, ErrBalance) {
+		return 0
+	}
+	if err == nil && b.price.Amount(1) > 0 {
+		n = min(n, int(left/b.price.Amount(1)))
+	}
+	return n
 }
 
 type target struct {
@@ -301,6 +326,9 @@ func (e *Engine) settleTarget(c *campaign, id, call int64, result string) {
 		status = "failed"
 	case "abandoned":
 		wait = min(wait, 30)
+	case "no_balance": // not a try: the call never left
+		e.DB.Sys.Exec(e.ctx, "UPDATE campaign_contacts SET attempts=greatest(attempts-1,0) WHERE id=$1", id)
+		wait = 5
 	}
 	// A disposition such as "call back later" may already have planned this entry: then keep that plan.
 	e.DB.Sys.Exec(e.ctx, `UPDATE campaign_contacts SET result=$3, last_call_id=nullif($4,0), locked_by=NULL,

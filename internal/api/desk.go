@@ -39,7 +39,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	id, err := s.identToken(ctx, in.Token, in.Company)
-	if err != nil || id.Company == 0 {
+	if err != nil || id.Company == 0 || id.Client != 0 {
 		conn.Close(4401, "sign in again")
 		return nil
 	}
@@ -142,6 +142,12 @@ func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
 			return
 		}
 		if out["dispositions"], err = db.List(ctx, tx, "SELECT id,name,kind FROM dispositions ORDER BY position,id"); err != nil {
+			return
+		}
+		if out["callbacks"], err = db.List(ctx, tx, "SELECT b.id,b.phone,b.due_at,b.note,b.contact_id,k.name,b.due_at<=now() AS due FROM callbacks b LEFT JOIN contacts k ON k.id=b.contact_id WHERE b.user_id=$1 AND b.status='pending' ORDER BY b.due_at LIMIT 20", id.User); err != nil {
+			return
+		}
+		if out["forwarding"], err = db.List(ctx, tx, "SELECT dnd,fwd_always,fwd_busy,fwd_no_answer,fwd_offline,also_ring,voicemail FROM extensions WHERE user_id=$1", id.User); err != nil {
 			return
 		}
 		if out["queues"], err = db.List(ctx, tx, "SELECT q.id,q.name,q.script,q.wrapup_seconds FROM queues q JOIN queue_members m ON m.queue_id=q.id WHERE m.user_id=$1 AND q.enabled ORDER BY q.name", id.User); err != nil {
@@ -275,7 +281,15 @@ func (s *Server) directory(r *http.Request, id *Ident) (any, error) {
 	for _, q := range fl.Queues {
 		queues = append(queues, M{"id": q.ID, "name": q.Name, "ready": q.Ready, "waiting": len(q.Waiting)})
 	}
-	return M{"people": people, "queues": queues}, nil
+	var groups, book json.RawMessage
+	err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
+		if groups, err = db.List(r.Context(), tx, "SELECT id,name,number FROM ring_groups WHERE enabled ORDER BY name"); err != nil {
+			return
+		}
+		book, err = db.List(r.Context(), tx, "SELECT id,name,phone,code,note FROM phonebook ORDER BY name LIMIT 500")
+		return
+	})
+	return M{"people": people, "queues": queues, "groups": groups, "phonebook": book}, err
 }
 
 // wrapup saves the outcome of a call.
@@ -335,7 +349,7 @@ func (s *Server) wrapup(r *http.Request, id *Ident) (any, error) {
 			if err != nil || at.Before(time.Now().Add(-time.Minute)) {
 				return badField("callback_at", "Choose when to call back.")
 			}
-			if _, err = tx.Exec(ctx, "INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id,notes) VALUES($1,$2,'call',$3,$4,$5,$6)", id.Company, "Call back "+outside, at, contact, id.User, in.Notes); err != nil {
+			if _, err = tx.Exec(ctx, "INSERT INTO callbacks(company_id,phone,due_at,contact_id,user_id,note,call_id) VALUES($1,$2,$3,$4,$5,$6,$7)", id.Company, phone, at, contact, id.User, in.Notes, call); err != nil {
 				return err
 			}
 			if campaign != nil {

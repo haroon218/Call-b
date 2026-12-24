@@ -29,6 +29,7 @@ func (f *fake) Digits(context.Context, int, time.Duration) (string, error) {
 func (f *fake) Open(context.Context, int64) (bool, error)            { return f.open, nil }
 func (f *fake) Queue(context.Context, int64, int) (string, error)    { return "timeout", nil }
 func (f *fake) Extension(context.Context, int64) (string, error)     { return "no_answer", nil }
+func (f *fake) Group(context.Context, int64) (string, error)         { return "no_answer", nil }
 func (f *fake) Dial(context.Context, string, string) (string, error) { return "after", nil }
 func (f *fake) Voicemail(context.Context, int64, Prompt) error       { return nil }
 func (f *fake) HTTP(context.Context, string, string, []Header, string) (int, []byte, error) {

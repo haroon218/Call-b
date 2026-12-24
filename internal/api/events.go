@@ -32,7 +32,7 @@ func (s *Server) Emit(company int64, event string, data any) {
 				slog.Error("event", "event", event, "err", p)
 			}
 		}()
-		if _, err := s.DB.Sys.Exec(ctx, "INSERT INTO webhook_deliveries(company_id,webhook_id,url,event,payload) SELECT company_id,id,url,$2::text,$3 FROM webhooks WHERE company_id=$1 AND enabled AND $2::text=ANY(events)", company, event, b); err != nil {
+		if _, err := s.DB.Sys.Exec(ctx, "INSERT INTO webhook_deliveries(company_id,webhook_id,url,event,payload) SELECT company_id,id,url,$2::text,$3::jsonb FROM webhooks WHERE company_id=$1 AND enabled AND $2::text=ANY(events) AND (client_id IS NULL OR client_id::text=$3::jsonb->>'client_id')", company, event, b); err != nil {
 			slog.Error("webhook", "err", err)
 		}
 		s.wakeWorker()

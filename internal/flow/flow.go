@@ -66,6 +66,7 @@ type Data struct {
 	Queue     int64    `json:"queue_id"`
 	Priority  int      `json:"priority"`
 	Extension int64    `json:"extension_id"`
+	Group     int64    `json:"group_id"`
 	Number    string   `json:"number"`
 	CallerID  string   `json:"caller_id"`
 	Method    string   `json:"method"`
@@ -93,6 +94,7 @@ type IO interface {
 	Open(ctx context.Context, schedule int64) (bool, error)
 	Queue(ctx context.Context, queue int64, priority int) (port string, err error)
 	Extension(ctx context.Context, ext int64) (port string, err error)
+	Group(ctx context.Context, group int64) (port string, err error)
 	Dial(ctx context.Context, number, callerID string) (port string, err error)
 	Voicemail(ctx context.Context, ext int64, p Prompt) error
 	HTTP(ctx context.Context, method, url string, headers []Header, body string) (status int, reply []byte, err error)
@@ -124,6 +126,7 @@ var Specs = []Spec{
 	{"voicemail", "Voicemail", "Talk", "Record a message.", []string{"next"}},
 	{"queue", "Queue", "Connect", "Wait for the next free agent.", []string{"after", "timeout", "full"}},
 	{"extension", "Extension", "Connect", "Ring one person.", []string{"after", "no_answer"}},
+	{"group", "Ring group", "Connect", "Ring several people.", []string{"after", "no_answer"}},
 	{"dial", "Outside number", "Connect", "Forward the call to another number.", []string{"after", "no_answer"}},
 	{"hours", "Opening hours", "Decide", "Different paths when open or closed.", []string{"open", "closed"}},
 	{"condition", "If", "Decide", "Compare a value.", []string{"yes", "no"}},
@@ -279,6 +282,10 @@ func (g *Graph) Check() []Problem {
 			if d.Extension == 0 {
 				add(n.ID, "Choose an extension.")
 			}
+		case "group":
+			if d.Group == 0 {
+				add(n.ID, "Choose a ring group.")
+			}
 		case "dial":
 			if d.Number == "" {
 				add(n.ID, "Enter the number to call.")
@@ -427,6 +434,9 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 		return port, "", err
 	case "extension":
 		port, err = io.Extension(ctx, d.Extension)
+		return port, "", err
+	case "group":
+		port, err = io.Group(ctx, d.Group)
 		return port, "", err
 	case "dial":
 		num := Fill(d.Number, vars)

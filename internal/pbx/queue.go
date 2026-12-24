@@ -315,18 +315,30 @@ func (e *Engine) ring(ctx context.Context, c *Call, ps []*party, secs int) *part
 		hdr["X-Auto-Answer"] = "1"
 	}
 	for i, p := range ps {
-		p.leg = e.originate(origin{endpoint: "PJSIP/" + p.ext.Endpoint, callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
+		if p.out != nil {
+			o := *p.out
+			o.timeout = secs
+			p.leg = e.originate(o)
+		} else {
+			p.leg = e.originate(origin{endpoint: "PJSIP/" + p.ext.Endpoint, callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
+		}
 		go func() {
 			select {
 			case <-p.leg.up:
-				ch <- res{i, true}
+				ch <- res{i, p.out == nil || e.accepts(ctx, c, p.leg)}
 			case <-p.leg.Done():
 				ch <- res{i, false}
 			}
 		}()
 	}
 	win := -1
-	limit := time.After(time.Duration(secs+3) * time.Second)
+	extra := 3
+	for _, p := range ps {
+		if p.out != nil {
+			extra = 15 // time to press 1
+		}
+	}
+	limit := time.After(time.Duration(secs+extra) * time.Second)
 wait:
 	for range ps {
 		select {
@@ -335,6 +347,13 @@ wait:
 				win = r.i
 				break wait
 			}
+			e.hangup(ps[r.i].leg)
+		case g := <-c.grab:
+			for _, p := range ps {
+				e.hangup(p.leg)
+			}
+			c.log(e, "picked_up", map[string]any{"by": extNumber(g.ext)})
+			return g
 		case <-ctx.Done():
 			break wait
 		case <-limit:
@@ -526,7 +545,8 @@ func (e *Engine) callbackLoop() {
 		if !e.Online() {
 			continue
 		}
-		rows, err := e.DB.Sys.Query(e.ctx, "SELECT id,company_id,queue_id,phone FROM callbacks WHERE status='pending' AND due_at<=now() AND queue_id IS NOT NULL ORDER BY id LIMIT 50")
+		e.remindCallbacks()
+		rows, err := e.DB.Sys.Query(e.ctx, "SELECT id,company_id,queue_id,phone FROM callbacks WHERE status='pending' AND due_at<=now() AND queue_id IS NOT NULL AND user_id IS NULL ORDER BY id LIMIT 50")
 		if err != nil {
 			continue
 		}
@@ -562,8 +582,24 @@ func (e *Engine) callbackLoop() {
 			go e.guard(func() {
 				c, _ := e.dialCustomer(outbound{company: x.company, number: x.phone, source: "callback", ring: 30, dest: Dest{Type: "queue", ID: x.queue, Priority: 50}})
 				ok := c != nil && !c.connected.IsZero()
-				e.DB.Sys.Exec(e.ctx, "UPDATE callbacks SET status=CASE WHEN $2 THEN 'done' WHEN attempts>=3 THEN 'failed' ELSE 'pending' END, due_at=now()+interval '10 minutes' WHERE id=$1", x.id, ok)
+				e.DB.Sys.Exec(e.ctx, "UPDATE callbacks SET done_at=CASE WHEN $2 THEN now() END, status=CASE WHEN $2 THEN 'done' WHEN attempts>=5 THEN 'failed' ELSE 'pending' END, due_at=now()+interval '10 minutes' WHERE id=$1", x.id, ok)
 			})
+		}
+	}
+}
+
+// remindCallbacks tells people when it is time to call someone back.
+func (e *Engine) remindCallbacks() {
+	rows, err := e.DB.Sys.Query(e.ctx, "UPDATE callbacks b SET told_at=now() WHERE status='pending' AND user_id IS NOT NULL AND due_at<=now() AND told_at IS NULL RETURNING id,user_id,phone,note,coalesce((SELECT name FROM contacts c WHERE c.id=b.contact_id),'')")
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, user int64
+		var phone, note, name string
+		if rows.Scan(&id, &user, &phone, &note, &name) == nil {
+			e.Hub.ToUser(user, "callback", map[string]any{"id": id, "phone": phone, "name": name, "note": note})
 		}
 	}
 }

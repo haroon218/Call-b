@@ -23,3 +23,10 @@ GRANT SELECT ON ps_endpoints, ps_auths, ps_aors, ps_domain_aliases, ps_endpoint_
 GRANT SELECT, INSERT, UPDATE, DELETE ON ps_contacts, ps_subscription_persistence TO sy_asterisk;
 GRANT INSERT, SELECT ON cdr, cel TO sy_asterisk;
 ALTER ROLE sy_asterisk SET timezone='UTC'; -- Asterisk writes UTC without saying so
+-- Money is written by the server only. A company never sees what the provider charges for its calls.
+REVOKE ALL ON ledger, call_charges FROM sy_app;
+GRANT SELECT ON ledger TO sy_app;
+GRANT SELECT (id,company_id,client_id,call_id,module,direction,number,destination,prefix,status,started_at,seconds,per_minute,connect_fee,first_block,next_block,billed_seconds,price,currency,client_price,client_billed_seconds) ON call_charges TO sy_app;
+-- The balance of a customer changes only through the ledger.
+REVOKE INSERT, UPDATE ON clients FROM sy_app;
+GRANT INSERT (company_id,name,contact_name,email,phone,template_id,caller_id,status,notes,billing_on,per_minute,connect_fee,first_block,next_block,low_balance), UPDATE (name,contact_name,email,phone,template_id,caller_id,status,notes,billing_on,per_minute,connect_fee,first_block,next_block,low_balance) ON clients TO sy_app;

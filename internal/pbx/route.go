@@ -37,9 +37,19 @@ func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
 		reject("17") // busy
 		return
 	}
+	b, err := e.quote(co.ID, 0, trunk, "calls", "in", dialed)
+	if err != nil { // an inbound price that the balance cannot pay
+		reject("21")
+		return
+	}
 	from := ch.Caller.Number
 	if !numberRe.MatchString(from) {
 		from = "anonymous"
+	}
+	ban := e.blocked(co, from)
+	if ban == "reject" || ban == "busy" {
+		reject(map[string]string{"reject": "21", "busy": "17"}[ban])
+		return
 	}
 	c, err := e.newCall(co.ID, "inbound", "trunk", from, dialed)
 	if err != nil {
@@ -47,11 +57,22 @@ func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
 		return
 	}
 	c.cust = l
+	b.call = c.ID
+	e.meter(l, b)
 	e.ARI.Post(e.ctx, "/channels/"+l.ID+"/variable", Q{"variable": "CHANNEL(accountcode)", "value": fmt.Sprint(co.ID)})
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=$3 WHERE id=$1", c.ID, trunk, l.ID)
 	c.log(e, "arrived", map[string]any{"number": dialed, "from": from})
 	e.matchContact(c)
 	e.Emit(co.ID, "call.started", map[string]any{"id": c.ID, "direction": "inbound", "from": from, "to": dialed})
+	if ban == "message" {
+		c.log(e, "blocked", nil)
+		c.mu.Lock()
+		c.result = "blocked"
+		c.mu.Unlock()
+		e.say(c, "", "This number does not take your calls. Goodbye.")
+		e.finish(c, "system")
+		return
+	}
 	d := Dest{Type: typ}
 	if dest != nil {
 		d.ID = *dest
@@ -97,15 +118,31 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 			return
 		}
 	}
+	if e.code(l, x, dialed) {
+		return
+	}
+	if short, ok := strings.CutPrefix(dialed, "*"); ok { // a short code from the phone book
+		var n string
+		if e.DB.Sys.QueryRow(e.ctx, "SELECT phone FROM phonebook WHERE company_id=$1 AND code=$2", x.Company, short).Scan(&n) == nil {
+			dialed = n
+		}
+	}
 	var other *Ext
-	var qid int64
-	if len(dialed) <= 6 {
-		if other = e.ext("company_id=$1 AND number=$2", x.Company, dialed); other == nil {
-			e.DB.Sys.QueryRow(e.ctx, "SELECT id FROM queues WHERE company_id=$1 AND number=$2 AND enabled", x.Company, dialed).Scan(&qid)
+	var in Dest // a queue, a group or a forwarded colleague
+	if d, ok := e.inside(x.Company, dialed); ok {
+		if d.Type == "extension" {
+			other = e.destExt(x.Company, d)
+		} else {
+			in = d
+		}
+	}
+	if other != nil && other.ID != x.ID {
+		if to, why := e.away(other); to != "" || why == "busy" || why == "offline" {
+			in, other = Dest{Type: "extension", ID: other.ID}, nil
 		}
 	}
 	dir := "outbound"
-	if other != nil || qid != 0 {
+	if other != nil || in.Type != "" {
 		dir = "internal"
 	}
 	c, err := e.newCall(x.Company, dir, source, x.Number, dialed)
@@ -115,10 +152,12 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 	}
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET linkedid=$2, agent_id=nullif($3,0) WHERE id=$1", c.ID, l.ID, x.User)
 	c.log(e, "dialed", map[string]any{"by": x.Number, "number": dialed})
-	if qid != 0 {
+	if in.Type != "" {
 		c.cust, c.name = l, x.Name
+		e.setBusy(x.User, c.ID, true)
+		defer e.setBusy(x.User, c.ID, false)
 		e.answer(c, l)
-		e.route(c, Dest{Type: "queue", ID: qid})
+		e.route(c, in)
 		return
 	}
 	me := party{leg: l, user: x.User, ext: x}
@@ -146,6 +185,20 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 		c.setStatus(e, "dialing")
 		p := e.ring(l.ctx, c, []*party{{user: other.User, ext: other}}, other.Ring)
 		if p == nil {
+			if l.Alive() && other.OnNoAnswer != "" {
+				c.cust = l
+				c.mu.Lock()
+				c.agent, c.user, c.peerUser, c.peerName = nil, 0, 0, ""
+				c.mu.Unlock()
+				e.setBusy(other.User, c.ID, false)
+				port, err := e.forward(c, other, other.OnNoAnswer, "no_answer")
+				if err != nil || port == "after" {
+					e.routeAfter(c, err)
+					e.finish(c, "")
+					e.setBusy(x.User, c.ID, false)
+					return
+				}
+			}
 			if l.Alive() && other.Voicemail {
 				c.cust = l
 				c.mu.Lock()
@@ -156,6 +209,13 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 			e.setBusy(other.User, c.ID, false)
 			fail(other.Name + " did not answer.")
 			return
+		}
+		if p.ext != nil && p.ext.ID != other.ID { // a colleague took the call
+			e.setBusy(other.User, c.ID, false)
+			other = p.ext
+			c.mu.Lock()
+			c.peerUser, c.peerName = other.User, other.Name
+			c.mu.Unlock()
 		}
 		c.cust = p.leg
 		if e.connectCaller(c, l) {
@@ -278,7 +338,17 @@ func (e *Engine) dialOut(ctx context.Context, c *Call, number, caller string, se
 		if e.trunkLoad(ln.trunk) >= ln.max {
 			continue
 		}
-		l := e.originate(origin{endpoint: fmt.Sprintf("PJSIP/%s@t%d", ln.number, ln.trunk), callerID: ln.caller, account: c.Company, timeout: secs, trunk: ln.trunk})
+		b, err := e.quote(c.Company, c.Client, ln.trunk, c.module(), "out", number)
+		if err != nil {
+			c.log(e, "not_allowed", map[string]any{"trunk": ln.trunk, "reason": err.Error()})
+			c.mu.Lock()
+			c.result = map[bool]string{true: "no_balance", false: "failed"}[errors.Is(err, ErrBalance)]
+			c.mu.Unlock()
+			last = err
+			continue
+		}
+		b.call = c.ID
+		l := e.originate(origin{endpoint: fmt.Sprintf("PJSIP/%s@t%d", ln.number, ln.trunk), callerID: ln.caller, account: c.Company, timeout: secs, trunk: ln.trunk, bill: b})
 		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=CASE WHEN linkedid='' THEN $3 ELSE linkedid END WHERE id=$1", c.ID, ln.trunk, l.ID)
 		select {
 		case <-l.up:
@@ -375,9 +445,12 @@ func (e *Engine) step(c *Call, d Dest) error {
 		}
 		port, err := e.toExtension(c, x)
 		if err == nil && port == "no_answer" {
-			if x.Voicemail {
-				return e.voicemail(c, x, flow.Prompt{})
-			}
+			return e.mailbox(c, x)
+		}
+		return err
+	case "group":
+		port, err := e.toGroup(c, d.ID, true)
+		if err == nil && port == "no_answer" {
 			e.say(c, "", "Nobody is available. Please call again later. Goodbye.")
 		}
 		return err
@@ -410,7 +483,12 @@ func (e *Engine) reach(c *Call, d Dest, callerID string) (*party, error) {
 		if len(ls) == 0 {
 			return nil, errors.New("there is no trunk or route for this number")
 		}
-		return &party{leg: e.originate(origin{endpoint: fmt.Sprintf("PJSIP/%s@t%d", ls[0].number, ls[0].trunk), callerID: ls[0].caller, account: c.Company, timeout: 45, trunk: ls[0].trunk})}, nil
+		b, err := e.quote(c.Company, c.Client, ls[0].trunk, c.module(), "out", d.Number)
+		if err != nil {
+			return nil, err
+		}
+		b.call = c.ID
+		return &party{leg: e.originate(origin{endpoint: fmt.Sprintf("PJSIP/%s@t%d", ls[0].number, ls[0].trunk), callerID: ls[0].caller, account: c.Company, timeout: 45, trunk: ls[0].trunk, bill: b})}, nil
 	}
 	x := e.destExt(c.Company, d)
 	if x == nil {
@@ -456,7 +534,8 @@ func (e *Engine) toQueue(c *Call, id int64, priority int) (string, error) {
 	return "after", e.talk(c, *p, q.Record, q.MOH)
 }
 
-func (e *Engine) toExtension(c *Call, x *Ext) (string, error) {
+// ringExtension rings the phone of one person, and their mobile when they asked for that.
+func (e *Engine) ringExtension(c *Call, x *Ext) (string, error) {
 	if x.User != 0 {
 		if a := e.agent(x.User); a != nil {
 			e.mu.Lock()
@@ -488,7 +567,11 @@ func (e *Engine) toExtension(c *Call, x *Ext) (string, error) {
 	} else {
 		e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
 	}
-	p := e.ring(c.cust.ctx, c, []*party{{user: x.User, ext: x}}, x.Ring)
+	ps := []*party{{user: x.User, ext: x}}
+	if m := e.mobile(c, x); m != nil {
+		ps = append(ps, m)
+	}
+	p := e.ring(c.cust.ctx, c, ps, x.Ring)
 	if !c.cust.Alive() {
 		c.by("customer")
 		return "", errHangup
@@ -605,6 +688,7 @@ type outbound struct {
 	caller          string
 	ring            int
 	campaign, order int64
+	client          int64
 	contact         int64
 	vars            map[string]string
 	amd             bool
@@ -622,7 +706,7 @@ func (e *Engine) dialCustomer(o outbound) (*Call, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Campaign, c.Order = o.campaign, o.order
+	c.Campaign, c.Order, c.Client = o.campaign, o.order, o.client
 	for k, v := range o.vars {
 		c.Vars[k] = v
 	}

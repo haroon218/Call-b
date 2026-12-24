@@ -2,6 +2,7 @@ package pbx
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -86,7 +87,8 @@ func (s *Script) Graph() *flow.Graph {
 
 type robo struct {
 	id, company, store, contact int64
-	template                    int64
+	template, client            int64
+	caller                      string // the customer's own caller ID
 	number, name, phone         string
 	amount                      float64
 	currency, address, storeN   string
@@ -151,8 +153,8 @@ func (e *Engine) orderLoop() {
 }
 
 func (e *Engine) orderTick() {
-	rows, err := e.DB.Sys.Query(e.ctx, `SELECT o.id,o.company_id,coalesce(o.store_id,0),coalesce(o.contact_id,0),coalesce(o.template_id,s.template_id,0),o.number,o.customer_name,o.phone,o.amount::float8,o.currency,o.address,coalesce(s.name,c.name),o.items,o.variables
-		FROM orders o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'robocall'=ANY(c.modules) LEFT JOIN stores s ON s.id=o.store_id WHERE o.status='pending' AND o.next_attempt_at<=now() ORDER BY o.next_attempt_at LIMIT 100`)
+	rows, err := e.DB.Sys.Query(e.ctx, `SELECT o.id,o.company_id,coalesce(o.store_id,0),coalesce(o.contact_id,0),coalesce(o.template_id,s.template_id,k.template_id,0),coalesce(o.client_id,0),coalesce(k.caller_id,''),o.number,o.customer_name,o.phone,o.amount::float8,o.currency,o.address,coalesce(k.name,s.name,c.name),o.items,o.variables
+		FROM orders o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'robocall'=ANY(c.modules) LEFT JOIN stores s ON s.id=o.store_id LEFT JOIN clients k ON k.id=o.client_id WHERE coalesce(k.status,'active')='active' AND o.status='pending' AND o.next_attempt_at<=now() ORDER BY o.next_attempt_at LIMIT 100`)
 	if err != nil {
 		return
 	}
@@ -160,7 +162,7 @@ func (e *Engine) orderTick() {
 	for rows.Next() {
 		o := &robo{}
 		var items, vars json.RawMessage
-		if rows.Scan(&o.id, &o.company, &o.store, &o.contact, &o.template, &o.number, &o.name, &o.phone, &o.amount, &o.currency, &o.address, &o.storeN, &items, &vars) == nil {
+		if rows.Scan(&o.id, &o.company, &o.store, &o.contact, &o.template, &o.client, &o.caller, &o.number, &o.name, &o.phone, &o.amount, &o.currency, &o.address, &o.storeN, &items, &vars) == nil {
 			json.Unmarshal(items, &o.items)
 			json.Unmarshal(vars, &o.vars)
 			list = append(list, o)
@@ -185,13 +187,17 @@ func (e *Engine) orderTick() {
 		if !InWindow(time.Now(), co.Timezone, s.From, s.To, nil) {
 			continue
 		}
+		if err := e.canPayOrder(o); err != nil { // the order waits, no try is used up
+			e.DB.Sys.Exec(e.ctx, "UPDATE orders SET hold=$2, next_attempt_at=now()+interval '30 seconds' WHERE id=$1 AND status='pending'", o.id, map[bool]string{true: "balance", false: "price"}[errors.Is(err, ErrBalance)])
+			continue
+		}
 		var blocked bool
 		e.DB.Sys.QueryRow(e.ctx, "SELECT exists(SELECT 1 FROM dnc WHERE company_id=$1 AND phone=$2)", o.company, Norm(o.phone, co.Country)).Scan(&blocked)
 		if blocked {
 			e.DecideOrder(o.id, "failed", "system")
 			continue
 		}
-		tag, _ := e.DB.Sys.Exec(e.ctx, "UPDATE orders SET status='calling', attempts=attempts+1 WHERE id=$1 AND status='pending'", o.id)
+		tag, _ := e.DB.Sys.Exec(e.ctx, "UPDATE orders SET status='calling', attempts=attempts+1, hold='' WHERE id=$1 AND status='pending'", o.id)
 		if tag.RowsAffected() == 0 {
 			continue
 		}
@@ -200,8 +206,25 @@ func (e *Engine) orderTick() {
 	}
 }
 
+// canPayOrder checks the balances before an order is called.
+func (e *Engine) canPayOrder(o *robo) error {
+	ls := e.lines(o.company, o.phone, "")
+	if len(ls) == 0 {
+		if e.Blocked(o.company, o.client) {
+			return ErrBalance
+		}
+		return nil
+	}
+	_, err := e.quote(o.company, o.client, ls[0].trunk, "orders", "out", o.phone)
+	return err
+}
+
 func (e *Engine) callOrder(o *robo, s *Script) {
-	out := outbound{company: o.company, number: o.phone, source: "order", caller: s.Caller, ring: 35, order: o.id, contact: o.contact, vars: o.Vars()}
+	caller := s.Caller
+	if o.caller != "" {
+		caller = o.caller
+	}
+	out := outbound{company: o.company, number: o.phone, source: "order", caller: caller, ring: 35, order: o.id, client: o.client, contact: o.contact, vars: o.Vars()}
 	out.prepare = func(c *Call) { e.DB.Sys.Exec(e.ctx, "UPDATE orders SET last_call_id=$2 WHERE id=$1", o.id, c.ID) }
 	out.then = func(c *Call) error {
 		g := s.Graph()
@@ -214,7 +237,10 @@ func (e *Engine) callOrder(o *robo, s *Script) {
 		}
 		return e.playFlow(c, g)
 	}
-	e.dialCustomer(out)
+	if c, _ := e.dialCustomer(out); c != nil && c.result == "no_balance" { // it ran out between the check and the call
+		e.DB.Sys.Exec(e.ctx, "UPDATE orders SET status='pending', attempts=greatest(attempts-1,0), hold='balance', next_attempt_at=now()+interval '30 seconds' WHERE id=$1 AND status='calling'", o.id)
+		return
+	}
 	// Still "calling" means that the customer made no choice.
 	var last bool
 	if e.DB.Sys.QueryRow(e.ctx, "UPDATE orders SET status=CASE WHEN attempts>=$2 THEN 'calling' ELSE 'pending' END, next_attempt_at=now()+make_interval(mins=>$3) WHERE id=$1 AND status='calling' RETURNING status='calling'", o.id, s.Attempts, s.Retry).Scan(&last) == nil && last {

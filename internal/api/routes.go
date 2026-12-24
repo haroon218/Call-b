@@ -83,6 +83,8 @@ func (s *Server) routes() {
 	h("POST /api/desk/phone", "agent.use", s.phone)
 	h("POST /api/desk/state", "agent.use", s.setState)
 	h("POST /api/desk/dial", "agent.use", s.dial)
+	h("PUT /api/desk/forwarding", "agent.use", s.forwarding)
+	h("GET /api/missed", "callbacks.view", s.missed)
 	h("GET /api/desk/directory", "agent.use", s.directory)
 	h("POST /api/desk/preview/{id}", "agent.use", s.previewNext)
 	h("DELETE /api/desk/preview/{entry}", "agent.use", s.previewSkip)
@@ -127,6 +129,17 @@ func (s *Server) routes() {
 	h("POST /api/orders/test", "orders.edit", s.orderTest)
 	h("POST /api/orders/{id}/retry", "orders.edit", s.orderRetry)
 
+	// money
+	h("PUT /api/platform/currencies", "super", s.currencySave)
+	h("POST /api/platform/decks/{id}/import", "super", s.ratesImport)
+	h("POST /api/platform/rates/try", "super", s.rateTry)
+	h("GET /api/platform/margin", "super", s.margin)
+	h("GET /api/platform/companies/{id}/ledger", "super", s.companyLedger)
+	h("POST /api/platform/companies/{id}/money", "super", s.companyMoney)
+	h("GET /api/billing", "billing.view", s.billing)
+	h("GET /api/billing/charges", "billing.view", s.charges)
+
+	s.clientRoutes()
 	s.metaRoutes()
 	s.publicRoutes()
 }

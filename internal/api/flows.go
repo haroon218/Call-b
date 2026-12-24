@@ -23,7 +23,7 @@ func refCheck(ctx context.Context, tx pgx.Tx, g *flow.Graph) []flow.Problem {
 		for _, x := range []struct {
 			id        int64
 			table, is string
-		}{{d.Audio, "audio_files", "recording"}, {d.Schedule, "schedules", "schedule"}, {d.Queue, "queues", "queue"}, {d.Extension, "extensions", "extension"}, {d.Template, "wa_templates", "template"}, {d.Flow, "flows", "call flow"}} {
+		}{{d.Audio, "audio_files", "recording"}, {d.Schedule, "schedules", "schedule"}, {d.Queue, "queues", "queue"}, {d.Extension, "extensions", "extension"}, {d.Group, "ring_groups", "ring group"}, {d.Template, "wa_templates", "template"}, {d.Flow, "flows", "call flow"}} {
 			if x.id == 0 {
 				continue
 			}
@@ -142,6 +142,7 @@ func (x *simIO) result(fail string) (string, error) {
 	return "after", nil
 }
 func (x *simIO) Extension(context.Context, int64) (string, error)     { return x.result("no_answer") }
+func (x *simIO) Group(context.Context, int64) (string, error)         { return x.result("no_answer") }
 func (x *simIO) Dial(context.Context, string, string) (string, error) { return x.result("no_answer") }
 func (x *simIO) Voicemail(context.Context, int64, flow.Prompt) error  { return nil }
 func (x *simIO) HTTP(ctx context.Context, m, u string, h []flow.Header, b string) (int, []byte, error) {
