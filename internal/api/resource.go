@@ -25,6 +25,7 @@ type Resource struct {
 	Edit     string   `json:"edit"`
 	Fields   []Field  `json:"fields"`
 	Search   []string `json:"search"`
+	Find     []string `json:"-"` // more SQL texts that the search looks into
 	Order    string   `json:"-"`
 	Extra    string   `json:"-"` // extra select columns, may use t.
 	Where    string   `json:"-"`
@@ -281,10 +282,17 @@ func (s *Server) where(r *http.Request, id *Ident, res *Resource) (where []strin
 		for _, c := range res.Search {
 			or = append(or, "t."+c+" ILIKE "+p)
 		}
+		for _, c := range res.Find {
+			or = append(or, c+" ILIKE "+p)
+		}
 		where = append(where, "("+strings.Join(or, " OR ")+")")
 	}
 	for k, v := range q {
 		n, ok := strings.CutPrefix(k, "f.")
+		if m := res.Marks[v[0]]; ok && n == "is" && m != "" {
+			where = append(where, "("+m+")")
+			continue
+		}
 		f := res.field(n)
 		if !ok || f == nil || f.Kind == "secret" || f.Kind == "virtual" || v[0] == "" {
 			continue

@@ -43,7 +43,7 @@ func (f *fake) HTTP(context.Context, string, string, []Header, string) (int, []b
 }
 func (f *fake) Contact(context.Context, bool, map[string]string) (bool, error) { return true, nil }
 func (f *fake) Tag(context.Context, string) error                              { return nil }
-func (f *fake) Ticket(context.Context, string, string) error                   { return nil }
+func (f *fake) Ticket(context.Context, string, string, int64) error            { return nil }
 func (f *fake) WhatsApp(context.Context, int64, []string) error                { return errors.New("off") }
 func (f *fake) Order(context.Context, string) error                            { return nil }
 func (f *fake) LoadFlow(_ context.Context, id int64) (*Graph, error)           { return f.flows[id], nil }

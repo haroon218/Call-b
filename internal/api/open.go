@@ -77,6 +77,8 @@ var dataSets = []dataSet{
 	{"orders", "Confirmed orders", "Orders that we confirm by phone, and what the customer decided.", "robocall", []dataCol{col("id", "o.id"), col("order_id", "o.external_id"), col("number", "o.number"), pers("name", "o.customer_name"), pers("phone", "o.phone"), col("amount", "o.amount"), col("currency", "o.currency"), col("status", "o.status"), col("attempts", "o.attempts"), stamp("decided_at", "o.decided_at"), stamp("created_at", "o.created_at")}, "orders o", "o.id", "o.created_at"},
 	{"calls", "Calls", "Every call with its result and times.", "calls|dialer", []dataCol{col("id", "c.id"), col("direction", "c.direction"), pers("from", "c.from_number"), pers("to", "c.to_number"), col("via", "c.via"), col("result", "c.result"), col("queue", "(SELECT q.name FROM queues q WHERE q.id=c.queue_id)"), col("agent", "(SELECT u.name FROM users u WHERE u.id=c.agent_id)"), col("outcome", "(SELECT d.name FROM dispositions d WHERE d.id=c.disposition_id)"), col("wait_seconds", "c.wait_seconds"), col("talk_seconds", "c.talk_seconds"), stamp("started_at", "c.started_at"), stamp("ended_at", "c.ended_at")}, "calls c", "c.id", "c.started_at"},
 	{"organizations", "Companies", "The companies your contacts work for.", "crm", []dataCol{col("id", "o.id"), col("name", "o.name"), col("industry", "o.industry"), col("size", "o.size"), col("city", "o.city"), col("website", "o.website"), pers("phone", "o.phone"), pers("email", "o.email"), col("people", "(SELECT count(*) FROM contacts k WHERE k.org_id=o.id)"), pers("own_fields", "o.custom"), stamp("created_at", "o.created_at"), stamp("updated_at", "o.updated_at")}, "organizations o", "o.id", "o.created_at"},
+	{"tickets", "Tickets", "Every ticket with its times and its rating.", "crm", []dataCol{col("id", "t.id"), col("number", "t.number"), pers("subject", "t.subject"), col("status", "t.status"), col("priority", "t.priority"), col("source", "t.source"), col("category", "(SELECT k.name FROM ticket_kinds k WHERE k.id=t.kind_id)"), col("team", "(SELECT m.name FROM ticket_teams m WHERE m.id=t.team_id)"), col("person", "(SELECT u.name FROM users u WHERE u.id=t.assignee_id)"), col("contact_id", "t.contact_id"), pers("email", "t.email"), col("tags", "array_to_string(t.tags,', ')"),
+		stamp("first_answer_at", "t.first_at"), col("missed", "array_to_string(t.late,', ')"), col("reopened", "t.reopened"), col("rating", "t.rating"), pers("rating_text", "t.rating_text"), pers("own_fields", "t.custom"), stamp("solved_at", "t.resolved_at"), stamp("created_at", "t.created_at")}, "tickets t", "t.id", "t.created_at"},
 	{"deals", "Deals", "Your sales pipeline.", "crm", []dataCol{col("id", "d.id"), col("title", "d.title"), col("pipeline", "(SELECT p.name FROM pipelines p WHERE p.id=g.pipeline_id)"), col("stage", "g.name"), col("result", "g.kind"), col("amount", "d.amount"), col("currency", "d.currency"), col("contact_id", "d.contact_id"), col("organization_id", "d.org_id"), col("owner", "(SELECT u.name FROM users u WHERE u.id=d.owner_id)"), col("lost_reason", "(SELECT r.name FROM lost_reasons r WHERE r.id=d.lost_reason_id)"), pers("own_fields", "d.custom"), stamp("created_at", "d.created_at"), stamp("closed_at", "d.closed_at")}, "deals d JOIN stages g ON g.id=d.stage_id", "d.id", "d.created_at"},
 }
 
@@ -1078,6 +1080,18 @@ func chatText(event string, data json.RawMessage) string {
 		return who + " is now with " + v("user") + "."
 	case "lead.late":
 		return "Nobody has called " + who + " yet."
+	case "ticket.created":
+		return "New ticket " + v("number") + ": " + v("subject")
+	case "ticket.replied":
+		return who + " wrote in " + v("number") + ": " + v("text")
+	case "ticket.answered":
+		return v("by") + " answered " + v("number") + ", " + v("subject")
+	case "ticket.late":
+		return "Late: " + v("number") + ", " + v("subject")
+	case "ticket.resolved":
+		return "Solved: " + v("number") + ", " + v("subject")
+	case "ticket.rated":
+		return who + " gave " + v("rating") + " of 5 for " + v("number") + ". " + v("text")
 	case "meeting.booked":
 		return "New meeting with " + who + ", " + v("when")
 	case "meeting.moved":

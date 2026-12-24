@@ -245,14 +245,14 @@ func (x *callIO) Tag(ctx context.Context, tag string) error {
 	return nil
 }
 
-func (x *callIO) Ticket(ctx context.Context, subject, body string) error {
+func (x *callIO) Ticket(ctx context.Context, subject, body string, kind int64) error {
 	x.c.mu.Lock()
 	id := x.c.contact
 	x.c.mu.Unlock()
 	if subject == "" {
 		subject = "Call from " + x.c.Outside()
 	}
-	x.e.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,subject,body,contact_id,call_id) VALUES($1,$2,$3,nullif($4,0),$5)", x.c.Company, subject, body, id, x.c.ID)
+	x.e.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,subject,body,contact_id,call_id,source,kind_id) VALUES($1,$2,$3,nullif($4,0),$5,'flow',(SELECT id FROM ticket_kinds WHERE id=$6 AND company_id=$1))", x.c.Company, subject, body, id, x.c.ID, kind)
 	return nil
 }
 

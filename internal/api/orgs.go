@@ -38,7 +38,7 @@ func (s *Server) organization(r *http.Request, id *Ident) (any, error) {
 		out["items"], err = db.List(ctx, tx, `SELECT * FROM (
 			SELECT 'call' AS type,c.id,c.started_at AS at,c.direction AS a,c.result AS b,coalesce(c.notes,'') AS text,(SELECT name FROM users u WHERE u.id=c.agent_id) AS by,c.talk_seconds AS n,k.id AS contact_id,k.name AS contact FROM calls c JOIN contacts k ON k.id=c.contact_id WHERE k.org_id=$1
 			UNION ALL SELECT 'note',t.id,t.created_at,'','',t.body,(SELECT name FROM users u WHERE u.id=t.user_id),0,k.id,k.name FROM notes t JOIN contacts k ON k.id=t.contact_id WHERE k.org_id=$1
-			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0,k.id,k.name FROM tickets t JOIN contacts k ON k.id=t.contact_id WHERE k.org_id=$1 AND $2::boolean
+			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,`+ticketRef+`||' '||t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0,k.id,k.name FROM tickets t JOIN contacts k ON k.id=t.contact_id WHERE t.merged_into IS NULL AND k.org_id=$1 AND $2::boolean
 			UNION ALL SELECT 'task',t.id,coalesce(t.done_at,t.due_at,t.created_at),t.kind,CASE WHEN t.done_at IS NULL THEN 'open' ELSE 'done' END,t.title,(SELECT name FROM users u WHERE u.id=t.assignee_id),0,k.id,k.name FROM tasks t JOIN contacts k ON k.id=t.contact_id WHERE k.org_id=$1
 		) x ORDER BY at DESC LIMIT 150`, n, tickets)
 		return

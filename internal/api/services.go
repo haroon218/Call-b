@@ -816,7 +816,8 @@ func (s *Server) known(ctx context.Context, a *metaAccount, c *conv, svc *servic
 		}
 	}
 	if svc.Ticket {
-		s.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,contact_id,subject,body,assignee_id) VALUES($1,$2,$3,$4,$5)", a.Company, *c.contact, cutRunes(title, 300), strings.TrimPrefix(svc.summary(d), "Is this correct?\n\n"), svc.Notify)
+		s.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,contact_id,subject,body,assignee_id,source,conversation_id) VALUES($1,$2,$3,$4,$5,'chat',$6)", a.Company, *c.contact, cutRunes(title, 300), strings.TrimPrefix(svc.summary(d), "Is this correct?\n\n"), svc.Notify, c.id)
+		s.wakeTickets()
 		s.changed("tickets", a.Company)
 	}
 }

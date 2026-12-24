@@ -107,6 +107,9 @@ type outMail struct {
 	FromName, Reply  string
 	By, Deal         int64     // who wrote it
 	At               time.Time // not before
+	ID, After        string    // the number of this email and of the one it answers
+	Refs             []string
+	Ticket           int64
 }
 
 var errNoMail = errors.New("no mail server is set up")
@@ -157,8 +160,11 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if m.CC == nil {
 		m.CC = []string{}
 	}
-	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now())) ON CONFLICT DO NOTHING`,
-		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At)
+	if m.Refs == nil {
+		m.Refs = []string{}
+	}
+	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,ticket_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,nullif($23,0)) ON CONFLICT DO NOTHING`,
+		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.Ticket)
 	if err == nil {
 		select {
 		case s.mailWake <- struct{}{}:
@@ -195,12 +201,14 @@ type waitingMail struct {
 	CC                              []string
 	FromName, Reply                 string
 	Contact                         int64
+	After                           string
+	Refs                            []string
 }
 
 func (s *Server) mailTick(ctx context.Context) {
 	for {
 		rows, err := s.DB.Sys.Query(ctx, `UPDATE emails e SET attempts=attempts+1,next_attempt_at=now()+interval '5 minutes' WHERE id IN (SELECT id FROM emails WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
-			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts,cc,from_name,reply_to,coalesce(contact_id,0)`)
+			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts,cc,from_name,reply_to,coalesce(contact_id,0),in_reply_to,refs`)
 		if err != nil {
 			slog.Error("emails", "err", err)
 			return
@@ -253,8 +261,9 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 				return mail.Permanent{Err: err}
 			}
 		}
-		msg := mail.Message{ID: m.MessageID, To: []string{m.To}, Cc: m.CC, Subject: m.Subject, Headers: map[string]string{}}
-		if m.Kind != "personal" {
+		msg := mail.Message{ID: m.MessageID, To: []string{m.To}, Cc: m.CC, Subject: m.Subject, InReplyTo: m.After, References: m.Refs, Headers: map[string]string{}}
+		typed := m.Kind == "personal" || m.Kind == "ticket" // a person wrote it
+		if !typed {
 			msg.Headers["Auto-Submitted"] = "auto-generated"
 		}
 		for _, f := range m.Files {
@@ -282,7 +291,7 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 			}
 		}
 		body := m.Body
-		if m.Kind == "personal" {
+		if typed {
 			msg.Text, msg.HTML = body+"\n", plainHTML(body)
 			return mail.Send(ctx, a, msg, time.Now())
 		}

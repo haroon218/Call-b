@@ -167,12 +167,12 @@ func (x *simIO) Contact(_ context.Context, _ bool, v map[string]string) (bool, e
 	}
 	return x.known, nil
 }
-func (x *simIO) Tag(context.Context, string) error               { return nil }
-func (x *simIO) Ticket(context.Context, string, string) error    { return nil }
-func (x *simIO) WhatsApp(context.Context, int64, []string) error { return nil }
-func (x *simIO) Order(context.Context, string) error             { return nil }
-func (x *simIO) Wait(context.Context, time.Duration) error       { return nil }
-func (x *simIO) Hangup(context.Context) error                    { return errSimEnd }
+func (x *simIO) Tag(context.Context, string) error                   { return nil }
+func (x *simIO) Ticket(context.Context, string, string, int64) error { return nil }
+func (x *simIO) WhatsApp(context.Context, int64, []string) error     { return nil }
+func (x *simIO) Order(context.Context, string) error                 { return nil }
+func (x *simIO) Wait(context.Context, time.Duration) error           { return nil }
+func (x *simIO) Hangup(context.Context) error                        { return errSimEnd }
 func (x *simIO) Trace(id, typ, port, note string) {
 	x.Steps = append(x.Steps, M{"kind": "step", "node": id, "type": typ, "port": port, "text": note})
 }

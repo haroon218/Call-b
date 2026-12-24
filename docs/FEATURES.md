@@ -153,6 +153,22 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 
 Sources: [Dynamics 365 lead distribution](https://learn.microsoft.com/en-us/dynamics365/sales/understand-lead-distributions-assignment-rules) · [RealGeeks lead assignment](https://support.realgeeks.com/Lead-Assignment) · [monday.com lead routing](https://monday.com/blog/crm-and-sales/automated-lead-routing/) · [LeadSquared lead routing](https://www.leadsquared.com/learn/sales/lead-routing-guide/) · [Zoho calendar booking](https://help.zoho.com/portal/en/kb/crm/collaborate-and-increase-team-productivity/calendar-management/articles/calendar-booking) · [Nutshell scheduler](https://www.nutshell.com/features/meeting-scheduler)
 
+## Tickets
+| Feature | State |
+|---|---|
+| Emails become tickets: a mailbox that is read (IMAP), or emails that a mail service forwards | ✅ |
+| Answers find their ticket by the number inside the email, never by the subject of a stranger; absences, newsletters and mail loops are recognised | ✅ |
+| A page for customers without an account, also inside a website: write, add files, follow, answer, rate | ✅ |
+| Tickets also from calls, chats, call flows, the AI, automations and other systems | ✅ |
+| One page for a ticket: emails, chat, notes and what happened; ready texts, files, copies, drafts and summary by the AI; who else is there | ✅ |
+| Teams that share new tickets out by turns or by load, only to people who are there, with a limit | ✅ |
+| Categories, own fields, and rules that sort new tickets | ✅ |
+| Answer times by priority in the opening hours: first answer, next answer, solution; steps before and after they are over | ✅ |
+| Join tickets, open again, follow-up tickets, reminders and closing when the customer is silent | ✅ |
+| Report: speed, answer times kept, ratings, categories, teams, people, age of open tickets | ✅ |
+
+Sources: [Zendesk answer times](https://support.zendesk.com/hc/en-us/articles/4408829459866-Defining-SLA-policies) · [how they work](https://support.zendesk.com/hc/en-us/articles/5600997516058-About-SLA-policies-and-how-they-work) · [pausing the clock](https://support.zendesk.com/hc/en-us/articles/4408825745690-Can-I-pause-the-SLA-timer-or-reset-it-under-certain-conditions) · [GitLab support metrics](https://handbook.gitlab.com/handbook/security/customer-support-operations/zendesk/metrics-definitions/) · [Freshdesk ticketing](https://www.freshworks.com/freshdesk/ticketing/) · [emails in the wrong ticket](https://support.zendesk.com/hc/en-us/articles/4408821051034-Why-do-emails-thread-to-the-wrong-ticket) · [Auto-Submitted](https://docs.whmcs.com/troubleshooting/troubleshoot-the-support-system/ticket-replies/auto-submitted-header-errors) · [mail loops](https://community.intercom.com/proactive-support-11/autoresponder-emails-from-customers-creating-ticket-loops-10850) · [numbers in emails](https://community.hubspot.com/t/help-desk-email-channel-should-issue-and-parse-its-own-thread-identifier/157990)
+
 ## Sources
 [Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·

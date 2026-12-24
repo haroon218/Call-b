@@ -217,7 +217,7 @@ func init() {
 		Empty: "Contacts appear here when you add them, import a list, or when someone calls or messages you.",
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
-			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "api").D("manual").L(),
+			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "email", "api").D("manual").L(),
 			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
 		After: func(h *hook) error {
 			if h.New || h.Vals["phone"] != nil {
@@ -306,12 +306,6 @@ func init() {
 		}})
 	define(&Resource{Name: "tasks", Label: "Tasks", One: "task", Table: "tasks", View: "contacts.view", Edit: "contacts.edit", Search: []string{"title"}, Order: "t.done_at NULLS FIRST, t.due_at NULLS LAST", Empty: "Nothing to do. Add a task or a call-back reminder.",
 		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("title", "Task", "text").R().L(), f("kind", "Type", "enum").E("call", "email", "meeting", "todo").D("call").L(), f("due_at", "Due", "ts").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("done_at", "Done", "ts"), f("notes", "Notes", "long")}})
-	define(&Resource{Name: "tickets", Label: "Tickets", One: "ticket", Table: "tickets", View: "tickets.view", Edit: "tickets.edit", Search: []string{"subject", "body"}, Empty: "No tickets. Agents can open one during a call.",
-		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone", Fields: []Field{f("subject", "Subject", "text").R().L(), f("status", "Status", "enum").E("open", "waiting", "resolved").D("open").L(), f("priority", "Priority", "enum").E("low", "normal", "high", "urgent").D("normal").L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("assignee_id", "Assigned to", "ref").To("users").L(), f("body", "Details", "long"), f("created_at", "Opened", "ts").RO().L(), f("custom", "Extra fields", "json")},
-		After: func(h *hook) error {
-			_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now(), resolved_at=CASE WHEN status='resolved' THEN coalesce(resolved_at,now()) END WHERE id=$1", h.Row)
-			return err
-		}})
 	define(&Resource{Name: "notes", Label: "Notes", One: "note", Table: "notes", View: "contacts.view", Edit: "contacts.edit", Empty: "No notes yet.",
 		Fields: []Field{f("contact_id", "Contact", "ref").To("contacts").R().O(), f("body", "Note", "long").R().L(), f("user_id", "By", "ref").To("users").RO().L(), f("created_at", "Written", "ts").RO().L()},
 		After: func(h *hook) error {
@@ -747,11 +741,11 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "ai_call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "ai_call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}
 
-var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels"}
+var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

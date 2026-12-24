@@ -54,36 +54,37 @@ type Save struct {
 // Data is the union of all node settings.
 type Data struct {
 	Prompt
-	Timeout   int      `json:"timeout"`
-	Tries     int      `json:"tries"`
-	Options   []Option `json:"options"`
-	Var       string   `json:"var"`
-	Max       int      `json:"max_digits"`
-	Op        string   `json:"op"`
-	Value     string   `json:"value"`
-	Cases     []string `json:"cases"`
-	Schedule  int64    `json:"schedule_id"`
-	Queue     int64    `json:"queue_id"`
-	Priority  int      `json:"priority"`
-	Extension int64    `json:"extension_id"`
-	Group     int64    `json:"group_id"`
-	Number    string   `json:"number"`
-	CallerID  string   `json:"caller_id"`
-	Method    string   `json:"method"`
-	URL       string   `json:"url"`
-	Headers   []Header `json:"headers"`
-	Body      string   `json:"body"`
-	Save      []Save   `json:"save"`
-	Create    bool     `json:"create"`
-	Tag       string   `json:"tag"`
-	Subject   string   `json:"subject"`
-	Template  int64    `json:"template_id"`
-	Vars      []string `json:"vars"`
-	Percent   int      `json:"percent"`
-	Status    string   `json:"status"`
-	Flow      int64    `json:"flow_id"`
-	Agent     int64    `json:"agent_id"`
-	Seconds   int      `json:"seconds"`
+	Timeout    int      `json:"timeout"`
+	Tries      int      `json:"tries"`
+	Options    []Option `json:"options"`
+	Var        string   `json:"var"`
+	Max        int      `json:"max_digits"`
+	Op         string   `json:"op"`
+	Value      string   `json:"value"`
+	Cases      []string `json:"cases"`
+	Schedule   int64    `json:"schedule_id"`
+	Queue      int64    `json:"queue_id"`
+	Priority   int      `json:"priority"`
+	Extension  int64    `json:"extension_id"`
+	Group      int64    `json:"group_id"`
+	Number     string   `json:"number"`
+	CallerID   string   `json:"caller_id"`
+	Method     string   `json:"method"`
+	URL        string   `json:"url"`
+	Headers    []Header `json:"headers"`
+	Body       string   `json:"body"`
+	Save       []Save   `json:"save"`
+	Create     bool     `json:"create"`
+	Tag        string   `json:"tag"`
+	Subject    string   `json:"subject"`
+	Template   int64    `json:"template_id"`
+	Vars       []string `json:"vars"`
+	Percent    int      `json:"percent"`
+	Status     string   `json:"status"`
+	Flow       int64    `json:"flow_id"`
+	Agent      int64    `json:"agent_id"`
+	Seconds    int      `json:"seconds"`
+	TicketKind int64    `json:"ticket_kind_id"`
 }
 
 // IO is what a flow can do to a call. The engine implements it for real calls, the simulator for tests.
@@ -104,7 +105,7 @@ type IO interface {
 	HTTP(ctx context.Context, method, url string, headers []Header, body string) (status int, reply []byte, err error)
 	Contact(ctx context.Context, create bool, vars map[string]string) (known bool, err error)
 	Tag(ctx context.Context, tag string) error
-	Ticket(ctx context.Context, subject, body string) error
+	Ticket(ctx context.Context, subject, body string, kind int64) error
 	WhatsApp(ctx context.Context, template int64, vars []string) error
 	Order(ctx context.Context, status string) error
 	LoadFlow(ctx context.Context, id int64) (*Graph, error)
@@ -521,7 +522,7 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 	case "tag":
 		return "next", d.Tag, io.Tag(ctx, Fill(d.Tag, vars))
 	case "ticket":
-		return "next", d.Subject, io.Ticket(ctx, Fill(d.Subject, vars), Fill(d.Body, vars))
+		return "next", d.Subject, io.Ticket(ctx, Fill(d.Subject, vars), Fill(d.Body, vars), d.TicketKind)
 	case "whatsapp":
 		vs := make([]string, len(d.Vars))
 		for i, v := range d.Vars {

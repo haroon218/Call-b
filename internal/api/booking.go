@@ -262,6 +262,8 @@ func (s *Server) bookShow(w http.ResponseWriter, d M, code int) error {
 	return bookTmpl.Execute(w, d)
 }
 
+var numberOK = regexp.MustCompile(`^\+?[0-9]{7,20}$`)
+
 func zoneOK(z string) bool {
 	if z == "" || z == "Local" || len(z) > 60 {
 		return false
@@ -443,7 +445,7 @@ func (s *Server) bookingRoutes() {
 		if g.Name == "" {
 			return again("Enter your name.")
 		}
-		if n := NormPhone(g.Phone, s.countryOf(ctx, p.Company)); p.NeedPhone && (len(n) < 7 || len(n) > 20 || !regexp.MustCompile(`^\+?[0-9]+$`).MatchString(n)) {
+		if n := NormPhone(g.Phone, s.countryOf(ctx, p.Company)); p.NeedPhone && !numberOK.MatchString(n) {
 			return again("Enter your phone number with the area code.")
 		}
 		if g.Email != "" || p.NeedEmail {

@@ -74,6 +74,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.taskMails)
 	go s.loop(ctx, time.Minute, nil, s.stuckDeals)
 	go s.loop(ctx, 4*time.Second, s.leadWake, s.leadTick)
+	go s.loop(ctx, 5*time.Second, s.ticketWake, s.ticketTick)
+	go s.loop(ctx, 3*time.Second, s.boxWake, s.boxTick)
 	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
 	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
@@ -266,7 +268,8 @@ type action struct {
 	Amount   float64  `json:"amount"`
 	Points   int      `json:"points"`
 	Sequence int64    `json:"sequence_id"`
-	To       string   `json:"to"` // an email goes to: contact, person or address
+	Kind     int64    `json:"kind_id"` // category of a ticket
+	To       string   `json:"to"`      // an email goes to: contact, person or address
 	Address  string   `json:"address"`
 	Subject  string   `json:"subject"`
 }
@@ -435,7 +438,7 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		case "create_task":
 			return one("", "INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id) VALUES($1,$2,'call',$3,$4,$5)", company, text, due, cid, user)
 		case "create_ticket":
-			return one("", "INSERT INTO tickets(company_id,subject,contact_id,assignee_id) VALUES($1,$2,$3,$4)", company, text, cid, user)
+			return one("", "INSERT INTO tickets(company_id,subject,contact_id,assignee_id,source,kind_id) VALUES($1,$2,$3,$4,'automation',(SELECT id FROM ticket_kinds WHERE id=$5 AND company_id=$1))", company, text, cid, user, a.Kind)
 		case "create_deal":
 			cur := "USD"
 			s.DB.Sys.QueryRow(ctx, "SELECT coalesce(nullif(settings->>'currency',''),'USD') FROM companies WHERE id=$1", company).Scan(&cur)

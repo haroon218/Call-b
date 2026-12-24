@@ -18,7 +18,7 @@ import (
 
 // New contacts without an owner wait in lead_waiting. A rule of the company gives each of them to a person, and watches that somebody gets in touch in time.
 
-var leadSources = []string{"call", "whatsapp", "messenger", "instagram", "leadads", "order", "api", "manual", "import"}
+var leadSources = []string{"call", "whatsapp", "messenger", "instagram", "leadads", "order", "email", "api", "manual", "import"}
 
 type leadPerson struct {
 	User   int64 `json:"user_id"`
@@ -146,7 +146,7 @@ func (s *Server) giveLead(ctx context.Context, company, contact, rule int64, why
 		for i := range rules {
 			ru := &rules[i]
 			if rule == 0 {
-				if len(ru.Sources) == 0 && (source == "import" || source == "manual") || len(ru.Sources) > 0 && !slices.Contains(ru.Sources, source) {
+				if len(ru.Sources) == 0 && (source == "import" || source == "manual" || source == "email") || len(ru.Sources) > 0 && !slices.Contains(ru.Sources, source) {
 					continue
 				}
 				if conds, err := parseConds(string(ru.Conds)); err != nil {

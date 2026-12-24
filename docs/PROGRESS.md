@@ -97,6 +97,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 52 Email: mail server of the platform and of a company, invitations, forgotten password, alerts, log
 - [x] 53 CRM: companies, several pipelines, own fields, lost reasons, stuck deals, saved views
 - [x] 54 CRM: lead rules, change many lines at once, email from the contact, calendar, booking pages, two reports
+- [x] 55 Tickets: from emails (IMAP or forwarded), the support page, calls, chats and the API; one page with the whole conversation; teams, categories, rules, answer times with escalation, joining, ratings, report
 - [ ] 55 Tickets: reply targets, categories, email into tickets, escalation
 - [ ] 56 Calls: transcript, summary, word search and automatic scoring of every call
 - [ ] 57 Calls: staff forecast, leave requests, leaderboard, alerts

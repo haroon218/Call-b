@@ -164,8 +164,8 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 		run("UPDATE deals d SET lost_reason_id=(SELECT id FROM lost_reasons r WHERE r.company_id=$1 ORDER BY (r.id+d.id)%5 LIMIT 1) FROM stages g WHERE g.id=d.stage_id AND g.kind='lost' AND d.company_id=$1", co)
 		for i := range 9 {
 			run("INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id) VALUES($1,$2,$3,now()+make_interval(hours=>$4),$5,$6)", co, []string{"Send fabric samples", "Call about delivery day", "Confirm measurements"}[i%3], []string{"todo", "call", "meeting"}[i%3], i*5-6, cs[i], users[i%len(users)])
-			run("INSERT INTO tickets(company_id,subject,body,status,priority,contact_id,assignee_id) VALUES($1,$2,'Reported by phone.',$3,$4,$5,$6)", co, []string{"Drawer does not close", "Wrong colour delivered", "Invoice needs a tax number"}[i%3], []string{"open", "waiting", "resolved"}[i%3], []string{"normal", "high", "urgent", "low"}[i%4], cs[i+10], users[i%len(users)])
 		}
+		seedTickets(run, ins, co, adm, sch, users, cs, names)
 		for i, p := range []struct {
 			N     string
 			Price int

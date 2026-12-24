@@ -37,6 +37,8 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 	}
 	extra := "''"
 	switch res.Name {
+	case "tickets":
+		extra = ticketRef
 	case "stages":
 		extra = "(SELECT p.name FROM pipelines p WHERE p.id=t.pipeline_id)"
 	case "organizations":
@@ -85,7 +87,7 @@ func (s *Server) search(r *http.Request, id *Ident) (any, error) {
 		parts = append(parts, "(SELECT 'deal',id,title,amount::text FROM deals WHERE title ILIKE $1 LIMIT 5)")
 	}
 	if id.Can("tickets.view") {
-		parts = append(parts, "(SELECT 'ticket',id,subject,status FROM tickets WHERE subject ILIKE $1 LIMIT 5)")
+		parts = append(parts, "(SELECT 'ticket',t.id,"+ticketRef+"||' '||t.subject,t.status FROM tickets t WHERE t.merged_into IS NULL AND (t.subject ILIKE $1 OR "+ticketRef+" ILIKE $1 OR t.email ILIKE $1) ORDER BY t.id DESC LIMIT 5)")
 	}
 	if id.Can("orders.view") {
 		parts = append(parts, "(SELECT 'order',id,number||' '||customer_name,status FROM orders WHERE number ILIKE $1 OR customer_name ILIKE $1 OR phone ILIKE $1 LIMIT 5)")
@@ -121,7 +123,7 @@ func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
 		out["items"], err = db.List(ctx, tx, `SELECT * FROM (
 			SELECT 'call' AS type,c.id,c.started_at AS at,c.direction AS a,c.result AS b,coalesce(c.notes,'') AS text,(SELECT name FROM users u WHERE u.id=c.agent_id) AS by,c.talk_seconds AS n FROM calls c WHERE c.contact_id=$1
 			UNION ALL SELECT 'note',t.id,t.created_at,'','',t.body,(SELECT name FROM users u WHERE u.id=t.user_id),0 FROM notes t WHERE t.contact_id=$1
-			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tickets t WHERE t.contact_id=$1
+			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,`+ticketRef+`||' '||t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tickets t WHERE t.merged_into IS NULL AND t.contact_id=$1
 			UNION ALL SELECT 'email',e.id,coalesce(e.sent_at,CASE WHEN e.status='pending' AND e.attempts=0 THEN e.next_attempt_at END,e.created_at),CASE WHEN e.status='pending' AND e.attempts=0 AND e.next_attempt_at>now() THEN 'waiting' ELSE e.status END,e.subject,left(e.body,600),coalesce((SELECT name FROM users u WHERE u.id=e.by_user_id),''),0 FROM emails e WHERE e.contact_id=$1 AND e.kind IN ('personal','bulk','automation','meeting') AND (e.user_id IS NULL)
 			UNION ALL SELECT 'meeting',m.id,m.starts_at,m.kind,m.status,m.title,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM meetings m WHERE m.contact_id=$1
 			UNION ALL SELECT 'deal',d.id,d.created_at,(SELECT name FROM stages s WHERE s.id=d.stage_id),d.currency,d.title,(SELECT name FROM users u WHERE u.id=d.owner_id),d.amount FROM deals d WHERE d.contact_id=$1
@@ -651,6 +653,11 @@ func (s *Server) home(r *http.Request, id *Ident) (any, error) {
 		}
 		if id.moduleOn("crm") && id.Can("contacts.view") {
 			if out["meetings"], err = db.List(ctx, tx, "SELECT m.id,m.title,m.kind,m.starts_at,m.ends_at,m.contact_id,coalesce(k.name,m.guest->>'name') AS contact FROM meetings m LEFT JOIN contacts k ON k.id=m.contact_id WHERE (m.user_id=$1 OR $1=ANY(m.others)) AND m.status='planned' AND m.ends_at>now() AND m.starts_at<date_trunc('day',now() AT TIME ZONE $2)::timestamp AT TIME ZONE $2+interval '2 days' ORDER BY m.starts_at LIMIT 6", id.User, s.zone(ctx, id.Company)); err != nil {
+				return
+			}
+		}
+		if id.moduleOn("crm") && id.Can("tickets.view") {
+			if out["tickets"], err = db.List(ctx, tx, "SELECT t.id,"+ticketRef+" AS ref,t.subject,t.priority,"+ticketDue+" AS due_at,k.name AS contact FROM tickets t LEFT JOIN contacts k ON k.id=t.contact_id WHERE t.assignee_id=$1 AND t.merged_into IS NULL AND t.status='open' ORDER BY due_at NULLS LAST,t.last_at DESC LIMIT 5", id.User); err != nil {
 				return
 			}
 		}

@@ -70,7 +70,7 @@ func init() {
 
 type aiInput struct{ Name, About string }
 
-var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "payment_link", "track_parcel", "pass_to", "confirm_request", "end_call", "order_decision", "verify_caller"}
+var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "my_tickets", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "payment_link", "track_parcel", "pass_to", "confirm_request", "end_call", "order_decision", "verify_caller"}
 
 func (s *Server) aiRoutes() {
 	h := s.handle
@@ -1025,11 +1025,26 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 	}
 	if on("crm") {
 		if g.Ticket {
-			l = append(l, ai.Tool{Name: "open_ticket", About: "Opens a support ticket for a problem that a colleague must solve later.", Props: M{"subject": str("short title in English"), "details": str("what happened, in English")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
-				var q struct{ Subject, Details string }
+			props := M{"subject": str("short title in English"), "details": str("what happened, in English")}
+			var kinds []string
+			if s.DB.Sys.QueryRow(ctx, "SELECT array_agg(name ORDER BY position,name) FROM ticket_kinds WHERE company_id=$1 AND enabled", g.Company).Scan(&kinds); len(kinds) > 0 {
+				props["category"] = M{"type": "string", "enum": kinds, "description": "what it is about"}
+			}
+			if w.c != nil && w.c.contact != nil {
+				l = append(l, ai.Tool{Name: "my_tickets", About: "Shows the support tickets that this customer already has, and how far they are. Use it before you open another one for the same problem.", Props: M{}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
+					out, err := db.List(ctx, s.DB.Sys, "SELECT "+ticketRef+" AS number,t.subject,t.status,t.created_at::date AS opened,(SELECT i.body FROM ticket_items i WHERE i.ticket_id=t.id AND i.kind='out' ORDER BY i.id DESC LIMIT 1) AS last_answer FROM tickets t WHERE t.company_id=$1 AND t.contact_id=$2 AND t.merged_into IS NULL ORDER BY t.id DESC LIMIT 5", g.Company, *w.c.contact)
+					if err != nil || string(out) == "[]" {
+						return text("This customer has no tickets."), err
+					}
+					return text(string(out)), nil
+				}})
+			}
+			l = append(l, ai.Tool{Name: "open_ticket", About: "Opens a support ticket for a problem that a colleague must solve later.", Props: props, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
+				var q struct{ Subject, Details, Category string }
 				json.Unmarshal(in, &q)
 				return w.once(ctx, func() error {
-					_, err := s.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,contact_id,subject,body) VALUES($1,$2,$3,$4)", g.Company, w.c.contact, cutRunes(first(q.Subject, "From chat"), 300), cutRunes(q.Details, 5000))
+					_, err := s.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,contact_id,subject,body,source,conversation_id,kind_id) VALUES($1,$2,$3,$4,'ai',nullif($5,0),(SELECT id FROM ticket_kinds WHERE company_id=$1 AND enabled AND lower(name)=lower($6)))", g.Company, w.c.contact, cutRunes(first(q.Subject, "From chat"), 300), cutRunes(q.Details, 5000), w.c.id, q.Category)
+					s.wakeTickets()
 					s.changed("tickets", g.Company)
 					return err
 				})
