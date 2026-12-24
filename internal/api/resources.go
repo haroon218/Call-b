@@ -259,8 +259,10 @@ func init() {
 			if p := h.str("secret"); p != "" && len(p) < 12 {
 				return badField("secret", "Use at least 12 characters. Weak SIP passwords are attacked within hours.")
 			}
-			if !h.New {
-				h.S.DB.Sys.Exec(h.R.Context(), "DELETE FROM ps_contacts WHERE endpoint=(SELECT endpoint_id FROM extensions WHERE id=$1 AND company_id=$2)", h.Row, h.ID.Company)
+			if !h.New { // a phone signs in again only when its way in changes, not when someone forwards their calls
+				kind, _ := h.Vals["kind"].(string)
+				on, set := h.Vals["enabled"].(bool)
+				h.S.DB.Sys.Exec(h.R.Context(), "DELETE FROM ps_contacts WHERE endpoint=(SELECT endpoint_id FROM extensions WHERE id=$1 AND company_id=$2 AND ($3 OR $4 OR ($5<>'' AND kind<>$5)))", h.Row, h.ID.Company, h.str("secret") != "", set && !on, kind)
 			}
 			return nil
 		},

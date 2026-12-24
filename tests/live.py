@@ -69,6 +69,7 @@ def setup():
       if exts[n]["kind"] != "sip": api("admin", "PATCH", f"/r/extensions/{exts[n]['id']}", {"kind": "sip", "secret": PHONE_PW})
     if not all(agent(u)["registered"] for u in AG): subprocess.run([ROOT + "/tests/world/up.sh", PHONE_PW], check=True, stdout=subprocess.DEVNULL)
     wait("the desk phones to register", lambda: all(agent(u)["registered"] for u in AG), 30)
+    pbx("pjsip qualify t1"); wait("the trunk to be reachable", lambda: any("t1/" in l and "Avail" in l for l in pbx("pjsip show contacts").splitlines()), 30)
     sql("""UPDATE schedules SET weekly='{"1":[["00:00","24:00"]],"2":[["00:00","24:00"]],"3":[["00:00","24:00"]],"4":[["00:00","24:00"]],"5":[["00:00","24:00"]],"6":[["00:00","24:00"]],"7":[["00:00","24:00"]]}' WHERE company_id=1""")
     quiet()
 
@@ -265,6 +266,85 @@ def t_power():
         n = int(wait("one with the agent", lambda: next((str(v["id"]) for v in api("admin", "GET", "/floor")["calls"] if v["status"] == "talking"), None), 20))
         wait("the others to be told", lambda: int(sql(f"SELECT count(*) FROM calls WHERE campaign_id={c} AND result='abandoned'")) == 2, 40); assert view(n), "the first conversation goes on"; act("bilal", n, "hangup"); ended(n)
     finally: api("admin", "POST", f"/campaigns/{c}/act/pause"); state("bilal", "offline")
+
+def ext_of(u): return next(e for e in api("admin", "GET", "/r/extensions?size=200")["rows"] if e["number"] == AG[u])
+PLAIN = {"dnd": False, "fwd_always": "", "fwd_busy": "", "fwd_no_answer": "", "fwd_offline": "", "also_ring": ""}
+def forwarding(u, **kw): api("admin", "PATCH", f"/r/extensions/{ext_of(u)['id']}", {**PLAIN, **kw})
+def inside_call(frm, to): a = last_id(); world(f"channel originate PJSIP/{to}@e{frm} extension stay@phone"); return new_call(a)
+
+def t_forward():
+    "Forwarding: always to a colleague, on do not disturb to a mobile, a circle of two people ends, and phone codes"
+    quiet(); state("bilal", "available"); state("ayesha", "available")
+    try:
+        forwarding("bilal", fwd_always="102"); n = inside_call("103", "101"); status(n, "talking"); assert "forwarded" in events(n), events(n); assert agent("ayesha")["state"] == "on_call" and agent("bilal")["state"] == "available"
+        world("channel request hangup all"); ended(n)
+        forwarding("bilal", dnd=True, fwd_busy="923005551047"); n = inside_call("103", "101"); status(n, "talking"); assert "forwarded" in events(n); world("channel request hangup all"); ended(n)
+        forwarding("bilal", fwd_always="102"); forwarding("ayesha", fwd_always="101"); n = inside_call("103", "101"); wait("the circle to end", lambda: "forward_loop" in (events(n) or ""), 15); world("channel request hangup all"); ended(n)
+        forwarding("bilal"); forwarding("ayesha")
+        x = lambda: ext_of("bilal"); world("channel originate PJSIP/*78@e101 extension stay@phone"); wait("*78", lambda: x()["dnd"]); time.sleep(3); world("channel originate PJSIP/*79@e101 extension stay@phone"); wait("*79", lambda: not x()["dnd"])
+        time.sleep(3); world("channel originate PJSIP/*72102@e101 extension stay@phone"); wait("*72", lambda: x()["fwd_always"] == "102"); time.sleep(3); world("channel originate PJSIP/*73@e101 extension stay@phone"); wait("*73", lambda: x()["fwd_always"] == "")
+        c, _ = api("bilal", "PUT", "/desk/forwarding", {"fwd_always": "101"}, ok=False); assert c == 400, "forwarding to itself"
+    finally: world("channel request hangup all"); forwarding("bilal"); forwarding("ayesha")
+
+def t_group():
+    "Ring groups: all together, one after the other, nobody there goes on to a queue; and the mobile that rings along"
+    quiet(); state("bilal", "available"); state("ayesha", "available"); num = next(n for n in api("admin", "GET", "/r/numbers")["rows"] if n["number"] == "922135550101")
+    sql("DELETE FROM ring_groups WHERE name='live group'"); g = api("admin", "POST", "/r/ring_groups", {"name": "live group", "number": "690", "strategy": "all", "ring_seconds": 8})["id"]
+    for i, u in enumerate(("bilal", "ayesha")): api("admin", "POST", "/r/ring_group_members", {"group_id": g, "extension_id": ext_of(u)["id"], "position": i + 1})
+    try:
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": "group", "dest_id": g})
+        a = last_id(); call_in("922135550101", "stay", "923005551061"); n = new_call(a); status(n, "talking"); assert sorted([agent("bilal")["state"], agent("ayesha")["state"]]) == ["available", "on_call"]; api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"}); ended(n)
+        for u in ("bilal", "ayesha"): state(u, "available")
+        api("admin", "PATCH", f"/r/ring_groups/{g}", {"strategy": "order"}); a = last_id(); call_in("922135550101", "stay", "923005551062"); n = new_call(a); status(n, "talking"); assert agent("bilal")["state"] == "on_call", "the first in the list rings first"; api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"}); ended(n)
+        q = int(sql("SELECT id FROM queues WHERE company_id=1 AND name='Sales'")); api("admin", "PATCH", f"/r/ring_groups/{g}", {"else_type": "queue", "else_id": q})
+        for u in ("bilal", "ayesha"): forwarding(u, dnd=True); state(u, "offline")
+        a = last_id(); call_in("922135550101", "stay", "923005551063"); n = new_call(a); status(n, "queued"); api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"}); ended(n)
+        assert any(m["phone"] == "923005551063" for m in api("admin", "GET", "/missed?range=today")["rows"]), "the missed call is not listed"
+        api("admin", "PATCH", f"/r/ring_groups/{g}", {"else_type": "", "else_id": None}); forwarding("ayesha", dnd=True); forwarding("bilal", also_ring="923005551043") # this mobile presses 1
+        world("pjsip send unregister r101"); wait("the phone to sign out", lambda: not agent("bilal")["registered"]); a = last_id(); call_in("922135550101", "stay", "923005551064"); n = new_call(a); status(n, "talking"); api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"}); ended(n)
+    finally:
+        world("pjsip send register r101"); wait("the phone to be back", lambda: agent("bilal")["registered"], 15); api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]}); api("admin", "DELETE", f"/r/ring_groups/{g}")
+        for u in ("bilal", "ayesha"): forwarding(u)
+
+def t_pickup():
+    "A colleague takes a ringing call with *8, and a blocked caller never rings"
+    quiet(); num = next(n for n in api("admin", "GET", "/r/numbers")["rows"] if n["number"] == "922135550101"); me = ext_of("bilal"); b = None
+    try:
+        # The test desk phones answer at once, so Bilal's calls ring on a mobile that never answers.
+        forwarding("bilal", also_ring="923005551042"); api("admin", "PATCH", f"/r/extensions/{me['id']}", {"kind": "webrtc"})
+        state("bilal", "available"); wait("Bilal's phone to be gone", lambda: not agent("bilal")["registered"], 30)
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": "extension", "dest_id": me["id"]}); a = last_id(); call_in("922135550101", "stay", "923005551065"); n = new_call(a); wait("it to ring", lambda: agent("bilal")["state"] == "ringing"); time.sleep(1)
+        world("channel originate PJSIP/*8101@e102 extension stay@phone"); v = status(n, "talking"); assert agent("ayesha")["state"] == "on_call", v; api("admin", "POST", f"/calls/{n}/act", {"op": "hangup"}); ended(n)
+        b = api("admin", "POST", "/r/blocked_numbers", {"phone": "92300555106*", "action": "message"})["id"]; a = last_id(); call_in("922135550101", "stay", "923005551066"); r = ended(new_call(a)); assert r["result"] == "blocked", r; assert api("admin", "GET", f"/r/blocked_numbers/{b}")["hits"] == 1
+    finally:
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]}); forwarding("bilal"); b and api("admin", "DELETE", f"/r/blocked_numbers/{b}")
+        api("admin", "PATCH", f"/r/extensions/{me['id']}", {"kind": "sip", "secret": PHONE_PW}); time.sleep(.5); world("pjsip send register r101"); wait("Bilal's phone to be back", lambda: agent("bilal")["registered"], 15)
+
+def t_mycallback():
+    "A person plans a callback for themselves, is reminded, and the call marks it done"
+    quiet(); uid = int(sql("SELECT id FROM users WHERE email='bilal@northwind.test'")); c = api("bilal", "POST", "/r/callbacks", {"phone": "923005551047", "user_id": uid, "due_at": "2020-01-01T00:00:00Z", "note": "live"})["id"]
+    wait("the reminder", lambda: sql(f"SELECT told_at IS NOT NULL FROM callbacks WHERE id={c}") == "t", 40); assert any(x["id"] == c for x in api("bilal", "GET", "/desk")["callbacks"])
+    a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551047"}); n = new_call(a); status(n, "talking"); act("bilal", n, "hangup"); ended(n); wait("done", lambda: sql(f"SELECT status FROM callbacks WHERE id={c}") == "done", 5)
+
+def t_billing():
+    "Calls are charged in blocks, a call ends when the balance runs out, orders wait for a top-up and are called after it"
+    quiet(); sup = "root"; cid = 1; uid = sql("SELECT id FROM users WHERE email='admin@northwind.test'"); keep = json.loads(sql("SELECT json_build_object('billing_on',billing_on,'billing_currency',billing_currency,'balance',balance,'credit_limit',credit_limit,'price_deck_id',price_deck_id,'order_deck_id',order_deck_id,'dialer_deck_id',dialer_deck_id,'own_trunk_deck_id',own_trunk_deck_id,'low_balance',low_balance) FROM companies WHERE id=1")); tr = sql("SELECT id||':'||coalesce(cost_deck_id::text,'') FROM trunks WHERE company_id=1 ORDER BY id LIMIT 1").split(":")
+    price = int(sql("INSERT INTO rate_decks(name,kind,currency) VALUES('live price','price','PKR') RETURNING id").split()[0]); cost = int(sql("INSERT INTO rate_decks(name,kind,currency) VALUES('live cost','cost','USD') RETURNING id").split()[0])
+    sql(f"INSERT INTO rates(deck_id,direction,prefix,destination,per_minute,connect_fee,first_block,next_block) VALUES({price},'out','92300','Mobile',6,1,30,30),({cost},'out','92','Pakistan',0.012,0,60,60)")
+    setb = lambda x: sql(f"UPDATE companies SET billing_on=true,billing_currency='PKR',balance={x},credit_limit=0,low_balance=0,price_deck_id={price},order_deck_id=null,dialer_deck_id=null,own_trunk_deck_id={price} WHERE id=1")
+    try:
+        sql(f"UPDATE trunks SET cost_deck_id={cost} WHERE company_id=1"); setb(100); time.sleep(1)
+        a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551047"}); n = new_call(a); status(n, "talking"); time.sleep(3); act("bilal", n, "hangup"); ended(n)
+        ch = lambda: sql(f"SELECT status||' '||price::float8||' '||billed_seconds||' '||module FROM call_charges WHERE call_id={n}"); wait("the charge", lambda: ch().startswith("done"), 10); assert ch() == "done 4 30 calls", ch()
+        assert float(sql("SELECT balance FROM companies WHERE id=1")) == 96; assert float(sql(f"SELECT cost::float8 FROM call_charges WHERE call_id={n}")) == 0.012, "one minute of the provider"
+        setb(4.5); a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551199"}); n = new_call(a); status(n, "talking"); r = ended(n, 45); assert 25 <= r["talk_seconds"] <= 36, r; assert float(sql("SELECT balance FROM companies WHERE id=1")) >= -4, sql("SELECT balance FROM companies WHERE id=1")
+        setb(0); a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551047"}, ok=False); time.sleep(2); m = sql(f"SELECT string_agg(coalesce(result,''),',') FROM calls WHERE id>{a}"); assert m in ("", "no_balance"), m
+        k = api("admin", "POST", "/r/api_keys", {"name": "live billing", "scopes": ["orders"]})["key"]; x = "bill" + str(int(time.time())); order("03005551043", k, x)
+        wait("the order to wait for money", lambda: sql(f"SELECT status||hold FROM orders WHERE external_id='{x}'") == "pendingbalance", 25)
+        sql("UPDATE companies SET balance=50 WHERE id=1"); sql(f"UPDATE orders SET next_attempt_at=now() WHERE external_id='{x}'"); wait("the order to be called after the top-up", lambda: sql(f"SELECT status||hold FROM orders WHERE external_id='{x}'") == "confirmed", 60)
+        assert sql("SELECT module FROM call_charges ORDER BY id DESC LIMIT 1") == "orders"
+    finally:
+        q = lambda v: "null" if v is None else f"'{v}'"; sql("UPDATE companies SET " + ",".join(f"{a}={q(b)}" for a, b in keep.items()) + " WHERE id=1"); sql(f"UPDATE trunks SET cost_deck_id={tr[1] or 'null'} WHERE company_id=1"); sql(f"DELETE FROM rate_decks WHERE id IN ({price},{cost})")
 
 if __name__ == "__main__":
     names = sys.argv[1:] or [k[2:] for k in globals() if k.startswith("t_")]
