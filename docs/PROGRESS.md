@@ -41,6 +41,21 @@ Third round (rules from the user: a page for each sidebar entry, no tabs inside 
 - [x] 27 New look without green, new sign-in page
 - [x] 28 Every module alone: platform owner creates the company, admin creates an agent, both sign in, every page and the main job of the module; with real calls
 
+Fourth round: the Meta side (research, gaps and design in `META.md`):
+
+- [x] 29 Knowledge base, AI settings and limits for the platform owner, usage and cost
+- [x] 30 AI agents that answer customers, use sources and tools, and hand over to people; trying them out; open questions
+- [ ] 31 Inbox: AI draft, summary, translation, notes, labels, shared saved replies, buttons and lists, reply clock
+- [ ] 32 Automatic answers: welcome, away, keywords, comment to message, chat menus
+- [ ] 33 WhatsApp: opt-outs, usernames, number quality and limits, business profile, chat links with QR code, blocking
+- [ ] 34 Rich templates, customer forms, catalog and orders in chat
+- [ ] 35 Segments, sequences, better broadcasts
+- [ ] 36 Ads: full ads, audiences, lead forms, rules, sending results back to Meta
+- [ ] 37 Posts: calendar, video, reels, stories, carousels, results, comments, AI text
+- [ ] 38 API, events and live data for other systems, with a guide in the panel
+- [ ] 39 A report for each part
+- [ ] 40 Meta alone: from platform owner to end customer
+
 ## What was tested, and how
 
 - Real SIP calls between two Asterisk servers (`tests/live.py`, 20 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).

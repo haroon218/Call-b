@@ -43,6 +43,7 @@ var Catalog = []Module{
 	{"robocall", "Order confirmation", "Calls customers to confirm online orders.", []Perm{{Key: "orders.view", Label: "See orders"}, {Key: "orders.edit", Label: "Change orders, stores and scripts"}, {Key: "clients.edit", Label: "Add customers, their connections and balance"}}},
 	{"meta", "Meta channels", "WhatsApp, Messenger, Instagram and ads.", []Perm{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"}}},
+	{"ai", "AI assistant", "Answers customers from your knowledge base. Needs Meta channels.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}}},
 	{"reports", "Reports", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
 }
@@ -103,20 +104,30 @@ var Menu = []MenuItem{
 	{"r-sales", "Sales report", "chart", "/reports/sales", "Sales", "crm", "reports.view"},
 	{"r-tickets", "Ticket report", "chart", "/reports/tickets", "Sales", "crm", "reports.view"},
 
-	{"inbox", "Inbox", "inbox", "/inbox", "Messages and ads", "meta", "inbox.view"},
-	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Messages and ads", "meta", "meta.edit"},
-	{"templates", "Templates", "file", "/templates", "Messages and ads", "meta", "meta.edit"},
-	{"posts", "Posts", "image", "/posts", "Messages and ads", "meta", "meta.edit"},
-	{"ads", "Ad campaigns", "target", "/ads", "Messages and ads", "meta", "ads.view"},
-	{"accounts", "Connected accounts", "plug", "/accounts", "Messages and ads", "meta", "meta.edit"},
-	{"r-messages", "Message report", "chart", "/reports/messages", "Messages and ads", "meta", "reports.view"},
+	{"inbox", "Inbox", "inbox", "/inbox", "Messages", "meta", "inbox.view"},
+	{"accounts", "Connected accounts", "plug", "/accounts", "Messages", "meta", "meta.edit"},
+	{"r-messages", "Message report", "chart", "/reports/messages", "Messages", "meta", "reports.view"},
+
+	{"ai-agents", "AI agents", "chat", "/ai/agents", "AI assistant", "ai", "ai.edit"},
+	{"ai-try", "Test chat", "form", "/ai/test", "AI assistant", "ai", "ai.edit"},
+	{"ai-knowledge", "Knowledge base", "book", "/ai/knowledge", "AI assistant", "ai", "ai.edit"},
+	{"ai-questions", "Open questions", "info", "/ai/questions", "AI assistant", "ai", "ai.edit"},
+	{"ai-actions", "AI actions", "bolt", "/ai/actions", "AI assistant", "ai", "ai.edit"},
+	{"r-ai", "AI report", "chart", "/reports/ai", "AI assistant", "ai", "reports.view"},
+
+	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "meta", "meta.edit"},
+	{"templates", "Templates", "file", "/templates", "Marketing", "meta", "meta.edit"},
+
+	{"posts", "Posts", "image", "/posts", "Social media", "meta", "meta.edit"},
+
+	{"ads", "Ad campaigns", "target", "/ads", "Ads", "meta", "ads.view"},
 
 	{"flows", "Call flows", "flow", "/flows", "Phone system", "flows", "flows.view"},
 	{"numbers", "Numbers", "keypad", "/numbers", "Phone system", "telephony|calls|flows", "telephony.view"},
 	{"extensions", "Extensions", "phone", "/extensions", "Phone system", "telephony|calls|dialer", "telephony.view"},
 	{"trunks", "Trunks", "database", "/trunks", "Phone system", "telephony", "telephony.view"},
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Phone system", "telephony", "telephony.view"},
-	{"hours", "Opening hours", "clock", "/opening-hours", "Phone system", "telephony|calls|flows", "telephony.view"},
+	{"hours", "Opening hours", "clock", "/opening-hours", "Company", "telephony|calls|flows|meta", "telephony.view|settings.edit"},
 	{"audio", "Audio", "speaker", "/audio", "Phone system", "telephony|calls|dialer|flows", "telephony.view"},
 	{"health", "Phone health", "activity", "/phone-health", "Phone system", "telephony", "telephony.view"},
 	{"r-lines", "Line report", "chart", "/reports/lines", "Phone system", "telephony", "reports.view"},
@@ -178,6 +189,6 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "ai.use", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
+	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "ai.use"}},
 }

@@ -15,7 +15,7 @@ COPY internal internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /switchyard ./cmd/switchyard
 
 FROM ubuntu:24.04 AS server
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata espeak-ng ffmpeg curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata espeak-ng ffmpeg poppler-utils curl && rm -rf /var/lib/apt/lists/*
 RUN useradd -r -u 10001 -g 0 -d /data switchyard && mkdir -p /data/sounds /data/recording && chown -R 10001:0 /data
 COPY --from=app /switchyard /usr/local/bin/switchyard
 COPY --from=site /web/dist/call-f/browser /srv/web

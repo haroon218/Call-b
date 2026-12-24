@@ -19,6 +19,7 @@ type Config struct {
 	RTPStart, RTPEnd                           string
 	SoundsDir, RecordingsDir                   string
 	GraphURL, GraphVersion                     string
+	AIURL, AIKey                               string
 	AllowPrivateHTTP                           bool
 	CORSOrigins                                []string
 	CookieSecure                               bool
@@ -45,6 +46,7 @@ func Load() (*Config, error) {
 		RTPStart: env("RTP_START", "10000"), RTPEnd: env("RTP_END", "20000"),
 		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
 		GraphURL: strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v25.0"),
+		AIURL: os.Getenv("AI_BASE_URL"), AIKey: os.Getenv("ANTHROPIC_API_KEY"),
 		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",
 		TTSCommand: env("TTS_COMMAND", "espeak-ng -v {lang} -s 150 -w {out} --stdin"), StaticDir: os.Getenv("STATIC_DIR"),
 		StunServer: os.Getenv("STUN_SERVER"), TurnServer: os.Getenv("TURN_SERVER"), TurnUser: os.Getenv("TURN_USER"), TurnPass: os.Getenv("TURN_PASSWORD"),

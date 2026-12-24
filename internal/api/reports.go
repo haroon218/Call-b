@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -39,6 +39,16 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		list("series", "SELECT to_char(g,'"+fm+"') AS t,(SELECT count(*) FROM tickets WHERE created_at>=(g AT TIME ZONE $3) AND created_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $3)) AS opened,(SELECT count(*) FROM tickets WHERE resolved_at>=(g AT TIME ZONE $3) AND resolved_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $3)) AS solved FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 "+sp.step+"') g ORDER BY g", sp.from, sp.to, sp.tz)
 		list("priorities", "SELECT priority AS name,count(*) AS n FROM tickets WHERE resolved_at IS NULL GROUP BY 1 ORDER BY 2 DESC")
 		list("rows", "SELECT coalesce(u.name,'Nobody yet') AS name,count(*) FILTER (WHERE t.resolved_at IS NULL) AS open,count(*) FILTER (WHERE t.resolved_at>=$1 AND t.resolved_at<$2) AS solved,coalesce(avg(extract(epoch FROM t.resolved_at-t.created_at)) FILTER (WHERE t.resolved_at>=$1 AND t.resolved_at<$2),0)::int AS avg_seconds FROM tickets t LEFT JOIN users u ON u.id=t.assignee_id GROUP BY 1 ORDER BY 3 DESC,2 DESC", sp.from, sp.to)
+	case "ai":
+		const in = " at>=$1 AND at<$2 "
+		// A conversation is solved by the AI when it was not handed over and nobody of the team wrote in it.
+		one("totals", `SELECT count(*) FILTER (WHERE error='') AS answers,count(*) FILTER (WHERE error<>'') AS failed,count(DISTINCT conversation_id) FILTER (WHERE purpose='answer' AND error='') AS conversations,count(DISTINCT conversation_id) FILTER (WHERE purpose='answer' AND outcome='handed') AS handed,
+			(SELECT count(*) FROM (SELECT conversation_id AS cid,bool_or(outcome='handed') AS h FROM ai_runs WHERE purpose='answer' AND error='' AND`+in+`AND conversation_id IS NOT NULL GROUP BY 1) y WHERE NOT h AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=y.cid AND m.direction='out' AND m.user_id IS NOT NULL AND m.created_at>=$1 AND m.created_at<$2)) AS solved,
+			coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE purpose='answer' AND error=''),0)::int AS ms,coalesce(sum(price),0)::float8 AS price,coalesce(max(currency),'') AS currency FROM ai_runs WHERE`+in, sp.from, sp.to)
+		list("series", grid("count(x.id) FILTER (WHERE x.outcome<>'handed') AS answers,count(x.id) FILTER (WHERE x.outcome='handed') AS handed", "ai_runs", "at", " AND x.error=''"), sp.from, sp.to, sp.tz)
+		list("uses", "SELECT purpose AS name,count(*) AS n FROM ai_runs WHERE error='' AND"+in+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("rows", "SELECT coalesce(g.name,'No agent') AS name,count(*) AS answers,count(DISTINCT r.conversation_id) AS conversations,count(*) FILTER (WHERE r.outcome='handed') AS handed FROM ai_runs r LEFT JOIN ai_agents g ON g.id=r.agent_id WHERE r.purpose IN ('answer','draft') AND r.error='' AND r.at>=$1 AND r.at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("questions", "SELECT question AS name,times AS n FROM ai_questions WHERE status='open' AND last_at>=$1 AND last_at<$2 ORDER BY times DESC LIMIT 8", sp.from, sp.to)
 	case "messages":
 		one("totals", "SELECT count(*) FILTER (WHERE direction='in') AS received,count(*) FILTER (WHERE direction='out') AS sent,count(*) FILTER (WHERE direction='out' AND status='failed') AS failed,count(DISTINCT conversation_id) AS conversations FROM messages WHERE created_at>=$1 AND created_at<$2", sp.from, sp.to)
 		list("series", grid("count(x.id) FILTER (WHERE x.direction='in') AS received,count(x.id) FILTER (WHERE x.direction='out') AS sent", "messages", "created_at", ""), sp.from, sp.to, sp.tz)

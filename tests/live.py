@@ -19,7 +19,7 @@ def http_(method, url, data=None, headers=None):
 
 def api(user, method, path, data=None, ok=True):
     if user not in tokens or time.time() - tokens[user][1] > 400:
-        c, b = http_("POST", "/api/auth/login", {"email": user if "@" in user else user + "@northwind.test", "password": ENV["SEED_PASSWORD"]})
+        c, b = http_("POST", "/api/auth/login", {"email": user if "@" in user else user + ("@switchyard.test" if user == "super" else "@northwind.test"), "password": ENV["SEED_PASSWORD"]})
         tokens[user] = (json.loads(b)["access"], time.time())
     c, b = http_(method, "/api" + path, data, {"Authorization": "Bearer " + tokens[user][0]})
     if ok and c != 200: raise ApiError(f"{method} {path}: {c} {b.decode()[:300]}")

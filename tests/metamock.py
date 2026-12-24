@@ -48,6 +48,8 @@ class H(http.server.BaseHTTPRequestHandler):
             i = nid(); templates[i] = {"id": i, **{k: b[k] for k in ("name", "language", "category", "components")}, "status": "PENDING", "rejected_reason": "NONE"}
             return {"id": i, "status": "PENDING", "category": b["category"]}
         if a[-1] == "messages" and me == "POST":
+            if b.get("status") == "read" and str(b.get("message_id", "")).startswith("wamid."): return {"success": True}
+            if b.get("sender_action") in ("typing_on", "mark_seen", "typing_off"): return {"recipient_id": b["recipient"]["id"]}
             if fail["times"] > 0: fail["times"] -= 1; raise Bad("Rate limit hit", fail["code"])
             if a[0] == "me":
                 if not b.get("message", {}).get("text"): raise Bad("message is empty")

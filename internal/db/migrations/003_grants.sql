@@ -33,3 +33,6 @@ GRANT SELECT (id,company_id,client_id,call_id,module,direction,number,destinatio
 -- The balance of a customer changes only through the ledger.
 REVOKE INSERT, UPDATE ON clients FROM sy_app;
 GRANT INSERT (company_id,name,contact_name,email,phone,template_id,caller_id,status,notes,billing_on,per_minute,connect_fee,first_block,next_block,low_balance), UPDATE (name,contact_name,email,phone,template_id,caller_id,status,notes,billing_on,per_minute,connect_fee,first_block,next_block,low_balance) ON clients TO sy_app;
+-- What the AI costs the platform stays with the platform; a company sees its answers and their price.
+REVOKE ALL ON ai_runs FROM sy_app;
+GRANT SELECT (id,company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,at) ON ai_runs TO sy_app;

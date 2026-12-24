@@ -40,6 +40,9 @@ func (id *Ident) Can(perm string) bool {
 	if id.Client != 0 {
 		return false
 	}
+	if a, b, ok := strings.Cut(perm, "|"); ok { // one of them is enough
+		return id.Can(a) || id.Can(b)
+	}
 	return perm == "" || id.Super && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
 }
 

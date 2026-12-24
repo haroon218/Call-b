@@ -223,13 +223,22 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 			run("INSERT INTO meta_accounts(company_id,channel,name,external_id,token_enc,app_secret_enc,lead_campaign_id) VALUES($1,'facebook','Northwind page','3000001',$2,$3,$4),($1,'instagram','northwind.living','4000001',$2,$3,NULL),($1,'ads','Northwind ads','5000001',$2,$3,NULL)", co, tok, sec, camp)
 			run("INSERT INTO wa_templates(company_id,account_id,external_id,name,language,category,body,buttons,examples,status) VALUES($1,$2,'7000001','order_confirm','en_US','UTILITY','Hello {{1}}, please confirm your order {{2}} for {{3}}.',$3,'{Ali,1042,PKR 4500}','APPROVED')", co, wa, js([]M{{"type": "QUICK_REPLY", "text": "Confirm"}, {"type": "QUICK_REPLY", "text": "Cancel"}}))
 			run("INSERT INTO wa_templates(company_id,account_id,name,language,category,body,footer,examples) VALUES($1,$2,'winter_sale','en_US','MARKETING','Hi {{1}}, our winter sale starts tomorrow. Reply YES for early access.','Northwind Living','{Ali}')", co, wa)
+			if ferr == nil {
+				if err := seedChats(ctx, tx, co, wa, users[1:], cs, names, ins, run); err != nil {
+					return err
+				}
+			}
 		}
 		return ferr
 	})
 	if err != nil {
 		return err
 	}
-	if err == nil && co == 1 { // the demo company of a fresh system
+	// Usage is written by the system, a company cannot change it.
+	if _, err = d.Sys.Exec(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,outcome,tools,ms,at,model,input,output,cost) SELECT m.company_id,'answer',v.ai_agent_id,v.id,CASE WHEN m.body LIKE 'I am passing%' THEN 'handed' ELSE 'answered' END,'{search_knowledge}',1400+(m.id*37)%2600,m.created_at,'demo',2400,90,0.0031 FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE m.company_id=$1 AND m.ai", co); err != nil {
+		return err
+	}
+	if co == 1 { // the demo company of a fresh system
 		if _, err = d.Sys.Exec(ctx, demoSQL); err != nil {
 			return fmt.Errorf("demo billing: %w", err)
 		}

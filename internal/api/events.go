@@ -65,6 +65,8 @@ func Signature(secret string, at int64, body []byte) string {
 func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, s.wake, s.deliver)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
+	go s.loop(ctx, time.Second, nil, s.aiTick)
+	go s.loop(ctx, 10*time.Second, s.kbWake, s.kbTick)
 	go s.loop(ctx, time.Hour, nil, s.adsTick)
 	go s.loop(ctx, time.Hour, nil, s.cleanup)
 }

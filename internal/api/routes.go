@@ -160,5 +160,6 @@ func (s *Server) routes() {
 
 	s.clientRoutes()
 	s.metaRoutes()
+	s.aiRoutes()
 	s.publicRoutes()
 }

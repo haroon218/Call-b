@@ -194,7 +194,7 @@ func TestReports(t *testing.T) {
 	// Every page in the sidebar belongs to a permission and a path of its own.
 	seen := map[string]bool{}
 	for _, m := range Menu {
-		if seen[m.Key] || seen[m.Path] || m.Perm != "" && permModule[m.Perm] == "" {
+		if seen[m.Key] || seen[m.Path] || m.Perm != "" && permModule[strings.Split(m.Perm, "|")[0]] == "" {
 			t.Errorf("menu entry %s is wrong", m.Key)
 		}
 		seen[m.Key], seen[m.Path] = true, true

@@ -402,7 +402,7 @@ func init() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "schedules", Label: "Opening hours", One: "schedule", Table: "schedules", View: "", Edit: "telephony.edit", Order: "t.name", Empty: "Add opening hours to use in call flows.",
+	define(&Resource{Name: "schedules", Label: "Opening hours", One: "schedule", Table: "schedules", View: "", Edit: "telephony.edit|settings.edit", Order: "t.name", Empty: "Add opening hours to use in call flows.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("timezone", "Time zone", "text").D("UTC").R().L(), f("weekly", "Weekly hours", "json").D(map[string]any{}), f("holidays", "Closed on", "json").D([]any{})}, Before: validTZ})
 	define(&Resource{Name: "audio_files", Label: "Audio", One: "audio file", Table: "audio_files", View: "", Edit: "telephony.edit", Search: []string{"name"}, Order: "t.name", NoCreate: true, Empty: "Upload a recording or type text to turn into speech.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Type", "text").RO().L(), f("tts_text", "Text", "long").RO(), f("tts_lang", "Language", "text").RO(), f("seconds", "Length", "num").RO().L(), f("created_at", "Added", "ts").RO().L()}})
@@ -647,6 +647,6 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "lead.received"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "lead.received"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

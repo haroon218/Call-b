@@ -502,7 +502,8 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 	if dir == "in" {
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),last_inbound_at=now(),unread=unread+1,status='open' WHERE id=$1", conv, last)
 	} else {
-		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),unread=0 WHERE id=$1", conv, last)
+		// When a person writes, the AI leaves the conversation to them.
+		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),unread=CASE WHEN $3 OR ai_state<>'handed' THEN 0 ELSE unread END,ai_state=CASE WHEN $3 AND ai_state='on' THEN 'off' ELSE ai_state END,ai_due_at=CASE WHEN $3 THEN NULL ELSE ai_due_at END,ai_draft=CASE WHEN $3 THEN '' ELSE ai_draft END WHERE id=$1", conv, last, user != nil)
 	}
 	s.Hub.ToPerm(company, "inbox.view", "inbox", M{"id": conv, "direction": dir, "text": last})
 	return err
@@ -510,7 +511,7 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 
 // ── inbox ──
 
-const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
+const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
 	(v.kind='comment' OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
 
 func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
@@ -541,7 +542,7 @@ func (s *Server) conversation(r *http.Request, id *Ident) (any, error) {
 		if out["conversation"], err = db.One(r.Context(), tx, convCols+" WHERE v.id=$1", n); err != nil {
 			return
 		}
-		if out["messages"], err = db.List(r.Context(), tx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.status,m.error,m.media,m.created_at,(SELECT name FROM users u WHERE u.id=m.user_id) AS by FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT 200) x ORDER BY id", n); err != nil {
+		if out["messages"], err = db.List(r.Context(), tx, "SELECT * FROM (SELECT m.id,m.direction,m.kind,m.body,m.status,m.error,m.media,m.ai,m.sources,m.created_at,(SELECT name FROM users u WHERE u.id=m.user_id) AS by FROM messages m WHERE m.conversation_id=$1 ORDER BY m.id DESC LIMIT 200) x ORDER BY id", n); err != nil {
 			return
 		}
 		_, err = tx.Exec(r.Context(), "UPDATE conversations SET unread=0 WHERE id=$1", n)
@@ -562,7 +563,7 @@ func (s *Server) conversationSet(r *http.Request, id *Ident) (any, error) {
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if v, ok := in["status"].(string); ok {
-			if _, err := tx.Exec(ctx, "UPDATE conversations SET status=$2 WHERE id=$1", n, v); err != nil {
+			if _, err := tx.Exec(ctx, "UPDATE conversations SET status=$2,ai_state=CASE WHEN $2='closed' THEN '' ELSE ai_state END,ai_due_at=CASE WHEN $2='closed' THEN NULL ELSE ai_due_at END,ai_reason=CASE WHEN $2='closed' THEN '' ELSE ai_reason END WHERE id=$1", n, v); err != nil {
 				return err
 			}
 		}
@@ -590,10 +591,23 @@ func (s *Server) conversationSet(r *http.Request, id *Ident) (any, error) {
 }
 
 type conv struct {
-	id, account int64
-	kind, peer  string
-	lastIn      *time.Time
-	context     M
+	id, account      int64
+	kind, peer, name string
+	contact          *int64
+	lastIn           *time.Time
+	context          M
+	answers, tries   int
+}
+
+const convRow = "SELECT id,account_id,kind,peer_id,coalesce(nullif(peer_name,''),(SELECT name FROM contacts k WHERE k.id=contact_id),''),contact_id,last_inbound_at,context,ai_answers,ai_tries FROM conversations WHERE id=$1"
+
+func (c *conv) scan(row pgx.Row) error {
+	return row.Scan(&c.id, &c.account, &c.kind, &c.peer, &c.name, &c.contact, &c.lastIn, &c.context, &c.answers, &c.tries)
+}
+
+func (s *Server) convByID(ctx context.Context, n int64) (*conv, error) {
+	c := &conv{}
+	return c, c.scan(s.DB.Sys.QueryRow(ctx, convRow, n))
 }
 
 func (s *Server) loadConv(r *http.Request, id *Ident) (*conv, *metaAccount, error) {
@@ -603,7 +617,7 @@ func (s *Server) loadConv(r *http.Request, id *Ident) (*conv, *metaAccount, erro
 	}
 	c := &conv{id: n}
 	if err = s.tenant(r, id, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), "SELECT account_id,kind,peer_id,last_inbound_at,context FROM conversations WHERE id=$1", n).Scan(&c.account, &c.kind, &c.peer, &c.lastIn, &c.context)
+		return c.scan(tx.QueryRow(r.Context(), convRow, n))
 	}); err != nil {
 		return nil, nil, err
 	}
@@ -646,31 +660,18 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 	if in.Text == "" || len([]rune(in.Text)) > 4000 {
 		return nil, badField("text", "Write a message of at most 4000 characters.")
 	}
-	var out sent
 	ctx := r.Context()
-	age := time.Duration(math.MaxInt64)
-	if c.lastIn != nil {
-		age = time.Since(*c.lastIn)
-	}
-	switch {
-	case c.kind == "comment" && in.Private:
-		err = s.g(ctx, a.Token, "POST", "me/messages", nil, M{"recipient": M{"comment_id": c.context["comment_id"]}, "message": M{"text": in.Text}}, &out)
-	case c.kind == "comment":
-		edge := map[string]string{"facebook": "/comments", "instagram": "/replies"}[a.Channel]
-		err = s.g(ctx, a.Token, "POST", fmt.Sprint(c.context["comment_id"])+edge, nil, M{"message": in.Text}, &out)
-	case a.Channel == "whatsapp":
-		if age > 24*time.Hour {
-			return nil, conflict("The customer last wrote more than 24 hours ago. Send an approved template instead.")
+	var ext string
+	if c.kind == "comment" {
+		var out sent
+		if in.Private {
+			err = s.g(ctx, a.Token, "POST", "me/messages", nil, M{"recipient": M{"comment_id": c.context["comment_id"]}, "message": M{"text": in.Text}}, &out)
+		} else {
+			err = s.g(ctx, a.Token, "POST", fmt.Sprint(c.context["comment_id"])+map[string]string{"facebook": "/comments", "instagram": "/replies"}[a.Channel], nil, M{"message": in.Text}, &out)
 		}
-		err = s.g(ctx, a.Token, "POST", a.External+"/messages", nil, M{"messaging_product": "whatsapp", "to": c.peer, "type": "text", "text": M{"body": in.Text}}, &out)
-	default:
-		m := M{"recipient": M{"id": c.peer}, "messaging_type": "RESPONSE", "message": M{"text": in.Text}}
-		if age > 7*24*time.Hour {
-			return nil, conflict("The customer last wrote more than 7 days ago. Meta does not allow a reply until they write again.")
-		} else if age > 24*time.Hour {
-			m["messaging_type"], m["tag"] = "MESSAGE_TAG", "HUMAN_AGENT"
-		}
-		err = s.g(ctx, a.Token, "POST", "me/messages", nil, m, &out)
+		ext = out.id()
+	} else {
+		ext, err = s.sendText(ctx, a, c, in.Text, true)
 	}
 	if err != nil {
 		return nil, metaErr(err)
@@ -679,7 +680,56 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 	if c.kind == "comment" && in.Private {
 		kind = "private_reply"
 	}
-	return nil, s.addMessage(ctx, a.Company, c.id, "out", kind, in.Text, out.id(), M{}, id.User)
+	return nil, s.addMessage(ctx, a.Company, c.id, "out", kind, in.Text, ext, M{}, id.User)
+}
+
+// window says how a message may be sent now. Only a person may use the seven days of Messenger and Instagram.
+func (c *conv) window(channel string, person bool) (tag string, err error) {
+	age := time.Duration(math.MaxInt64)
+	if c.lastIn != nil {
+		age = time.Since(*c.lastIn)
+	}
+	switch {
+	case age <= 24*time.Hour:
+		return "", nil
+	case channel == "whatsapp":
+		return "", conflict("The customer last wrote more than 24 hours ago. Send an approved template instead.")
+	case !person:
+		return "", conflict("The customer last wrote more than 24 hours ago. Only a person may answer now.")
+	case age > 7*24*time.Hour:
+		return "", conflict("The customer last wrote more than 7 days ago. Meta does not allow a reply until they write again.")
+	}
+	return "HUMAN_AGENT", nil
+}
+
+// say sends one message to a person. m is the content: {"type":"text","text":…} for WhatsApp, {"text":…} for Messenger and Instagram.
+func (s *Server) say(ctx context.Context, a *metaAccount, c *conv, m M, person bool) (string, error) {
+	tag, err := c.window(a.Channel, person)
+	if err != nil {
+		return "", err
+	}
+	var out sent
+	if a.Channel == "whatsapp" {
+		b := M{"messaging_product": "whatsapp", "to": c.peer}
+		for k, v := range m {
+			b[k] = v
+		}
+		err = s.g(ctx, a.Token, "POST", a.External+"/messages", nil, b, &out)
+	} else {
+		b := M{"recipient": M{"id": c.peer}, "messaging_type": "RESPONSE", "message": m}
+		if tag != "" {
+			b["messaging_type"], b["tag"] = "MESSAGE_TAG", tag
+		}
+		err = s.g(ctx, a.Token, "POST", "me/messages", nil, b, &out)
+	}
+	return out.id(), err
+}
+
+func (s *Server) sendText(ctx context.Context, a *metaAccount, c *conv, text string, person bool) (string, error) {
+	if a.Channel == "whatsapp" {
+		return s.say(ctx, a, c, M{"type": "text", "text": M{"body": text}}, person)
+	}
+	return s.say(ctx, a, c, M{"text": text}, person)
 }
 
 type upload struct {
@@ -696,8 +746,8 @@ func (s *Server) replyMedia(r *http.Request, id *Ident) (any, error) {
 	if a.Channel != "whatsapp" {
 		return nil, bad("Files can be sent on WhatsApp only.")
 	}
-	if c.lastIn == nil || time.Since(*c.lastIn) > 24*time.Hour {
-		return nil, conflict("The customer last wrote more than 24 hours ago. Send an approved template instead.")
+	if _, err = c.window(a.Channel, true); err != nil {
+		return nil, err
 	}
 	r.Body = http.MaxBytesReader(nil, r.Body, 17<<20)
 	f, head, err := r.FormFile("file")
@@ -769,41 +819,52 @@ func (s *Server) media(r *http.Request, id *Ident) (any, error) {
 	if err != nil || !regexp.MustCompile(`^[0-9]+$`).MatchString(m.ID) {
 		return nil, notFound()
 	}
+	b, mime, err := s.mediaOpen(r.Context(), a, m.ID)
+	if err != nil {
+		return nil, metaErr(err)
+	}
+	return fileReply(func(w http.ResponseWriter, r *http.Request) {
+		defer b.Close()
+		inline := false
+		for _, p := range []string{"image/jpeg", "image/png", "image/webp", "audio/", "video/"} {
+			inline = inline || strings.HasPrefix(mime, p)
+		}
+		if !inline { // a customer's file must not run as a page here
+			mime = "application/octet-stream"
+			w.Header().Set("Content-Disposition", "attachment")
+		}
+		w.Header().Set("Content-Type", mime)
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Content-Security-Policy", "sandbox")
+		io.Copy(w, io.LimitReader(b, 100<<20))
+	}), nil
+}
+
+// mediaOpen downloads a WhatsApp file. The token goes to Meta only.
+func (s *Server) mediaOpen(ctx context.Context, a *metaAccount, id string) (io.ReadCloser, string, error) {
 	var at struct {
 		URL  string
 		Mime string `json:"mime_type"`
 	}
-	if err = s.g(r.Context(), a.Token, "GET", m.ID, nil, nil, &at); err != nil {
-		return nil, metaErr(err)
+	if err := s.g(ctx, a.Token, "GET", id, nil, nil, &at); err != nil {
+		return nil, "", err
 	}
 	u, err := url.Parse(at.URL)
 	own, _ := url.Parse(s.Cfg.GraphURL)
 	if err != nil || u.Host != own.Host && !strings.HasSuffix(u.Hostname(), ".fbsbx.com") && !strings.HasSuffix(u.Hostname(), ".facebook.com") {
-		return nil, notFound() // the token goes to Meta only
+		return nil, "", notFound()
 	}
-	return fileReply(func(w http.ResponseWriter, r *http.Request) {
-		q, _ := http.NewRequestWithContext(r.Context(), "GET", at.URL, nil)
-		q.Header.Set("Authorization", "Bearer "+a.Token)
-		res, err := s.graph.Do(q)
-		if err != nil || res.StatusCode != 200 {
-			writeErr(w, r, &Err{502, "meta", "Meta did not send this file. It may be too old.", ""})
-			return
-		}
-		defer res.Body.Close()
-		t := at.Mime
-		inline := false
-		for _, p := range []string{"image/jpeg", "image/png", "image/webp", "audio/", "video/"} {
-			inline = inline || strings.HasPrefix(t, p)
-		}
-		if !inline { // a customer's file must not run as a page here
-			t = "application/octet-stream"
-			w.Header().Set("Content-Disposition", "attachment")
-		}
-		w.Header().Set("Content-Type", t)
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-		w.Header().Set("Content-Security-Policy", "sandbox")
-		io.Copy(w, io.LimitReader(res.Body, 100<<20))
-	}), nil
+	q, _ := http.NewRequestWithContext(ctx, "GET", at.URL, nil)
+	q.Header.Set("Authorization", "Bearer "+a.Token)
+	res, err := s.graph.Do(q)
+	if err != nil {
+		return nil, "", &Err{502, "meta", "Meta did not send this file.", ""}
+	}
+	if res.StatusCode != 200 {
+		res.Body.Close()
+		return nil, "", &Err{502, "meta", "Meta did not send this file. It may be too old.", ""}
+	}
+	return res.Body, at.Mime, nil
 }
 
 // startChat writes first to someone, with a template.
@@ -1017,6 +1078,9 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='replied',updated_at=now() WHERE id=(SELECT id FROM wa_recipients WHERE company_id=$1 AND phone=$2 AND status IN ('sent','delivered','read') AND updated_at>now()-interval '3 days' ORDER BY id DESC LIMIT 1)", a.Company, peer)
 	}
 	s.Emit(a.Company, "message.received", data)
+	if kind == "dm" && mkind != "reaction" {
+		s.aiPlan(ctx, a, conv)
+	}
 	return nil
 }
 
