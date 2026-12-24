@@ -470,6 +470,20 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 		}
 		return w, "", nil
 	}
+	// order handles what an agent or supervisor asks for while the caller waits.
+	order := func(m cmd) error {
+		if m.op != "transfer" {
+			m.reply <- fmt.Errorf("the caller is still waiting in the queue")
+			return nil
+		}
+		m.reply <- nil
+		e.moh(c.cust, "", false)
+		if m.dest.Type == "queue" {
+			c.keepSince = n.since
+		}
+		c.log(e, "transferred", map[string]any{"to": m.dest, "kind": "from_queue", "by": m.user})
+		return moved{m.dest}
+	}
 	for {
 		select {
 		case w := <-n.won:
@@ -494,17 +508,8 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 				return nil, "", errHangup
 			}
 		case m := <-c.cmds:
-			switch m.op {
-			case "transfer":
-				m.reply <- nil
-				e.moh(c.cust, "", false)
-				if m.dest.Type == "queue" {
-					c.keepSince = n.since
-				}
-				c.log(e, "transferred", map[string]any{"to": m.dest, "kind": "from_queue", "by": m.user})
-				return nil, "", moved{m.dest}
-			default:
-				m.reply <- fmt.Errorf("the caller is still waiting in the queue")
+			if to := order(m); to != nil {
+				return nil, "", to
 			}
 		case <-announce.C:
 			media := []string{}
@@ -536,6 +541,12 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 				stop()
 				<-key
 				return won(w)
+			case m := <-c.cmds:
+				if to := order(m); to != nil {
+					stop()
+					<-key
+					return nil, "", to
+				}
 			}
 			stop()
 			e.moh(c.cust, q.MOH, true)

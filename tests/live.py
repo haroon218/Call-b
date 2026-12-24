@@ -362,6 +362,7 @@ def t_control():
         do(z, "first"); assert line(q1) == [z, x, y]; do(z, "down"); assert line(q1) == [x, z, y]; do(y, "priority", priority=50); assert line(q1) == [y, x, z], line(q1); do(y, "last"); assert line(q1) == [x, z, y]; do(y, "up"); assert line(q1) == [x, y, z]
         code, _ = api("ayesha", "POST", f"/queue/calls/{x}", {"op": "first"}, ok=False); assert code == 403, "an agent may not change the order"
         since = next(w for w in next(k for k in api("bilal", "GET", "/floor")["queues"] if k["id"] == q1["id"])["waiting"] if w["call_id"] == x)["since"]
+        time.sleep(4.5) # moving also works while the caller hears their position
         act("bilal", x, "transfer", type="queue", id=q2["id"]); wait("the caller to be in the other queue", lambda: line(q2) == [x]); assert line(q1) == [y, z]
         assert next(w for w in next(k for k in api("bilal", "GET", "/floor")["queues"] if k["id"] == q2["id"])["waiting"])["since"] == since, "the waiting time started again"
         # Hamza is on a break, and still gets the caller meant for him. Everyone else is passed over.

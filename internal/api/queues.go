@@ -28,7 +28,7 @@ func (s *Server) queueCall(r *http.Request, id *Ident) (any, error) {
 	return nil, nil
 }
 
-// queueToday lists what has happened in a queue since midnight.
+// queueToday lists the last calls of a queue.
 func (s *Server) queueToday(r *http.Request, id *Ident) (any, error) {
 	q, err := pathID(r, "id")
 	if err != nil {
@@ -41,8 +41,6 @@ func (s *Server) queueToday(r *http.Request, id *Ident) (any, error) {
 			FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id LEFT JOIN users u ON u.id=c.agent_id WHERE c.queue_id=$1 AND c.queued_at IS NOT NULL AND c.ended_at IS NOT NULL ORDER BY c.queued_at DESC LIMIT 25`, q); err != nil {
 			return
 		}
-		out["hours"], err = db.List(ctx, tx, `SELECT extract(hour FROM c.queued_at AT TIME ZONE co.timezone)::int AS hour,count(c.connected_at) AS answered,count(*) FILTER (WHERE c.connected_at IS NULL) AS lost
-			FROM calls c JOIN companies co ON co.id=c.company_id WHERE c.queue_id=$1 AND c.queued_at>=date_trunc('day',now() AT TIME ZONE co.timezone) AT TIME ZONE co.timezone GROUP BY 1 ORDER BY 1`, q)
 		return
 	})
 }

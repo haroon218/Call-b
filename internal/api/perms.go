@@ -53,8 +53,10 @@ var Menu = []MenuItem{
 	{"tasks", "Tasks", "check", "/tasks", "Work", "crm", "contacts.view"},
 
 	{"floor", "Live floor", "activity", "/floor", "Call centre", "calls", "floor.view"},
-	{"queues", "Queues", "queue", "/queues", "Call centre", "calls", "queues.view"},
-	{"ring_groups", "Ring groups", "users", "/ring-groups", "Call centre", "calls", "queues.view"},
+	{"control", "Queue control", "queue", "/queue-control", "Call centre", "calls", "floor.view"},
+	{"queue_agents", "Queue agents", "users", "/queue-agents", "Call centre", "calls", "queues.view"},
+	{"queues", "Queues", "gear", "/queues", "Call centre", "calls", "queues.view"},
+	{"ring_groups", "Ring groups", "phone", "/ring-groups", "Call centre", "calls", "queues.view"},
 	{"callbacks", "Callbacks", "callback", "/callbacks", "Call centre", "calls", "callbacks.view"},
 	{"missed", "Missed calls", "missed", "/missed", "Call centre", "calls", "callbacks.view"},
 	{"voicemail", "Voicemail", "voicemail", "/voicemail", "Call centre", "calls", "agent.use"},
