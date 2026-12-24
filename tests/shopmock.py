@@ -115,6 +115,8 @@ class H(http.server.BaseHTTPRequestHandler):
         def order(o): return {"id": gid("Order", o["id"]), "name": "#" + o["number"], "statusPageUrl": "https://shopify.shop.test/o/" + o["id"], "cancelledAt": "2026-01-01T00:00:00Z" if o["status"] == "cancelled" else None, "displayFulfillmentStatus": "FULFILLED" if o["status"] in ("sent", "done") else "UNFULFILLED",
                               "fulfillments": [{"displayStatus": "DELIVERED" if o["status"] == "done" else "IN_TRANSIT", "trackingInfo": [{"number": o["tracking"], "url": "https://track.test/" + o["tracking"]}]}] if o["status"] in ("sent", "done") else []}
         d = lambda **k: (200, {"data": k})
+        if "statusPageUrl" in t and t != "query($id:ID!){order(id:$id){statusPageUrl}}": return 200, {"errors": [{"message": "This app is not approved to access the statusPageUrl field.", "extensions": {"code": "ACCESS_DENIED"}}]}  # after the order was made
+        assert "/2026-10/" in path, path
         if "currentAppInstallation" in t: return d(currentAppInstallation={"accessScopes": [{"handle": "read_products"}, {"handle": "write_orders"}, {"handle": "read_orders"}]})
         if "{shop{" in t: return d(shop={"name": "Dev Shop", "currencyCode": "PKR"})
         if "orderCreate(" in t:

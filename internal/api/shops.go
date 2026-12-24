@@ -731,7 +731,8 @@ func (c shopify) gql(ctx context.Context, q string, vars M, out any) error {
 		if len(l) > 0 {
 			msg = "Shopify: " + l[0].Message
 		}
-		return &shopErr{cutRunes(msg, 300), !strings.Contains(string(r.Errors), "THROTTLED")}
+		unsure := regexp.MustCompile("THROTTLED|INTERNAL_SERVER_ERROR|TIMEOUT").Match(r.Errors) // the order may be there
+		return &shopErr{cutRunes(msg, 300), !unsure}
 	}
 	if err = json.Unmarshal(r.Data, out); err != nil {
 		return &shopErr{"Shopify sent an answer that is not valid", false}
@@ -854,7 +855,7 @@ type shopifyOrderNode struct {
 	}
 }
 
-const shopifyOrderCols = "id name statusPageUrl cancelledAt displayFulfillmentStatus fulfillments(first:5){displayStatus trackingInfo(first:1){number url}}"
+const shopifyOrderCols = "id name cancelledAt displayFulfillmentStatus fulfillments(first:5){displayStatus trackingInfo(first:1){number url}}"
 
 func (o *shopifyOrderNode) placed() *placed {
 	p := &placed{ID: bare(o.ID), Number: strings.TrimPrefix(o.Name, "#"), URL: o.StatusPageURL}
@@ -910,7 +911,7 @@ func (c shopify) order(ctx context.Context, o *chatOrder) (*placed, error) {
 			}
 		}
 	}
-	err := c.gql(ctx, "mutation($order:OrderCreateOrderInput!,$options:OrderCreateOptionsInput){orderCreate(order:$order,options:$options){order{"+shopifyOrderCols+"} userErrors{field message}}}", M{"order": in, "options": M{"inventoryBehaviour": "DECREMENT_OBEYING_POLICY", "sendReceipt": false}}, &out)
+	err := c.gql(ctx, "mutation($order:OrderCreateOrderInput!,$options:OrderCreateOptionsInput){orderCreate(order:$order,options:$options){order{id name} userErrors{field message}}}", M{"order": in, "options": M{"inventoryBehaviour": "DECREMENT_OBEYING_POLICY", "sendReceipt": false}}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -920,7 +921,13 @@ func (c shopify) order(ctx context.Context, o *chatOrder) (*placed, error) {
 	if out.OrderCreate.Order == nil {
 		return nil, &shopErr{"Shopify did not say if the order was made", false}
 	}
-	return out.OrderCreate.Order.placed(), nil
+	p := out.OrderCreate.Order.placed()
+	// Customer data of Shopify: an app without the approval gets an error for this field, so it is asked for on its own.
+	var page struct{ Order *shopifyOrderNode }
+	if c.gql(ctx, "query($id:ID!){order(id:$id){statusPageUrl}}", M{"id": out.OrderCreate.Order.ID}, &page) == nil && page.Order != nil {
+		p.URL = page.Order.StatusPageURL
+	}
+	return p, nil
 }
 
 func (c shopify) find(ctx context.Context, ref string, _ time.Time) (*placed, error) {

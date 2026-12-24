@@ -686,7 +686,7 @@ func (s *Server) orderDone(order int64, by string) {
 	}
 }
 
-const shopifyVersion = "2026-01"
+const shopifyVersion = "2026-10" // until October 2027, then Shopify answers with its oldest supported version
 
 func (s *Server) shopifyBack(ctx context.Context, base, token, ext, status string) error {
 	if !regexp.MustCompile(`^[0-9]+$`).MatchString(ext) {
