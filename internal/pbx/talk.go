@@ -243,6 +243,15 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 				}
 				e.hangup(consult.leg)
 			case "consult_done", "conference":
+				if m.op == "consult_done" && consult == nil && len(extra) > 0 { // leave the conference, the others go on
+					x := extra[0]
+					extra = extra[1:]
+					setMembers()
+					setHeld(false)
+					c.log(e, "transferred", map[string]any{"to": extNumber(x.ext), "kind": "attended"})
+					promote(x)
+					break
+				}
 				if consult == nil || !consult.leg.answered.Load() {
 					err = errors.New("wait until they answer")
 					break

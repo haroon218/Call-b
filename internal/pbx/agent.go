@@ -2,6 +2,7 @@ package pbx
 
 import (
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"slices"
 	"strings"
 	"time"
@@ -218,6 +219,41 @@ func (e *Engine) refreshPhone(endpoint string) {
 			}
 			e.settle(a)
 		}
+	}
+}
+
+// phoneLoop compares what we know with the registrations in the database. Asterisk stays silent when a device
+// comes back with the same address, and when a registration simply runs out.
+func (e *Engine) phoneLoop() {
+	for {
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
+		rows, err := e.DB.Sys.Query(e.ctx, "SELECT DISTINCT endpoint FROM ps_contacts WHERE endpoint LIKE 'c%' AND expiration_time>extract(epoch FROM now())")
+		if err != nil {
+			continue
+		}
+		eps, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			continue
+		}
+		on := map[string]bool{}
+		for _, x := range eps {
+			on[x] = true
+		}
+		e.mu.Lock()
+		for _, a := range e.agents {
+			if a.Ext != nil && a.Registered != on[a.Ext.Endpoint] {
+				a.Registered = !a.Registered
+				if a.free() {
+					a.IdleFrom = time.Now()
+				}
+				e.settle(a)
+			}
+		}
+		e.mu.Unlock()
 	}
 }
 

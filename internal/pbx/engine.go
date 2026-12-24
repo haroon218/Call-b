@@ -91,6 +91,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	go e.orderLoop()
 	go e.callbackLoop()
 	go e.pushLoop()
+	go e.phoneLoop()
 	return nil
 }
 
@@ -232,6 +233,9 @@ func (e *Engine) onStart(ev ari.Event) {
 			}
 		}
 	case "trunk", "extension":
+		if e.leg(ev.Channel.ID) != nil { // a channel comes in once
+			return
+		}
 		l := e.newLeg(ev.Channel.ID, endpointOf(ev.Channel.Name))
 		if kind == "trunk" {
 			go e.guard(func() { e.fromTrunk(l, ev.Channel, arg) }, l)

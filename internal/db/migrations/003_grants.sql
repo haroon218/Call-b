@@ -22,3 +22,4 @@ CREATE POLICY shared ON trunks FOR SELECT TO sy_app USING (company_id IS NULL);
 GRANT SELECT ON ps_endpoints, ps_auths, ps_aors, ps_domain_aliases, ps_endpoint_id_ips, ps_systems, ps_globals, ps_transports, ps_registrations, musiconhold, musiconhold_entry, ast_config TO sy_asterisk;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ps_contacts, ps_subscription_persistence TO sy_asterisk;
 GRANT INSERT, SELECT ON cdr, cel TO sy_asterisk;
+ALTER ROLE sy_asterisk SET timezone='UTC'; -- Asterisk writes UTC without saying so

@@ -460,7 +460,7 @@ CREATE VIEW ast_config AS
 
 CREATE TABLE cdr (
   id bigserial PRIMARY KEY,
-  start timestamptz, answer timestamptz, "end" timestamptz,
+  start timestamptz, answer timestamptz, ended timestamptz,
   clid varchar(120), src varchar(120), dst varchar(120), dcontext varchar(120),
   channel varchar(160), dstchannel varchar(160), lastapp varchar(80), lastdata varchar(255),
   duration int, billsec int, disposition varchar(45), amaflags varchar(45),

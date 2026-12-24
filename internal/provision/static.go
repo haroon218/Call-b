@@ -21,7 +21,7 @@ func staticSections(c *config.Config) []section {
 	stasis := func(kind string) []kv {
 		run := "1,Stasis(" + App + "," + kind + ",${EXTEN})"
 		v := []kv{}
-		for _, pat := range []string{"_[+*#0-9a-zA-Z]", "_[+*#0-9a-zA-Z]."} {
+		for _, pat := range []string{"_[+*#0-9]", "_[+*#0-9a-zA-Z]."} {
 			v = append(v, kv{"exten", pat + "," + run}, kv{"exten", pat + ",n,Hangup()"})
 		}
 		return append(v, kv{"exten", "s," + run}, kv{"exten", "s,n,Hangup()"})
@@ -34,7 +34,7 @@ func staticSections(c *config.Config) []section {
 		{"cel.conf", "general", []kv{{"enable", "yes"}, {"apps", "all"}, {"events", "CHAN_START,CHAN_END,ANSWER,HANGUP,BRIDGE_ENTER,BRIDGE_EXIT,BLINDTRANSFER,ATTENDEDTRANSFER,PICKUP,LINKEDID_END,USER_DEFINED,APP_START,APP_END,LOCAL_OPTIMIZE"}, {"dateformat", "%F %T"}}},
 		{"cel_odbc.conf", "switchyard", []kv{{"connection", "asterisk"}, {"table", "cel"}, {"usegmtime", "yes"}, {"allowleapsecond", "no"}}},
 		{"cdr.conf", "general", []kv{{"enable", "yes"}, {"unanswered", "yes"}, {"congestion", "yes"}}},
-		{"cdr_adaptive_odbc.conf", "switchyard", []kv{{"connection", "asterisk"}, {"table", "cdr"}, {"usegmtime", "yes"}}},
+		{"cdr_adaptive_odbc.conf", "switchyard", []kv{{"connection", "asterisk"}, {"table", "cdr"}, {"usegmtime", "yes"}, {"alias end", "ended"}}},
 		{"amd.conf", "general", []kv{{"total_analysis_time", "5000"}, {"silence_threshold", "256"}, {"initial_silence", "2500"}, {"greeting", "1500"}, {"after_greeting_silence", "800"}, {"min_word_length", "100"}, {"between_words_silence", "50"}, {"maximum_number_of_words", "3"}}},
 		{"musiconhold.conf", "general", []kv{{"cachertclasses", "no"}}},
 		{"musiconhold.conf", "default", []kv{{"mode", "files"}, {"directory", "moh"}, {"sort", "random"}}},
