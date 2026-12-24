@@ -209,6 +209,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 		for i := range 30 {
 			run("INSERT INTO campaign_contacts(company_id,campaign_id,contact_id,name,phone) VALUES($1,$2,$3,$4,$5)", co, []int64{camp, prev}[i%2], cs[i], names[i], fmt.Sprintf("92300555%04d", 1000+i))
 		}
+		run("UPDATE robocall_templates SET is_default=false WHERE company_id=$1", co)
 		script := ins("INSERT INTO robocall_templates(company_id,name,lang,greeting,keys,queue_id,is_default,window_start,window_end,retry_minutes) VALUES($1,'Cash on delivery','en',$2,$3,$4,true,'00:00','23:59',1)", co, "Hello {{customer_name}}. This is {{store}}. You ordered {{items}} for {{amount}} {{currency}}. Press 1 to confirm your order. Press 2 to cancel it. Press 3 to talk to our team. Press 9 to hear this again.",
 			js([]M{{"key": "1", "action": "confirm"}, {"key": "2", "action": "cancel"}, {"key": "3", "action": "agent"}, {"key": "9", "action": "repeat"}}), conf)
 		secret := box.Seal("demo-shop-secret-for-development")
