@@ -512,6 +512,9 @@ func (e *Engine) step(c *Call, d Dest) error {
 	case "queue":
 		port, err := e.toQueue(c, d.ID, d.Priority)
 		if err == nil && port != "after" {
+			if q := e.queue(d.ID); q != nil && q.ElseAI != 0 && c.aiTimes == 0 && e.checkDest(c.Company, Dest{Type: "ai", ID: q.ElseAI}) == nil {
+				return moved{Dest{Type: "ai", ID: q.ElseAI}}
+			}
 			e.say(c, "", "All our agents are busy. Please call again later. Goodbye.")
 		}
 		return err
@@ -538,6 +541,12 @@ func (e *Engine) step(c *Call, d Dest) error {
 		return e.park(c, d.By)
 	case "room":
 		return e.toRoom(c, d.ID)
+	case "ai":
+		port, err := e.toAI(c, d.ID)
+		if err == nil && port != "done" {
+			return e.toPerson(c, d.ID)
+		}
+		return err
 	}
 	return nil
 }

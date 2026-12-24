@@ -90,11 +90,13 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Payments | Links to pay in the chat, from the CRM or the API: card services, any other service without new code, bank transfer with receipt; orders can wait for the money | ✅ |
 | Parcels | Where every parcel is, from any courier without new code; the AI tells customers, messages on the way, quick help when a delivery failed, a report for each courier | ✅ |
 | WhatsApp calls | Customers call from WhatsApp into the same queues as phone calls; call back with permission, call buttons and links, missed calls in the chat, opening hours, a report | ✅ |
+| AI calls | AI agents answer the phone in the language of the caller, take orders and bookings, confirm orders, and connect a person with a note about the call | ✅ |
+| AI calls | Live transcript, listening and taking over; every call with its words, recording, result, mood and orders; hours, limits, prices for a minute and a report | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
 | WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |
-| Chat sales | Shops: Shopify, WooCommerce, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |
-| Chat sales | Orders, bookings, leads and requests that the AI or an agent takes in the chat; own questions, summary, confirmation by button or call, limits, cancelling, reminders, messages for each state | ✅ |
-| Chat sales | Several brands or topics on one number; ready setups for eight kinds of companies | ✅ |
+| AI and chat sales | Shops: Shopify, WooCommerce, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |
+| AI and chat sales | Orders, bookings, leads and requests that the AI or an agent takes in the chat; own questions, summary, confirmation by button or call, limits, cancelling, reminders, messages for each state | ✅ |
+| AI and chat sales | Several brands or topics on one number; ready setups for eight kinds of companies | ✅ |
 | Marketing | Customer groups by rules, broadcasts with a test of two templates, follow-ups, message series, sales for each message | ✅ |
 | Ads | New ad on one screen, audiences, lead forms, rules, daily results, orders sent back to Meta | ✅ |
 | Social | Post calendar, pictures, carousels, reels, stories, first comment, published posts, comments with automatic hiding, AI text | ✅ |

@@ -43,6 +43,11 @@ type Engine struct {
 	WAArrived func(w *WACall)
 	WAEnded   func(call int64, w *WACall, dir, result string, talk int, user int64)
 
+	// AIReady says whether this agent of the AI can take the call now, its name, and whether it is recorded. free gives the place back.
+	AIReady func(ctx context.Context, company, agent, call int64) (name string, record bool, free func(), err error)
+	// AI talks to the caller until it is done, or until ctx ends.
+	AI func(ctx context.Context, x *AICall) AIEnd
+
 	ctx     context.Context
 	online  atomic.Bool
 	mu      sync.Mutex // guards the maps and all agent fields
@@ -110,7 +115,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	return nil
 }
 
-var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+(x[0-9]+)?-|Snoop/)`)
+var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+(x[0-9]+)?-|Snoop/|UnicastRTP/)`)
 
 // cleanAsterisk ends channels and bridges left behind by a previous process.
 func (e *Engine) cleanAsterisk() {
@@ -232,6 +237,9 @@ func (e *Engine) onStart(ev ari.Event) {
 	}
 	if len(ev.Args) > 1 {
 		arg = ev.Args[1]
+	}
+	if kind == "" && strings.HasPrefix(ev.Channel.Name, "UnicastRTP/") { // a channel for sound comes without a word
+		kind = "leg"
 	}
 	switch kind {
 	case "leg", "snoop":

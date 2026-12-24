@@ -36,3 +36,7 @@ GRANT INSERT (company_id,name,contact_name,email,phone,template_id,caller_id,sta
 -- What the AI costs the platform stays with the platform; a company sees its answers and their price.
 REVOKE ALL ON ai_runs FROM sy_app;
 GRANT SELECT (id,company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,at,seconds) ON ai_runs TO sy_app;
+-- Calls of the AI are written by the server only, and what they cost the platform stays there.
+REVOKE ALL ON ai_calls, ai_call_lines FROM sy_app;
+GRANT SELECT ON ai_call_lines TO sy_app;
+GRANT SELECT (id,company_id,call_id,agent_id,agent,contact_id,conversation_id,phone,name,direction,task,started_at,ended_at,seconds,outcome,reason,summary,topic,mood,questions,answers,cuts,wait_ms,tools,live,price,currency) ON ai_calls TO sy_app;

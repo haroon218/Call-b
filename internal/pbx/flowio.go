@@ -158,6 +158,16 @@ func (x *callIO) Group(ctx context.Context, id int64) (string, error) {
 	return port, err
 }
 
+func (x *callIO) AI(ctx context.Context, id int64) (string, error) {
+	port, err := x.e.toAI(x.c, id)
+	if err == nil {
+		x.c.setStatus(x.e, "ivr")
+	}
+	return port, err
+}
+
+func (x *callIO) Person(ctx context.Context, id int64) error { return x.e.toPerson(x.c, id) }
+
 func (x *callIO) Dial(ctx context.Context, number, callerID string) (string, error) {
 	return x.e.toNumber(x.c, number, callerID)
 }

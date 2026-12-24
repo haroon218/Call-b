@@ -217,6 +217,9 @@ exten => 45,1,Answer()                ; wants to talk to someone
 exten => 46,1,Answer()                ; an answering machine with a long greeting
  same => n,Playback(vm-theperson&vm-isunavail&vm-intro&tt-weasels&vm-intro)
  same => n,Wait(30)
+exten => 48,1,Answer()                ; a test tells them what to say
+ same => n,MixMonitor(${UNIQUEID}.wav,r(HEARD/${UNIQUEID}.wav))
+ same => n,Wait(300)
 exten => 47,1,Answer()                ; says hello and waits
  same => n,Playback(hello)
  same => n,Wait(40)
@@ -226,6 +229,12 @@ exten => talk,1,Answer()
  same => n,Wait(60)
 ; What a customer does after they called us.
 [caller]
+exten => guided,1,MixMonitor(${UNIQUEID}.wav,r(HEARD/${UNIQUEID}.wav)) ; a test tells them what to say
+ same => n,Wait(300)
+exten => _sayX.,1,Playback(HEARD/${EXTEN:3})
+ same => n,Wait(300)
+exten => _keyX!,1,SendDTMF(${EXTEN:3},200)
+ same => n,Wait(300)
 exten => _pressX,1,Wait(5)
  same => n,SendDTMF(${EXTEN:-1})
  same => n,Playback(tt-monkeys)
@@ -250,6 +259,7 @@ exten => cbme,1,Wait(26)
 [phone]
 exten => stay,1,Wait(60)
 X
+mkdir -p "$root/heard"; chmod 777 "$root/heard"; sed -i "s|HEARD/|$root/heard/|g" "$c/extensions.conf"
 asterisk -C $c/asterisk.conf
 for i in $(seq 40); do asterisk -C $c/asterisk.conf -rx 'core waitfullybooted' >/dev/null 2>&1 && break; sleep .3; done
 echo "world is up"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -26,10 +27,15 @@ func (f *fake) Digits(context.Context, int, time.Duration) (string, error) {
 	f.keys = f.keys[1:]
 	return k, nil
 }
-func (f *fake) Open(context.Context, int64) (bool, error)            { return f.open, nil }
-func (f *fake) Queue(context.Context, int64, int) (string, error)    { return "timeout", nil }
-func (f *fake) Extension(context.Context, int64) (string, error)     { return "no_answer", nil }
-func (f *fake) Group(context.Context, int64) (string, error)         { return "no_answer", nil }
+func (f *fake) Open(context.Context, int64) (bool, error)         { return f.open, nil }
+func (f *fake) Queue(context.Context, int64, int) (string, error) { return "timeout", nil }
+func (f *fake) Extension(context.Context, int64) (string, error)  { return "no_answer", nil }
+func (f *fake) Group(context.Context, int64) (string, error)      { return "no_answer", nil }
+func (f *fake) AI(context.Context, int64) (string, error)         { return "person", nil }
+func (f *fake) Person(_ context.Context, id int64) error {
+	f.path = append(f.path, fmt.Sprint("person of ", id))
+	return nil
+}
 func (f *fake) Dial(context.Context, string, string) (string, error) { return "after", nil }
 func (f *fake) Voicemail(context.Context, int64, Prompt) error       { return nil }
 func (f *fake) HTTP(context.Context, string, string, []Header, string) (int, []byte, error) {
@@ -95,6 +101,7 @@ func TestCheckFinds(t *testing.T) {
 		"unknown type": `{"nodes":[{"id":"s","type":"start"},{"id":"z","type":"zap"}],"edges":[{"from":"s","port":"next","to":"z"}]}`,
 		"empty menu":   `{"nodes":[{"id":"s","type":"start"},{"id":"m","type":"menu","data":{"text":"x"}}],"edges":[{"from":"s","port":"next","to":"m"}]}`,
 		"lost line":    `{"nodes":[{"id":"s","type":"start"}],"edges":[{"from":"s","port":"next","to":"gone"}]}`,
+		"no agent":     `{"nodes":[{"id":"s","type":"start"},{"id":"a","type":"ai"}],"edges":[{"from":"s","port":"next","to":"a"}]}`,
 		"no queue":     `{"nodes":[{"id":"s","type":"start"},{"id":"q","type":"queue"}],"edges":[{"from":"s","port":"next","to":"q"}]}`,
 	} {
 		if len(graph(t, s).Check()) == 0 {

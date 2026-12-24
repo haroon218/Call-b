@@ -24,7 +24,7 @@ func (e *Engine) Monitor(company, callID, user int64, mode string) error {
 		return errors.New("this call has ended")
 	}
 	c.mu.Lock()
-	m, talking, own := c.monitors[user], c.agent != nil && c.bridge != "", c.user == user || c.peerUser == user
+	m, talking, own, ai := c.monitors[user], c.agent != nil && c.bridge != "", c.user == user || c.peerUser == user, c.ai != ""
 	c.mu.Unlock()
 	if mode == "" {
 		if m != nil {
@@ -37,6 +37,9 @@ func (e *Engine) Monitor(company, callID, user int64, mode string) error {
 	}
 	if !talking {
 		return errors.New("you can join when an agent is on the call")
+	}
+	if ai && mode != "listen" {
+		return errors.New("the AI is on this call. Take it over to talk to the caller")
 	}
 	if own {
 		return errors.New("you are on this call yourself")
@@ -230,6 +233,14 @@ func (e *Engine) Act(company, callID, user int64, op string, d Dest, supervisor 
 			return err
 		}
 	}
+	if op == "transfer" && d.Type == "user" { // whoever listens in and takes the call needs a free line for it
+		c.mu.Lock()
+		m := c.monitors[d.ID]
+		c.mu.Unlock()
+		if m != nil {
+			e.hangup(m.leg)
+		}
+	}
 	return e.Command(c, cmd{op: op, user: user, dest: d})
 }
 
@@ -262,6 +273,11 @@ func (e *Engine) checkDest(company int64, d Dest) error {
 	case "flow":
 		if _, err := e.loadFlow(company, d.ID); err != nil {
 			return err
+		}
+	case "ai":
+		var ok bool
+		if e.DB.Sys.QueryRow(e.ctx, "SELECT true FROM ai_agents a JOIN companies c ON c.id=a.company_id AND 'ai'=ANY(c.modules) WHERE a.id=$1 AND a.company_id=$2 AND a.kind='phone' AND a.enabled", d.ID, company).Scan(&ok); !ok {
+			return errors.New("choose a phone agent of the AI")
 		}
 	default:
 		return errors.New("choose where to transfer the call")

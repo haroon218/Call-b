@@ -90,7 +90,9 @@ func dataSetOf(key string) *dataSet {
 
 // allows says if one of the modules in "a|b" is on. Empty means that it needs none.
 func allows(modules []string, need string) bool {
-	return need == "" || slices.ContainsFunc(strings.Split(need, "|"), func(m string) bool { return slices.Contains(modules, m) })
+	return need == "" || slices.ContainsFunc(strings.Split(need, "|"), func(m string) bool {
+		return !slices.ContainsFunc(strings.Split(m, "+"), func(x string) bool { return !slices.Contains(modules, x) })
+	})
 }
 
 // dataQuery builds the list. With text set, every column is text, as a spreadsheet wants it.
@@ -330,7 +332,7 @@ func (s *Server) openRoutes() {
 			return nil, err
 		}
 		if in.Agent == 0 {
-			s.DB.Sys.QueryRow(r.Context(), "SELECT id FROM ai_agents WHERE company_id=$1 AND enabled ORDER BY id LIMIT 1", k.Company).Scan(&in.Agent)
+			s.DB.Sys.QueryRow(r.Context(), "SELECT id FROM ai_agents WHERE company_id=$1 AND enabled AND kind='chat' ORDER BY id LIMIT 1", k.Company).Scan(&in.Agent)
 			if in.Agent == 0 {
 				return nil, conflict("No AI agent is turned on. Turn one on under AI agents.")
 			}

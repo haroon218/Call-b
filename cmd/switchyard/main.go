@@ -76,6 +76,7 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 	srv.PBX = eng
 	eng.Emit, eng.SendTemplate, eng.HTTP, eng.OnOrder = srv.Emit, srv.SendTemplate, srv.Out.Do, func(o int64, by string) { srv.OrderDecided(o, by) }
 	h.OnUser, eng.WAArrived, eng.WAEnded = eng.OnlineChanged, srv.WAArrived, srv.WAEnded
+	eng.AIReady, eng.AI = srv.AIReady, srv.AICall
 	if err = eng.Start(ctx); err != nil {
 		return err
 	}

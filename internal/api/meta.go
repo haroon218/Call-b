@@ -33,7 +33,7 @@ type metaAccount struct {
 func (s *Server) account(ctx context.Context, where string, args ...any) (*metaAccount, error) {
 	a := &metaAccount{}
 	var tok, sec string
-	err := s.DB.Sys.QueryRow(ctx, "SELECT a.id,a.company_id,a.channel,a.external_id,a.waba_id,a.token_enc,a.app_secret_enc,a.verify_token,a.lead_campaign_id,a.enabled FROM meta_accounts a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND 'meta'=ANY(c.modules) WHERE "+where, args...).
+	err := s.DB.Sys.QueryRow(ctx, "SELECT a.id,a.company_id,a.channel,a.external_id,a.waba_id,a.token_enc,a.app_secret_enc,a.verify_token,a.lead_campaign_id,a.enabled FROM meta_accounts a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND ('meta'=ANY(c.modules) OR a.channel='phone') WHERE "+where, args...).
 		Scan(&a.ID, &a.Company, &a.Channel, &a.External, &a.WABA, &tok, &sec, &a.Verify, &a.LeadCampaign, &a.Enabled)
 	if err != nil {
 		return nil, err
@@ -837,7 +837,7 @@ func (c *conv) window(channel string, person bool) (tag string, err error) {
 		age = time.Since(*c.lastIn)
 	}
 	switch {
-	case age <= 24*time.Hour:
+	case age <= 24*time.Hour || channel == "phone":
 		return "", nil
 	case channel == "whatsapp":
 		return "", conflict("The customer last wrote more than 24 hours ago. Send an approved template instead.")

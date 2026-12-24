@@ -45,7 +45,7 @@ var Catalog = []Module{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"},
 		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"},
 		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
-	{"ai", "AI assistant", "Answers customers from your knowledge base, in Meta channels and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}}},
+	{"ai", "AI assistant", "Answers customers from your knowledge base: in Meta channels, on the phone and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}, {Key: "aicalls.view", Label: "See and read the calls of the AI"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
 }
@@ -54,6 +54,7 @@ var Catalog = []Module{
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
+	"aicalls.view": phoneMod, "inbox.view": "meta|" + phoneMod, "inbox.reply": "meta|" + phoneMod, "meta.edit": "meta|" + phoneMod, // an AI on the phone sells with the same services and shops
 	"payments.view": "meta|crm", "payments.check": "meta|crm", "payments.edit": "meta|crm",
 	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
 	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
@@ -127,13 +128,18 @@ var Menu = []MenuItem{
 	{"ai-own", "Own AI accounts", "key", "/ai/accounts", "AI assistant", "ai", "ai.edit"},
 	{"r-ai", "AI report", "chart", "/reports/ai", "AI assistant", "ai", "reports.view"},
 
-	{"chat-services", "Chat services", "list", "/chat-services", "Chat sales", "meta", "meta.edit"},
-	{"chat-shops", "Shops", "store", "/chat-shops", "Chat sales", "meta", "meta.edit"},
-	{"shop-items", "Shop products", "tag", "/shop-products", "Chat sales", "meta", "inbox.view"},
-	{"chat-orders", "Orders from chats", "bag", "/chat-orders", "Chat sales", "meta", "inbox.view"},
-	{"chat-requests", "Bookings and requests", "calendar", "/chat-requests", "Chat sales", "meta", "inbox.view"},
-	{"chat-drafts", "Unfinished", "clock", "/unfinished", "Chat sales", "meta", "inbox.view"},
-	{"r-chat-sales", "Chat sales report", "chart", "/reports/chat-sales", "Chat sales", "meta", "reports.view"},
+	{"phone-agents", "Phone agents", "headset", "/ai/phone-agents", "AI calls", phoneMod, "ai.edit"},
+	{"ai-calls", "Calls", "history", "/ai/calls", "AI calls", phoneMod, "aicalls.view"},
+	{"ai-calls-live", "Live calls", "activity", "/ai/calls-live", "AI calls", phoneMod, "aicalls.view"},
+	{"r-ai-calls", "AI call report", "chart", "/reports/ai-calls", "AI calls", phoneMod, "reports.view"},
+
+	{"chat-services", "Services", "list", "/chat-services", "AI and chat sales", sellMod, "meta.edit"},
+	{"chat-shops", "Shops", "store", "/chat-shops", "AI and chat sales", sellMod, "meta.edit"},
+	{"shop-items", "Shop products", "tag", "/shop-products", "AI and chat sales", sellMod, "inbox.view"},
+	{"chat-orders", "Orders", "bag", "/chat-orders", "AI and chat sales", sellMod, "inbox.view"},
+	{"chat-requests", "Bookings and requests", "calendar", "/chat-requests", "AI and chat sales", sellMod, "inbox.view"},
+	{"chat-drafts", "Unfinished", "clock", "/unfinished", "AI and chat sales", sellMod, "inbox.view"},
+	{"r-chat-sales", "Sales report", "chart", "/reports/chat-sales", "AI and chat sales", sellMod, "reports.view"},
 
 	{"payments", "Payments", "card", "/payments", "Payments", "meta|crm", "payments.view"},
 	{"pay-methods", "Ways to pay", "gear", "/ways-to-pay", "Payments", "meta|crm", "payments.edit"},
@@ -245,6 +251,6 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
 	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
 }

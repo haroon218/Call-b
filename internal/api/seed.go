@@ -239,6 +239,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if _, err = d.Sys.Exec(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,outcome,tools,ms,at,model,input,output,cost) SELECT m.company_id,'answer',v.ai_agent_id,v.id,CASE WHEN m.body LIKE 'I am passing%' THEN 'handed' ELSE 'answered' END,'{search_knowledge}',1400+(m.id*37)%2600,m.created_at,'demo',2400,90,0.0031 FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE m.company_id=$1 AND m.ai", co); err != nil {
 		return err
 	}
+	if err = seedPhoneAI(ctx, d, co); err != nil {
+		return fmt.Errorf("demo AI calls: %w", err)
+	}
 	if co == 1 { // the demo company of a fresh system
 		if _, err = d.Sys.Exec(ctx, demoSQL); err != nil {
 			return fmt.Errorf("demo billing: %w", err)

@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "payments": "meta|crm", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": sellMod, "payments": "meta|crm", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -42,13 +42,15 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 	case "ai":
 		const in = " at>=$1 AND at<$2 "
 		// A conversation is solved by the AI when it was not handed over and nobody of the team wrote in it.
-		one("totals", `SELECT count(*) FILTER (WHERE error='' AND purpose NOT IN ('hear','speak')) AS answers,round(coalesce(sum(seconds),0)/60,1)::float8 AS minutes,count(*) FILTER (WHERE error<>'') AS failed,count(DISTINCT conversation_id) FILTER (WHERE purpose='answer' AND error='') AS conversations,count(DISTINCT conversation_id) FILTER (WHERE purpose='answer' AND outcome='handed') AS handed,
+		one("totals", `SELECT count(*) FILTER (WHERE error='' AND purpose NOT IN ('hear','speak','call')) AS answers,round(coalesce(sum(seconds),0)/60,1)::float8 AS minutes,count(*) FILTER (WHERE error<>'') AS failed,count(DISTINCT conversation_id) FILTER (WHERE purpose='answer' AND error='') AS conversations,count(DISTINCT conversation_id) FILTER (WHERE purpose='answer' AND outcome='handed') AS handed,
 			(SELECT count(*) FROM (SELECT conversation_id AS cid,bool_or(outcome='handed') AS h FROM ai_runs WHERE purpose='answer' AND error='' AND`+in+`AND conversation_id IS NOT NULL GROUP BY 1) y WHERE NOT h AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=y.cid AND m.direction='out' AND m.user_id IS NOT NULL AND m.created_at>=$1 AND m.created_at<$2)) AS solved,
 			coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY ms) FILTER (WHERE purpose='answer' AND error=''),0)::int AS ms,coalesce(sum(price),0)::float8 AS price,coalesce(max(currency),'') AS currency FROM ai_runs WHERE`+in, sp.from, sp.to)
-		list("series", grid("count(x.id) FILTER (WHERE x.outcome<>'handed') AS answers,count(x.id) FILTER (WHERE x.outcome='handed') AS handed", "ai_runs", "at", " AND x.error='' AND x.purpose NOT IN ('hear','speak')"), sp.from, sp.to, sp.tz)
+		list("series", grid("count(x.id) FILTER (WHERE x.outcome<>'handed') AS answers,count(x.id) FILTER (WHERE x.outcome='handed') AS handed", "ai_runs", "at", " AND x.error='' AND x.purpose NOT IN ('hear','speak','call')"), sp.from, sp.to, sp.tz)
 		list("uses", "SELECT purpose AS name,count(*) AS n FROM ai_runs WHERE error='' AND"+in+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("rows", "SELECT coalesce(g.name,'No agent') AS name,count(*) AS answers,count(DISTINCT r.conversation_id) AS conversations,count(*) FILTER (WHERE r.outcome='handed') AS handed FROM ai_runs r LEFT JOIN ai_agents g ON g.id=r.agent_id WHERE r.purpose IN ('answer','draft') AND r.error='' AND r.at>=$1 AND r.at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("questions", "SELECT question AS name,times AS n FROM ai_questions WHERE status='open' AND last_at>=$1 AND last_at<$2 ORDER BY times DESC LIMIT 8", sp.from, sp.to)
+	case "ai-calls":
+		aiCallsReport(sp, one, list, grid)
 	case "posts":
 		postsReport(sp, one, list, grid)
 	case "ads":

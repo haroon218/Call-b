@@ -18,6 +18,7 @@ type Queue struct {
 	SLA, Priority          int
 	Skill, MOH             string
 	Welcome                int64
+	ElseAI                 int64 // answers when nobody comes in time
 	AnnounceEvery          int
 	Announce, Callback     bool
 	Record, Enabled        bool
@@ -44,8 +45,8 @@ type entry struct {
 func (e *Engine) loadQueue(id int64) *Queue {
 	q := &Queue{ID: id, members: map[int64]int{}, out: map[int64]bool{}}
 	var welcome *int64
-	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds FROM queues WHERE id=$1`, id).
-		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled, &q.WarnWaiting, &q.WarnSecs)
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds,coalesce(else_ai_id,0) FROM queues WHERE id=$1`, id).
+		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled, &q.WarnWaiting, &q.WarnSecs, &q.ElseAI)
 	if err != nil {
 		return nil
 	}

@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -31,7 +32,7 @@ func Compatible(a Account) Client {
 }
 
 // habits are optional parts of the format that a model refused once. They are left out from then on.
-type habits struct{ noStrict, oldMax, noSchema, noEffort, zeroEffort, noStore, noPictures bool }
+type habits struct{ noStrict, oldMax, noSchema, noEffort, zeroEffort, noStore, noPictures, noCount bool }
 
 var known sync.Map // base|model → habits
 
@@ -42,13 +43,15 @@ type toolCall struct {
 	} `json:"function"`
 }
 
+type choice struct {
+	Finish  string                     `json:"finish_reason"`
+	Message map[string]json.RawMessage `json:"message"`
+}
+
 type reply struct {
-	Model   string `json:"model"`
-	Choices []struct {
-		Finish  string                     `json:"finish_reason"`
-		Message map[string]json.RawMessage `json:"message"`
-	} `json:"choices"`
-	Usage struct {
+	Model   string   `json:"model"`
+	Choices []choice `json:"choices"`
+	Usage   struct {
 		In     int64 `json:"prompt_tokens"`
 		Out    int64 `json:"completion_tokens"`
 		Detail *struct {
@@ -166,7 +169,12 @@ func (c *chat) Run(ctx context.Context, q Request) (*Result, error) {
 	for range q.MaxSteps {
 		var r reply
 		for {
-			err := c.post(ctx, "/chat/completions", c.body(q, h, msgs), &r)
+			var err error
+			if q.Say != nil {
+				err = c.stream(ctx, c.body(q, h, msgs), h, &r, q.Say)
+			} else {
+				err = c.post(ctx, "/chat/completions", c.body(q, h, msgs), &r)
+			}
 			if err == nil {
 				break
 			}
@@ -317,6 +325,8 @@ func (h habits) without(err error, q Request) (habits, bool) {
 		h.noStrict = true
 	case has("response_format", "json_schema") && q.Schema != nil && !h.noSchema:
 		h.noSchema = true
+	case has("stream_options", "include_usage") && !h.noCount:
+		h.noCount = true
 	case has("store") && !h.noStore:
 		h.noStore = true
 	case has("image", "vision", "multimodal", "content must be a string") && !h.noPictures:
@@ -335,10 +345,24 @@ func (c *chat) auth(r *http.Request) {
 
 // send makes a request, again when the service is busy, and returns the answer or a *refusal.
 func (c *chat) send(ctx context.Context, method, path, kind string, body []byte, limit int64) ([]byte, http.Header, error) {
+	res, err := c.open(ctx, method, path, kind, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	if err != nil {
+		return nil, nil, &Down{"the answer of the AI service broke off"}
+	}
+	return b, res.Header, nil
+}
+
+// open sends a request, again when the service is busy, and gives an answer that is a success.
+func (c *chat) open(ctx context.Context, method, path, kind string, body []byte) (*http.Response, error) {
 	for try := 0; ; try++ {
 		r, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(body))
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if kind != "" {
 			r.Header.Set("Content-Type", kind)
@@ -347,28 +371,173 @@ func (c *chat) send(ctx context.Context, method, path, kind string, body []byte,
 		res, err := c.HTTP.Do(r)
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil || strings.Contains(err.Error(), "Client.Timeout") {
-				return nil, nil, &Down{"the AI service did not answer in time"}
+				return nil, &Down{"the AI service did not answer in time"}
 			}
-			return nil, nil, &Down{"the AI service could not be reached: " + err.Error()}
-		}
-		b, err := io.ReadAll(io.LimitReader(res.Body, limit))
-		res.Body.Close()
-		if err != nil {
-			return nil, nil, &Down{"the answer of the AI service broke off"}
+			return nil, &Down{"the AI service could not be reached: " + err.Error()}
 		}
 		if res.StatusCode/100 == 2 {
-			return b, res.Header, nil
+			return res, nil
 		}
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		res.Body.Close()
 		if (res.StatusCode == 429 || res.StatusCode >= 500) && try < 2 {
 			select {
 			case <-ctx.Done():
-				return nil, nil, &Down{"the AI service did not answer in time"}
+				return nil, &Down{"the AI service did not answer in time"}
 			case <-time.After(time.Duration(try+1) * 700 * time.Millisecond):
 			}
 			continue
 		}
-		return nil, nil, &refusal{res.StatusCode, saying(b)}
+		return nil, &refusal{res.StatusCode, saying(b)}
 	}
+}
+
+// stream reads an answer while it is written.
+func (c *chat) stream(ctx context.Context, in m, h habits, out *reply, say func(string)) error {
+	in["stream"] = true
+	if !h.noCount {
+		in["stream_options"] = m{"include_usage": true}
+	}
+	j, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	res, err := c.open(ctx, "POST", "/chat/completions", "application/json", j)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	body := io.LimitReader(res.Body, 16<<20)
+	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") { // it answers in one piece
+		if json.NewDecoder(body).Decode(out) != nil {
+			return &Down{"the AI service sent an answer that is not valid. Check its address"}
+		}
+		if len(out.Choices) > 0 {
+			var t string
+			if json.Unmarshal(out.Choices[0].Message["content"], &t); t != "" {
+				say(t)
+			}
+		}
+		return nil
+	}
+	type part struct {
+		Index    *int   `json:"index"`
+		ID       string `json:"id"`
+		Function m      `json:"function"`
+	}
+	var text, no, finish strings.Builder
+	extra := map[string]*strings.Builder{}
+	details := []any{}
+	calls := []m{}
+	ended := false
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		d, ok := strings.CutPrefix(sc.Text(), "data:")
+		if d = strings.TrimSpace(d); !ok || d == "" {
+			continue
+		}
+		if d == "[DONE]" {
+			ended = true
+			break
+		}
+		var x struct {
+			Model   string          `json:"model"`
+			Usage   json.RawMessage `json:"usage"`
+			Error   any             `json:"error"`
+			Choices []struct {
+				Delta  map[string]json.RawMessage `json:"delta"`
+				Finish string                     `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(d), &x) != nil {
+			continue
+		}
+		if x.Error != nil {
+			return &Down{"the AI service stopped: " + saying([]byte(d))}
+		}
+		if x.Model != "" {
+			out.Model = x.Model
+		}
+		if len(x.Usage) > 0 && string(x.Usage) != "null" {
+			json.Unmarshal(x.Usage, &out.Usage)
+		}
+		if len(x.Choices) == 0 {
+			continue
+		}
+		ch := x.Choices[0]
+		if ch.Finish != "" {
+			finish.Reset()
+			finish.WriteString(ch.Finish)
+		}
+		var t string
+		if json.Unmarshal(ch.Delta["content"], &t); t != "" {
+			text.WriteString(t)
+			say(t)
+		}
+		t = ""
+		json.Unmarshal(ch.Delta["refusal"], &t)
+		no.WriteString(t)
+		if t = ""; json.Unmarshal(ch.Delta["reasoning_content"], &t) == nil && t != "" {
+			if extra["reasoning_content"] == nil {
+				extra["reasoning_content"] = &strings.Builder{}
+			}
+			extra["reasoning_content"].WriteString(t)
+		}
+		var l []any
+		json.Unmarshal(ch.Delta["reasoning_details"], &l)
+		details = append(details, l...)
+		var raw []m
+		json.Unmarshal(ch.Delta["tool_calls"], &raw)
+		for _, r := range raw {
+			var p part
+			b, _ := json.Marshal(r)
+			json.Unmarshal(b, &p)
+			at := len(calls) - 1 // without a number it belongs to the newest one, or begins another
+			if p.Index != nil {
+				at = *p.Index
+			} else if p.ID != "" && (at < 0 || calls[at]["id"] != p.ID) {
+				at = len(calls)
+			}
+			if at < 0 || at > 100 {
+				return &Down{"the AI service sent an answer that is not valid. Check its address"}
+			}
+			for len(calls) <= at {
+				calls = append(calls, m{"type": "function", "function": m{"name": "", "arguments": ""}})
+			}
+			c := calls[at]
+			for k, v := range r {
+				switch {
+				case k == "index" || v == nil:
+				case k == "function":
+					f := c["function"].(m)
+					name, _ := p.Function["name"].(string)
+					args, _ := p.Function["arguments"].(string)
+					f["name"], f["arguments"] = f["name"].(string)+name, f["arguments"].(string)+args
+				case v != "":
+					c[k] = v
+				}
+			}
+		}
+	}
+	if err := sc.Err(); err != nil || !ended && finish.Len() == 0 {
+		return &Down{"the answer of the AI service broke off"}
+	}
+	msg := map[string]json.RawMessage{}
+	put := func(k string, v any) { msg[k], _ = json.Marshal(v) }
+	put("content", text.String())
+	put("refusal", no.String())
+	if len(calls) > 0 {
+		put("tool_calls", calls)
+	}
+	for k, b := range extra {
+		put(k, b.String())
+	}
+	if len(details) > 0 {
+		put("reasoning_details", details)
+	}
+	out.Choices = append(out.Choices[:0], choice{Message: msg, Finish: finish.String()})
+	return nil
 }
 
 // saying finds the words in an error, which every service wraps in its own way.

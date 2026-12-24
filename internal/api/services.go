@@ -51,7 +51,7 @@ var fieldKinds = []string{"text", "number", "phone", "email", "date", "time", "c
 var knownKeys = []string{"name", "phone", "email", "address", "city", "note", "payment", "day", "time"}
 
 func serviceResources() {
-	define(&Resource{Name: "chat_services", Module: "meta", Label: "Chat services", One: "chat service", Table: "chat_services", View: "inbox.view", Edit: "meta.edit", Order: "t.name", Empty: "Say what customers can do in a chat: order, book a time, ask for a call.",
+	define(&Resource{Name: "chat_services", Module: sellMod, Label: "Chat services", One: "chat service", Table: "chat_services", View: "inbox.view", Edit: "meta.edit", Order: "t.name", Empty: "Say what customers can do in a chat: order, book a time, ask for a call.",
 		Extra: "(SELECT count(*) FROM chat_orders o WHERE o.service_id=t.id AND o.created_at>now()-interval '30 days') AS done_30d,(SELECT count(*) FROM chat_drafts d WHERE d.service_id=t.id) AS open,(SELECT array_agg(g.name ORDER BY g.name) FROM ai_agents g WHERE t.id=ANY(g.service_ids)) AS agents",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Kind", "enum").E("order", "booking", "lead", "request").R().O().L(), f("enabled", "On", "bool").D(true).L(), f("about", "When to use it", "long"), f("fields", "What to ask for", "json").D([]any{}), f("shop_ids", "Shops", "ints").D([]int{}),
 			f("min_amount", "Smallest order", "num").D(0).B(0, 1e11), f("max_amount", "Largest order", "num").D(0).B(0, 1e11), f("max_qty", "Most pieces of one product", "int").D(20).B(1, 100000), f("max_open", "Most of one customer in a day", "int").D(5).B(1, 100),
@@ -126,7 +126,7 @@ func serviceResources() {
 			}
 			return err
 		}})
-	define(&Resource{Name: "chat_drafts", Module: "meta", Label: "Unfinished", One: "unfinished request", Table: "chat_drafts", View: "inbox.view", Edit: "inbox.reply", NoCreate: true, Order: "t.updated_at DESC", Empty: "Customers who began to order or book, but did not finish, appear here.",
+	define(&Resource{Name: "chat_drafts", Module: sellMod, Label: "Unfinished", One: "unfinished request", Table: "chat_drafts", View: "inbox.view", Edit: "inbox.reply", NoCreate: true, Order: "t.updated_at DESC", Empty: "Customers who began to order or book, but did not finish, appear here.",
 		Extra:  "t.items,t.data,t.missing,t.shown_at,t.reminded_at,t.conversation_id,(SELECT coalesce(nullif(v.peer_name,''),k.name,v.peer_id) FROM conversations v LEFT JOIN contacts k ON k.id=v.contact_id WHERE v.id=t.conversation_id) AS customer,(SELECT a.channel FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.id=t.conversation_id) AS channel,(SELECT s.kind FROM chat_services s WHERE s.id=t.service_id) AS kind,(SELECT v.last_inbound_at FROM conversations v WHERE v.id=t.conversation_id) AS last_inbound_at",
 		Fields: []Field{f("service_id", "Service", "ref").To("chat_services").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("updated_at", "Last change", "ts").RO().L()}})
 
@@ -197,7 +197,7 @@ func (svc *service) doneText() string {
 
 func (s *Server) services(ctx context.Context, where string, args ...any) ([]service, error) {
 	rows, err := s.DB.Sys.Query(ctx, `SELECT s.id,s.company_id,s.name,s.kind,s.about,s.fields,s.shop_ids::bigint[],s.min_amount::float8,s.max_amount::float8,s.max_qty,s.max_open,s.confirm,s.confirm_text,s.yes_label,s.no_label,s.done_text,s.schedule_id,s.slot_minutes,s.slot_places,s.slot_days,s.notice_minutes,s.cancel_minutes,
-		s.action_id,s.call_confirm AND 'robocall'=ANY(c.modules),s.call_first,s.script_id,s.updates,s.tag,s.make_deal AND 'crm'=ANY(c.modules),s.make_ticket AND 'crm'=ANY(c.modules),s.notify_user_id,c.timezone,c.modules,s.pay,s.pay_answers,s.pay_method_ids::bigint[],s.pay_part,s.pay_fixed::float8,s.pay_first,s.pay_minutes,s.pay_remind,s.pay_text,s.paid_text FROM chat_services s JOIN companies c ON c.id=s.company_id AND 'meta'=ANY(c.modules) WHERE `+where, args...)
+		s.action_id,s.call_confirm AND 'robocall'=ANY(c.modules),s.call_first,s.script_id,s.updates,s.tag,s.make_deal AND 'crm'=ANY(c.modules),s.make_ticket AND 'crm'=ANY(c.modules),s.notify_user_id,c.timezone,c.modules,s.pay,s.pay_answers,s.pay_method_ids::bigint[],s.pay_part,s.pay_fixed::float8,s.pay_first,s.pay_minutes,s.pay_remind,s.pay_text,s.paid_text FROM chat_services s JOIN companies c ON c.id=s.company_id AND c.modules && '{meta,ai}' WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -639,8 +639,8 @@ func (s *Server) finish(ctx context.Context, a *metaAccount, c *conv, svc *servi
 		return 0, true, err
 	}
 	phone := d.Data["phone"]
-	if phone == "" && a.Channel == "whatsapp" && !waUser.MatchString(c.peer) {
-		phone = c.peer
+	if phone == "" {
+		phone = waPhone(a, c)
 	}
 	name := first(d.Data["name"], c.name)
 	pays := by != "test" && svc.pays(d.Data) && svc.due(&madeOrder{Amount: d.Total, Currency: d.Currency}) > 0
@@ -654,8 +654,8 @@ func (s *Server) finish(ctx context.Context, a *metaAccount, c *conv, svc *servi
 			s.Hub.ToPerm(a.Company, "inbox.reply", "notice", M{"text": "“" + svc.Name + "” has no way to pay in " + cur + ", so no link was sent.", "conversation_id": c.id, "kind": "error"})
 		}
 	}
-	// Who pays in advance has confirmed enough and is not called.
-	push, callIt := "", svc.Call && phone != "" && !(pays && svc.PayFirst)
+	// Who pays in advance, or is on the phone right now, has confirmed enough and is not called.
+	push, callIt := "", svc.Call && phone != "" && talking(ctx) == nil && !(pays && svc.PayFirst)
 	if svc.Kind == "order" && d.shop != nil && d.shop.Platform != "list" && d.shop.Send || svc.Action != nil {
 		push = map[bool]string{true: "held", false: "waiting"}[callIt && svc.CallFirst || pays && svc.PayFirst]
 	}
@@ -1467,7 +1467,7 @@ func (s *Server) serviceRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		if !id.moduleOn("meta") {
+		if !id.moduleOn(sellMod) {
 			return nil, forbidden()
 		}
 		o, err := s.chatOrderBy(r.Context(), "o.id=$1 AND o.company_id=$2", n, id.Company)

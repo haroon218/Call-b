@@ -227,7 +227,7 @@ func (s *Server) agentCheck(r *http.Request, id *Ident) (any, error) {
 	add(gate == nil, "The AI is ready", "The AI is not ready"+map[bool]string{true: ": " + fmt.Sprint(gate)}[gate != nil], "")
 	var on bool
 	var accounts, know int
-	if err = s.DB.Sys.QueryRow(ctx, `SELECT a.enabled,(SELECT count(*) FROM meta_accounts m WHERE m.company_id=a.company_id AND m.enabled AND m.channel<>'ads' AND (a.account_ids='{}' OR m.id=ANY(a.account_ids))),
+	if err = s.DB.Sys.QueryRow(ctx, `SELECT a.enabled,(SELECT count(*) FROM meta_accounts m WHERE m.company_id=a.company_id AND m.enabled AND m.channel NOT IN ('ads','phone') AND (a.account_ids='{}' OR m.id=ANY(a.account_ids))),
 		(SELECT count(*) FROM kb_sources k WHERE k.company_id=a.company_id AND k.enabled AND k.status='ready' AND (a.folders='{}' OR k.folder=ANY(a.folders))) FROM ai_agents a WHERE a.id=$1`, n).Scan(&on, &accounts, &know); err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (s *Server) agentCheck(r *http.Request, id *Ident) (any, error) {
 
 func (s *Server) agentsSharing(ctx context.Context, g *agent) []string {
 	out := []string{}
-	l, err := s.agents(ctx, "a.company_id=$1 AND a.enabled AND a.id<>$2 AND (a.account_ids && $3::int[] OR a.account_ids='{}' OR $3::int[]='{}') ORDER BY a.id", g.Company, g.ID, g.Accounts)
+	l, err := s.agents(ctx, "a.company_id=$1 AND a.kind='chat' AND a.enabled AND a.id<>$2 AND (a.account_ids && $3::int[] OR a.account_ids='{}' OR $3::int[]='{}') ORDER BY a.id", g.Company, g.ID, g.Accounts)
 	if err == nil {
 		for _, x := range l {
 			out = append(out, x.Name)

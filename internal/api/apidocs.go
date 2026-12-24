@@ -131,6 +131,7 @@ var eventInfo = map[string]eventDoc{
 	"deal.lost":                {"A deal was lost.", "crm", M{"id": 40, "title": "Office lamps", "amount": 120000, "contact_id": 97}},
 	"call.started":             {"A call began.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100"}},
 	"call.answered":            {"Someone picked up.", phoneMods, M{"id": 901, "from": "923005551000", "to": "924235550100"}},
+	"ai_call.ended":            {"The AI finished a call, with a summary of what was said.", phoneMod, M{"ai_call_id": 41, "call_id": 901, "agent": "Sara", "contact_id": 97, "phone": "923005551000", "name": "Rabia Sheikh", "direction": "inbound", "seconds": 96, "outcome": "done", "reason": "", "summary": "Wanted to know when the lamp arrives. It arrives tomorrow.", "topic": "delivery time", "mood": "happy"}},
 	"call.ended":               {"A call ended.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100", "result": "answered", "talk_seconds": 84, "user_id": 3, "campaign_id": 0, "order_id": 0, "via": "whatsapp", "conversation_id": 312}},
 	"order.confirmed":          {"The customer confirmed the order.", "robocall", orderSample("confirmed")},
 	"order.cancelled":          {"The customer cancelled the order.", "robocall", orderSample("cancelled")},

@@ -141,7 +141,7 @@ func (moved) Error() string { return "call moved" }
 
 // Dest is where a call goes next.
 type Dest struct {
-	Type     string `json:"type"` // flow queue extension user number park
+	Type     string `json:"type"` // flow queue extension user group number park room ai
 	ID       int64  `json:"id"`
 	Number   string `json:"number"`
 	CallerID string `json:"-"`
@@ -170,11 +170,12 @@ type Call struct {
 	left            bool          // the agent hung up while the caller stays, for a survey
 	starter         int64         // the colleague who made an internal call into a queue, group or room
 	forwards        int           // how often the call was forwarded
+	aiTimes         int           // how often an AI answered it
 	grab            chan *party   // a colleague takes the call while it rings
 	noAgentWithin   time.Duration // campaigns: play a message when no agent is free in time
 
 	mu         sync.Mutex // guards the fields below
-	status     string     // ringing ivr queued talking held parked ended
+	status     string     // ringing ivr ai queued talking held parked ended
 	result     string
 	contact    int64
 	name       string
@@ -194,7 +195,9 @@ type Call struct {
 	consultTo  string
 	members    int // people in a conference besides the agent and customer
 	slot       int
-	room       int64 // conference room
+	ai         string // the name of the AI that talks now
+	note       string // what the AI found out, for the person who takes over
+	room       int64  // conference room
 	roomName   string
 	hangupBy   string
 	monitors   map[int64]*monitor
@@ -333,6 +336,8 @@ type View struct {
 	Vars      map[string]string `json:"vars"`
 	Via       string            `json:"via"` // phone or whatsapp
 	Chat      int64             `json:"conversation_id,omitempty"`
+	AI        string            `json:"ai,omitempty"`   // the AI that talks with the caller now
+	Note      string            `json:"note,omitempty"` // what the AI found out before
 }
 
 func (e *Engine) view(c *Call) View {
@@ -347,7 +352,7 @@ func (e *Engine) view(c *Call) View {
 		un = a.Name
 	}
 	v := View{ID: c.ID, Dir: c.Dir, Source: c.Source, From: c.From, To: c.To, Phone: c.Outside(), Name: c.name, Contact: c.contact, Status: c.status, Queue: c.queue, QueueName: qn, User: c.user, UserName: un,
-		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub, Via: "phone"}
+		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub, Via: "phone", AI: c.ai, Note: c.note}
 	if c.wa != nil {
 		v.Via, v.Chat = "whatsapp", c.wa.Conv
 	}

@@ -27,7 +27,7 @@ import (
 // Shopify, WooCommerce, any site that speaks our small shop API (docs/SHOP_API.md), or a list kept in the panel.
 
 func shopResources() {
-	define(&Resource{Name: "chat_shops", Module: "meta", Label: "Shops", One: "shop", Table: "chat_shops", View: "inbox.view", Edit: "meta.edit", Order: "t.name", Empty: "Connect your shop, and chats know every product with its price and stock.",
+	define(&Resource{Name: "chat_shops", Module: sellMod, Label: "Shops", One: "shop", Table: "chat_shops", View: "inbox.view", Edit: "meta.edit", Order: "t.name", Empty: "Connect your shop, and chats know every product with its price and stock.",
 		Extra: "t.synced_at,t.sync_state,t.sync_error,(SELECT count(*) FROM shop_items i WHERE i.shop_id=t.id) AS items,(SELECT count(*) FROM shop_items i WHERE i.shop_id=t.id AND NOT i.available) AS out,(SELECT count(*) FROM chat_orders o WHERE o.shop_id=t.id AND o.status<>'cancelled' AND o.created_at>now()-interval '30 days') AS orders_30d",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Kind of shop", "enum").E("shopify", "woocommerce", "api", "list").R().O().L(), f("base_url", "Address", "text").L(), f("credentials", "Access", "secret"), f("currency", "Currency", "text"),
 			f("delivery", "Delivery charges", "json").D(map[string]any{}), f("send_orders", "Create orders in the shop", "bool").D(true).L(), f("sync_minutes", "Read products again every (minutes)", "int").D(60).B(15, 1440), f("enabled", "On", "bool").D(true).L()},
@@ -67,7 +67,7 @@ func shopResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "shop_items", Module: "meta", Label: "Shop products", One: "product", Table: "shop_items", View: "inbox.view", Edit: "meta.edit", Search: []string{"name", "sku", "category", "external_id"}, Order: "t.name", Empty: "Products of your shops appear here.",
+	define(&Resource{Name: "shop_items", Module: sellMod, Label: "Shop products", One: "product", Table: "shop_items", View: "inbox.view", Edit: "meta.edit", Search: []string{"name", "sku", "category", "external_id"}, Order: "t.name", Empty: "Products of your shops appear here.",
 		Extra: "t.checked_at,(SELECT s.platform FROM chat_shops s WHERE s.id=t.shop_id) AS platform",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("shop_id", "Shop", "ref").To("chat_shops").R().O().L(), f("external_id", "Product ID", "text"), f("sku", "SKU", "text"), f("description", "Description", "long"), f("category", "Category", "text").L(), f("url", "Address", "text"), f("image", "Picture address", "text"),
 			f("price", "Price", "num").D(0).B(0, 1e11).L(), f("old_price", "Price before", "num").B(0, 1e11), f("currency", "Currency", "text"), f("available", "Can be ordered", "bool").D(true).L(), f("stock", "Stock", "int").L(), f("variants", "Options", "json").D([]any{}), f("hidden", "Never offer in chats", "bool")},
@@ -515,7 +515,7 @@ func (s *Server) ownShop(r *http.Request, id *Ident) (*shop, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !id.moduleOn("meta") {
+	if !id.moduleOn(sellMod) {
 		return nil, forbidden()
 	}
 	x, err := s.shop(r.Context(), n)
@@ -560,7 +560,7 @@ func (s *Server) shopRoutes() {
 		return nil, err
 	})
 	s.handle("GET /api/shop-items/find", "inbox.view", func(r *http.Request, id *Ident) (any, error) {
-		if !id.moduleOn("meta") {
+		if !id.moduleOn(sellMod) {
 			return nil, forbidden()
 		}
 		shops := []int64{} // all

@@ -381,6 +381,18 @@ func (x content) build(channel, payload string) []M {
 
 // post sends the content and keeps it in the conversation as one message.
 func (s *Server) post(ctx context.Context, a *metaAccount, c *conv, x content, payload string, user any) error {
+	if t := talking(ctx); t != nil && x.Link[1] == "" && x.File == nil {
+		t.tell(x.Text)
+	}
+	if a.Channel == "phone" { // what cannot be said goes to the chat of the same number
+		if talking(ctx) != nil && x.Link[1] == "" && x.File == nil {
+			return nil
+		}
+		var err error
+		if a, c, err = s.written(ctx, a.Company, c.peer); err != nil {
+			return err
+		}
+	}
 	ext := ""
 	for _, m := range x.build(a.Channel, payload) {
 		var err error

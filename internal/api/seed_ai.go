@@ -1,6 +1,8 @@
 package api
 
 import (
+	"github.com/haroon218/call-b/internal/db"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -271,4 +273,60 @@ func seedSelling(co, agent int64, contacts []int64, ins func(string, ...any) int
 	}
 	run(`INSERT INTO chat_drafts(company_id,conversation_id,service_id,agent_id,data,items,missing,amount,currency,updated_at) SELECT $1,v.id,$2,$3,jsonb_build_object('name',v.peer_name),$4,'{Address,City}',18500,'PKR',now()-interval '50 minutes' FROM conversations v WHERE v.company_id=$1 AND v.kind='dm' ORDER BY v.id LIMIT 1`, co, order, agent,
 		js([]M{{"item_id": lamp, "shop_id": shop, "id": "NW-100", "name": "Arc floor lamp", "qty": 1, "price": 18500}}))
+}
+
+// seedPhoneAI adds an agent that answers calls, and calls of the last two weeks with what was said.
+// What was said is written by the system, a company cannot change it.
+func seedPhoneAI(ctx context.Context, d *db.DB, co int64) (ferr error) {
+	ins := func(sql string, a ...any) (id int64) {
+		if ferr == nil {
+			ferr = d.Sys.QueryRow(ctx, sql+" RETURNING id", a...).Scan(&id)
+		}
+		return
+	}
+	run := func(sql string, a ...any) {
+		if ferr == nil {
+			_, ferr = d.Sys.Exec(ctx, sql, a...)
+		}
+	}
+	var contacts []int64
+	var names []string
+	if ferr = d.Sys.QueryRow(ctx, "SELECT array_agg(id ORDER BY id),array_agg(name ORDER BY id) FROM (SELECT id,name FROM contacts WHERE company_id=$1 AND phone_norm LIKE '92300555%' ORDER BY id LIMIT 30) x", co).Scan(&contacts, &names); ferr != nil || len(contacts) == 0 {
+		return ferr
+	}
+	g := ins(`INSERT INTO ai_agents(company_id,kind,name,enabled,number,about,instructions,never,intro,language,handover_text,handover_when,person_type,person_id,service_ids)
+		SELECT $1,'phone','Zoya',true,'710','Northwind Living makes and sells solid wood furniture in Pakistan, online and in two showrooms.','Help people to choose furniture, take orders and book visits to the showroom. Ask for the order number before you talk about a parcel.','Promise a discount.','Welcome to {{company}}. I am Zoya, the digital assistant. How can I help you?','English','I connect you with a colleague now. One moment, please.','The caller wants to complain, or asks for a special price.','queue',
+		(SELECT min(id) FROM queues WHERE company_id=$1),coalesce((SELECT array_agg(id) FROM chat_services WHERE company_id=$1),'{}')`, co)
+	run("INSERT INTO numbers(company_id,number,label,trunk_id,dest_type,dest_id) SELECT $1,'922135550103','AI line',(SELECT trunk_id FROM numbers WHERE company_id=$1 AND trunk_id IS NOT NULL LIMIT 1),'ai',$2 ON CONFLICT DO NOTHING", co, g)
+	type said struct{ who, text string }
+	for i := range 64 {
+		t := []struct {
+			topic, mood, how, why, sum string
+			tools                      string
+			l                          []said
+		}{
+			{"delivery time", "happy", "done", "", "Asked how long delivery to Lahore takes. It takes two days and costs PKR 500.", "{search_knowledge,end_call}", []said{{"caller", "How long does it take to deliver to Lahore?"}, {"ai", "To Lahore it takes two days, and it costs five hundred rupees. Is there anything else I can do for you?"}, {"caller", "No, that is all. Thank you."}, {"ai", "Thank you for calling. Goodbye!"}}},
+			{"lamp order", "happy", "done", "", "Ordered one Arc floor lamp, cash on delivery, to Lahore.", "{find_products,order_1,confirm_request,end_call}", []said{{"caller", "I would like to order the tall lamp with the marble foot."}, {"tool", "find_products: Arc floor lamp, PKR 18,500, in stock"}, {"ai", "The Arc floor lamp costs eighteen thousand five hundred rupees, and we have it here. Where should we send it?"}, {"caller", "Twelve Canal Road in Lahore. I pay cash."}, {"ai", "One Arc floor lamp to twelve Canal Road, Lahore, nineteen thousand rupees with delivery, cash on delivery. Is that right?"}, {"caller", "Yes, that is right."}, {"tool", "confirm_request: Done."}, {"ai", "Your order is saved. It arrives within two days. Goodbye!"}}},
+			{"showroom visit", "happy", "done", "", "Booked a visit to the showroom, interested in a sofa.", "{free_times_2,booking_2,confirm_request,end_call}", []said{{"caller", "Can I see the Harbor sofa somewhere?"}, {"ai", "Yes, in our showroom. Tomorrow I have eleven o'clock or half past two. What suits you?"}, {"caller", "Eleven is good."}, {"ai", "A visit tomorrow at eleven o'clock. Is that right?"}, {"caller", "Yes."}, {"tool", "confirm_request: Done."}, {"ai", "You are booked. See you tomorrow!"}}},
+			{"parcel", "neutral", "done", "", "Asked where the parcel is. It is with the courier and arrives today.", "{track_parcel,end_call}", []said{{"caller", "Where is my parcel?"}, {"tool", "track_parcel: Out for delivery"}, {"ai", "It is with the courier and arrives today."}, {"caller", "Great, thanks. Bye."}, {"ai", "You are welcome. Goodbye!"}}},
+			{"damaged table", "unhappy", "person", "The customer complains about a damaged table", "The dining table arrived with a scratch. The caller wants a new one and was connected to a colleague.", "{hand_over}", []said{{"caller", "My table came with a big scratch. This is not acceptable."}, {"ai", "I am sorry about that. I connect you with a colleague now."}}},
+			{"special price", "neutral", "person", "The customer asks for a special price", "Wants six dining chairs and asks for a better price.", "{find_products,hand_over}", []said{{"caller", "I need six dining chairs. What is your best price?"}, {"ai", "A chair costs fourteen thousand five hundred rupees. For a special price I connect you with a colleague."}}},
+			{"return", "neutral", "left", "", "Asked if a sofa can be returned, and hung up after the answer.", "{search_knowledge}", []said{{"caller", "Can I send a sofa back if I do not like it?"}, {"ai", "Yes, furniture comes back for free within fourteen days."}}},
+		}[[]int{0, 1, 2, 3, 0, 4, 3, 5, 0, 6, 1, 3}[i%12]]
+		k := (i * 7) % len(contacts)
+		ph, secs, ago := fmt.Sprintf("92300555%04d", 1000+k), 35+(i*37)%150, i*5*60+(i*53)%240
+		res := "ai"
+		if t.how == "person" {
+			res = "answered"
+		}
+		call := ins("INSERT INTO calls(company_id,direction,source,from_number,to_number,status,result,contact_id,started_at,answered_at,ended_at,talk_seconds,hangup_by,notes) SELECT $1,'inbound','trunk',$2,'922135550103','ended',$3,$4,at,at,at+make_interval(secs=>$6),$6,'customer',$7 FROM (SELECT now()-make_interval(mins=>$5) AS at) x", co, ph, res, contacts[k], ago, secs, t.sum)
+		id := ins(`INSERT INTO ai_calls(company_id,call_id,agent_id,agent,contact_id,phone,name,task,started_at,ended_at,seconds,outcome,reason,summary,topic,mood,questions,answers,wait_ms,tools,price,currency)
+			SELECT $1,$2,$3,'Zoya',$4,$5,$6,'AI line',at,at+make_interval(secs=>$8),$8,$9,$10,$11,$12,$13,2,3,$14,$15::text[],ceil($8/60.0)*4,'PKR' FROM (SELECT now()-make_interval(mins=>$7) AS at) x`,
+			co, call, g, contacts[k], ph, names[k], ago, secs, t.how, t.why, t.sum, t.topic, t.mood, 900+(i*131)%900, t.tools)
+		l := append([]said{{"ai", "Welcome to Northwind Living. I am Zoya, the digital assistant. How can I help you?"}}, t.l...)
+		for n, x := range l {
+			run("INSERT INTO ai_call_lines(company_id,ai_call_id,at,who,text) VALUES($1,$2,now()-make_interval(mins=>$3)+make_interval(secs=>$4),$5,$6)", co, id, ago, n*secs/len(l), x.who, x.text)
+		}
+	}
+	return ferr
 }

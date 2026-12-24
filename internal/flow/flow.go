@@ -82,6 +82,7 @@ type Data struct {
 	Percent   int      `json:"percent"`
 	Status    string   `json:"status"`
 	Flow      int64    `json:"flow_id"`
+	Agent     int64    `json:"agent_id"`
 	Seconds   int      `json:"seconds"`
 }
 
@@ -95,6 +96,9 @@ type IO interface {
 	Queue(ctx context.Context, queue int64, priority int) (port string, err error)
 	Extension(ctx context.Context, ext int64) (port string, err error)
 	Group(ctx context.Context, group int64) (port string, err error)
+	// AI lets an agent of the AI talk to the caller: done, person or fail. Person goes where that agent sends callers.
+	AI(ctx context.Context, agent int64) (port string, err error)
+	Person(ctx context.Context, agent int64) error
 	Dial(ctx context.Context, number, callerID string) (port string, err error)
 	Voicemail(ctx context.Context, ext int64, p Prompt) error
 	HTTP(ctx context.Context, method, url string, headers []Header, body string) (status int, reply []byte, err error)
@@ -127,6 +131,7 @@ var Specs = []Spec{
 	{"queue", "Queue", "Connect", "Wait for the next free agent.", []string{"after", "timeout", "full"}},
 	{"extension", "Extension", "Connect", "Ring one person.", []string{"after", "no_answer"}},
 	{"group", "Ring group", "Connect", "Ring several people.", []string{"after", "no_answer"}},
+	{"ai", "AI agent", "Connect", "The AI talks with the caller, takes orders and answers questions.", []string{"person", "done", "fail"}},
 	{"dial", "Outside number", "Connect", "Forward the call to another number.", []string{"after", "no_answer"}},
 	{"hours", "Opening hours", "Decide", "Different paths when open or closed.", []string{"open", "closed"}},
 	{"condition", "If", "Decide", "Compare a value.", []string{"yes", "no"}},
@@ -286,6 +291,10 @@ func (g *Graph) Check() []Problem {
 			if d.Group == 0 {
 				add(n.ID, "Choose a ring group.")
 			}
+		case "ai":
+			if d.Agent == 0 {
+				add(n.ID, "Choose a phone agent.")
+			}
 		case "dial":
 			if d.Number == "" {
 				add(n.ID, "Enter the number to call.")
@@ -359,6 +368,9 @@ func run(ctx context.Context, g *Graph, io IO, vars map[string]string, steps *in
 				to = e.To
 				break
 			}
+		}
+		if to == "" && cur.Type == "ai" && port != "done" { // the caller is never left alone
+			return io.Person(ctx, cur.data().Agent)
 		}
 		cur = byID[to]
 	}
@@ -437,6 +449,9 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 		return port, "", err
 	case "group":
 		port, err = io.Group(ctx, d.Group)
+		return port, "", err
+	case "ai":
+		port, err = io.AI(ctx, d.Agent)
 		return port, "", err
 	case "dial":
 		num := Fill(d.Number, vars)

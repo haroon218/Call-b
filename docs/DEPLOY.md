@@ -43,6 +43,14 @@ Meta sends the calls over an encrypted line to `your-domain:5061`. The certifica
 
 Each company then switches calls on for its number under WhatsApp calls, Call numbers. Meta asks for a business number that may write to 2,000 people a day or more, and an app that is Live with the webhook field `calls`.
 
+## AI on phone calls
+
+1. Platform, AI services: add a service that answers, one that listens and one that speaks. One service can do all three.
+2. Platform, AI settings: choose them, choose a fast model for phone calls, and set the price of one minute.
+3. The company adds a phone agent under AI calls, gives it an internal number, and calls it. When it is good enough, point a phone number, a step of a call flow or a queue at it.
+
+Callers wait for every answer, so take services with a data centre near the server. Asterisk and the server exchange the sound on the same machine, no port has to be opened.
+
 ## Agents behind strict firewalls
 
 Audio goes directly to the server over UDP. Where offices block that, run a TURN server such as [coturn](https://github.com/coturn/coturn) and fill `TURN_SERVER`, `TURN_USER` and `TURN_PASSWORD` in `.env`, then `docker compose up -d`.

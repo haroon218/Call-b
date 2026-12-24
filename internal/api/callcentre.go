@@ -30,7 +30,7 @@ func numberFree(h *hook, table, n string) error {
 	if !regexp.MustCompile(`^[1-9][0-9]{1,5}$`).MatchString(n) {
 		return badField("number", "Use 2 to 6 digits that do not start with 0.")
 	}
-	for t, what := range map[string]string{"extensions": "an extension", "queues": "a queue", "ring_groups": "a ring group", "conference_rooms": "a conference room"} {
+	for t, what := range map[string]string{"extensions": "an extension", "queues": "a queue", "ring_groups": "a ring group", "conference_rooms": "a conference room", "ai_agents": "an AI agent"} {
 		var used bool
 		h.Tx.QueryRow(h.R.Context(), "SELECT exists(SELECT 1 FROM "+t+" WHERE number=$1 AND NOT ($2 AND id=$3))", n, t == table, h.Row).Scan(&used)
 		if used {
@@ -66,8 +66,8 @@ func callcentreResources() {
 	define(&Resource{Name: "ring_groups", Module: "calls", Label: "Ring groups", One: "ring group", Table: "ring_groups", View: "queues.view", Edit: "callcentre.edit", Search: []string{"name", "number"}, Order: "t.name", Empty: "Ring several people with one number, for example the front desk. For waiting lines with music and statistics use a queue.",
 		Extra: "(SELECT count(*) FROM ring_group_members m WHERE m.group_id=t.id) AS people",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("2 to 6 digits, for example 600. Colleagues dial it."), f("strategy", "Phones ring", "enum").E("all", "order", "random").D("all").L().H("all: together. order: one after the other. random: one after the other in a random order."),
-			f("ring_seconds", "Ring for (seconds)", "int").D(20).B(5, 120).L(), f("record_calls", "Record calls", "bool").D(true), f("else_type", "When nobody answers", "enum").E("queue", "extension", "flow", "group", "number").H("Empty: the caller hears that nobody is available."),
-			f("else_id", "Go to", "int").When("else_type=queue|extension|flow|group"), f("else_number", "Call this number", "phone").When("else_type=number"), f("enabled", "Enabled", "bool").D(true).L()},
+			f("ring_seconds", "Ring for (seconds)", "int").D(20).B(5, 120).L(), f("record_calls", "Record calls", "bool").D(true), f("else_type", "When nobody answers", "enum").E("queue", "extension", "flow", "group", "ai", "number").H("Empty: the caller hears that nobody is available."),
+			f("else_id", "Go to", "int").When("else_type=queue|extension|flow|group|ai"), f("else_number", "Call this number", "phone").When("else_type=number"), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			ctx := h.R.Context()
 			if v, ok := h.Vals["number"].(string); ok && v != "" {
@@ -77,8 +77,9 @@ func callcentreResources() {
 			} else if ok {
 				h.Vals["number"] = nil
 			}
+			h.together("ring_groups", "else_type", "else_id", "else_number")
 			t := h.str("else_type")
-			if tbl := map[string]string{"queue": "queues", "extension": "extensions", "flow": "flows", "group": "ring_groups"}[t]; tbl != "" {
+			if tbl := map[string]string{"queue": "queues", "extension": "extensions", "flow": "flows", "group": "ring_groups", "ai": phoneAgents}[t]; tbl != "" {
 				var there bool
 				if h.Tx.QueryRow(ctx, "SELECT true FROM "+tbl+" WHERE id=$1::text::bigint AND ($2::text<>'ring_groups' OR id<>$3)", h.str("else_id"), tbl, h.Row).Scan(&there); !there {
 					return badField("else_id", "Choose where the call goes when nobody answers.")

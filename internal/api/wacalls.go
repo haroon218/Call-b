@@ -160,7 +160,7 @@ func (s *Server) waLineSet(r *http.Request, id *Ident) (any, error) {
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if in.DestType != "" && in.DestID != nil {
-			t := map[string]string{"flow": "call_flows", "queue": "queues", "extension": "extensions", "group": "ring_groups"}[in.DestType]
+			t := map[string]string{"flow": "flows", "queue": "queues", "extension": "extensions", "group": "ring_groups", "ai": phoneAgents}[in.DestType]
 			if t == "" {
 				return badField("dest_type", "Choose where these calls ring.")
 			}

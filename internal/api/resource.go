@@ -68,6 +68,22 @@ type hook struct {
 
 func (h *hook) str(k string) string { v, _ := h.Vals[k].(string); return v }
 
+// together adds what is saved when only a part of these fields is sent, so that a kind and its target are always checked as one.
+func (h *hook) together(table string, keys ...string) {
+	if h.New || !slices.ContainsFunc(keys, func(k string) bool { _, ok := h.Vals[k]; return ok }) {
+		return
+	}
+	for _, k := range keys {
+		if _, ok := h.Vals[k]; ok {
+			continue
+		}
+		var v *string
+		if h.Tx.QueryRow(h.R.Context(), "SELECT "+k+"::text FROM "+table+" WHERE id=$1", h.Row).Scan(&v); v != nil {
+			h.Vals[k] = *v
+		}
+	}
+}
+
 var casts = map[string]string{"text": "text", "long": "text", "phone": "text", "email": "text", "enum": "text", "int": "bigint", "ref": "bigint", "num": "numeric", "bool": "boolean", "ts": "timestamptz", "date": "date", "time": "time", "json": "jsonb"}
 
 func (res *Resource) field(n string) *Field {
@@ -390,12 +406,12 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 			}
 			if f.Kind == "ref" {
 				// Foreign keys ignore row-level security, so check that this company may use the target.
-				tbl := f.Ref
+				tbl, only := f.Ref, "true"
 				if t := resources[f.Ref]; t != nil {
-					tbl = t.Table
+					tbl, only = t.Table, first(t.Where, only)
 				}
 				var ok bool
-				if err := tx.QueryRow(r.Context(), "SELECT exists(SELECT 1 FROM "+tbl+" WHERE id=$1::text::bigint)", *c).Scan(&ok); err != nil {
+				if err := tx.QueryRow(r.Context(), "SELECT exists(SELECT 1 FROM "+tbl+" t WHERE t.id=$1::text::bigint AND ("+only+"))", *c).Scan(&ok); err != nil {
 					return err
 				}
 				if !ok {

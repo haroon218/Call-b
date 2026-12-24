@@ -71,7 +71,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - [x] 48 Payments from a link: Stripe, Razorpay, Paystack, every other service that is described in the panel, and bank transfer with a receipt that the team confirms; orders that wait for the money, a part in advance, reminders, late and double payments, shops are told, own report
 - [x] 49 Parcels: every courier described in the panel (how its numbers look, its page, the request, what its words mean); numbers from orders, by hand, many at once or through the API; the AI answers “where is my parcel”, customers get messages, the order goes along, failed deliveries reach the team, own report
 - [x] 50 WhatsApp calls in the queues: customers press the call button in WhatsApp and wait in the same queues, flows, transfers and recordings as phone calls; the call and a missed call are in the chat; permission to call back, call buttons, templates and links; opening hours at Meta; own report; one encrypted line for the platform with a certificate that renews by itself
-- [ ] 51 AI on phone calls
+- [x] 51 AI on phone calls: agents that answer a number, a step of a call flow, a queue where nobody is free, a WhatsApp call or an internal number, and that call customers to confirm orders; they answer from the knowledge base, take orders and bookings after a clear yes, stop when the caller speaks, and connect a person with a short note; live transcript with listening and taking over, own prices, own report
 
 ## What was tested, and how
 
@@ -84,6 +84,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - Payments: `tests/pay.py` (nothing counts as paid before the service says so: false webhooks, too little money, two payments, money after the end) and `call-f/tests/pay.cjs`; the requests to Stripe, Razorpay and Paystack in `payways_test.go`.
 - Parcels: `tests/parcels.py` (new words of a courier, false news, breaks, a number of somebody else, each message once) and `call-f/tests/parcels.cjs`.
 - WhatsApp calls: `tests/wacalls.py` and `call-f/tests/wacalls.cjs` with real calls over TLS, SRTP and Opus from a second Asterisk that behaves as Meta describes it (sign-in of each number, refused strangers, busy, permission, calls back).
+- AI on the phone: `tests/phoneai.py` with real calls and spoken sound (interrupting, silence, key 0, an order, a booking, a confirmation call, a caller who must prove who they are, a full queue, a WhatsApp call, a model that fails in the middle of a call, no balance) and `call-f/tests/phoneai.cjs`, where a supervisor reads along and takes the call over.
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
@@ -95,6 +96,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - Couriers: no real courier was asked. The form for the request was tried with a stand-in for JSON over GET and POST.
 - WhatsApp calls were not tried with Meta itself. That needs a public domain, port 5061 and a number that Meta allows to take calls.
 - The AI ran only against stand-ins for the Claude API and for services in the format of OpenAI. How well a model hears Urdu or a dialect must be tried with real customers. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
+- AI on the phone: how natural it sounds, how fast real services answer (the stand-ins answer at once) and how well they hear people on a bad line must be tried with real accounts and callers.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).

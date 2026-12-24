@@ -70,7 +70,7 @@ func init() {
 
 type aiInput struct{ Name, About string }
 
-var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "payment_link", "track_parcel", "pass_to"}
+var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "payment_link", "track_parcel", "pass_to", "confirm_request", "end_call", "order_decision", "verify_caller"}
 
 func (s *Server) aiRoutes() {
 	h := s.handle
@@ -78,6 +78,7 @@ func (s *Server) aiRoutes() {
 	h("PUT /api/platform/ai", "super", s.aiPlatformSet)
 	s.providerRoutes()
 	s.voiceRoutes()
+	s.aiCallRoutes()
 	h("GET /api/platform/ai/companies", "super", s.aiCompanies)
 	h("PUT /api/platform/ai/companies/{id}", "super", s.aiCompanySet)
 	h("GET /api/ai/state", "ai.use|ai.edit", s.aiState)
@@ -97,7 +98,7 @@ func (s *Server) aiRoutes() {
 func (s *Server) aiPlatform(r *http.Request, _ *Ident) (any, error) {
 	ctx, out := r.Context(), M{}
 	var err error
-	if out["settings"], err = db.One(ctx, s.DB.Sys, "SELECT enabled,model_id,backup_id,hear_id,speak_id,effort,price::float8,own_price::float8,voice_price::float8,month_limit FROM ai_platform"); err != nil {
+	if out["settings"], err = db.One(ctx, s.DB.Sys, "SELECT enabled,model_id,backup_id,hear_id,speak_id,effort,price::float8,own_price::float8,voice_price::float8,phone_price::float8,phone_id,live_id,month_limit FROM ai_platform"); err != nil {
 		return nil, err
 	}
 	if out["models"], err = db.List(ctx, s.DB.Sys, "SELECT m.id,m.name,m.model,m.job,m.extra::float8,m.offered,m.enabled AND p.enabled AS enabled,p.name AS provider,p.key_enc<>'' OR p.kind='custom' OR p.kind='claude' AND $1 AS ready,p.last_error FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id WHERE m.company_id IS NULL ORDER BY p.id,m.position,m.name", s.Cfg.AIKey != ""); err != nil {
@@ -118,6 +119,9 @@ func (s *Server) aiPlatformSet(r *http.Request, id *Ident) (any, error) {
 		Hear     *int64   `json:"hear_id"`   // 0: none
 		Speak    *int64   `json:"speak_id"`  // 0: none
 		Voice    *float64 `json:"voice_price"`
+		Phone    *int64   `json:"phone_id"` // 0: the usual model
+		Live     *int64   `json:"live_id"`  // 0: none
+		PerMin   *float64 `json:"phone_price"`
 		Effort   string   `json:"effort"`
 		Price    *float64 `json:"price"`
 		OwnPrice *float64 `json:"own_price"`
@@ -127,19 +131,19 @@ func (s *Server) aiPlatformSet(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	ctx := r.Context()
-	for f, v := range map[string]*int64{"model_id": in.Model, "backup_id": in.Backup, "hear_id": in.Hear, "speak_id": in.Speak} {
+	for f, v := range map[string]*int64{"model_id": in.Model, "backup_id": in.Backup, "hear_id": in.Hear, "speak_id": in.Speak, "phone_id": in.Phone, "live_id": in.Live} {
 		if v == nil || f != "model_id" && *v == 0 {
 			continue
 		}
 		var ok bool
-		if s.DB.Sys.QueryRow(ctx, "SELECT true FROM ai_models WHERE id=$1 AND company_id IS NULL AND enabled AND job=$2", *v, first(map[string]string{"hear_id": "hear", "speak_id": "speak"}[f], "chat")).Scan(&ok); !ok {
+		if s.DB.Sys.QueryRow(ctx, "SELECT true FROM ai_models WHERE id=$1 AND company_id IS NULL AND enabled AND job=$2", *v, first(map[string]string{"hear_id": "hear", "speak_id": "speak", "live_id": "live"}[f], "chat")).Scan(&ok); !ok {
 			return nil, badField(f, "Choose a model from the list.")
 		}
 	}
 	if in.Effort != "" && !slices.Contains([]string{"low", "medium", "high"}, in.Effort) {
 		return nil, badField("effort", "Choose low, medium or high.")
 	}
-	for f, v := range map[string]*float64{"price": in.Price, "own_price": in.OwnPrice, "voice_price": in.Voice} {
+	for f, v := range map[string]*float64{"price": in.Price, "own_price": in.OwnPrice, "voice_price": in.Voice, "phone_price": in.PerMin} {
 		if v != nil && (*v < 0 || *v > 1e6) {
 			return nil, badField(f, "Enter a price of 0 or more.")
 		}
@@ -147,8 +151,8 @@ func (s *Server) aiPlatformSet(r *http.Request, id *Ident) (any, error) {
 	if in.Limit != nil && *in.Limit < 0 {
 		return nil, badField("month_limit", "Enter 0 or more, or leave it empty.")
 	}
-	if _, err := s.DB.Sys.Exec(ctx, `UPDATE ai_platform SET enabled=coalesce($1,enabled),model_id=coalesce($2,model_id),backup_id=nullif(CASE WHEN $3::bigint IS NULL THEN backup_id ELSE $3 END,0),effort=coalesce(nullif($4,''),effort),price=coalesce($5,price),own_price=coalesce($6,own_price),hear_id=nullif(CASE WHEN $8::bigint IS NULL THEN hear_id ELSE $8 END,0),speak_id=nullif(CASE WHEN $9::bigint IS NULL THEN speak_id ELSE $9 END,0),voice_price=coalesce($10,voice_price),
-		month_limit=nullif(CASE WHEN $7::int IS NULL THEN month_limit ELSE $7 END,0)`, in.Enabled, in.Model, in.Backup, in.Effort, in.Price, in.OwnPrice, in.Limit, in.Hear, in.Speak, in.Voice); err != nil {
+	if _, err := s.DB.Sys.Exec(ctx, `UPDATE ai_platform SET enabled=coalesce($1,enabled),model_id=coalesce($2,model_id),backup_id=nullif(CASE WHEN $3::bigint IS NULL THEN backup_id ELSE $3 END,0),effort=coalesce(nullif($4,''),effort),price=coalesce($5,price),own_price=coalesce($6,own_price),hear_id=nullif(CASE WHEN $8::bigint IS NULL THEN hear_id ELSE $8 END,0),speak_id=nullif(CASE WHEN $9::bigint IS NULL THEN speak_id ELSE $9 END,0),voice_price=coalesce($10,voice_price),phone_price=coalesce($11,phone_price),phone_id=nullif(CASE WHEN $12::bigint IS NULL THEN phone_id ELSE $12 END,0),live_id=nullif(CASE WHEN $13::bigint IS NULL THEN live_id ELSE $13 END,0),
+		month_limit=nullif(CASE WHEN $7::int IS NULL THEN month_limit ELSE $7 END,0)`, in.Enabled, in.Model, in.Backup, in.Effort, in.Price, in.OwnPrice, in.Limit, in.Hear, in.Speak, in.Voice, in.PerMin, in.Phone, in.Live); err != nil {
 		return nil, err
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE ai_platform SET backup_id=NULL WHERE backup_id=model_id")
@@ -156,9 +160,9 @@ func (s *Server) aiPlatformSet(r *http.Request, id *Ident) (any, error) {
 	return s.aiPlatform(r, id)
 }
 
-const aiCompanyCols = `SELECT c.id,c.name,'ai'=ANY(c.modules) AS on,c.ai_own,(SELECT count(*) FROM ai_providers x WHERE x.company_id=c.id) AS own_accounts,c.ai_price::float8,c.ai_month_limit,c.billing_on,c.billing_currency AS currency,(SELECT price::float8 FROM ai_platform) AS usual_price,(SELECT month_limit FROM ai_platform) AS usual_limit,
-	(SELECT count(*) FROM ai_agents a WHERE a.company_id=c.id AND a.enabled) AS agents,coalesce(u.answers,0) AS answers,coalesce(u.failed,0) AS failed,coalesce(u.cost,0)::float8 AS cost,coalesce(u.income,0)::float8 AS income,coalesce(u.income/(SELECT per_base FROM currencies WHERE code=c.billing_currency),0)::float8 AS income_base
-	FROM companies c LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE error='' AND purpose NOT IN ('hear','speak')) AS answers,round(sum(seconds)/60,1)::float8 AS minutes,count(*) FILTER (WHERE error<>'') AS failed,sum(cost) FILTER (WHERE NOT own) AS cost,sum(price) AS income FROM ai_runs r WHERE r.company_id=c.id AND r.at>=date_trunc('month',now())) u ON true `
+const aiCompanyCols = `SELECT c.id,c.name,'ai'=ANY(c.modules) AS on,c.ai_own,(SELECT count(*) FROM ai_providers x WHERE x.company_id=c.id) AS own_accounts,c.ai_price::float8,c.ai_phone_price::float8,(SELECT phone_price::float8 FROM ai_platform) AS usual_phone_price,(SELECT round(coalesce(sum(seconds),0)/60.0)::int FROM ai_calls x WHERE x.company_id=c.id AND x.started_at>=date_trunc('month',now())) AS phone_minutes,c.ai_month_limit,c.billing_on,c.billing_currency AS currency,(SELECT price::float8 FROM ai_platform) AS usual_price,(SELECT month_limit FROM ai_platform) AS usual_limit,
+	(SELECT count(*) FROM ai_agents a WHERE a.company_id=c.id AND a.enabled) AS agents,coalesce(u.answers,0) AS answers,coalesce(u.failed,0) AS failed,coalesce(u.cost,0)::float8 AS cost,(coalesce(u.income,0)+coalesce(y.price,0))::float8 AS income,coalesce((coalesce(u.income,0)+coalesce(y.price,0))/(SELECT per_base FROM currencies WHERE code=c.billing_currency),0)::float8 AS income_base
+	FROM companies c LEFT JOIN LATERAL (SELECT count(*) FILTER (WHERE error='' AND purpose NOT IN ('hear','speak','call')) AS answers,round(sum(seconds)/60,1)::float8 AS minutes,count(*) FILTER (WHERE error<>'') AS failed,sum(cost) FILTER (WHERE NOT own) AS cost,sum(price) AS income FROM ai_runs r WHERE r.company_id=c.id AND r.at>=date_trunc('month',now())) u ON true LEFT JOIN LATERAL (SELECT sum(price) AS price FROM ai_calls x WHERE x.company_id=c.id AND x.started_at>=date_trunc('month',now())) y ON true `
 
 func (s *Server) aiCompanies(r *http.Request, _ *Ident) (any, error) {
 	return db.List(r.Context(), s.DB.Sys, aiCompanyCols+"ORDER BY u.answers DESC NULLS LAST,c.name")
@@ -173,15 +177,16 @@ func (s *Server) aiCompanySet(r *http.Request, id *Ident) (any, error) {
 		On    bool     `json:"on"`
 		Own   bool     `json:"ai_own"`
 		Price *float64 `json:"ai_price"`
+		Phone *float64 `json:"ai_phone_price"`
 		Limit *int     `json:"ai_month_limit"`
 	}
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
-	if in.Price != nil && (*in.Price < 0 || *in.Price > 1e6) || in.Limit != nil && *in.Limit < 0 {
+	if in.Price != nil && (*in.Price < 0 || *in.Price > 1e6) || in.Phone != nil && (*in.Phone < 0 || *in.Phone > 1e6) || in.Limit != nil && *in.Limit < 0 {
 		return nil, bad("Price and limit must be 0 or more.")
 	}
-	t, err := s.DB.Sys.Exec(r.Context(), "UPDATE companies SET ai_price=$2,ai_month_limit=$3,ai_own=$5,modules=CASE WHEN $4 THEN array_remove(modules,'ai')||'ai'::text ELSE array_remove(modules,'ai') END WHERE id=$1", n, in.Price, in.Limit, in.On, in.Own)
+	t, err := s.DB.Sys.Exec(r.Context(), "UPDATE companies SET ai_price=$2,ai_phone_price=$6,ai_month_limit=$3,ai_own=$5,modules=CASE WHEN $4 THEN array_remove(modules,'ai')||'ai'::text ELSE array_remove(modules,'ai') END WHERE id=$1", n, in.Price, in.Limit, in.On, in.Own, in.Phone)
 	if err != nil {
 		return nil, err
 	}
@@ -218,19 +223,23 @@ func (c *aiSetup) charge(m *aiModel) float64 {
 func aiOff(code, msg string) error { return &Err{409, code, msg, ""} }
 
 // aiGate says whether this company may use the AI now, and which models answer.
-func (s *Server) aiGate(ctx context.Context, company, agent int64) (*aiSetup, error) {
+// A phone call is paid by the minute, so its answers are free and do not count.
+func (s *Server) aiGate(ctx context.Context, company, agent int64, call ...int64) (*aiSetup, error) {
 	c := &aiSetup{}
 	var on, module bool
 	var limit *int
 	var used int
 	var balance float64
-	err := s.DB.Sys.QueryRow(ctx, `SELECT p.enabled,p.effort,p.own_price::float8,'ai'=ANY(c.modules) AND c.status<>'suspended',coalesce(c.ai_price,p.price)::float8,coalesce(c.ai_month_limit,p.month_limit),c.billing_on,(c.balance+c.credit_limit)::float8,c.billing_currency,(SELECT count(*) FROM ai_runs r WHERE r.company_id=c.id AND r.error='' AND NOT r.own AND r.purpose NOT IN ('hear','speak') AND r.at>=date_trunc('month',now()))
+	err := s.DB.Sys.QueryRow(ctx, `SELECT p.enabled,p.effort,p.own_price::float8,'ai'=ANY(c.modules) AND c.status<>'suspended',coalesce(c.ai_price,p.price)::float8,coalesce(c.ai_month_limit,p.month_limit),c.billing_on,(c.balance+c.credit_limit)::float8,c.billing_currency,(SELECT count(*) FROM ai_runs r WHERE r.company_id=c.id AND r.error='' AND NOT r.own AND r.purpose NOT IN ('hear','speak','call') AND r.at>=date_trunc('month',now()))
 		FROM companies c,ai_platform p WHERE c.id=$1`, company).Scan(&on, &c.effort, &c.ownPrice, &module, &c.price, &limit, &c.billing, &balance, &c.currency, &used)
 	if err != nil {
 		return nil, err
 	}
 	if c.models, err = s.aiLine(ctx, company, agent); err != nil {
 		return nil, err
+	}
+	if len(call) > 0 && call[0] != 0 {
+		c.billing, limit = false, nil
 	}
 	switch {
 	case len(c.models) == 0:
@@ -249,8 +258,10 @@ func (s *Server) aiGate(ctx context.Context, company, agent int64) (*aiSetup, er
 
 type aiJob struct {
 	company, agent, conv, user int64
+	call                       int64
 	purpose                    string
 	outcome                    func(*ai.Result) string
+	begin                      func() // a model starts, the first one or the backup
 }
 
 func null(n int64) any {
@@ -262,7 +273,7 @@ func null(n int64) any {
 
 // aiRun makes the request, writes down what it cost, and charges the company for a successful one. When a service is down, the backup answers.
 func (s *Server) aiRun(ctx context.Context, j aiJob, q ai.Request) (*ai.Result, error) {
-	c, err := s.aiGate(ctx, j.company, j.agent)
+	c, err := s.aiGate(ctx, j.company, j.agent, j.call)
 	if err != nil {
 		return nil, err
 	}
@@ -286,6 +297,9 @@ func (s *Server) aiOnce(ctx context.Context, j aiJob, q ai.Request, c *aiSetup, 
 	var res *ai.Result
 	client, err := s.aiClient(deref(m.Company), m.Kind, m.Base, m.Header, m.Enc)
 	if err == nil {
+		if j.begin != nil {
+			j.begin()
+		}
 		res, err = client.Run(ctx, q)
 	}
 	if res == nil {
@@ -309,8 +323,8 @@ func (s *Server) aiOnce(ctx context.Context, j aiJob, q ai.Request, c *aiSetup, 
 	if e := pgx.BeginFunc(context.WithoutCancel(ctx), s.DB.Sys, func(tx pgx.Tx) error {
 		ctx := context.WithoutCancel(ctx)
 		var n int64
-		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cache_read,cache_write,cost,provider,model_id,own,backup) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id",
-			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), outcome, res.Used, time.Since(at).Milliseconds(), msg, price, c.currency, m.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, m.cost(u), m.Name, m.ID, m.Company != nil, backup).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cache_read,cache_write,cost,provider,model_id,own,backup,call_id) VALUES($1,$2,(SELECT id FROM ai_agents WHERE id=$3),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id",
+			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), outcome, res.Used, time.Since(at).Milliseconds(), msg, price, c.currency, m.Model, u.Input, u.Output, u.CacheRead, u.CacheWrite, m.cost(u), m.Name, m.ID, m.Company != nil, backup, null(j.call)).Scan(&n); err != nil {
 			return err
 		}
 		if price > 0 {
@@ -351,7 +365,7 @@ func (s *Server) aiState(r *http.Request, id *Ident) (any, error) {
 	}
 	var used int
 	var limit *int
-	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM ai_runs WHERE company_id=$1 AND error='' AND NOT own AND purpose NOT IN ('hear','speak') AND at>=date_trunc('month',now())),coalesce(c.ai_month_limit,p.month_limit) FROM companies c,ai_platform p WHERE c.id=$1", id.Company).Scan(&used, &limit); err != nil {
+	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM ai_runs WHERE company_id=$1 AND error='' AND NOT own AND purpose NOT IN ('hear','speak','call') AND at>=date_trunc('month',now())),coalesce(c.ai_month_limit,p.month_limit) FROM companies c,ai_platform p WHERE c.id=$1", id.Company).Scan(&used, &limit); err != nil {
 		return nil, err
 	}
 	out["used"], out["limit"] = used, limit
@@ -384,9 +398,15 @@ type agent struct {
 	Accounts                                                      []int64
 	Speak, Voice                                                  string
 	Parcels                                                       bool
+	Kind, Pace                                                    string
+	Interrupt                                                     bool
+	Minutes, Calls                                                int
+	Filler, Quiet, Bye, Check                                     string
+	Record                                                        bool
+	Way                                                           string
 }
 
-const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[],a.speak,a.voice,a.can_parcels
+const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[],a.speak,a.voice,a.can_parcels,a.kind,a.pace,a.interrupt,a.max_minutes,a.max_calls,a.filler,a.quiet_text,a.bye_text,a.check_caller,a.record,a.way
 	FROM ai_agents a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND 'ai'=ANY(c.modules) WHERE `
 
 func (s *Server) agents(ctx context.Context, where string, args ...any) ([]agent, error) {
@@ -399,7 +419,7 @@ func (s *Server) agents(ctx context.Context, where string, args ...any) ([]agent
 
 // agentsFor lists the agents that look after an account at this hour. The first one answers when no rule says otherwise.
 func (s *Server) agentsFor(ctx context.Context, company, account int64) []agent {
-	l, err := s.agents(ctx, "a.company_id=$1 AND a.enabled AND ($2=ANY(a.account_ids) OR a.account_ids='{}') ORDER BY a.account_ids='{}',a.id", company, account)
+	l, err := s.agents(ctx, "a.company_id=$1 AND a.kind='chat' AND a.enabled AND ($2=ANY(a.account_ids) OR a.account_ids='{}') ORDER BY a.account_ids='{}',a.id", company, account)
 	if err != nil {
 		slog.Error("AI agents", "err", err)
 		return nil
@@ -646,6 +666,9 @@ var tones = map[string]string{"friendly": "Friendly and relaxed, like a helpful 
 
 // system is the same for every conversation of an agent, so the provider can cache it.
 func (g *agent) system(channel string) string {
+	if g.Kind == "phone" {
+		return g.phoneSystem()
+	}
 	var b strings.Builder
 	w := func(head, text string) {
 		if text = strings.TrimSpace(text); text != "" {
@@ -854,6 +877,8 @@ type agentWork struct {
 	passed       bool   // another agent gave this one the conversation
 	mem          *draft // what a test chat remembers
 	card         string // what the customer would see, in the test chat
+	talk         *phoneTalk
+	began        []string // tools that were started, for a call
 }
 
 func (w *agentWork) outcome() string {
@@ -950,7 +975,7 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 			for _, p := range ps {
 				ids, names = append(ids, p.ID), append(names, p.Name+" ("+p.Price+")")
 			}
-			if w.dry || w.c == nil || w.shown || g.Mode == "draft" {
+			if w.dry || w.c == nil || w.shown || g.Mode == "draft" || w.a.Channel == "phone" {
 				return text("Found: " + strings.Join(names, "; ") + ". They were not shown as cards, so name the best ones in your answer."), nil
 			}
 			if err = s.sendProducts(ctx, w.a, w.c, cutRunes(q.Text, 500), ids, nil); err != nil {
@@ -965,8 +990,8 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 			if w.c == nil {
 				return text("Test order 1042: 2 cushions, 4,500, status confirmed."), nil
 			}
-			if w.a.Channel != "whatsapp" { // a number that someone only types is not proof
-				return text("Orders can only be shown on WhatsApp, because the phone number proves who writes. Offer a colleague."), nil
+			if waPhone(w.a, w.c) == "" { // a number that someone only types is not proof
+				return text("Orders can only be shown when the phone number of the customer is known for sure. Offer a colleague."), nil
 			}
 			b, err := db.List(ctx, s.DB.Sys, "SELECT number,status,amount,currency,items,created_at::date AS date FROM orders WHERE company_id=$1 AND phone=$2 ORDER BY id DESC LIMIT 5", g.Company, w.c.peer)
 			if err != nil {
@@ -1025,6 +1050,9 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 	}
 	l = append(l, w.sales(ctx)...)
 	l = append(l, w.actions(ctx)...)
+	if g.Kind == "phone" {
+		l = w.phoneTools(l)
+	}
 	for i := range l { // keep a record of every step
 		run, name := l[i].Run, l[i].Name
 		l[i].Run = func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
@@ -1041,7 +1069,7 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 			} else if len(p) > 0 {
 				r = p[0].Text
 			}
-			w.steps = append(w.steps, aiStep{name, in, cutRunes(r, 400)})
+			w.steps = append(w.steps, aiStep{name, in, cutRunes(r, map[bool]int{false: 400, true: 1500}[w.talk != nil])})
 			return p, err
 		}
 	}
@@ -1089,6 +1117,7 @@ func (w *agentWork) details(ctx context.Context, in json.RawMessage) ([]ai.Part,
 	}
 	if c.contact == nil {
 		// Someone on Messenger or Instagram may type any number, so an existing customer is never linked by it.
+		q.Phone = first(q.Phone, waPhone(w.a, w.c))
 		phone := NormPhone(q.Phone, s.countryOf(ctx, w.g.Company))
 		var taken bool
 		s.DB.Sys.QueryRow(ctx, "SELECT true FROM contacts WHERE company_id=$1 AND ($2<>'' AND phone_norm=$2 OR $3<>'' AND lower(email)=lower($3)) LIMIT 1", w.g.Company, phone, q.Email).Scan(&taken)
@@ -1148,9 +1177,7 @@ func (w *agentWork) actions(ctx context.Context) []ai.Tool {
 			}
 			if w.c != nil {
 				vals["customer_name"] = w.c.name
-				if w.a.Channel == "whatsapp" {
-					vals["customer_phone"] = w.c.peer
-				}
+				vals["customer_phone"] = waPhone(w.a, w.c)
 			}
 			reply, err := w.s.callAction(ctx, w.g.Company, a.ID, vals, nil)
 			if err != nil {
@@ -1320,7 +1347,7 @@ func (s *Server) aiHelp(r *http.Request, id *Ident) (any, error) {
 		}
 		g := s.agentFor(ctx, id.Company, account)
 		if g == nil {
-			l, err := s.agents(ctx, "a.company_id=$1 ORDER BY a.enabled DESC,a.id LIMIT 1", id.Company)
+			l, err := s.agents(ctx, "a.company_id=$1 AND a.kind='chat' ORDER BY a.enabled DESC,a.id LIMIT 1", id.Company)
 			if err != nil {
 				return nil, err
 			}

@@ -65,6 +65,7 @@ func Signature(secret string, at int64, body []byte) string {
 
 // Start runs the background work of the API: webhooks, broadcasts and ad sync.
 func (s *Server) Start(ctx context.Context) {
+	s.aiCallsBroken(ctx)
 	go s.loop(ctx, 5*time.Second, s.wake, s.deliver)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
 	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)

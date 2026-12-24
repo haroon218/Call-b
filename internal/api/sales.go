@@ -93,7 +93,7 @@ func (s *Server) pickAgent(ctx context.Context, a *metaAccount, conv int64) *age
 
 // others are the agents that could take over: those of the same number, with something to say about themselves.
 func (w *agentWork) others(ctx context.Context) []agent {
-	if w.passed {
+	if w.passed || w.g.Kind == "phone" {
 		return nil
 	}
 	var l []agent
@@ -103,7 +103,7 @@ func (w *agentWork) others(ctx context.Context) []agent {
 		}
 		l = w.s.agentsFor(ctx, w.g.Company, w.a.ID)
 	} else {
-		l, _ = w.s.agents(ctx, "a.company_id=$1 AND a.enabled AND (a.account_ids && $2::int[] OR a.account_ids='{}' OR $2::int[]='{}') ORDER BY a.id", w.g.Company, w.g.Accounts)
+		l, _ = w.s.agents(ctx, "a.company_id=$1 AND a.kind='chat' AND a.enabled AND (a.account_ids && $2::int[] OR a.account_ids='{}' OR $2::int[]='{}') ORDER BY a.id", w.g.Company, w.g.Accounts)
 	}
 	return slices.DeleteFunc(l, func(x agent) bool { return x.ID == w.g.ID || strings.TrimSpace(x.Topic) == "" })
 }
@@ -174,7 +174,7 @@ func (s *Server) aboutSales(ctx context.Context, g *agent, c *conv) string {
 func txt(v any) string { t, _ := v.(string); return t }
 
 func (s *Server) mine(ctx context.Context, c *conv) ([]madeOrder, error) {
-	return s.chatOrdersBy(ctx, "o.conversation_id=$1 ORDER BY o.id DESC LIMIT 5", c.id)
+	return s.chatOrdersBy(ctx, "o.conversation_id IN (SELECT v.id FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.id=$1 OR a.channel IN ('whatsapp','phone') AND (v.company_id,v.peer_id)=(SELECT y.company_id,y.peer_id FROM conversations y JOIN meta_accounts b ON b.id=y.account_id AND b.channel IN ('whatsapp','phone') WHERE y.id=$1)) ORDER BY o.id DESC LIMIT 5", c.id)
 }
 
 func (o *madeOrder) tell() string {
@@ -267,13 +267,16 @@ func (s *Server) cartDraft(ctx context.Context, a *metaAccount, c *conv, media M
 }
 
 func waPhone(a *metaAccount, c *conv) string {
-	if a == nil || c == nil || a.Channel != "whatsapp" || waUser.MatchString(c.peer) {
+	if a == nil || c == nil || a.Channel != "whatsapp" && a.Channel != "phone" || waUser.MatchString(c.peer) || strings.HasPrefix(c.peer, "call-") {
 		return ""
 	}
 	return c.peer
 }
 
 // ── the instructions ──
+
+// sells says whether products and orders are part of what the company has: in the chats of Meta and on the phone.
+func (g *agent) sells() bool { return g.Kind == "phone" || slices.Contains(g.Modules, "meta") }
 
 func (g *agent) steps() int {
 	if len(g.Services)+len(g.Shops) > 0 {
@@ -291,7 +294,7 @@ func (g *agent) shops(ctx context.Context, s *Server) []int64 {
 
 // jobs says what the agent does here besides answering. It is the same for every conversation.
 func (s *Server) jobs(ctx context.Context, g *agent) string {
-	if !slices.Contains(g.Modules, "meta") {
+	if !g.sells() {
 		return ""
 	}
 	b := &strings.Builder{}
@@ -307,18 +310,18 @@ func (s *Server) jobs(ctx context.Context, g *agent) string {
 	if len(g.Services) > 0 {
 		l, err := s.services(ctx, "s.company_id=$1 AND s.id=ANY($2) AND s.enabled ORDER BY s.id", g.Company, g.Services)
 		if err == nil && len(l) > 0 {
-			b.WriteString("\n\n# What customers can do in this chat")
+			b.WriteString("\n\n# What customers can do here")
 			for _, x := range l {
 				fmt.Fprintf(b, "\n- %s, with %s. %s", x.Name, x.tool(), x.About)
 			}
 			b.WriteString(`
 - Use the tool as soon as the customer says the first detail, and again with every new or changed detail. It remembers, checks everything, and tells you what is still missing.
 - Ask for one or two missing details at a time, in your own words. Never ask for something that you know already. Never fill in something that the customer did not say.
-- When nothing is missing, the customer gets a summary with a button to confirm, sent by the system right after your message. Only pressing that button completes it. Never say that something is ordered or booked before the system says so.
+` + map[bool]string{false: "- When nothing is missing, the customer gets a summary with a button to confirm, sent by the system right after your message. Only pressing that button completes it.", true: "- When nothing is missing, the tool gives you a summary. Say it in short words and ask if it is right. Only after the caller clearly said yes, call confirm_request. Only that completes it."}[g.Kind == "phone"] + ` Never say that something is ordered or booked before the system says so.
 - If the customer only asks something, answer first. Do not push.`)
 		}
 	} else if len(shops) > 0 {
-		b.WriteString("\n- You cannot take orders. For buying, give the address of the product.")
+		b.WriteString("\n- You cannot take orders. " + map[bool]string{false: "For buying, give the address of the product.", true: "For buying, offer a colleague."}[g.Kind == "phone"])
 	}
 	return b.String()
 }
@@ -330,7 +333,7 @@ func (svc *service) tool() string { return fmt.Sprintf("%s_%d", svc.Kind, svc.ID
 func (w *agentWork) sales(ctx context.Context) []ai.Tool {
 	s, g := w.s, w.g
 	l := []ai.Tool{}
-	if slices.Contains(g.Modules, "meta") {
+	if g.sells() {
 		if shops := g.shops(ctx, s); len(shops) > 0 {
 			l = append(l, ai.Tool{Name: "find_products", About: "Searches the products of the shop. Gives name, id, price, options and stock as they are now, with the address of the product.", Props: M{"query": str("words for the product as the shop would write them, for example: black cotton shirt. Translate into the language of the shop. Empty shows some products.")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
 				var q struct{ Query string }
@@ -364,9 +367,15 @@ func (w *agentWork) sales(ctx context.Context) []ai.Tool {
 				if w.shown {
 					return text("The customer has the pictures already."), nil
 				}
+				a, c := w.a, w.c
+				if a.Channel == "phone" {
+					if a, c, err = s.written(ctx, g.Company, c.peer); err != nil {
+						return text("The caller has no open chat, so there is no way to send pictures. Describe the product in a few words."), nil
+					}
+				}
 				for _, i := range items {
 					cap := i.Name + "\n" + cash(i.Price, i.Money)
-					if err = s.sendPicture(ctx, w.a, w.c, i.Image, cap); err != nil {
+					if err = s.sendPicture(ctx, a, c, i.Image, cap); err != nil {
 						slog.Warn("product picture", "err", err)
 						return text("The pictures could not be sent. Describe the product instead."), nil
 					}
@@ -571,8 +580,11 @@ func (w *agentWork) fill(ctx context.Context, svc *service, in json.RawMessage) 
 		}
 		return text(t), nil
 	}
-	w.ask, w.asked = d, svc
 	w.card = svc.summary(d)
+	if w.g.Kind == "phone" {
+		return w.aloud(ctx, svc, d)
+	}
+	w.ask, w.asked = d, svc
 	if svc.Confirm {
 		return text("Everything is there. Right after your message the customer sees this with a button to confirm:\n" + w.card + "\nWrite at most one short sentence and do not repeat the summary."), nil
 	}
@@ -661,6 +673,9 @@ func (w *agentWork) payTool(svcs []service) ai.Tool {
 		}
 		if err != nil {
 			slog.Warn("payment link", "order", o.ID, "err", err)
+			if e := (*Err)(nil); errors.As(err, &e) && w.g.Kind == "phone" {
+				return text(e.Message + " Offer a colleague, or another way to pay."), nil
+			}
 			return text("The link could not be made. Hand over to a colleague."), nil
 		}
 		w.spoke = true

@@ -544,7 +544,7 @@ func (p *parcel) tell(page string, loc *time.Location) string {
 func (w *agentWork) trackTool(ctx context.Context) []ai.Tool {
 	s, g := w.s, w.g
 	var has bool
-	if !g.Parcels || !slices.ContainsFunc(g.Modules, func(m string) bool { return m == "meta" || m == "crm" || m == "robocall" }) || s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM couriers WHERE company_id=$1 AND enabled) OR EXISTS(SELECT 1 FROM parcels WHERE company_id=$1)", g.Company).Scan(&has) != nil || !has {
+	if !g.Parcels || !slices.ContainsFunc(g.Modules, func(m string) bool { return m == "meta" || m == "crm" || m == "robocall" }) && g.Kind != "phone" || s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM couriers WHERE company_id=$1 AND enabled) OR EXISTS(SELECT 1 FROM parcels WHERE company_id=$1)", g.Company).Scan(&has) != nil || !has {
 		return nil
 	}
 	return []ai.Tool{{Name: "track_parcel", About: "Tells where a parcel is now. Use it when the customer asks about a parcel, a delivery or a tracking number. Without a number it finds the parcels of this customer. Say only what it tells: never promise a day or an hour yourself.", Props: M{"number": str("the tracking number that the customer wrote, or empty")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
@@ -559,10 +559,7 @@ func (w *agentWork) trackTool(ctx context.Context) []ai.Tool {
 				l, err = w.newParcel(ctx, q.Number, key)
 			}
 		} else if w.c != nil {
-			phone := ""
-			if w.a != nil && w.a.Channel == "whatsapp" {
-				phone = w.c.peer
-			}
+			phone := waPhone(w.a, w.c)
 			s.parcelTick(ctx) // a number that the shop gave a second ago
 			l, err = s.parcelsBy(ctx, "p.company_id=$1 AND (p.conversation_id=$2 OR p.contact_id=$3 OR $4<>'' AND p.phone=$4) AND p.created_at>now()-interval '90 days' ORDER BY p.state IN ('delivered','returned'),p.id DESC LIMIT 3", g.Company, w.c.id, w.c.contact, phone)
 		}

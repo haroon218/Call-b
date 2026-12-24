@@ -62,6 +62,7 @@ type Request struct {
 	Schema                map[string]any // the answer must be JSON of this shape
 	MaxTokens             int64
 	MaxSteps              int
+	Say                   func(text string) // gets the answer piece by piece while it is written, for a voice; marks of sources may be inside
 }
 
 type Result struct {
@@ -133,7 +134,7 @@ func (c *claude) Run(ctx context.Context, q Request) (*Result, error) {
 	}
 	retried := false
 	for range q.MaxSteps {
-		m, err := c.c.Beta.Messages.New(ctx, p)
+		m, err := c.ask(ctx, p, q.Say)
 		if err != nil {
 			return out, plain(err)
 		}
@@ -184,6 +185,34 @@ func (c *claude) Run(ctx context.Context, q Request) (*Result, error) {
 		p.Messages = append(p.Messages, m.ToParam(), anthropic.NewBetaUserMessage(calls...))
 	}
 	return out, ErrSteps
+}
+
+// ask sends one request. With say set, the text is passed on while it arrives.
+func (c *claude) ask(ctx context.Context, p anthropic.BetaMessageNewParams, say func(string)) (*anthropic.BetaMessage, error) {
+	if say == nil {
+		return c.c.Beta.Messages.New(ctx, p)
+	}
+	st := c.c.Beta.Messages.NewStreaming(ctx, p)
+	defer st.Close()
+	m := &anthropic.BetaMessage{}
+	for st.Next() {
+		ev := st.Current()
+		if err := m.Accumulate(ev); err != nil {
+			return nil, err
+		}
+		if d, ok := ev.AsAny().(anthropic.BetaRawContentBlockDeltaEvent); ok {
+			if t, ok := d.Delta.AsAny().(anthropic.BetaTextDelta); ok && t.Text != "" {
+				say(t.Text)
+			}
+		}
+	}
+	if err := st.Err(); err != nil {
+		return nil, err
+	}
+	if m.StopReason == "" {
+		return nil, &Down{"the answer of the AI service broke off"}
+	}
+	return m, nil
 }
 
 func (c *claude) Models(ctx context.Context) ([]string, error) {

@@ -25,6 +25,7 @@ type Script struct {
 	Keys     []KeyAction
 	Queue    int64
 	Flow     int64
+	AI       int64 // an AI makes the call instead
 	Repeat   int
 	Caller   string
 	Attempts int
@@ -121,13 +122,13 @@ func (o *robo) Vars() map[string]string {
 
 func (e *Engine) script(company, id int64) *Script {
 	s := &Script{}
-	var q, f *int64
+	var q, f, a *int64
 	where := "id=$2"
 	if id == 0 {
 		where = "$2=0 ORDER BY is_default DESC, id LIMIT 1"
 	}
-	if e.DB.Sys.QueryRow(e.ctx, "SELECT id,lang,greeting,keys,queue_id,flow_id,repeat_times,caller_id,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI') FROM robocall_templates WHERE company_id=$1 AND "+where, company, id).
-		Scan(&s.ID, &s.Lang, &s.Greeting, &s.Keys, &q, &f, &s.Repeat, &s.Caller, &s.Attempts, &s.Retry, &s.From, &s.To) != nil {
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT id,ai_agent_id,lang,greeting,keys,queue_id,flow_id,repeat_times,caller_id,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI') FROM robocall_templates WHERE company_id=$1 AND "+where, company, id).
+		Scan(&s.ID, &a, &s.Lang, &s.Greeting, &s.Keys, &q, &f, &s.Repeat, &s.Caller, &s.Attempts, &s.Retry, &s.From, &s.To) != nil {
 		return nil
 	}
 	if q != nil {
@@ -135,6 +136,9 @@ func (e *Engine) script(company, id int64) *Script {
 	}
 	if f != nil {
 		s.Flow = *f
+	}
+	if a != nil {
+		s.AI = *a
 	}
 	return s
 }
@@ -227,6 +231,15 @@ func (e *Engine) callOrder(o *robo, s *Script) {
 	out := outbound{company: o.company, number: o.phone, source: "order", caller: caller, ring: 35, order: o.id, client: o.client, contact: o.contact, vars: o.Vars()}
 	out.prepare = func(c *Call) { e.DB.Sys.Exec(e.ctx, "UPDATE orders SET last_call_id=$2 WHERE id=$1", o.id, c.ID) }
 	out.then = func(c *Call) error {
+		if s.AI != 0 { // when the AI cannot, the keys below do it
+			port, err := e.toAI(c, s.AI)
+			if err != nil || port == "done" {
+				return err
+			}
+			if port == "person" {
+				return e.toPerson(c, s.AI)
+			}
+		}
 		g := s.Graph()
 		if s.Flow != 0 {
 			f, err := e.loadFlow(o.company, s.Flow)

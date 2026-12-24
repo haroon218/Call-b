@@ -35,7 +35,7 @@ type voiceSetup struct {
 }
 
 // voiceGate says whether the company may use speech now, and which model does it. job is "hear" or "speak".
-func (s *Server) voiceGate(ctx context.Context, company int64, job string) (*voiceSetup, error) {
+func (s *Server) voiceGate(ctx context.Context, company int64, job string, call ...int64) (*voiceSetup, error) {
 	var on, module, billing bool
 	var balance float64
 	var own, us *int64
@@ -67,7 +67,7 @@ func (s *Server) voiceGate(ctx context.Context, company int64, job string) (*voi
 	if v.m == nil {
 		return nil, aiOff("ai_voice", map[string]string{"hear": "No AI model for listening is chosen yet. The platform owner does that under AI settings.", "speak": "No AI model for speaking is chosen yet. The platform owner does that under AI settings."}[job])
 	}
-	if !billing || v.m.Company != nil {
+	if !billing || v.m.Company != nil || len(call) > 0 && call[0] != 0 {
 		v.price = 0
 	}
 	if v.price > 0 && balance < v.price {
@@ -99,8 +99,8 @@ func (s *Server) voiceRun(ctx context.Context, j aiJob, v *voiceSetup, fn func(a
 	ctx = context.WithoutCancel(ctx)
 	if e := pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
 		var n int64
-		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cost,provider,model_id,own,seconds) VALUES($1,$2,$3,$4,$5,$6,'{}',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id",
-			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), map[bool]string{true: "answered", false: "failed"}[err == nil], time.Since(at).Milliseconds(), msg, price, v.currency, v.m.Model, u.Input, u.Output, cost, v.m.Name, v.m.ID, v.m.Company != nil, secs).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, "INSERT INTO ai_runs(company_id,purpose,agent_id,conversation_id,user_id,outcome,tools,ms,error,price,currency,model,input,output,cost,provider,model_id,own,seconds,call_id) VALUES($1,$2,(SELECT id FROM ai_agents WHERE id=$3),$4,$5,$6,'{}',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id",
+			j.company, j.purpose, null(j.agent), null(j.conv), null(j.user), map[bool]string{true: "answered", false: "failed"}[err == nil], time.Since(at).Milliseconds(), msg, price, v.currency, v.m.Model, u.Input, u.Output, cost, v.m.Name, v.m.ID, v.m.Company != nil, secs, null(j.call)).Scan(&n); err != nil {
 			return err
 		}
 		if price > 0 {
@@ -117,7 +117,7 @@ func (s *Server) voiceRun(ctx context.Context, j aiJob, v *voiceSetup, fn func(a
 // hear writes down what is said in a WAV of 16 kHz.
 func (s *Server) hear(ctx context.Context, j aiJob, wav []byte) (string, error) {
 	j.purpose = "hear"
-	v, err := s.voiceGate(ctx, j.company, "hear")
+	v, err := s.voiceGate(ctx, j.company, "hear", j.call)
 	if err != nil {
 		return "", err
 	}
@@ -137,7 +137,7 @@ func (s *Server) hear(ctx context.Context, j aiJob, wav []byte) (string, error) 
 // speak returns a WAV of 16 kHz.
 func (s *Server) speak(ctx context.Context, j aiJob, voice, manner, text string) ([]byte, error) {
 	j.purpose = "speak"
-	v, err := s.voiceGate(ctx, j.company, "speak")
+	v, err := s.voiceGate(ctx, j.company, "speak", j.call)
 	if err != nil {
 		return nil, err
 	}

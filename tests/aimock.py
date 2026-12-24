@@ -51,8 +51,20 @@ def think(b):
     called = [d["name"] for d in done]; turn = called if res else []
     if any(x["type"] == "image" for x in q["content"]) and not turn: return say("I see your picture.")
     if re.search(r"\b(person|human|agent|angry|insan)\b", ask) and "hand_over" not in turn: return use("hand_over", reason="The customer asks for a person", summary="Asked: " + txt[-1][:150])
-    if "hand_over" in turn: return say("A colleague will answer you here.")
     out = lambda: (lambda t: t if isinstance(t, str) else " ".join(x.get("text", "") for x in t))(res[-1]["content"])
+    if "end_call" in tools:  # on the phone
+        if "hand_over" in turn: return say("I connect you with a colleague now.") if ms[-2]["content"][0]["type"] == "tool_use" else []
+        if "end_call" in turn: return []
+        if turn and turn[-1] in ("confirm_request", "verify_caller"): return say(re.sub(r"^Done\. Say this to the caller in your own words: ", "", out()))
+        if turn and turn[-1] == "order_decision": return say("Thank you, that is noted. Goodbye!") + use("end_call")
+        if re.search(r"\b(bye|goodbye)\b", ask) and not turn: return say("Thank you for calling. Goodbye!") + use("end_call")
+        m = re.search(r"\b(confirm|cancel|change) (it|the)\b", ask)
+        if m and "order_decision" in tools and not turn: return use("order_decision", decision={"confirm": "confirmed", "cancel": "cancelled", "change": "change_requested"}[m[1]], note="another colour" if m[1] == "change" else "")
+        if re.match(r"\W*yes\b", ask) and "confirm_request" in tools and not turn: return use("confirm_request")
+        m = re.search(r"my order number is (\w+)", ask)
+        if m and "verify_caller" in tools and not turn: return use("verify_caller", number=m[1].upper())
+        if "tell me a story" in ask: return say("Once upon a time there was a small wooden table. It stood in a quiet workshop near the river. Every evening the carpenter came and spoke to it. One day a family took it to their home. There it lived happily for many years.")
+    if "hand_over" in turn: return say("A colleague will answer you here.")
     svc = {t["name"]: t for t in b.get("tools", []) if re.match(r"^(order|booking|lead|request)_\d+$", t["name"])}
     if turn and turn[-1] == "pass_to": return [{"type": "text", "text": " "}] if False else []
     for t in b.get("tools", []):  # another assistant is responsible: words of its topic
@@ -62,6 +74,7 @@ def think(b):
                 if words(topic) & words(ask): return use("pass_to", assistant=n)
     if turn and turn[-1] in svc:
         t = out()
+        if "Say this in short words" in t: return say("I have this: " + " ".join(t.split("use this tool again.")[1].split()) + ". Is that right?")
         if "Everything is there" in t: return say("Please check this.")
         pr = re.search(r"Problems: (.*)", t); mi = re.search(r"Still missing: (.*)\. Ask", t)
         return say(((pr[1] + " ") if pr else "") + ("Please tell me: " + mi[1] + "?" if mi else ""))
@@ -128,11 +141,11 @@ def oai(b):
     if b.get("model") == "ear-chat":
         a = b["messages"][0]["content"][1]; assert a["type"] == "input_audio" and a["input_audio"]["format"] == "wav" and base64.b64decode(a["input_audio"]["data"])[:4] == b"RIFF"
         return 200, {"model": "ear-chat", "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": say.pop(0) if say else "-"}}], "usage": {"prompt_tokens": 90, "completion_tokens": 9}}
-    mo = b.get("model"); known = {"model", "messages", "max_tokens", "max_completion_tokens", "store", "reasoning_effort", "tools", "response_format"}
+    mo = b.get("model"); known = {"model", "messages", "max_tokens", "max_completion_tokens", "store", "reasoning_effort", "tools", "response_format", "stream", "stream_options"}
     if mo not in ("gpt-dev", "old-model", "gem-dev"): return 404, {"error": {"message": f"The model `{mo}` does not exist", "code": "model_not_found"}}
     if set(b) - known: return 400, {"error": {"message": f"Unknown parameter: {set(b) - known}"}}
     if mo == "old-model":
-        for k in ("max_completion_tokens", "store", "reasoning_effort", "response_format"):
+        for k in ("max_completion_tokens", "store", "reasoning_effort", "response_format", "stream_options"):
             if k in b: return 400, [{"error": {"message": "Invalid JSON payload received. Unknown name", "param": k}}]
         if any("strict" in t["function"] for t in b.get("tools", [])): return 422, {"detail": "tools.0.function.strict: Extra inputs are not permitted"}
         if any(isinstance(m["content"], list) for m in b["messages"]): return 400, {"message": "messages.1.content must be a string"}
@@ -210,7 +223,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path.startswith("/oai/v1/audio/"): return self.audio()
         b = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        if self.path == "/_next": nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
+        if self.path == "/_next": nxt.clear() if b.get("times") == 0 else nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
         if self.path == "/_say": say[:] = b["text"]; return self.out(200, {})
         if self.path == "/_oai": oai_nxt.clear() if b.get("times") == 0 else oai_nxt.extend([b] * b.get("times", 1)); return self.out(200, {})
         if self.path == "/oai/v1/chat/completions":
@@ -219,7 +232,8 @@ class H(http.server.BaseHTTPRequestHandler):
             oai_log.append(b)
             if n.get("status"): return self.out(n["status"], {"error": {"message": "Overloaded"}})
             if n.get("raw"): return self.out(200, n["raw"])
-            return self.out(*oai(b))
+            code, r = oai(b)
+            return self.pour(chunks(r, b)) if b.get("stream") and code == 200 else self.out(code, r)
         err = lambda c, t, m: self.out(c, {"type": "error", "error": {"type": t, "message": m}})
         if KEY not in (self.headers.get("x-api-key"), (self.headers.get("Authorization") or "").removeprefix("Bearer ")): return err(401, "authentication_error", "invalid x-api-key")
         if not self.path.startswith("/v1/messages"): return err(404, "not_found_error", "Not found")
@@ -229,7 +243,41 @@ class H(http.server.BaseHTTPRequestHandler):
         time.sleep(n.get("wait", 0))
         try: check(b)
         except Bad as e: return err(400, "invalid_request_error", str(e))
-        c = think(b); stop = n.get("stop") or ("tool_use" if c and c[0]["type"] == "tool_use" else "end_turn"); size = len(json.dumps(b)) // 4
-        self.out(200, {"id": f"msg_{seq[0]}", "type": "message", "role": "assistant", "model": b["model"], "content": [] if stop == "refusal" else c, "stop_reason": stop, "stop_sequence": None,
+        c = think(b); stop = n.get("stop") or ("tool_use" if any(x["type"] == "tool_use" for x in c) else "end_turn"); size = len(json.dumps(b)) // 4
+        r = ({"id": f"msg_{seq[0]}", "type": "message", "role": "assistant", "model": b["model"], "content": [] if stop == "refusal" else c, "stop_reason": stop, "stop_sequence": None,
                        "usage": {"input_tokens": size // 3, "output_tokens": len(json.dumps(c)) // 4, "cache_read_input_tokens": size - size // 3, "cache_creation_input_tokens": 0}})
+        self.pour(events(r, n.get("cut"))) if b.get("stream") else self.out(200, r)
+    def pour(self, parts):
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers(); self.close_connection = True
+        for p in parts: self.wfile.write(p.encode()); self.wfile.flush(); time.sleep(.01)
+def pieces(t): return re.findall(r"\s*\S{1,12}|\s+", t)
+def events(r, cut=False):
+    """An answer of Claude in the events of a stream."""
+    ev = lambda t, **k: f"event: {t}\ndata: {json.dumps({'type': t} | k)}\n\n"
+    yield ev("message_start", message=r | {"content": [], "stop_reason": None, "usage": r["usage"] | {"output_tokens": 1}}); yield ev("ping")
+    for i, x in enumerate(r["content"]):
+        if x["type"] == "text":
+            yield ev("content_block_start", index=i, content_block={"type": "text", "text": ""})
+            for j, p in enumerate(pieces(x["text"])):
+                if cut and j > 3: return
+                yield ev("content_block_delta", index=i, delta={"type": "text_delta", "text": p})
+            for c in x.get("citations") or []: yield ev("content_block_delta", index=i, delta={"type": "citations_delta", "citation": c})
+        else:
+            yield ev("content_block_start", index=i, content_block=x | {"input": {}})
+            j = json.dumps(x["input"])
+            for k in range(0, len(j), 20): yield ev("content_block_delta", index=i, delta={"type": "input_json_delta", "partial_json": j[k:k + 20]})
+        yield ev("content_block_stop", index=i)
+    yield ev("message_delta", delta={"stop_reason": r["stop_reason"], "stop_sequence": None}, usage={"output_tokens": r["usage"]["output_tokens"]}); yield ev("message_stop")
+def chunks(r, b):
+    """The same in the format of OpenAI."""
+    c = r["choices"][0]; m = c["message"]; out = lambda ch, **k: "data: " + json.dumps({"id": r["id"], "object": "chat.completion.chunk", "model": r["model"], "choices": ch} | k) + "\n\n"
+    d = lambda delta, fin=None: out([{"index": 0, "delta": delta, "finish_reason": fin}])
+    yield ": keep-alive\n\n"; yield d({"role": "assistant", "content": ""})
+    for p in pieces(m["content"] or ""): yield d({"content": p})
+    for i, t in enumerate(m.get("tool_calls") or []):
+        a = t["function"]["arguments"]; yield d({"tool_calls": [{"index": i} | t | {"function": {"name": t["function"]["name"], "arguments": ""}}]})
+        for k in range(0, len(a), 15): yield d({"tool_calls": [{"index": i, "function": {"arguments": a[k:k + 15]}}]})
+    yield d({}, c["finish_reason"])
+    if b.get("stream_options"): yield out([], usage=r["usage"])
+    yield "data: [DONE]\n\n"
 if __name__ == "__main__": http.server.ThreadingHTTPServer(("127.0.0.1", 9200), H).serve_forever()

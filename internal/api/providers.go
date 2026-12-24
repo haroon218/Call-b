@@ -418,13 +418,13 @@ func (s *Server) aiModels(ctx context.Context, where string, args ...any) ([]aiM
 // aiLine lists the models for one answer: the one of the agent, of the company or of the platform, and then the backup.
 // A company with its own account never falls back to the account of the platform, which would cost money that nobody agreed to.
 func (s *Server) aiLine(ctx context.Context, company, agent int64) ([]aiModel, error) {
-	l, err := s.aiModels(ctx, `m.enabled AND p.enabled AND m.job='chat' AND m.id IN (SELECT a.model_id FROM ai_agents a WHERE a.id=$2 AND a.company_id=$1 UNION SELECT unnest(ARRAY[ai_model_id,ai_backup_id]) FROM companies WHERE id=$1 UNION SELECT unnest(ARRAY[model_id,backup_id]) FROM ai_platform)
+	l, err := s.aiModels(ctx, `m.enabled AND p.enabled AND m.job='chat' AND m.id IN (SELECT a.model_id FROM ai_agents a WHERE a.id=$2 AND a.company_id=$1 UNION SELECT unnest(ARRAY[ai_model_id,ai_backup_id]) FROM companies WHERE id=$1 UNION SELECT unnest(ARRAY[model_id,backup_id,phone_id]) FROM ai_platform)
 		AND (m.company_id IS NULL OR m.company_id=$1 AND (SELECT ai_own FROM companies WHERE id=$1))`, company, agent)
 	if err != nil {
 		return nil, err
 	}
-	var g, own, ownB, us, usB *int64
-	if err = s.DB.Sys.QueryRow(ctx, "SELECT (SELECT model_id FROM ai_agents WHERE id=$2 AND company_id=$1),c.ai_model_id,c.ai_backup_id,p.model_id,p.backup_id FROM ai_platform p LEFT JOIN companies c ON c.id=$1", company, agent).Scan(&g, &own, &ownB, &us, &usB); err != nil {
+	var g, own, ownB, us, usB, phone *int64
+	if err = s.DB.Sys.QueryRow(ctx, "SELECT (SELECT model_id FROM ai_agents WHERE id=$2 AND company_id=$1),c.ai_model_id,c.ai_backup_id,p.model_id,p.backup_id,(SELECT p.phone_id FROM ai_agents WHERE id=$2 AND company_id=$1 AND kind='phone') FROM ai_platform p LEFT JOIN companies c ON c.id=$1", company, agent).Scan(&g, &own, &ownB, &us, &usB, &phone); err != nil {
 		return nil, err
 	}
 	pick := func(ids ...*int64) *aiModel {
@@ -437,7 +437,7 @@ func (s *Server) aiLine(ctx context.Context, company, agent int64) ([]aiModel, e
 		}
 		return nil
 	}
-	main := pick(g, own, us)
+	main := pick(g, own, phone, us)
 	if main == nil {
 		return nil, nil
 	}

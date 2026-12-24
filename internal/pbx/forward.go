@@ -86,7 +86,7 @@ func (e *Engine) inside(company int64, n string) (d Dest, ok bool) {
 	if len(n) > 6 || strings.HasPrefix(n, "+") {
 		return
 	}
-	err := e.DB.Sys.QueryRow(e.ctx, `SELECT * FROM (SELECT 'extension',id FROM extensions WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'queue',id FROM queues WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'group',id FROM ring_groups WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'room',id FROM conference_rooms WHERE company_id=$1 AND number=$2 AND enabled) x LIMIT 1`, company, n).Scan(&d.Type, &d.ID)
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT * FROM (SELECT 'extension',id FROM extensions WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'queue',id FROM queues WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'group',id FROM ring_groups WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'room',id FROM conference_rooms WHERE company_id=$1 AND number=$2 AND enabled UNION ALL SELECT 'ai',id FROM ai_agents WHERE company_id=$1 AND number=$2 AND enabled AND kind='phone') x LIMIT 1`, company, n).Scan(&d.Type, &d.ID)
 	return d, err == nil
 }
 
