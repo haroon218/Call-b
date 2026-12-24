@@ -21,6 +21,7 @@ One engine process controls one Asterisk server. The API part keeps no state bet
 | `flow` | Call flow graph, checks and runner. Knows nothing about Asterisk, so it can be simulated |
 | `tts` | Text to speech with disk cache, audio conversion |
 | `meta` | Graph API client, webhooks, inbox, templates, broadcasts, ads |
+| `ai` | Claude Messages API: one small loop with tools, passages and a limit of steps |
 | `hub` | WebSocket fan-out with permission filter |
 | `api` | HTTP routes, permissions, generic resources, platform admin, public API |
 
@@ -57,3 +58,15 @@ kind of transfer works to every kind of destination.
 ## Live updates
 `/api/ws` sends `call`, `call_end`, `agent`, `floor`, `message` and `notice` events. The access token is the first message, never in the URL.
 The live floor is a full snapshot, sent at most once a second and only when something changed.
+
+## AI answers
+1. A message arrives at `/hooks/meta/{id}` and its signature is checked. Automatic answers go first.
+2. The AI agent for the account waits a few seconds for more messages, then takes the conversation, so only one answer is written.
+3. The knowledge base is searched in the database (full text, folders of the agent) and the passages go along with the question. The AI can search again, look up orders, save details, or hand over.
+4. The answer is only sent if no person was faster and the 24-hour window is open. Each run is kept in `ai_runs` with tokens and price.
+
+## Other systems
+- `/v1` takes an API key with rights for each part. A key works only for modules the company has. `Idempotency-Key` makes repeated requests safe.
+- The panel guide and `/v1/openapi.json` come from the same list in `apidocs.go`; a test fails when a route is missing there.
+- Events go to `webhooks`, signed, with retries. A subscription made with a key ends when the receiver answers 410.
+- `/v1/feeds/{token}.csv` gives one list to whoever has the address. A new address ends the old one.

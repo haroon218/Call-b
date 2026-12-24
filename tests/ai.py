@@ -122,6 +122,11 @@ def t_draft():
     api("admin", "PATCH", f"/r/ai_agents/{g}", {"mode": "draft"}); p = "92355" + U; c = write(p, "Do you take credit cards?"); wait("a draft", lambda: "accepted" in conv(c)["ai_draft"], 10); assert sql(f"SELECT count(*) FROM messages WHERE conversation_id={c} AND direction='out'") == "0"
     api("bilal", "POST", f"/inbox/{c}/messages", {"text": "Yes, both."}); assert conv(c)["ai_draft"] == ""; api("admin", "PATCH", f"/r/ai_agents/{g}", {"mode": "answer"})
 
+def t_rule_first():
+    r = api("admin", "POST", "/r/chat_rules", {"name": "Hello " + U, "kind": "keyword", "words": ["credit cards"], "answer": "Welcome to our shop.", "after": "ai"})["id"]
+    try: c = write(phone(11), "Do you take credit cards?"); assert "accepted" in answer(c, 1); assert "Welcome to our shop" in sql(f"SELECT string_agg(body,'|') FROM messages WHERE conversation_id={c}")
+    finally: api("admin", "DELETE", f"/r/chat_rules/{r}")
+
 def t_help():
     c = int(sql("SELECT max(id) FROM conversations WHERE company_id=1 AND kind='dm' AND ai_state<>'' "))
     do = lambda **k: api("bilal", "POST", f"/inbox/{c}/ai", k)
@@ -141,9 +146,9 @@ def t_apart():
     assert api("other", "GET", f"/r/ai_agents/{g}", ok=False)[0] in (403, 404) if "other" in tokens else True
 
 if __name__ == "__main__":
-    bad = 0; only = sys.argv[1:]
+    bad = 0; only = sys.argv[1:]; ru = sql("SELECT coalesce(string_agg(id::text,','),'0') FROM chat_rules WHERE company_id=1 AND enabled"); sql("UPDATE chat_rules SET enabled=false WHERE company_id=1")
     for k, f in [(k, f) for k, f in list(globals().items()) if k.startswith("t_") and (not only or k[2:] in only)]:
         try: f(); print("PASS", k[2:], flush=True)
         except Exception as e:
             import traceback; bad += 1; print("FAIL", k[2:], type(e).__name__, str(e)[:500], traceback.extract_tb(e.__traceback__)[1].line[:150], flush=True)
-    sys.exit(bad > 0)
+    sql(f"UPDATE chat_rules SET enabled=true WHERE id IN ({ru})"); sys.exit(bad > 0)

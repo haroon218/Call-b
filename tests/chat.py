@@ -125,6 +125,7 @@ if __name__ == "__main__":
             try: f(); print("PASS", k[2:])
             except Exception as e: bad += 1; import traceback; print("FAIL", k[2:], "".join(traceback.format_exc().splitlines(True)[-6:]))
     finally:
+        sql(f"DELETE FROM chat_rules WHERE company_id=1 AND name LIKE '{U}%'")
         sql(f"UPDATE ai_agents SET enabled=true WHERE id IN ({on}); UPDATE chat_rules SET enabled=true WHERE id IN ({ru})")
         sql("UPDATE meta_accounts a SET assign_mode=x.assign_mode,assign_users=x.assign_users,rating_on=x.rating_on,rating_text=x.rating_text,rating_thanks=x.rating_thanks,menu=x.menu FROM json_to_recordset('" + keep.replace("'", "''") + "') x(id bigint,assign_mode text,assign_users int[],rating_on boolean,rating_text text,rating_thanks text,menu jsonb) WHERE x.id=a.id")
     sys.exit(bad > 0)

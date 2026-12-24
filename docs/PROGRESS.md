@@ -54,12 +54,14 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 - [x] 37 Posts: calendar, video, reels, stories, carousels, results, comments, AI text
 - [x] 38 API, events and live data for other systems, with a guide in the panel
 - [x] 39 A report for each part
-- [ ] 40 Meta alone: from platform owner to end customer
+- [x] 40 Meta alone: from platform owner to end customer
 
 ## What was tested, and how
 
 - Real SIP calls between two Asterisk servers (`tests/live.py`, 20 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).
 - Every page of the sidebar for five kinds of sign-in, on a desktop and a phone (`call-f/tests/pages.cjs`); customers, portal, prices, top-ups and forwarding (`money.cjs`).
+- The Meta side: each part through the API (`meta`, `chat`, `ai`, `whatsapp`, `growth`, `ads`, `social`, `open` in `tests/`) and in the browser (same names in `call-f/tests`).
+- One company with only messages, from the platform owner to the customer who writes (`call-f/tests/social-only.cjs`).
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
@@ -67,6 +69,7 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation.
+- The AI ran only against a stand-in for the Claude API. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).

@@ -639,22 +639,41 @@ func (g *agent) system(channel string) string {
 	return b.String()
 }
 
+type said struct {
+	ID              int64
+	Dir, Kind, Body string
+	Media           M
+	Person, Auto    bool
+}
+
+// questionLast puts a welcome or an away message, sent by itself after the question of the customer, in front of the question,
+// so the question stays the last thing that was said.
+func questionLast(l []said) []said {
+	end := len(l)
+	for end > 0 && l[end-1].Auto {
+		end--
+	}
+	from := end
+	for from > 0 && l[from-1].Dir == "in" {
+		from--
+	}
+	if end == len(l) || from == end {
+		return l
+	}
+	return append(append(append([]said{}, l[:from]...), l[end:]...), l[from:end]...)
+}
+
 // history turns the last messages into turns, with the newest passages of the knowledge base in front of the last question.
 func (s *Server) history(ctx context.Context, a *metaAccount, g *agent, c *conv) ([]ai.Turn, error) {
-	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT id,direction,kind,body,media,user_id IS NOT NULL AS person FROM messages WHERE conversation_id=$1 AND kind<>'note' AND status<>'failed' ORDER BY id DESC LIMIT 40) x ORDER BY id", c.id)
+	rows, err := s.DB.Sys.Query(ctx, "SELECT * FROM (SELECT id,direction,kind,body,media,user_id IS NOT NULL AS person,direction='out' AND user_id IS NULL AND NOT ai AND kind<>'template' AS auto FROM messages WHERE conversation_id=$1 AND kind<>'note' AND status<>'failed' ORDER BY id DESC LIMIT 40) x ORDER BY id", c.id)
 	if err != nil {
 		return nil, err
 	}
-	type msg struct {
-		ID              int64
-		Dir, Kind, Body string
-		Media           M
-		Person          bool
-	}
-	l, err := pgx.CollectRows(rows, pgx.RowToStructByPos[msg])
+	l, err := pgx.CollectRows(rows, pgx.RowToStructByPos[said])
 	if err != nil {
 		return nil, err
 	}
+	l = questionLast(l)
 	turns := []ai.Turn{}
 	pics := 0
 	for i, m := range l {

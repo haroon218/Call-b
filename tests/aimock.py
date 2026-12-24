@@ -59,7 +59,8 @@ def think(b):
     if "complain" in ask and "open_ticket" in tools and "open_ticket" not in turn: return use("open_ticket", subject="Complaint", details=txt[-1])
     if "how much" in ask and "show_products" in tools and "show_products" not in turn: return use("show_products", query=ask)
     if turn and turn[-1] in ("find_orders", "track_parcel", "show_products"):
-        t = res[-1]["content"]; t = t if isinstance(t, str) else " ".join(x.get("text", "") for x in t); return say("Here is what I found: " + t[:600])
+        t = res[-1]["content"]; t = t if isinstance(t, str) else " ".join(x.get("text", "") for x in t)
+        if "has nothing like that" not in t: return say("Here is what I found: " + t[:600])
     if turn and turn[-1] in ("save_details", "open_ticket"): return say("Thank you, I have saved that.")
     if re.fullmatch(r"\W*(hi|hello|salam|thanks|thank you)\W*", ask): return say("Hello! How can I help you?")
     w = words(ask); best = max(found, key=lambda s: len(w & words(s["title"] + " " + s["content"][0]["text"])), default=None)

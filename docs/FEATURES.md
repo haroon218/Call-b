@@ -77,12 +77,23 @@ Added in the third round:
 Companies can confirm orders for customers of their own. Each customer has shops, API keys, result addresses, a call script, a price, a balance, a report and sign-ins to a small portal.
 
 ## Meta
-| Feature | Status |
-|---|---|
-| WhatsApp templates: write, submit, sync; broadcasts with delivery and read counts | ✅ |
-| Shared inbox: WhatsApp, Messenger, Instagram messages and comments | ✅ |
-| Ad campaigns: status, budget, daily results | ✅ |
-| Lead forms → contact → automatic call | ✅ |
+Research and sources are in [META.md](META.md). Built on the public documentation and tested against a stand-in for Meta; see [PROGRESS.md](PROGRESS.md).
+
+| Part | Feature | Status |
+|---|---|---|
+| Inbox | Shared inbox for WhatsApp, Messenger, Instagram and comments; labels, notes, saved replies, buttons, lists, reactions, quotes, later, sharing out, rating | ✅ |
+| Inbox | Automatic answers: welcome, away, words, comment to message; menus and first questions | ✅ |
+| AI | Knowledge base from texts, questions, files and websites; AI agents that answer, write drafts, hand over, look up orders and call your own systems | ✅ |
+| AI | Test chat, open questions, sources of each answer, summary, translation, limits and prices for each company | ✅ |
+| WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
+| WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |
+| Marketing | Customer groups by rules, broadcasts with a test of two templates, follow-ups, message series, sales for each message | ✅ |
+| Ads | New ad on one screen, audiences, lead forms, rules, daily results, orders sent back to Meta | ✅ |
+| Social | Post calendar, pictures, carousels, reels, stories, first comment, published posts, comments with automatic hiding, AI text | ✅ |
+| Reports | Messages, WhatsApp, AI, marketing, ads and posts, each with its own page and CSV | ✅ |
+| Other systems | API for messages, contacts, posts, knowledge, AI answers and 13 lists; subscriptions to events; live addresses for Google Sheets, Excel and Power BI; Slack, Discord and Teams; guide and OpenAPI file | ✅ |
+| Alone | A plan with only messages, AI and CRM; no page about calls is shown | ✅ |
+| Social | Mentions and tags on Instagram, reviews on Facebook | not built |
 
 ## Connections and platform
 | Feature | Status |
