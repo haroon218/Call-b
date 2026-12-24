@@ -1,0 +1,712 @@
+package pbx
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/haroon218/call-b/internal/ari"
+	"github.com/haroon218/call-b/internal/flow"
+)
+
+// fromTrunk handles a call that arrives from outside.
+func (e *Engine) fromTrunk(l *Leg, ch *ari.Channel, exten string) {
+	trunk := atoi(strings.TrimPrefix(l.Endpoint, "t"))
+	l.Trunk = trunk
+	dialed := strings.TrimPrefix(exten, "+")
+	var company, dest *int64
+	var typ string
+	// The number must belong to this trunk, or to another trunk of the same provider.
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT n.company_id,n.dest_type,n.dest_id FROM numbers n JOIN trunks t ON t.id=n.trunk_id JOIN trunks me ON me.id=$2
+		WHERE n.number=$1 AND n.company_id IS NOT NULL AND (n.trunk_id=me.id OR t.host=me.host) ORDER BY (n.trunk_id=me.id) DESC LIMIT 1`, dialed, trunk).Scan(&company, &typ, &dest)
+	reject := func(code string) { e.ARI.Delete(e.ctx, "/channels/"+l.ID, Q{"reason_code": code}) }
+	if err != nil {
+		reject("1") // unallocated number
+		return
+	}
+	co, err := e.company(*company)
+	if err != nil || co.Status == "suspended" {
+		reject("21")
+		return
+	}
+	if e.liveCalls(co.ID) >= co.MaxChannels {
+		reject("17") // busy
+		return
+	}
+	from := ch.Caller.Number
+	if !numberRe.MatchString(from) {
+		from = "anonymous"
+	}
+	c, err := e.newCall(co.ID, "inbound", "trunk", from, dialed)
+	if err != nil {
+		reject("38")
+		return
+	}
+	c.cust = l
+	e.ARI.Post(e.ctx, "/channels/"+l.ID+"/variable", Q{"variable": "CHANNEL(accountcode)", "value": fmt.Sprint(co.ID)})
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=$3 WHERE id=$1", c.ID, trunk, l.ID)
+	c.log(e, "arrived", map[string]any{"number": dialed, "from": from})
+	e.matchContact(c)
+	e.Emit(co.ID, "call.started", map[string]any{"id": c.ID, "direction": "inbound", "from": from, "to": dialed})
+	d := Dest{Type: typ}
+	if dest != nil {
+		d.ID = *dest
+	}
+	if typ == "" {
+		e.answer(c, l)
+		e.say(c, "", "This number is not in use yet. Goodbye.")
+	}
+	e.route(c, d)
+}
+
+var parkRe = regexp.MustCompile(`^\*?(7[0-9]{2})$`)
+
+// fromExtension handles a call that a colleague starts from a phone or the softphone.
+func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
+	x := e.ext("endpoint_id=$1", l.Endpoint)
+	if x == nil {
+		e.hangup(l)
+		return
+	}
+	// The softphone passes what the call belongs to in SIP headers.
+	hdr := func(n string) string {
+		var v struct{ Value string }
+		e.ARI.Do(e.ctx, "GET", "/channels/"+l.ID+"/variable", Q{"variable": "PJSIP_HEADER(read," + n + ")"}, nil, &v)
+		return v.Value
+	}
+	if m := parkRe.FindStringSubmatch(dialed); m != nil {
+		slot := int(atoi(m[1]))
+		e.mu.Lock()
+		p := e.parked[x.Company][slot]
+		e.mu.Unlock()
+		if p != nil {
+			e.ARI.Post(e.ctx, "/channels/"+l.ID+"/answer", nil)
+			l.markUp()
+			if e.Command(p, cmd{op: "pickup", leg: l, user: x.User}) != nil {
+				e.hangup(l)
+			}
+			return
+		}
+	}
+	var other *Ext
+	var qid int64
+	if len(dialed) <= 6 {
+		if other = e.ext("company_id=$1 AND number=$2", x.Company, dialed); other == nil {
+			e.DB.Sys.QueryRow(e.ctx, "SELECT id FROM queues WHERE company_id=$1 AND number=$2 AND enabled", x.Company, dialed).Scan(&qid)
+		}
+	}
+	dir := "outbound"
+	if other != nil || qid != 0 {
+		dir = "internal"
+	}
+	c, err := e.newCall(x.Company, dir, "manual", x.Number, dialed)
+	if err != nil {
+		e.hangup(l)
+		return
+	}
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET linkedid=$2, agent_id=nullif($3,0) WHERE id=$1", c.ID, l.ID, x.User)
+	c.log(e, "dialed", map[string]any{"by": x.Number, "number": dialed})
+	if qid != 0 {
+		c.cust, c.name = l, x.Name
+		e.answer(c, l)
+		e.route(c, Dest{Type: "queue", ID: qid})
+		return
+	}
+	me := party{leg: l, user: x.User, ext: x}
+	c.mu.Lock()
+	c.user, c.agent = x.User, l
+	c.mu.Unlock()
+	e.ARI.Post(e.ctx, "/channels/"+l.ID+"/ring", nil)
+	fail := func(reason string) {
+		if l.Alive() {
+			e.Hub.ToUser(x.User, "notice", map[string]any{"text": reason})
+		}
+		e.finish(c, "system")
+		e.setBusy(x.User, c.ID, false)
+	}
+	if other != nil {
+		if other.ID == x.ID {
+			fail("That is your own extension.")
+			return
+		}
+		c.mu.Lock()
+		c.name, c.peerUser = x.Name, other.User
+		c.mu.Unlock()
+		e.setBusy(x.User, c.ID, true)
+		e.show(c)
+		p := e.ring(l.ctx, c, []*party{{user: other.User, ext: other}}, other.Ring)
+		if p == nil {
+			if l.Alive() && other.Voicemail {
+				c.cust = l
+				c.mu.Lock()
+				c.agent = nil
+				c.mu.Unlock()
+				e.voicemail(c, other, flow.Prompt{})
+			}
+			fail(other.Name + " did not answer.")
+			return
+		}
+		c.cust = p.leg
+		if e.connectCaller(c, l) {
+			e.setBusy(other.User, c.ID, true)
+			c.mu.Lock()
+			c.name = other.Name
+			c.mu.Unlock()
+			e.routeAfter(c, e.talk(c, me, x.Record, ""))
+			e.setBusy(other.User, c.ID, false)
+		}
+		e.finish(c, "")
+		return
+	}
+
+	co := c.co
+	if !numberRe.MatchString(dialed) || len(dialed) < 3 {
+		fail("“" + dialed + "” is not a number that can be called.")
+		return
+	}
+	if e.liveCalls(co.ID) > co.MaxChannels {
+		fail("All lines of your plan are in use.")
+		return
+	}
+	c.Campaign, c.Order = atoi(hdr("X-Campaign")), atoi(hdr("X-Order"))
+	if entry := atoi(hdr("X-List-Entry")); entry != 0 {
+		e.attachPreview(c, entry, x.User)
+	}
+	e.matchContact(c)
+	e.setBusy(x.User, c.ID, true)
+	c.setStatus(e, "dialing")
+	e.Emit(co.ID, "call.started", map[string]any{"id": c.ID, "direction": "outbound", "from": x.Number, "to": dialed, "user_id": x.User})
+	cust, err := e.dialOut(l.ctx, c, dialed, "", 45)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	c.cust = cust
+	if e.connectCaller(c, l) {
+		e.routeAfter(c, e.talk(c, me, x.Record, ""))
+	}
+	e.finish(c, "")
+}
+
+// connectCaller answers the phone that started the call, after the other side has answered.
+func (e *Engine) connectCaller(c *Call, l *Leg) bool {
+	if err := e.ARI.Post(e.ctx, "/channels/"+l.ID+"/answer", nil); err != nil || !l.Alive() {
+		c.by("agent")
+		return false
+	}
+	l.markUp()
+	c.mu.Lock()
+	c.answeredAt = time.Now()
+	c.mu.Unlock()
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
+	e.Emit(c.Company, "call.answered", map[string]any{"id": c.ID, "from": c.From, "to": c.To})
+	return true
+}
+
+type line struct {
+	trunk          int64
+	number, caller string
+	max            int
+}
+
+// lines finds the trunks for a number, best first.
+func (e *Engine) lines(company int64, number, caller string) []line {
+	bare := strings.TrimPrefix(number, "+")
+	rows, err := e.DB.Sys.Query(e.ctx, `SELECT t.id,r.strip_digits,r.prepend,coalesce(nullif($3,''),nullif(r.caller_id,''),t.caller_id),t.max_channels FROM outbound_routes r JOIN trunks t ON t.id=r.trunk_id
+		WHERE r.company_id=$1 AND r.enabled AND t.enabled AND (t.company_id=$1 OR t.company_id IS NULL) AND ($2 LIKE ltrim(r.prefix,'+')||'%') ORDER BY r.priority, length(r.prefix) DESC, r.id`, company, bare, caller)
+	out := []line{}
+	add := func() {
+		for rows.Next() {
+			var l line
+			var strip int
+			var pre string
+			rows.Scan(&l.trunk, &strip, &pre, &l.caller, &l.max)
+			if strip < len(bare) {
+				l.number = pre + bare[strip:]
+				if strip == 0 && pre == "" {
+					l.number = number
+				}
+				out = append(out, l)
+			}
+		}
+		rows.Close()
+	}
+	if err == nil {
+		add()
+	}
+	if len(out) == 0 { // no routes yet: use the company's own trunk, else a shared one
+		if rows, err = e.DB.Sys.Query(e.ctx, `SELECT t.id,0,'',coalesce(nullif($2,''),t.caller_id),t.max_channels FROM trunks t WHERE t.enabled AND (t.company_id=$1 OR t.company_id IS NULL) AND NOT EXISTS (SELECT 1 FROM outbound_routes WHERE company_id=$1 AND enabled) ORDER BY t.company_id NULLS LAST, t.id LIMIT 3`, company, caller); err == nil {
+			add()
+		}
+	}
+	for i := range out {
+		if out[i].caller == "" {
+			e.DB.Sys.QueryRow(e.ctx, "SELECT number FROM numbers WHERE company_id=$1 ORDER BY (trunk_id=$2) DESC, id LIMIT 1", company, out[i].trunk).Scan(&out[i].caller)
+		}
+	}
+	return out
+}
+
+func (e *Engine) trunkLoad(id int64) (n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, l := range e.legs {
+		if l.Trunk == id {
+			n++
+		}
+	}
+	return
+}
+
+// dialOut calls an outside number and tries the next trunk when a line fails. It returns the answered leg.
+func (e *Engine) dialOut(ctx context.Context, c *Call, number, caller string, secs int) (*Leg, error) {
+	ls := e.lines(c.Company, number, caller)
+	if len(ls) == 0 {
+		return nil, errors.New("There is no trunk or route for this number.")
+	}
+	last := errors.New("All lines are busy. Try again in a moment.")
+	for _, ln := range ls {
+		if e.trunkLoad(ln.trunk) >= ln.max {
+			continue
+		}
+		l := e.originate(origin{endpoint: fmt.Sprintf("PJSIP/%s@t%d", ln.number, ln.trunk), callerID: ln.caller, account: c.Company, timeout: secs, trunk: ln.trunk})
+		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=CASE WHEN linkedid='' THEN $3 ELSE linkedid END WHERE id=$1", c.ID, ln.trunk, l.ID)
+		select {
+		case <-l.up:
+			return l, nil
+		case <-ctx.Done():
+			e.hangup(l)
+			return nil, errHangup
+		case <-l.Done():
+		}
+		cause := int(l.cause.Load())
+		c.log(e, "line_failed", map[string]any{"trunk": ln.trunk, "cause": cause, "rang": l.ringing.Load()})
+		reason, retry := causeText(cause)
+		last = errors.New(reason)
+		c.mu.Lock()
+		c.result = causeResult(cause)
+		c.mu.Unlock()
+		if !retry || l.ringing.Load() {
+			break
+		}
+	}
+	return nil, last
+}
+
+// causeText explains a Q.850 cause. retry says that another trunk may work.
+func causeText(cause int) (string, bool) {
+	switch cause {
+	case 17:
+		return "The line is busy.", false
+	case 18, 19, 16, 0:
+		return "Nobody answered.", false
+	case 21:
+		return "The call was declined.", false
+	case 1, 28:
+		return "This number does not exist.", false
+	case 34, 38, 41, 42, 44, 27, 20, 3, 58:
+		return "The phone line is not available.", true
+	}
+	return fmt.Sprintf("The call could not be connected (code %d).", cause), true
+}
+
+func causeResult(cause int) string {
+	switch cause {
+	case 17:
+		return "busy"
+	case 21:
+		return "declined"
+	case 1, 28:
+		return "bad_number"
+	case 16, 18, 19, 0:
+		return "no_answer"
+	}
+	return "failed"
+}
+
+// route sends the call from destination to destination until it ends.
+func (e *Engine) route(c *Call, d Dest) {
+	for hops := 0; d.Type != "" && c.cust.Alive() && hops < 50; hops++ {
+		err := e.step(c, d)
+		var m moved
+		if errors.As(err, &m) {
+			d = m.to
+			continue
+		}
+		if err != nil && !errors.Is(err, errHangup) && !errors.Is(err, context.Canceled) {
+			c.log(e, "error", map[string]any{"message": err.Error()})
+		}
+		break
+	}
+	e.finish(c, map[bool]string{true: "system", false: "customer"}[c.cust.Alive()])
+}
+
+// routeAfter continues a call after a conversation, for example after a blind transfer.
+func (e *Engine) routeAfter(c *Call, err error) {
+	var m moved
+	if errors.As(err, &m) {
+		e.route(c, m.to)
+	}
+}
+
+func (e *Engine) step(c *Call, d Dest) error {
+	switch d.Type {
+	case "flow":
+		return e.runFlow(c, d.ID)
+	case "queue":
+		port, err := e.toQueue(c, d.ID, d.Priority)
+		if err == nil && port != "after" {
+			e.say(c, "", "All our agents are busy. Please call again later. Goodbye.")
+		}
+		return err
+	case "extension", "user":
+		x := e.destExt(c.Company, d)
+		if x == nil {
+			return errors.New("extension not found")
+		}
+		port, err := e.toExtension(c, x)
+		if err == nil && port == "no_answer" {
+			if x.Voicemail {
+				return e.voicemail(c, x, flow.Prompt{})
+			}
+			e.say(c, "", "Nobody is available. Please call again later. Goodbye.")
+		}
+		return err
+	case "number":
+		_, err := e.toNumber(c, d.Number, d.CallerID)
+		return err
+	case "park":
+		return e.park(c, d.By)
+	}
+	return nil
+}
+
+func (e *Engine) destExt(company int64, d Dest) *Ext {
+	switch {
+	case d.Type == "user":
+		return e.ext("company_id=$1 AND user_id=$2", company, d.ID)
+	case d.ID != 0:
+		return e.ext("company_id=$1 AND id=$2", company, d.ID)
+	}
+	return e.ext("company_id=$1 AND number=$2", company, d.Number)
+}
+
+// reach starts ringing someone for a consultation.
+func (e *Engine) reach(c *Call, d Dest, callerID string) (*party, error) {
+	if d.Type == "number" {
+		if !numberRe.MatchString(d.Number) {
+			return nil, errors.New("that is not a valid number")
+		}
+		ls := e.lines(c.Company, d.Number, "")
+		if len(ls) == 0 {
+			return nil, errors.New("there is no trunk or route for this number")
+		}
+		return &party{leg: e.originate(origin{endpoint: fmt.Sprintf("PJSIP/%s@t%d", ls[0].number, ls[0].trunk), callerID: ls[0].caller, account: c.Company, timeout: 45, trunk: ls[0].trunk})}, nil
+	}
+	x := e.destExt(c.Company, d)
+	if x == nil {
+		return nil, errors.New("this person has no extension")
+	}
+	if !e.registered(x.Endpoint) {
+		return nil, fmt.Errorf("%s has no phone connected", x.Name)
+	}
+	if x.User != 0 {
+		if a := e.agent(x.User); a != nil {
+			e.mu.Lock()
+			busy := a.call != 0 || a.ringing != 0
+			e.mu.Unlock()
+			if busy {
+				return nil, fmt.Errorf("%s is on another call", x.Name)
+			}
+		}
+	}
+	return &party{user: x.User, ext: x, leg: e.originate(origin{endpoint: "PJSIP/" + x.Endpoint, callerID: callerID, account: c.Company, timeout: x.Ring, headers: map[string]string{"X-Call-Id": fmt.Sprint(c.ID)}})}, nil
+}
+
+func (e *Engine) toQueue(c *Call, id int64, priority int) (string, error) {
+	q := e.queue(id)
+	if q == nil || q.Company != c.Company {
+		return "", errors.New("queue not found")
+	}
+	e.loadMembers(q)
+	c.co, _ = e.company(c.Company)
+	begin := time.Now()
+	p, port, err := e.waitInQueue(c, q, priority+c.priority, c.noAgentWithin)
+	if err != nil {
+		return "", err
+	}
+	if p == nil {
+		if c.noAgentWithin > 0 {
+			c.mu.Lock()
+			c.result = "abandoned"
+			c.mu.Unlock()
+		}
+		return port, nil
+	}
+	c.log(e, "agent_answered", map[string]any{"user_id": p.user, "waited": int(time.Since(begin).Seconds())})
+	return "after", e.talk(c, *p, q.Record, q.MOH)
+}
+
+func (e *Engine) toExtension(c *Call, x *Ext) (string, error) {
+	if x.User != 0 {
+		if a := e.agent(x.User); a != nil {
+			e.mu.Lock()
+			busy := a.call != 0 || a.ringing != 0
+			if !busy {
+				a.ringing = c.ID
+				e.settle(a)
+			}
+			e.mu.Unlock()
+			if busy {
+				return "no_answer", nil
+			}
+			defer func() {
+				e.mu.Lock()
+				if a.ringing == c.ID {
+					a.ringing = 0
+					e.settle(a)
+				}
+				e.mu.Unlock()
+			}()
+		}
+		v := e.view(c)
+		v.Status = "ringing"
+		e.Hub.ToUser(x.User, "call", v)
+	}
+	if c.cust.answered.Load() {
+		e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+		defer e.ARI.Delete(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+	} else {
+		e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+	}
+	p := e.ring(c.cust.ctx, c, []*party{{user: x.User, ext: x}}, x.Ring)
+	if !c.cust.Alive() {
+		c.by("customer")
+		return "", errHangup
+	}
+	if p == nil {
+		c.log(e, "missed", map[string]any{"extension": x.Number})
+		if x.User != 0 {
+			e.Hub.ToUser(x.User, "call_end", map[string]any{"id": c.ID, "result": "missed"})
+		}
+		return "no_answer", nil
+	}
+	if err := e.answer(c, c.cust); err != nil {
+		e.hangup(p.leg)
+		return "", err
+	}
+	if c.cust.answered.Load() {
+		e.ARI.Delete(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+	}
+	return "after", e.talk(c, *p, x.Record, "")
+}
+
+func (e *Engine) toNumber(c *Call, number, caller string) (string, error) {
+	if !numberRe.MatchString(number) {
+		return "no_answer", nil
+	}
+	e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+	l, err := e.dialOut(c.cust.ctx, c, number, caller, 45)
+	if err != nil {
+		if errors.Is(err, errHangup) {
+			return "", err
+		}
+		return "no_answer", nil
+	}
+	c.mu.Lock()
+	c.result = ""
+	c.mu.Unlock()
+	if err = e.answer(c, c.cust); err != nil {
+		e.hangup(l)
+		return "", err
+	}
+	e.ARI.Delete(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+	return "after", e.talk(c, party{leg: l}, true, "")
+}
+
+// park keeps the caller on hold in a numbered slot until a colleague picks up.
+func (e *Engine) park(c *Call, by int64) error {
+	e.mu.Lock()
+	m := e.parked[c.Company]
+	if m == nil {
+		m = map[int]*Call{}
+		e.parked[c.Company] = m
+	}
+	slot := 0
+	for s := 701; s < 800; s++ {
+		if m[s] == nil {
+			slot = s
+			m[s] = c
+			break
+		}
+	}
+	e.mu.Unlock()
+	if slot == 0 {
+		return moved{Dest{Type: "user", ID: by}}
+	}
+	defer func() {
+		e.mu.Lock()
+		delete(m, slot)
+		e.mu.Unlock()
+		c.mu.Lock()
+		c.slot = 0
+		c.mu.Unlock()
+	}()
+	c.mu.Lock()
+	c.slot, c.user = slot, 0
+	c.mu.Unlock()
+	c.log(e, "parked", map[string]any{"slot": slot, "by": by})
+	e.moh(c.cust, "default", true)
+	c.setStatus(e, "parked")
+	e.Hub.ToUser(by, "notice", map[string]any{"text": fmt.Sprintf("Call parked on %d.", slot)})
+	back := time.After(3 * time.Minute)
+	for {
+		select {
+		case <-c.cust.Done():
+			c.by("customer")
+			return errHangup
+		case <-back:
+			e.moh(c.cust, "", false)
+			c.log(e, "park_timeout", nil)
+			return moved{Dest{Type: "user", ID: by}}
+		case m := <-c.cmds:
+			switch m.op {
+			case "pickup":
+				m.reply <- nil
+				e.moh(c.cust, "", false)
+				if m.leg == nil {
+					return moved{Dest{Type: "user", ID: m.user}}
+				}
+				return e.talk(c, party{leg: m.leg, user: m.user}, true, "")
+			case "transfer":
+				m.reply <- nil
+				e.moh(c.cust, "", false)
+				return moved{m.dest}
+			default:
+				m.reply <- errors.New("this call is parked")
+			}
+		}
+	}
+}
+
+// outbound is a call that the system starts itself: campaigns, robo calls, callbacks and API calls.
+type outbound struct {
+	company         int64
+	number, source  string
+	caller          string
+	ring            int
+	campaign, order int64
+	contact         int64
+	vars            map[string]string
+	amd             bool
+	dest            Dest
+	prepare         func(*Call)
+	then            func(*Call) error // instead of dest
+}
+
+// dialCustomer calls a customer and routes the call when they answer. It returns when the call is over.
+func (e *Engine) dialCustomer(o outbound) (*Call, error) {
+	if !numberRe.MatchString(o.number) {
+		return nil, errors.New("bad number")
+	}
+	c, err := e.newCall(o.company, "outbound", o.source, o.caller, o.number)
+	if err != nil {
+		return nil, err
+	}
+	c.Campaign, c.Order = o.campaign, o.order
+	for k, v := range o.vars {
+		c.Vars[k] = v
+	}
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET campaign_id=nullif($2,0), order_id=nullif($3,0), contact_id=nullif($4,0) WHERE id=$1", c.ID, o.campaign, o.order, o.contact)
+	if o.contact != 0 {
+		c.contact, c.name = o.contact, o.vars["name"]
+	} else {
+		e.matchContact(c)
+	}
+	if c.name == "" {
+		c.name = c.Vars["name"]
+	}
+	if o.prepare != nil {
+		o.prepare(c)
+	}
+	e.Emit(c.Company, "call.started", map[string]any{"id": c.ID, "direction": "outbound", "to": o.number, "source": o.source, "campaign_id": o.campaign, "order_id": o.order})
+	c.setStatus(e, "dialing")
+	l, err := e.dialOut(e.ctx, c, o.number, o.caller, o.ring)
+	if err != nil {
+		e.finish(c, "customer")
+		return c, err
+	}
+	c.cust = l
+	c.mu.Lock()
+	c.answeredAt, c.result = time.Now(), ""
+	c.mu.Unlock()
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
+	if o.amd && e.machine(c, l) {
+		c.mu.Lock()
+		c.result = "machine"
+		c.mu.Unlock()
+		e.finish(c, "system")
+		return c, nil
+	}
+	if o.then != nil {
+		err := o.then(c)
+		var m moved
+		if errors.As(err, &m) {
+			e.route(c, m.to)
+			return c, nil
+		}
+		e.finish(c, map[bool]string{true: "system", false: "customer"}[l.Alive()])
+		return c, nil
+	}
+	e.route(c, o.dest)
+	return c, nil
+}
+
+// machine runs Asterisk's answering machine detection.
+func (e *Engine) machine(c *Call, l *Leg) bool {
+	if e.ARI.Post(e.ctx, "/channels/"+l.ID+"/continue", Q{"context": "amd", "extension": "s", "priority": "1"}) != nil {
+		return false
+	}
+	select {
+	case r := <-l.amd:
+		c.log(e, "machine_check", map[string]any{"result": r})
+		return r == "MACHINE"
+	case <-l.Done():
+	case <-time.After(12 * time.Second):
+	}
+	return false
+}
+
+func (e *Engine) runFlow(c *Call, id int64) error {
+	g, err := e.loadFlow(c.Company, id)
+	if err != nil {
+		return err
+	}
+	c.FlowID = id
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET flow_id=$2 WHERE id=$1", c.ID, id)
+	return e.playFlow(c, g)
+}
+
+func (e *Engine) playFlow(c *Call, g *flow.Graph) error {
+	if err := e.answer(c, c.cust); err != nil {
+		return err
+	}
+	c.setStatus(e, "ivr")
+	return flow.Run(c.cust.ctx, g, &callIO{e: e, c: c}, c.Vars)
+}
+
+func (e *Engine) loadFlow(company, id int64) (*flow.Graph, error) {
+	var raw json.RawMessage
+	if err := e.DB.Sys.QueryRow(e.ctx, "SELECT coalesce(published,'null') FROM flows WHERE id=$1 AND company_id=$2", id, company).Scan(&raw); err != nil {
+		return nil, errors.New("call flow not found")
+	}
+	var g *flow.Graph
+	if json.Unmarshal(raw, &g) != nil || g == nil {
+		return nil, errors.New("this call flow is not published")
+	}
+	return g, nil
+}

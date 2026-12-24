@@ -1,0 +1,301 @@
+package pbx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/haroon218/call-b/internal/flow"
+)
+
+// callIO lets a call flow act on a real call.
+type callIO struct {
+	e *Engine
+	c *Call
+}
+
+// audio returns the playable name of an uploaded recording.
+func (e *Engine) audio(company, id int64) string {
+	var p string
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT path FROM audio_files WHERE id=$1 AND company_id=$2 AND path<>''", id, company).Scan(&p) != nil {
+		return ""
+	}
+	return "sound:" + filepath.Join(e.Cfg.SoundsDir, p)
+}
+
+func (e *Engine) speech(c *Call, lang, text string) (string, error) {
+	if lang == "" {
+		lang = c.co.Settings.Lang
+	}
+	p, err := e.TTS.Say(e.ctx, c.Company, lang, text)
+	return "sound:" + p, err
+}
+
+// say speaks one system sentence and ignores problems: the call goes on without it.
+func (e *Engine) say(c *Call, lang, text string) {
+	if !c.cust.Alive() || e.answer(c, c.cust) != nil {
+		return
+	}
+	if lang == "" {
+		lang = "en"
+	}
+	if m, err := e.speech(c, lang, text); err == nil {
+		e.play(c.cust.ctx, c.cust, []string{m}, "")
+	}
+}
+
+func (x *callIO) media(p flow.Prompt) ([]string, error) {
+	out := []string{}
+	if p.Audio != 0 {
+		if m := x.e.audio(x.c.Company, p.Audio); m != "" {
+			out = append(out, m)
+		}
+	}
+	if strings.TrimSpace(p.Text) != "" {
+		m, err := x.e.speech(x.c, p.Lang, p.Text)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+func (x *callIO) Play(ctx context.Context, p flow.Prompt, keys string) (string, error) {
+	m, err := x.media(p)
+	if err != nil {
+		x.c.log(x.e, "error", map[string]any{"message": err.Error()})
+		return "", nil // a missing voice must not end the call
+	}
+	if len(m) == 0 {
+		return "", nil
+	}
+	return x.e.play(ctx, x.c.cust, m, keys)
+}
+
+func (x *callIO) Digits(ctx context.Context, max int, timeout time.Duration) (string, error) {
+	out := ""
+	for len(out) < max {
+		select {
+		case d := <-x.c.cust.digits:
+			if d == "#" {
+				if out == "" && max == 1 {
+					return "#", nil
+				}
+				return out, nil
+			}
+			out += d
+		case <-time.After(timeout):
+			return out, nil
+		case <-ctx.Done():
+			return "", errHangup
+		}
+	}
+	return out, nil
+}
+
+func (x *callIO) Open(ctx context.Context, id int64) (bool, error) {
+	var tz string
+	var weekly map[string][][2]string
+	var holidays []string
+	if err := x.e.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,holidays FROM schedules WHERE id=$1 AND company_id=$2", id, x.c.Company).Scan(&tz, &weekly, &holidays); err != nil {
+		return true, nil // deleted hours must not lock callers out
+	}
+	return IsOpen(time.Now(), tz, weekly, holidays), nil
+}
+
+// IsOpen checks opening hours. weekly maps "1" (Monday) to "7" to lists of [from, to].
+func IsOpen(now time.Time, tz string, weekly map[string][][2]string, holidays []string) bool {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		loc = time.UTC
+	}
+	t := now.In(loc)
+	for _, h := range holidays {
+		if h == t.Format("2006-01-02") || h == t.Format("01-02") {
+			return false
+		}
+	}
+	day := func(t time.Time) string { return fmt.Sprint((int(t.Weekday())+6)%7 + 1) }
+	hm := t.Format("15:04")
+	for _, r := range weekly[day(t)] {
+		if r[0] <= r[1] && hm >= r[0] && hm < r[1] || r[0] > r[1] && hm >= r[0] {
+			return true
+		}
+	}
+	for _, r := range weekly[day(t.AddDate(0, 0, -1))] { // a night shift that began yesterday
+		if r[0] > r[1] && hm < r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+func (x *callIO) Queue(ctx context.Context, id int64, priority int) (string, error) {
+	port, err := x.e.toQueue(x.c, id, priority)
+	if err == nil {
+		x.c.setStatus(x.e, "ivr")
+	}
+	return port, err
+}
+
+func (x *callIO) Extension(ctx context.Context, id int64) (string, error) {
+	ext := x.e.destExt(x.c.Company, Dest{Type: "extension", ID: id})
+	if ext == nil {
+		return "no_answer", nil
+	}
+	return x.e.toExtension(x.c, ext)
+}
+
+func (x *callIO) Dial(ctx context.Context, number, callerID string) (string, error) {
+	return x.e.toNumber(x.c, number, callerID)
+}
+
+func (x *callIO) Voicemail(ctx context.Context, ext int64, p flow.Prompt) error {
+	var e *Ext
+	if ext != 0 {
+		e = x.e.destExt(x.c.Company, Dest{Type: "extension", ID: ext})
+	}
+	return x.e.voicemail(x.c, e, p)
+}
+
+func (e *Engine) voicemail(c *Call, x *Ext, p flow.Prompt) error {
+	if err := e.answer(c, c.cust); err != nil {
+		return err
+	}
+	c.setStatus(e, "voicemail")
+	if p.Empty() {
+		e.say(c, "", "Please leave a message after the tone. Press hash when you are done.")
+	} else if _, err := (&callIO{e, c}).Play(c.cust.ctx, p, "#"); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	name := fmt.Sprintf("c%d/%s/vm-%d", c.Company, now.Format("2006/01/02"), c.ID)
+	ch := e.expect("rec:" + name)
+	defer e.unexpect("rec:" + name)
+	if err := e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/record", Q{"name": name, "format": "wav", "maxDurationSeconds": "180", "maxSilenceSeconds": "6", "beep": "true", "terminateOn": "#", "ifExists": "overwrite"}); err != nil {
+		return errHangup
+	}
+	select {
+	case ev := <-ch:
+		if ev.Type == "RecordingFinished" && ev.Recording.Duration > 1 {
+			var ext int64
+			if x != nil {
+				ext = x.ID
+			}
+			c.mu.Lock()
+			q := c.queue
+			if c.result == "" || c.connected.IsZero() {
+				c.result = "voicemail"
+			}
+			c.mu.Unlock()
+			e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,kind,path,seconds,extension_id,queue_id) VALUES($1,$2,'voicemail',$3,$4,nullif($5,0),nullif($6,0))", c.Company, c.ID, name+".wav", ev.Recording.Duration, ext, q)
+			c.log(e, "voicemail", map[string]any{"seconds": ev.Recording.Duration})
+			if x != nil && x.User != 0 {
+				e.Hub.ToUser(x.User, "notice", map[string]any{"text": "New voicemail from " + c.Outside() + "."})
+			}
+		}
+	case <-time.After(4 * time.Minute):
+	}
+	return nil
+}
+
+func (x *callIO) HTTP(ctx context.Context, method, url string, headers []flow.Header, body string) (int, []byte, error) {
+	if x.e.HTTP == nil {
+		return 0, nil, errors.New("web requests are not set up")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return x.e.HTTP(ctx, method, url, headers, body)
+}
+
+func (x *callIO) Contact(ctx context.Context, create bool, vars map[string]string) (bool, error) {
+	x.c.mu.Lock()
+	id := x.c.contact
+	x.c.mu.Unlock()
+	known := id != 0
+	if !known && create && len(x.c.Outside()) >= 5 {
+		phone := x.c.Outside()
+		name := vars["name"]
+		if name == "" {
+			name = phone
+		}
+		if x.e.DB.Sys.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,source) VALUES($1,$2,$3,$4,'call') RETURNING id", x.c.Company, name, phone, Norm(phone, x.c.co.Country)).Scan(&id) == nil {
+			x.e.matchContact(x.c)
+			x.e.Emit(x.c.Company, "contact.created", map[string]any{"id": id, "name": name, "phone": phone, "source": "call"})
+		}
+	}
+	if id != 0 {
+		var email, org, city, status string
+		var tags []string
+		if x.e.DB.Sys.QueryRow(ctx, "SELECT email,organization,city,status,tags FROM contacts WHERE id=$1", id).Scan(&email, &org, &city, &status, &tags) == nil {
+			vars["email"], vars["organization"], vars["city"], vars["stage"], vars["tags"] = email, org, city, status, strings.Join(tags, ",")
+		}
+	}
+	return known, nil
+}
+
+func (x *callIO) Tag(ctx context.Context, tag string) error {
+	x.c.mu.Lock()
+	id := x.c.contact
+	x.c.mu.Unlock()
+	if tag != "" && id != 0 {
+		x.e.DB.Sys.Exec(ctx, "UPDATE contacts SET tags=array_append(tags,$2) WHERE id=$1 AND NOT $2=ANY(tags)", id, tag)
+	}
+	return nil
+}
+
+func (x *callIO) Ticket(ctx context.Context, subject, body string) error {
+	x.c.mu.Lock()
+	id := x.c.contact
+	x.c.mu.Unlock()
+	if subject == "" {
+		subject = "Call from " + x.c.Outside()
+	}
+	x.e.DB.Sys.Exec(ctx, "INSERT INTO tickets(company_id,subject,body,contact_id,call_id) VALUES($1,$2,$3,nullif($4,0),$5)", x.c.Company, subject, body, id, x.c.ID)
+	return nil
+}
+
+func (x *callIO) WhatsApp(ctx context.Context, template int64, vars []string) error {
+	if x.e.SendTemplate == nil {
+		return errors.New("WhatsApp is not set up")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return x.e.SendTemplate(ctx, x.c.Company, template, x.c.Outside(), vars)
+}
+
+func (x *callIO) Order(ctx context.Context, status string) error {
+	if x.c.Order != 0 {
+		x.e.decideOrder(x.c.Order, status, "call")
+		x.c.log(x.e, "order", map[string]any{"status": status})
+	}
+	return nil
+}
+
+func (x *callIO) LoadFlow(ctx context.Context, id int64) (*flow.Graph, error) {
+	return x.e.loadFlow(x.c.Company, id)
+}
+
+func (x *callIO) Wait(ctx context.Context, d time.Duration) error {
+	select {
+	case <-time.After(d):
+		return nil
+	case <-ctx.Done():
+		return errHangup
+	}
+}
+
+func (x *callIO) Hangup(ctx context.Context) error {
+	x.c.by("system")
+	x.e.hangup(x.c.cust)
+	return errHangup
+}
+
+func (x *callIO) Trace(id, typ, port, note string) {
+	x.c.log(x.e, "step", map[string]any{"node": id, "type": typ, "port": port, "note": note})
+	x.e.Hub.ToPerm(x.c.Company, "flows.view", "flow_step", map[string]any{"flow_id": x.c.FlowID, "call_id": x.c.ID, "node": id, "port": port})
+}

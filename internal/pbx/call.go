@@ -120,20 +120,20 @@ type Dest struct {
 
 // Call is one conversation from first ring to the end.
 type Call struct {
-	ID, Company       int64
-	Dir, Source       string
-	From, To          string
-	Vars              map[string]string
-	Started           time.Time
-	Campaign, Order   int64
-	FlowID            int64
-	co                *Company
-	cust              *Leg // the outside party, or the caller of an internal call
-	cmds              chan cmd
-	onConnect         func()
-	onEnd             func(c *Call)
-	priority          int
-	noAgentWithin     time.Duration // campaigns: play a message when no agent is free in time
+	ID, Company     int64
+	Dir, Source     string
+	From, To        string
+	Vars            map[string]string
+	Started         time.Time
+	Campaign, Order int64
+	FlowID          int64
+	co              *Company
+	cust            *Leg // the outside party, or the caller of an internal call
+	cmds            chan cmd
+	onConnect       func()
+	onEnd           func(c *Call)
+	priority        int
+	noAgentWithin   time.Duration // campaigns: play a message when no agent is free in time
 
 	mu         sync.Mutex // guards the fields below
 	status     string     // ringing ivr queued talking held parked ended

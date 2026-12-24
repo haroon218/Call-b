@@ -377,4 +377,3 @@ func (e *Engine) Command(c *Call, m cmd) error {
 		return errors.New("the phone system did not answer in time")
 	}
 }
-

@@ -1,0 +1,71 @@
+# Feature matrix
+
+Built from public feature pages and listings of VICIdial, CloudTalk, Five9, Talkdesk, Genesys, HubSpot, Pipedrive, Zoho and Shopify
+order-confirmation apps (sources at the end). Status: ✅ built and tested · 🔨 in progress · ⬜ planned.
+
+## Call centre
+| Feature | Seen in | Status |
+|---|---|---|
+| Visual call flow designer, key menus, text to speech | CloudTalk, Talkdesk | 🔨 |
+| Queues: 7 ring orders, skills, priority, overflow, position, callback | Five9, Genesys, CloudTalk | 🔨 |
+| Blended inbound and outbound agents | VICIdial | 🔨 |
+| Browser softphone, hold, warm and blind transfer, conference, park | CloudTalk | 🔨 |
+| Listen, whisper, barge | CloudTalk, VICIdial | 🔨 |
+| Live floor and wallboard | all | ⬜ |
+| Outcomes with hotkeys, call tags, notes, scripts, screen pop | VICIdial, CloudTalk | ⬜ |
+| Recording, voicemail | all | 🔨 |
+| QA scorecards and coaching notes | Five9, Genesys | ⬜ |
+| Shifts and adherence | Genesys | ⬜ |
+| Caller survey after the call (flow after agent hangs up) | Talkdesk | 🔨 |
+
+## Dialer
+| Feature | Seen in | Status |
+|---|---|---|
+| Preview, progressive, power, predictive, broadcast | VICIdial, Five9 | 🔨 |
+| Lead recycling: wait time per result | VICIdial | ⬜ |
+| Calling hours and days per campaign time zone, do-not-call | VICIdial | 🔨 |
+| Answering machine detection, voicemail drop | CloudTalk | ⬜ |
+| Local presence (caller ID by area) | CloudTalk | ⬜ |
+| Abandon limit and message when no agent is free (US rule: 3%, 2 seconds) | FTC rule | 🔨 |
+
+## Sales CRM
+| Feature | Seen in | Status |
+|---|---|---|
+| Contacts with timeline, import, export, custom fields, tags | all | ⬜ |
+| Duplicate detection and merge | HubSpot, Zoho | ⬜ |
+| Lead score | HubSpot, Zoho | ⬜ |
+| Deal board, forecast | Pipedrive, Zoho | ⬜ |
+| Products and quotes | HubSpot, Zoho | ⬜ |
+| Sales targets | Pipedrive | ⬜ |
+| Web forms that create leads and can start a call | HubSpot, Pipedrive | ⬜ |
+| Automations (when X happens, do Y) | HubSpot, Pipedrive | ⬜ |
+| Tasks, tickets, notes | all | ⬜ |
+
+## Order confirmation
+| Feature | Seen in | Status |
+|---|---|---|
+| Automatic call for new cash-on-delivery orders, press to confirm or cancel | ScaleIVR, Moose, IVRSolutions | 🔨 |
+| Retries, calling hours, call result log | ScaleIVR | 🔨 |
+| Tag or status written back to the shop | IVRSolutions, Cashify, Confirmify | 🔨 |
+| WhatsApp message with buttons when nobody answers | CODPilot, Konfirm | ⬜ |
+| Talk to an agent, change request | not found in the listings: our difference | 🔨 |
+
+## Meta
+| Feature | Status |
+|---|---|
+| WhatsApp templates: write, submit, sync; broadcasts with delivery and read counts | ⬜ |
+| Shared inbox: WhatsApp, Messenger, Instagram messages and comments | ⬜ |
+| Ad campaigns: status, budget, daily results | ⬜ |
+| Lead forms → contact → automatic call | ⬜ |
+
+## Sources
+[VICIdial guide](https://dev.to/gamlin/vicidial-the-complete-guide-to-open-source-call-center-software-j2n) ·
+[VICIdial features](https://inextrix.com/top-10-vicidial-features-you-should-know-about) ·
+[CloudTalk features](https://cloudtalk.io/features/) · [CloudTalk power dialer](https://www.cloudtalk.io/power-dialer/) ·
+[Five9 vs Talkdesk](https://www.sourceforge.net/software/compare/Five9-vs-Talkdesk) ·
+[Pipedrive vs Zoho](https://www.g2.com/compare/pipedrive-vs-pipeliner-crm-vs-zoho-crm) ·
+[Pipedrive vs HubSpot](https://www.techrepublic.com/article/pipedrive-vs-hubspot/) ·
+[ScaleIVR](https://apps.shopify.com/scaleivr-calling) · [IVRSolutions](https://apps.shopify.com/ivr-solutions-1) · [Moose COD IVR](https://apps.shopify.com/cod-ivr-order-verifier) · [Confirmify](https://apps.shopify.com/confirmify) · [Konfirm](https://apps.shopify.com/konfirm-1) ·
+[FTC telemarketing rule](https://www.govinfo.gov/content/pkg/FR-2004-11-17/pdf/04-25470.pdf) ·
+[Meta campaigns](https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/manage-campaigns) ·
+[Meta webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint)
