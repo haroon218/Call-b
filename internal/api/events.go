@@ -341,7 +341,9 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		case "create_ticket":
 			return one("", "INSERT INTO tickets(company_id,subject,contact_id,assignee_id) VALUES($1,$2,$3,$4)", company, text, cid, user)
 		case "create_deal":
-			return one("there is no such deal stage", "INSERT INTO deals(company_id,title,contact_id,stage_id,amount,owner_id) SELECT $1,$2,$3,id,$4,$5 FROM stages WHERE id=$6 OR $6=0 ORDER BY position LIMIT 1", company, text, cid, a.Amount, user, a.StageID)
+			cur := "USD"
+			s.DB.Sys.QueryRow(ctx, "SELECT coalesce(nullif(settings->>'currency',''),'USD') FROM companies WHERE id=$1", company).Scan(&cur)
+			return one("there is no such deal stage", "INSERT INTO deals(company_id,title,contact_id,stage_id,amount,owner_id,currency) SELECT $1,$2,$3,id,$4,$5,$7 FROM stages WHERE id=$6 OR $6=0 ORDER BY position LIMIT 1", company, text, cid, a.Amount, user, a.StageID, cur)
 		case "add_to_campaign":
 			return one("", "INSERT INTO campaign_contacts(company_id,campaign_id,contact_id,name,phone) SELECT $1,c.id,k.id,k.name,k.phone_norm FROM campaigns c, contacts k WHERE c.id=$2 AND k.id=$3 AND k.phone_norm<>'' ON CONFLICT DO NOTHING", company, a.Campaign, contact)
 		}
