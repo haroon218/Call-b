@@ -44,6 +44,9 @@ func staticSections(c *config.Config) []section {
 		{"extensions.conf", "from-trunk", stasis("trunk")},
 		{"extensions.conf", "from-extension", stasis("extension")},
 		{"extensions.conf", "amd", []kv{{"exten", "s,1,AMD()"}, {"exten", "s,n,Stasis(" + App + ",amd,${AMDSTATUS})"}, {"exten", "s,n,Hangup()"}}},
+		{"extensions.conf", "desk-transfer", stasis("transfer")},         // a phone used its transfer button: the other side of the call arrives here
+		{"features.conf", "general", []kv{{"pickupexten", "sy-pickup"}}}, // *8 comes to us, Asterisk would keep it for itself
+		{"pjsip_notify.conf", "check-sync", []kv{{"Event", "check-sync"}}},
 		{"pjsip.conf", "global", []kv{{"type", "global"}, {"user_agent", "Switchyard"}, {"endpoint_identifier_order", "ip,username,auth_username"}, {"unidentified_request_count", "5"}, {"unidentified_request_period", "5"}, {"unidentified_request_prune_interval", "30"}}},
 		{"pjsip.conf", "system", []kv{{"type", "system"}, {"timer_t1", "500"}, {"timer_b", "32000"}, {"threadpool_initial_size", "5"}}},
 	}

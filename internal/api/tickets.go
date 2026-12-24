@@ -605,7 +605,7 @@ type ticketTarget struct {
 
 // ticketTarget finds the first target that fits. Without opening hours, every hour counts.
 func (s *Server) ticketTarget(ctx context.Context, tx pgx.Tx, t *ticket) (*ticketTarget, *hours.Hours, error) {
-	rows, err := tx.Query(ctx, "SELECT g.id,g.conds,g.times,g.hold,g.steps,coalesce(h.timezone,''),coalesce(h.weekly,'{}'),coalesce(h.holidays,'[]'),h.id IS NULL FROM ticket_targets g LEFT JOIN schedules h ON h.id=g.schedule_id WHERE g.enabled ORDER BY g.position,g.id")
+	rows, err := tx.Query(ctx, "SELECT g.id,g.conds,g.times,g.hold,g.steps,coalesce(h.timezone,''),coalesce(h.weekly,'{}'),coalesce(special_days(h),'[]'),h.id IS NULL FROM ticket_targets g LEFT JOIN schedules h ON h.id=g.schedule_id WHERE g.enabled ORDER BY g.position,g.id")
 	if err != nil {
 		return nil, nil, err
 	}

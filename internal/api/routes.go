@@ -22,7 +22,7 @@ func (s *Server) changed(resource string, company int64) {
 }
 
 // Lists that are open while customers, shops and the AI change them. The page gets the name and loads again.
-var watched = map[string]bool{"contacts": true, "deals": true, "tickets": true, "ticket_boxes": true, "meetings": true, "tasks": true, "chat_shops": true, "shop_items": true, "chat_services": true, "chat_drafts": true, "chat_orders": true, "ai_agents": true, "phone_agents": true, "payments": true, "pay_methods": true, "parcels": true, "couriers": true, "wa_permissions": true}
+var watched = map[string]bool{"contacts": true, "deals": true, "tickets": true, "ticket_boxes": true, "meetings": true, "tasks": true, "chat_shops": true, "shop_items": true, "chat_services": true, "chat_drafts": true, "chat_orders": true, "ai_agents": true, "phone_agents": true, "payments": true, "pay_methods": true, "parcels": true, "couriers": true, "wa_permissions": true, "schedules": true, "desk_phones": true, "phone_keysets": true, "page_groups": true, "page_times": true}
 
 func (s *Server) Convert(ctx context.Context, in, out string) error { return tts.Convert(ctx, in, out) }
 func (s *Server) AudioSeconds(path string) float64                  { return tts.Seconds(path) }
@@ -158,6 +158,8 @@ func (s *Server) routes() {
 	h("GET /api/telephony/health", "telephony.view", s.phoneHealth)
 	h("POST /api/telephony/health/route", "telephony.view", s.healthRoute)
 	h("POST /api/telephony/health/call", "telephony.edit", s.healthCall)
+	s.phoneRoutes(h)
+	s.public("GET /p/{token}/{file...}", s.setupFile)
 	h("POST /api/audio/upload", "telephony.edit", s.audioUpload)
 	h("POST /api/audio/tts", "telephony.edit", s.audioTTS)
 	h("GET /api/audio/{id}/play", "", s.audioPlay)

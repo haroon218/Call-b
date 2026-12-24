@@ -13,9 +13,11 @@ type Ext struct {
 	ID, Company, User int64
 	Number, Name      string
 	Endpoint          string
+	Desks             []string // the desk phones where this person sits, next to their own phone
 	Ring              int
 	Voicemail, Record bool
-	DND               bool
+	DND, Web          bool
+	Intercom          bool
 	Also              string // rings at the same time
 
 	Always, OnBusy, OnNoAnswer, OnOffline string // forwarding
@@ -38,6 +40,7 @@ type Agent struct {
 	call     int64 // talking on this call
 	ringing  int64
 	lastCall int64
+	held     int64 // a call that waits while they take another one on a real phone
 	wrap     *time.Timer
 	wrapEnd  time.Time
 	IdleFrom time.Time
@@ -155,7 +158,7 @@ func (e *Engine) loadAgent(user int64) *Agent {
 	ext := e.ext("user_id=$1", user)
 	reg := false
 	if ext != nil {
-		reg = e.registered(ext.Endpoint)
+		reg = e.connected(ext)
 	}
 	day := time.Now().In(co.Zone()).Format("2006-01-02")
 	var n, secs int
@@ -200,7 +203,7 @@ func (e *Engine) ext(where string, args ...any) *Ext {
 	x := &Ext{}
 	var user *int64
 	var ep *string
-	err := e.DB.Sys.QueryRow(e.ctx, "SELECT id,company_id,user_id,number,name,endpoint_id,ring_seconds,voicemail,record_calls,dnd,also_ring,fwd_always,fwd_busy,fwd_no_answer,fwd_offline FROM extensions WHERE enabled AND "+where, args...).Scan(&x.ID, &x.Company, &user, &x.Number, &x.Name, &ep, &x.Ring, &x.Voicemail, &x.Record, &x.DND, &x.Also, &x.Always, &x.OnBusy, &x.OnNoAnswer, &x.OnOffline)
+	err := e.DB.Sys.QueryRow(e.ctx, "SELECT id,company_id,user_id,number,name,endpoint_id,ring_seconds,voicemail,record_calls,dnd,kind='webrtc',intercom,also_ring,fwd_always,fwd_busy,fwd_no_answer,fwd_offline,ARRAY(SELECT d.endpoint_id FROM desk_phones d WHERE d.extension_id=extensions.id AND d.enabled AND d.endpoint_id IS NOT NULL ORDER BY d.id) FROM extensions WHERE enabled AND ("+where+")", args...).Scan(&x.ID, &x.Company, &user, &x.Number, &x.Name, &ep, &x.Ring, &x.Voicemail, &x.Record, &x.DND, &x.Web, &x.Intercom, &x.Also, &x.Always, &x.OnBusy, &x.OnNoAnswer, &x.OnOffline, &x.Desks)
 	if err != nil || ep == nil {
 		return nil
 	}
@@ -216,20 +219,56 @@ func (e *Engine) registered(endpoint string) (ok bool) {
 	return
 }
 
+// phones are the devices of an extension that are connected now: the own phone first, then the desks.
+func (e *Engine) phones(x *Ext) []string {
+	if len(x.Desks) == 0 {
+		if e.registered(x.Endpoint) {
+			return []string{x.Endpoint}
+		}
+		return nil
+	}
+	rows, err := e.DB.Sys.Query(e.ctx, "SELECT DISTINCT endpoint FROM ps_contacts WHERE endpoint=ANY($1) AND expiration_time>extract(epoch FROM now())", append([]string{x.Endpoint}, x.Desks...))
+	if err != nil {
+		return nil
+	}
+	on, _ := pgx.CollectRows(rows, pgx.RowTo[string])
+	slices.SortFunc(on, func(a, b string) int { return slices.Index(x.Desks, a) - slices.Index(x.Desks, b) }) // the own one is not in the list: -1
+	return on
+}
+
+func (e *Engine) connected(x *Ext) bool { return len(e.phones(x)) > 0 }
+
+// line is the phone to ring when only one can: the browser or own phone, else the desk.
+func (e *Engine) line(x *Ext) string {
+	if on := e.phones(x); len(on) > 0 {
+		return "PJSIP/" + on[0]
+	}
+	return "PJSIP/" + x.Endpoint
+}
+
 // refreshPhone runs when Asterisk reports that a device came or went.
 func (e *Engine) refreshPhone(endpoint string) {
 	time.Sleep(150 * time.Millisecond) // the contact row is written around the same moment
-	on := e.registered(endpoint)
+	e.mu.Lock()
+	var who *Agent
+	for _, a := range e.agents {
+		if a.Ext != nil && (a.Ext.Endpoint == endpoint || slices.Contains(a.Ext.Desks, endpoint)) {
+			who = a
+		}
+	}
+	e.mu.Unlock()
+	if who == nil {
+		return
+	}
+	on := e.connected(who.Ext)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, a := range e.agents {
-		if a.Ext != nil && a.Ext.Endpoint == endpoint && a.Registered != on {
-			a.Registered = on
-			if on && a.free() {
-				a.IdleFrom = time.Now()
-			}
-			e.settle(a)
+	if who.Registered != on {
+		who.Registered = on
+		if on && who.free() {
+			who.IdleFrom = time.Now()
 		}
+		e.settle(who)
 	}
 }
 
@@ -256,7 +295,7 @@ func (e *Engine) phoneLoop() {
 		}
 		e.mu.Lock()
 		for _, a := range e.agents {
-			if a.Ext != nil && a.Registered != on[a.Ext.Endpoint] {
+			if a.Ext != nil && a.Registered != (on[a.Ext.Endpoint] || slices.ContainsFunc(a.Ext.Desks, func(d string) bool { return on[d] })) {
 				a.Registered = !a.Registered
 				if a.free() {
 					a.IdleFrom = time.Now()
@@ -313,12 +352,30 @@ func (e *Engine) setBusy(user, call int64, on bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	a.ringing = 0
-	if on {
+	switch {
+	case on:
+		if a.call != 0 && a.call != call { // a second call from a real phone, while the first one waits
+			a.held = a.call
+		}
 		a.call, a.lastCall, a.missed = call, call, 0
-	} else if a.call == call {
+	case a.call == call:
 		a.call = 0
+		e.unhold(a)
+	case a.held == call:
+		a.held = 0
 	}
 	e.settle(a)
+}
+
+// unhold goes back to the call that waited. Caller holds e.mu.
+func (e *Engine) unhold(a *Agent) bool {
+	id := a.held
+	a.held = 0
+	if e.calls[id] == nil {
+		return false
+	}
+	a.call = id
+	return true
 }
 
 // setRinging marks someone whose phone rings for a consultation, so no other call reaches them. setBusy ends it.
@@ -345,12 +402,19 @@ func (e *Engine) doneTalking(user int64, c *Call) {
 	c.mu.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if a.held == c.ID {
+		a.held = 0
+	}
 	if a.call != c.ID {
 		return
 	}
 	a.call = 0
 	a.Handled++
 	a.Talk += time.Since(a.Since)
+	if e.unhold(a) {
+		e.settle(a)
+		return
+	}
 	secs := 0
 	if q := e.queues[qid]; q != nil && a.State == "available" {
 		secs = q.Wrapup

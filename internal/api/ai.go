@@ -441,7 +441,7 @@ func (s *Server) isOpen(ctx context.Context, company int64, schedule *int64) boo
 	var tz string
 	var weekly map[string][][2]string
 	var holidays []string
-	if schedule == nil || s.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,holidays FROM schedules WHERE id=$1 AND company_id=$2", *schedule, company).Scan(&tz, &weekly, &holidays) != nil {
+	if schedule == nil || s.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,special_days(schedules) FROM schedules WHERE id=$1 AND company_id=$2", *schedule, company).Scan(&tz, &weekly, &holidays) != nil {
 		return true
 	}
 	return pbx.IsOpen(time.Now(), tz, weekly, holidays)

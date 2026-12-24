@@ -102,7 +102,7 @@ func (x *callIO) Open(ctx context.Context, id int64) (bool, error) {
 	var tz string
 	var weekly map[string][][2]string
 	var holidays []string
-	if err := x.e.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,holidays FROM schedules WHERE id=$1 AND company_id=$2", id, x.c.Company).Scan(&tz, &weekly, &holidays); err != nil {
+	if err := x.e.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,special_days(schedules) FROM schedules WHERE id=$1 AND company_id=$2", id, x.c.Company).Scan(&tz, &weekly, &holidays); err != nil {
 		return true, nil // deleted hours must not lock callers out
 	}
 	return IsOpen(time.Now(), tz, weekly, holidays), nil
@@ -159,11 +159,27 @@ func (x *callIO) Voicemail(ctx context.Context, ext int64, p flow.Prompt) error 
 	return x.e.voicemail(x.c, e, p)
 }
 
+// The own greeting of a person, as long as it counts.
+const greetingSQL = "CASE WHEN greeting_until IS NULL OR greeting_until>now() THEN greeting_text ELSE '' END,greeting_lang,CASE WHEN greeting_until IS NULL OR greeting_until>now() THEN coalesce(greeting_audio_id,0) ELSE 0 END"
+
 func (e *Engine) voicemail(c *Call, x *Ext, p flow.Prompt) error {
 	if err := e.answer(c, c.cust); err != nil {
 		return err
 	}
 	c.setStatus(e, "voicemail")
+	secs, own := 180, flow.Prompt{}
+	if x != nil {
+		e.DB.Sys.QueryRow(e.ctx, "SELECT message_seconds,"+greetingSQL+" FROM extensions WHERE id=$1", x.ID).Scan(&secs, &own.Text, &own.Lang, &own.Audio)
+	}
+	if p.Empty() {
+		p = own
+	}
+	if secs == 0 { // only a greeting, no messages
+		if !p.Empty() {
+			(&callIO{e, c}).Play(c.cust.ctx, p, "#")
+		}
+		return nil
+	}
 	if p.Empty() {
 		e.say(c, "", "Please leave a message after the tone. Press hash when you are done.")
 	} else if _, err := (&callIO{e, c}).Play(c.cust.ctx, p, "#"); err != nil {
@@ -173,7 +189,7 @@ func (e *Engine) voicemail(c *Call, x *Ext, p flow.Prompt) error {
 	name := fmt.Sprintf("c%d/%s/vm-%d", c.Company, now.Format("2006/01/02"), c.ID)
 	ch := e.expect("rec:" + name)
 	defer e.unexpect("rec:" + name)
-	if err := e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/record", Q{"name": name, "format": "wav", "maxDurationSeconds": "180", "maxSilenceSeconds": "6", "beep": "true", "terminateOn": "#", "ifExists": "overwrite"}); err != nil {
+	if err := e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/record", Q{"name": name, "format": "wav", "maxDurationSeconds": fmt.Sprint(secs), "maxSilenceSeconds": "6", "beep": "true", "terminateOn": "#", "ifExists": "overwrite"}); err != nil {
 		return errHangup
 	}
 	select {
@@ -195,7 +211,7 @@ func (e *Engine) voicemail(c *Call, x *Ext, p flow.Prompt) error {
 				e.Hub.ToUser(x.User, "notice", map[string]any{"text": "New voicemail from " + c.Outside() + "."})
 			}
 		}
-	case <-time.After(4 * time.Minute):
+	case <-time.After(time.Duration(secs+60) * time.Second):
 	}
 	return nil
 }

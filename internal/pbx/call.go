@@ -36,6 +36,8 @@ type Leg struct {
 	onUp         func()
 	upNano       atomic.Int64
 	sound        atomic.Pointer[quality]
+	to           string      // the phone it was made for
+	referred     atomic.Bool // the phone transferred its other side
 }
 
 func (l *Leg) markUp() {
@@ -112,7 +114,7 @@ type origin struct {
 // originate starts an outgoing channel. The leg exists before the request, so no event can be missed.
 func (e *Engine) originate(o origin) *Leg {
 	l := e.newLeg(newID("sy-"), "")
-	l.Trunk = o.trunk
+	l.Trunk, l.to = o.trunk, strings.TrimPrefix(o.endpoint, "PJSIP/")
 	e.meter(l, o.bill)
 	vars := map[string]string{"CHANNEL(accountcode)": fmt.Sprint(o.account)}
 	for k, v := range o.headers {
@@ -168,6 +170,8 @@ type Call struct {
 	wa              *WACall       // the call runs over WhatsApp
 	keepSince       time.Time     // waiting time to carry into the next queue
 	left            bool          // the agent hung up while the caller stays, for a survey
+	starterExt      int64         // the extension that made this call
+	intercom        bool          // speak without ringing
 	starter         int64         // the colleague who made an internal call into a queue, group or room
 	forwards        int           // how often the call was forwarded
 	aiTimes         int           // how often an AI answered it
@@ -212,6 +216,7 @@ type cmd struct {
 	dest  Dest
 	user  int64
 	leg   *Leg
+	party *party
 	reply chan error
 }
 

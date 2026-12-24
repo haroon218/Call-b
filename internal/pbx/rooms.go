@@ -324,14 +324,14 @@ func (e *Engine) invite(company int64, x *roomInfo, by int64, d Dest) error {
 		if p == nil {
 			return errors.New("this person has no extension")
 		}
-		if !e.registered(p.Endpoint) {
+		if !e.connected(p) {
 			return errors.New("the phone of " + p.Name + " is not connected")
 		}
 		if e.taken(p.User) {
 			return errors.New(p.Name + " is on a call")
 		}
 		go e.guard(func() {
-			l := e.originate(origin{endpoint: "PJSIP/" + p.Endpoint, callerID: fmt.Sprintf(`"%s" <%s>`, safeName(x.name), cmp.Or(x.number, "0")), account: company, timeout: 30})
+			l := e.originate(origin{endpoint: e.line(p), callerID: fmt.Sprintf(`"%s" <%s>`, safeName(x.name), cmp.Or(x.number, "0")), account: company, timeout: 30})
 			select {
 			case <-l.up:
 			case <-l.Done():

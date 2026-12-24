@@ -207,7 +207,29 @@ Sources: [Google contact center insights](https://docs.cloud.google.com/contact-
 
 A company with only the CRM has the plan, leave, swaps and leaderboards too, without the forecast. Tests: `tests/planning.py`, `internal/staff` and `tests/planning.cjs` in the frontend.
 
+## Desk phones and the phone system
+
+| Feature | Where |
+|---|---|
+| Phones read their settings by themselves: Yealink, Grandstream, Fanvil, Snom, Poly; any other phone or app by hand | Desk phones, Setup |
+| Many phones at once from a list; the maker is known from the hardware address | Desk phones, Add many |
+| Only a phone that is allowed gets its settings: from any address on the first day, then only from the address it used | Desk phones |
+| Keys next to the display with lamps: colleagues, parking places, queues, opening hours, groups, numbers; one set for many phones | Phone keys |
+| Transfer, ask first, conference, park and record with the keys of the phone, and with its transfer button | Dial codes |
+| A person can have a desk phone and the browser: both ring | Extensions, Desk phones |
+| Shared desks: sign in with a code on the phone (*77) or in the panel, evening sign-out, numbers that always work | Shared desks, Desk phone settings |
+| Speak to a colleague without ringing (*74), and to a group of phones (*75 or by text) | Paging, My greeting |
+| Announcements every day at a set time | Timed announcements |
+| Holidays, special days with other times, every year or once; close or open by hand, also from a phone (*71) with a lamp | Opening hours |
+| Own greeting as text or recorded in the browser or on the phone (*98), with an end date; messages on the phone (*97) with a light | My greeting |
+| How long recordings stay: for the company, for a queue, at most what the plan allows; marked ones stay for ever | Recording storage |
+| Phones that are not connected or were refused their settings | Phone health |
+
+Tests: `tests/phones.py` and `tests/phones.cjs` in the frontend.
+
 ## Sources
+Desk phones: [FusionPBX templates](https://github.com/fusionpbx/fusionpbx/tree/master/resources/templates/provision), [Yealink auto provisioning](https://www.manualslib.com/manual/1599211/), [Grandstream provisioning](https://documentation.grandstream.com/), [Yeastar guides for Fanvil and Yealink](https://help.yeastar.com/), [Snom function keys](https://service.snom.com/), [Asterisk hints](https://docs.asterisk.org/Configuration/Dialplan/Extension-State-and-Hints/), [3CX](https://www.3cx.com/docs/).
+
 [Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·
 [3CX wallboard](https://www.3cx.com/blog/unified-communications/call-management-wallboard/) ·

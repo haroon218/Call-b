@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/haroon218/call-b/internal/ari"
@@ -118,8 +119,24 @@ var parkRe = regexp.MustCompile(`^\*?(7[0-9]{2})$`)
 func (e *Engine) fromExtension(l *Leg, ch *ari.Channel, dialed string) {
 	x := e.ext("endpoint_id=$1", l.Endpoint)
 	if x == nil {
-		e.hangup(l)
-		return
+		d := e.desk(l.Endpoint)
+		if d == nil {
+			e.hangup(l)
+			return
+		}
+		if strings.HasPrefix(dialed, "*77") || strings.HasPrefix(dialed, "*76") {
+			e.deskSign(l, d, dialed)
+			return
+		}
+		if d.ext != 0 {
+			x = e.ext("id=$1", d.ext)
+		}
+		if x == nil {
+			if x = e.guestAt(d, dialed); x == nil {
+				e.tell(l, d.company, "Nobody is signed in at this phone. Dial star seven seven to sign in.")
+				return
+			}
+		}
 	}
 	// The softphone passes what the call belongs to in SIP headers.
 	hdr := func(n string) string {
@@ -144,7 +161,7 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 		if p != nil {
 			e.ARI.Post(e.ctx, "/channels/"+l.ID+"/answer", nil)
 			l.markUp()
-			if e.Command(p, cmd{op: "pickup", leg: l, user: x.User}) != nil {
+			if e.Command(p, cmd{op: "pickup", leg: l, user: x.User, party: &party{leg: l, user: x.User, ext: x, at: l.Endpoint}}) != nil {
 				e.hangup(l)
 			}
 			return
@@ -152,6 +169,10 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 	}
 	if e.code(l, x, dialed) {
 		return
+	}
+	number, intercom := strings.CutPrefix(dialed, "*74") // speak without ringing
+	if intercom {
+		dialed = number
 	}
 	if short, ok := strings.CutPrefix(dialed, "*"); ok { // a short code from the phone book
 		var n string
@@ -188,7 +209,8 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 	}
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET linkedid=$2, agent_id=nullif($3,0) WHERE id=$1", c.ID, l.ID, x.User)
 	c.log(e, "dialed", map[string]any{"by": x.Number, "number": dialed})
-	me := party{leg: l, user: x.User, ext: x}
+	me := party{leg: l, user: x.User, ext: x, at: l.Endpoint}
+	c.starterExt, c.intercom = x.ID, intercom && other != nil && other.Intercom
 	c.mu.Lock()
 	c.user, c.agent = x.User, l
 	c.mu.Unlock()
@@ -582,7 +604,7 @@ func (e *Engine) reach(c *Call, d Dest, callerID string) (*party, error) {
 	if x == nil {
 		return nil, errors.New("this person has no extension")
 	}
-	if !e.registered(x.Endpoint) {
+	if !e.connected(x) {
 		return nil, fmt.Errorf("%s has no phone connected", x.Name)
 	}
 	if x.User != 0 {
@@ -595,7 +617,7 @@ func (e *Engine) reach(c *Call, d Dest, callerID string) (*party, error) {
 			}
 		}
 	}
-	return &party{user: x.User, ext: x, leg: e.originate(origin{endpoint: "PJSIP/" + x.Endpoint, callerID: callerID, account: c.Company, timeout: x.Ring, headers: map[string]string{"X-Call-Id": fmt.Sprint(c.ID)}})}, nil
+	return &party{user: x.User, ext: x, at: strings.TrimPrefix(e.line(x), "PJSIP/"), leg: e.originate(origin{endpoint: e.line(x), callerID: callerID, account: c.Company, timeout: x.Ring, headers: map[string]string{"X-Call-Id": fmt.Sprint(c.ID)}})}, nil
 }
 
 func (e *Engine) toQueue(c *Call, id int64, priority int) (string, error) {
@@ -724,14 +746,16 @@ func (e *Engine) park(c *Call, by int64) error {
 	if slot == 0 {
 		return moved{Dest{Type: "user", ID: by}}
 	}
-	defer func() {
+	free := sync.OnceFunc(func() {
 		e.mu.Lock()
 		delete(m, slot)
+		e.dirty[c.Company] = true
 		e.mu.Unlock()
 		c.mu.Lock()
 		c.slot = 0
 		c.mu.Unlock()
-	}()
+	})
+	defer free()
 	c.mu.Lock()
 	c.slot, c.user = slot, 0
 	c.mu.Unlock()
@@ -757,7 +781,12 @@ func (e *Engine) park(c *Call, by int64) error {
 				if m.leg == nil {
 					return moved{Dest{Type: "user", ID: m.user}}
 				}
-				return e.talk(c, party{leg: m.leg, user: m.user}, true, "")
+				free()
+				p := party{leg: m.leg, user: m.user}
+				if m.party != nil {
+					p = *m.party
+				}
+				return e.talk(c, p, true, "")
 			case "transfer":
 				m.reply <- nil
 				e.moh(c.cust, "", false)

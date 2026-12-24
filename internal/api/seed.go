@@ -44,7 +44,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 		return err
 	}
 	hash := secure.HashPassword(password)
-	var exts, trunks []int64
+	var exts, trunks, desks []int64
 	err = d.Tenant(ctx, co, func(tx pgx.Tx) error {
 		var ferr error
 		ins := func(sql string, a ...any) (id int64) {
@@ -96,7 +96,17 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 		for _, day := range []string{"1", "2", "3", "4", "5", "6"} {
 			wk[day] = [][]string{{"09:00", "21:00"}}
 		}
-		sch := ins("INSERT INTO schedules(company_id,name,timezone,weekly,holidays) VALUES($1,'Shop hours','Asia/Karachi',$2,'[]')", co, js(wk))
+		sch := ins("INSERT INTO schedules(company_id,name,timezone,weekly,holidays) VALUES($1,'Shop hours','Asia/Karachi',$2,$3)", co, js(wk), js([]string{"03-23 # Pakistan Day", "08-14 # Independence Day", "12-25 10:00-16:00 # Quaid-e-Azam Day", "12-31 09:00-17:00 # Stock count"}))
+		run("UPDATE schedules SET code='10' WHERE id=$1", sch)
+		keys := ins("INSERT INTO phone_keysets(company_id,name,keys) VALUES($1,'Sales team',$2)", co, js([]phoneKey{{"person", "101", ""}, {"person", "102", ""}, {"person", "103", ""}, {"person", "104", ""}, {"park", "701", ""}, {"park", "702", ""}, {"queue", "600", ""}, {"hours", "10", ""}, {"page", "20", ""}, {"voicemail", "", ""}}))
+		phone := func(name, mac, brand, model string, shared bool, ext, set any) {
+			desks = append(desks, ins("INSERT INTO desk_phones(company_id,name,mac,brand,model,shared,extension_id,keyset_id,secret_enc) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", co, name, mac, brand, model, shared, ext, set, box.Seal(secure.Token(18))))
+		}
+		phone("Front desk", "805ec0a11001", "yealink", "T54W", false, exts[0], keys)
+		phone("Sales table 1", "c074ada11002", "grandstream", "GRP2615", true, nil, keys)
+		phone("Sales table 2", "0c383ea11003", "fanvil", "X6U", true, nil, keys)
+		phone("Warehouse", "000413a11004", "snom", "D735", false, nil, nil)
+		ins("INSERT INTO page_groups(company_id,name,number,extensions,phones) VALUES($1,'Shop floor','20',$2,$3)", co, exts[:6], desks)
 		say := func(t string) M { return M{"text": t, "lang": "en"} }
 		n := func(id, typ, name string, x, y int, data any) M {
 			return M{"id": id, "type": typ, "name": name, "x": x, "y": y, "data": data}
@@ -280,6 +290,11 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	}
 	for _, x := range exts {
 		if err = provision.Extension(ctx, d.Sys, box, x); err != nil {
+			return err
+		}
+	}
+	for _, x := range desks {
+		if err = provision.Desk(ctx, d.Sys, box, x); err != nil {
 			return err
 		}
 	}

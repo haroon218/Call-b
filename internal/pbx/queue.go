@@ -1,6 +1,7 @@
 package pbx
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand/v2"
@@ -334,18 +335,31 @@ func (e *Engine) ring(ctx context.Context, c *Call, ps []*party, secs int) *part
 		i  int
 		ok bool
 	}
-	ch := make(chan res, len(ps))
-	hdr := map[string]string{"X-Call-Id": fmt.Sprint(c.ID)}
-	if c.Campaign != 0 { // the customer is already waiting, so the softphone answers by itself
-		hdr["X-Auto-Answer"] = "1"
+	for _, p := range ps[:len(ps):len(ps)] { // every device of a person rings
+		if p.out != nil {
+			continue
+		}
+		for i, d := range e.phones(p.ext) {
+			if i == 0 {
+				p.at = d
+			} else {
+				ps = append(ps, &party{user: p.user, ext: p.ext, at: d})
+			}
+		}
 	}
+	ch := make(chan res, len(ps))
 	for i, p := range ps {
 		if p.out != nil {
 			o := *p.out
 			o.timeout = secs
 			p.leg = e.originate(o)
 		} else {
-			p.leg = e.originate(origin{endpoint: "PJSIP/" + p.ext.Endpoint, callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
+			hdr := map[string]string{}
+			if c.Campaign != 0 || c.intercom { // the customer is already waiting, so the phone answers by itself
+				hdr = e.auto(cmp.Or(p.at, p.ext.Endpoint))
+			}
+			hdr["X-Call-Id"] = fmt.Sprint(c.ID)
+			p.leg = e.originate(origin{endpoint: "PJSIP/" + cmp.Or(p.at, p.ext.Endpoint), callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
 		}
 		go func() {
 			select {

@@ -48,6 +48,13 @@ type Engine struct {
 	// AI talks to the caller until it is done, or until ctx ends.
 	AI func(ctx context.Context, x *AICall) AIEnd
 
+	// OnDesk runs when someone sat down at a shared phone or left it. SetGreeting keeps a recorded greeting for an extension.
+	OnDesk      func(company int64)
+	SetGreeting func(company, ext int64, file string) error
+
+	lampsDue atomic.Bool
+	tries    map[string][]time.Time // wrong codes, guarded by mu
+
 	ctx     context.Context
 	online  atomic.Bool
 	mu      sync.Mutex // guards the maps and all agent fields
@@ -73,7 +80,7 @@ type Engine struct {
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
 	return &Engine{ctx: context.Background(), AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
 		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{},
-		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, kick: make(chan struct{}, 1)}
+		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1)}
 }
 
 func (e *Engine) Start(ctx context.Context) error {
@@ -112,10 +119,12 @@ func (e *Engine) Start(ctx context.Context) error {
 	go e.phoneLoop()
 	go e.qualityLoop()
 	go e.healthLoop()
+	go e.deskLoop()
+	go e.lampLoop()
 	return nil
 }
 
-var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+(x[0-9]+)?-|Snoop/|UnicastRTP/)`)
+var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+([xd][0-9]+)?-|Snoop/|UnicastRTP/|Local/_attended@)`)
 
 // cleanAsterisk ends channels and bridges left behind by a previous process.
 func (e *Engine) cleanAsterisk() {
@@ -211,9 +220,27 @@ func (e *Engine) onEvent(ev ari.Event) {
 		e.wake(ev.Playback.ID, ev)
 	case "RecordingFinished", "RecordingFailed":
 		e.wake("rec:"+ev.Recording.Name, ev)
+	case "BridgeBlindTransfer": // the phone hangs up in a moment, while its other side is on the way
+		if ev.Channel != nil {
+			if l := e.leg(ev.Channel.ID); l != nil && ev.Result == "Success" {
+				l.referred.Store(true)
+				go e.guard(func() { e.transferred(l, ev.Exten) })
+			}
+		}
+	case "BridgeAttendedTransfer":
+		if ev.First != nil && ev.Second != nil && ev.Result == "Success" {
+			if a, b := e.leg(ev.First.ID), e.leg(ev.Second.ID); a != nil && b != nil {
+				a.referred.Store(true)
+				b.referred.Store(true)
+				go e.guard(func() { e.joined(a, b) })
+			}
+		}
 	case "ContactStatusChange", "EndpointStateChange":
 		if ev.Endpoint != nil && strings.HasPrefix(ev.Endpoint.Resource, "c") {
 			go e.refreshPhone(ev.Endpoint.Resource)
+			if co, n, ok := strings.Cut(ev.Endpoint.Resource[1:], "d"); ok && n != "" && e.OnDesk != nil { // the list shows who is connected
+				go e.OnDesk(atoi(co))
+			}
 		}
 	}
 }
@@ -241,6 +268,10 @@ func (e *Engine) onStart(ev ari.Event) {
 	if kind == "" && strings.HasPrefix(ev.Channel.Name, "UnicastRTP/") { // a channel for sound comes without a word
 		kind = "leg"
 	}
+	if strings.HasPrefix(ev.Channel.Name, "Local/_attended@") { // Asterisk's own link between two calls that a phone joined. We put the people together ourselves, see joined
+		time.AfterFunc(time.Second, func() { e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) })
+		return
+	}
 	switch kind {
 	case "leg", "snoop":
 		if l := e.leg(ev.Channel.ID); l != nil {
@@ -254,6 +285,10 @@ func (e *Engine) onStart(ev ari.Event) {
 			case l.amd <- arg:
 			default:
 			}
+		}
+	case "transfer":
+		if e.leg(ev.Channel.ID) == nil { // Asterisk's own link to a conversation of several. We move the caller ourselves, see transferred
+			go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)
 		}
 	case "trunk", "extension":
 		if e.leg(ev.Channel.ID) != nil { // a channel comes in once

@@ -532,7 +532,7 @@ type rule struct {
 }
 
 func (s *Server) rules(ctx context.Context, a *metaAccount, kinds ...string) []rule {
-	rows, err := s.DB.Sys.Query(ctx, `SELECT r.id,r.kind,r.match,r.post_id,r.answer,r.words,r.buttons,r.link_text,r.link_url,r.file_id,r.form_id,r.comment_answers,r.tag,r.label_id,r.assign_id,r.after,coalesce(nullif(h.timezone,''),(SELECT timezone FROM companies WHERE id=r.company_id)),coalesce(h.weekly,'{}'),coalesce(h.holidays,'[]')
+	rows, err := s.DB.Sys.Query(ctx, `SELECT r.id,r.kind,r.match,r.post_id,r.answer,r.words,r.buttons,r.link_text,r.link_url,r.file_id,r.form_id,r.comment_answers,r.tag,r.label_id,r.assign_id,r.after,coalesce(nullif(h.timezone,''),(SELECT timezone FROM companies WHERE id=r.company_id)),coalesce(h.weekly,'{}'),coalesce(special_days(h),'[]')
 		FROM chat_rules r LEFT JOIN schedules h ON h.id=r.schedule_id WHERE r.company_id=$1 AND r.enabled AND (cardinality(r.account_ids)=0 OR $2::int=ANY(r.account_ids)) AND r.kind=ANY($3) ORDER BY r.position,r.id`, a.Company, a.ID, kinds)
 	if err != nil {
 		slog.Error("automatic answers", "err", err)

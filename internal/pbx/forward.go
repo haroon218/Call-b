@@ -25,7 +25,7 @@ func (e *Engine) away(x *Ext) (target, port string) {
 		return x.OnBusy, "busy"
 	case e.taken(x.User):
 		return x.OnBusy, "busy"
-	case !e.registered(x.Endpoint) && x.Also == "":
+	case !e.connected(x) && x.Also == "":
 		return x.OnOffline, "offline"
 	}
 	return "", ""
@@ -176,7 +176,7 @@ func (e *Engine) toGroup(c *Call, id int64, follow bool) (string, error) {
 				v.Status = "ringing"
 				e.Hub.ToUser(x.User, "call", v)
 			}
-			if e.registered(x.Endpoint) {
+			if e.connected(x) {
 				ps = append(ps, &party{user: x.User, ext: x})
 			}
 			if m := e.mobile(c, x); m != nil {
@@ -279,28 +279,15 @@ func (e *Engine) blocked(co *Company, from string) string {
 	return action
 }
 
-var codeRe = regexp.MustCompile(`^\*(78|79|72|73|45|46|8)([0-9]*)$`)
+var codeRe = regexp.MustCompile(`^\*(71|72|73|74|75|76|77|78|79|97|98|45|46|8)([0-9]*)$`)
 
-// code runs what a person dials with a star: *45 and *46 (with or without a queue number) sign in to and out of queues, *78 and *79 do not disturb on and off, *72<number> and *73 forwarding on and off, *8<extension> takes a ringing call.
+// code runs what a person dials with a star: *45 and *46 (with or without a queue number) sign in to and out of queues, *78 and *79 do not disturb on and off, *72<number> and *73 forwarding on and off, *8<extension> takes a ringing call, *8 alone any one nearby, *71<code> switches opening hours, *74<extension> speaks without ringing, *75<group> pages, *97 plays messages, *98 records the greeting, *76 and *77 sign out of and in at a shared phone.
 func (e *Engine) code(l *Leg, x *Ext, dialed string) bool {
 	m := codeRe.FindStringSubmatch(dialed)
 	if m == nil {
 		return false
 	}
-	co, err := e.company(x.Company)
-	if err != nil {
-		return false
-	}
-	tell := func(text string) {
-		if e.ARI.Post(e.ctx, "/channels/"+l.ID+"/answer", nil) == nil {
-			l.markUp()
-			time.Sleep(300 * time.Millisecond)
-			if m, err := e.speech(&Call{Company: x.Company, co: co}, "en", text); err == nil {
-				e.play(l.ctx, l, []string{m}, "")
-			}
-		}
-		e.hangup(l)
-	}
+	tell := func(text string) { e.tell(l, x.Company, text) }
 	set := func(sql, done string, a ...any) {
 		if _, err := e.DB.Sys.Exec(e.ctx, "UPDATE extensions SET "+sql+" WHERE id=$1", append([]any{x.ID}, a...)...); err != nil {
 			done = "This did not work. Try again."
@@ -308,7 +295,27 @@ func (e *Engine) code(l *Leg, x *Ext, dialed string) bool {
 		e.Hub.ToUser(x.User, "forwarding", map[string]any{})
 		tell(done)
 	}
+	if x.ID == 0 && m[1] != "75" {
+		tell("Nobody is signed in at this phone. Dial star seven seven to sign in.")
+		return true
+	}
 	switch m[1] {
+	case "71":
+		e.switchHours(l, x, m[2])
+	case "74":
+		if o := e.ext("company_id=$1 AND number=$2", x.Company, m[2]); o == nil || o.ID == x.ID {
+			tell("There is no colleague with this number.")
+		} else {
+			return false // startCall does it
+		}
+	case "75":
+		e.pageFrom(l, x, m[2])
+	case "76", "77":
+		tell("This phone belongs to one person.")
+	case "97":
+		e.listen(l, x, m[2])
+	case "98":
+		e.recordGreeting(l, x)
 	case "45", "46": // sign in to or out of all queues, or the one with this number
 		var q int64
 		in := m[1] == "45"
@@ -343,8 +350,13 @@ func (e *Engine) code(l *Leg, x *Ext, dialed string) bool {
 			set("fwd_always=$2", "Your calls are now forwarded.", m[2])
 		}
 	case "8":
-		o := e.ext("company_id=$1 AND number=$2", x.Company, m[2])
+		var o *Ext
 		var c *Call
+		if m[2] == "" {
+			c = e.ringingNear(x)
+		} else {
+			o = e.ext("company_id=$1 AND number=$2", x.Company, m[2])
+		}
 		if o != nil && o.User != 0 {
 			if a := e.agent(o.User); a != nil {
 				e.mu.Lock()

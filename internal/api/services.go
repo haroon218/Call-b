@@ -1307,7 +1307,7 @@ func (s *Server) slots(ctx context.Context, svc *service, day string) ([]slot, s
 	var tz string
 	var weekly map[string][][2]string
 	var holidays []string
-	if svc.Schedule == nil || s.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,holidays FROM schedules WHERE id=$1 AND company_id=$2", *svc.Schedule, svc.Company).Scan(&tz, &weekly, &holidays) != nil {
+	if svc.Schedule == nil || s.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,special_days(schedules) FROM schedules WHERE id=$1 AND company_id=$2", *svc.Schedule, svc.Company).Scan(&tz, &weekly, &holidays) != nil {
 		return nil, "There are no times to book at the moment."
 	}
 	loc, err := time.LoadLocation(first(tz, svc.Zone))

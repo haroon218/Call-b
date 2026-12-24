@@ -48,11 +48,11 @@ func (e *Engine) Monitor(company, callID, user int64, mode string) error {
 		return e.applyMonitor(c, m, mode)
 	}
 	x := e.ext("company_id=$1 AND user_id=$2", company, user)
-	if x == nil || !e.registered(x.Endpoint) {
+	if x == nil || !e.connected(x) {
 		return errors.New("connect your own phone first")
 	}
 	m = &monitor{user: user}
-	m.leg = e.originate(origin{endpoint: "PJSIP/" + x.Endpoint, callerID: fmt.Sprintf(`"Monitor %s" <%s>`, safeName(c.Outside()), "0"), account: company, timeout: 20, headers: map[string]string{"X-Monitor": fmt.Sprint(c.ID)}})
+	m.leg = e.originate(origin{endpoint: e.line(x), callerID: fmt.Sprintf(`"Monitor %s" <%s>`, safeName(c.Outside()), "0"), account: company, timeout: 20, headers: map[string]string{"X-Monitor": fmt.Sprint(c.ID)}})
 	select {
 	case <-m.leg.up:
 	case <-m.leg.Done():
@@ -292,7 +292,7 @@ func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number st
 		return ErrOffline
 	}
 	x := e.ext("company_id=$1 AND user_id=$2", company, user)
-	if x == nil || !e.registered(x.Endpoint) {
+	if x == nil || !e.connected(x) {
 		return errors.New("connect your phone first")
 	}
 	if chat != 0 {
@@ -315,7 +315,7 @@ func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number st
 		}
 	}
 	go e.guard(func() {
-		l := e.originate(origin{endpoint: "PJSIP/" + x.Endpoint, callerID: fmt.Sprintf(`"%s" <%s>`, number, number), account: company, timeout: 25, headers: map[string]string{"X-Auto-Answer": "1"}})
+		l := e.originate(origin{endpoint: e.line(x), callerID: fmt.Sprintf(`"%s" <%s>`, number, number), account: company, timeout: 25, headers: e.auto(e.line(x))})
 		select {
 		case <-l.up:
 		case <-l.Done():

@@ -48,6 +48,10 @@ type Event struct {
 		Duration int    `json:"duration"`
 		Cause    string `json:"cause"`
 	} `json:"recording"`
+	Result   string   `json:"result"`
+	Exten    string   `json:"exten"`
+	First    *Channel `json:"transferer_first_leg"`
+	Second   *Channel `json:"transferer_second_leg"`
 	Endpoint *struct {
 		Technology string `json:"technology"`
 		Resource   string `json:"resource"`

@@ -684,7 +684,7 @@ func init() {
 			if h.S.PBX != nil {
 				h.S.PBX.EndCalls(h.Row)
 			}
-			rows, err := h.Tx.Query(h.R.Context(), "SELECT endpoint_id FROM extensions WHERE company_id=$1 AND endpoint_id IS NOT NULL UNION SELECT endpoint_id FROM trunks WHERE company_id=$1 AND endpoint_id IS NOT NULL", h.Row)
+			rows, err := h.Tx.Query(h.R.Context(), "SELECT endpoint_id FROM extensions WHERE company_id=$1 AND endpoint_id IS NOT NULL UNION SELECT endpoint_id FROM desk_phones WHERE company_id=$1 AND endpoint_id IS NOT NULL UNION SELECT endpoint_id FROM trunks WHERE company_id=$1 AND endpoint_id IS NOT NULL", h.Row)
 			if err != nil {
 				return err
 			}
@@ -732,6 +732,7 @@ func init() {
 	alertResources()
 	adsResources()
 	openResources()
+	phoneResources()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)

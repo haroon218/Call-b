@@ -113,7 +113,7 @@ type alertKey struct {
 }
 
 func (s *Server) alertTick(ctx context.Context) {
-	rows, err := s.DB.Sys.Query(ctx, `SELECT a.id,a.company_id,a.name,a.what,a.most::float8,a.hold_seconds,a.queues,a.tell,a.email,a.repeat_min,c.timezone,h.timezone,h.weekly::text::bytea,h.holidays::text::bytea FROM alert_rules a JOIN companies c ON c.id=a.company_id AND c.status IN ('active','trial') LEFT JOIN schedules h ON h.id=a.schedule_id WHERE a.active ORDER BY a.company_id,a.id`)
+	rows, err := s.DB.Sys.Query(ctx, `SELECT a.id,a.company_id,a.name,a.what,a.most::float8,a.hold_seconds,a.queues,a.tell,a.email,a.repeat_min,c.timezone,h.timezone,h.weekly::text::bytea,special_days(h)::text::bytea FROM alert_rules a JOIN companies c ON c.id=a.company_id AND c.status IN ('active','trial') LEFT JOIN schedules h ON h.id=a.schedule_id WHERE a.active ORDER BY a.company_id,a.id`)
 	if err != nil {
 		slog.Error("alerts", "err", err)
 		return

@@ -122,6 +122,7 @@ func (s *Server) loop(ctx context.Context, every time.Duration, wake chan struct
 func (s *Server) cleanup(ctx context.Context) {
 	s.sweepFiles(ctx)
 	s.textSweep(ctx)
+	s.sweepRecordings(ctx)
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",

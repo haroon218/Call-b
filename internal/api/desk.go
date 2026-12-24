@@ -453,7 +453,7 @@ func (s *Server) callGet(r *http.Request, id *Ident) (any, error) {
 		if out["reviews"], err = db.List(ctx, tx, "SELECT r.id,r.form_id,r.agent_id,r.reviewer_id,r.scores,r.score,r.comment,r.created_at,r.by_ai,r.state,r.evidence,r.ai_scores,r.ai_score,r.fatal,r.target,r.dispute,r.disputed_at,r.answer,(SELECT name FROM users u WHERE u.id=r.reviewer_id) AS reviewer,(SELECT name FROM users u WHERE u.id=r.agent_id) AS agent,q.name AS form,coalesce(r.criteria,q.criteria) AS criteria FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.call_id=$1 AND ($2 OR NOT r.by_ai OR r.state<>'open') ORDER BY r.id", n, id.Can("calls.view") || s.ownCalls(ctx, id.Company)); err != nil {
 			return
 		}
-		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at FROM recordings WHERE call_id=$1 ORDER BY id", n)
+		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at,keep FROM recordings WHERE call_id=$1 ORDER BY id", n)
 		return
 	})
 	if err != nil {
@@ -624,7 +624,7 @@ func (s *Server) telephonyStatus(r *http.Request, id *Ident) (any, error) {
 	}
 	out := M{"online": true}
 	return out, s.tenant(r, id, func(tx pgx.Tx) error {
-		for _, t := range []string{"trunks", "extensions"} {
+		for _, t := range []string{"trunks", "extensions", "desk_phones"} {
 			rows, err := tx.Query(r.Context(), "SELECT id,endpoint_id FROM "+t+" WHERE endpoint_id IS NOT NULL")
 			if err != nil {
 				return err

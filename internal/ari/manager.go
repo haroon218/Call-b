@@ -26,6 +26,15 @@ func NewManager(base, user, pass string) *Manager {
 
 // Ask runs an action and returns its events. The first entry is the response itself.
 func (m *Manager) Ask(ctx context.Context, action string, args map[string]string) ([]map[string]string, error) {
+	f := url.Values{}
+	for k, v := range args {
+		f.Set(k, v)
+	}
+	return m.AskAll(ctx, action, f)
+}
+
+// AskAll is Ask for actions that take one name several times.
+func (m *Manager) AskAll(ctx context.Context, action string, args url.Values) ([]map[string]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out, err := m.do(ctx, action, args)
@@ -35,7 +44,7 @@ func (m *Manager) Ask(ctx context.Context, action string, args map[string]string
 	if err != nil {
 		return nil, err
 	}
-	in, err := m.do(ctx, "Login", map[string]string{"Username": m.user, "Secret": m.pass})
+	in, err := m.do(ctx, "Login", url.Values{"Username": {m.user}, "Secret": {m.pass}})
 	if err != nil {
 		return nil, err
 	}
@@ -58,10 +67,10 @@ func (m *Manager) Ask(ctx context.Context, action string, args map[string]string
 	return out, nil
 }
 
-func (m *Manager) do(ctx context.Context, action string, args map[string]string) ([]map[string]string, error) {
+func (m *Manager) do(ctx context.Context, action string, args url.Values) ([]map[string]string, error) {
 	f := url.Values{"action": {action}}
 	for k, v := range args {
-		f.Set(k, v)
+		f[k] = v
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", m.base+"/rawman", strings.NewReader(f.Encode()))
 	if err != nil {

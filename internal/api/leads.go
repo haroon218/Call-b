@@ -104,7 +104,7 @@ type leadRule struct {
 	Holidays []string
 }
 
-const leadRuleSQL = `SELECT r.id,r.name,r.sources,r.conds,r.people,r.how,r.turn,r.present,r.max_open,r.minutes,r.task,r.email,coalesce(h.timezone,''),coalesce(h.weekly,'{}'),coalesce(h.holidays,'[]') FROM lead_rules r LEFT JOIN schedules h ON h.id=r.schedule_id `
+const leadRuleSQL = `SELECT r.id,r.name,r.sources,r.conds,r.people,r.how,r.turn,r.present,r.max_open,r.minutes,r.task,r.email,coalesce(h.timezone,''),coalesce(h.weekly,'{}'),coalesce(special_days(h),'[]') FROM lead_rules r LEFT JOIN schedules h ON h.id=r.schedule_id `
 
 type givenLead struct {
 	Contact, User, Rule        int64

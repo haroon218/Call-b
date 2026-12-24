@@ -115,7 +115,7 @@ type bookPage struct {
 
 func (s *Server) bookPage(ctx context.Context, where string, arg any) (*bookPage, error) {
 	rows, err := s.DB.Sys.Query(ctx, `SELECT p.id,p.company_id,p.name,p.code,p.intro,ARRAY(SELECT u.id FROM users u WHERE u.id=ANY(p.people) AND u.status='active' ORDER BY u.name),p.how,p.minutes,p.step,p.before_min,p.after_min,p.notice_min,p.days,p.day_max,p.place,p.place_text,p.need_phone,p.need_email,p.questions,p.change_min,p.thanks,p.redirect_url,p.tag,
-		coalesce(h.timezone,c.timezone),coalesce(h.weekly,'{"1":[["09:00","17:00"]],"2":[["09:00","17:00"]],"3":[["09:00","17:00"]],"4":[["09:00","17:00"]],"5":[["09:00","17:00"]]}'),coalesce(h.holidays,'[]'),c.name,p.enabled AND c.status IN ('active','trial') AND 'crm'=ANY(c.modules)
+		coalesce(h.timezone,c.timezone),coalesce(h.weekly,'{"1":[["09:00","17:00"]],"2":[["09:00","17:00"]],"3":[["09:00","17:00"]],"4":[["09:00","17:00"]],"5":[["09:00","17:00"]]}'),coalesce(special_days(h),'[]'),c.name,p.enabled AND c.status IN ('active','trial') AND 'crm'=ANY(c.modules)
 		FROM booking_pages p JOIN companies c ON c.id=p.company_id LEFT JOIN schedules h ON h.id=p.schedule_id WHERE `+where, arg)
 	if err != nil {
 		return nil, err

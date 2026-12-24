@@ -87,6 +87,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - AI on the phone: `tests/phoneai.py` with real calls and spoken sound (interrupting, silence, key 0, an order, a booking, a confirmation call, a caller who must prove who they are, a full queue, a WhatsApp call, a model that fails in the middle of a call, no balance) and `call-f/tests/phoneai.cjs`, where a supervisor reads along and takes the call over.
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Daily work in the CRM: `tests/work.py` (turns and shares, office hours, a lead that nobody touched, mail to many with a stop link, reminders, two guests who want the same time, other calendars) and `call-f/tests/work.cjs`, where a guest books and moves a meeting on a phone.
+- Desk phones: `tests/phones.py` (settings files and who may read them, lamps, message light, transfers with keys and with the transfer button, shared desks and wrong codes, intercom, paging, opening hours, greetings, old recordings, another company) and `call-f/tests/phones.cjs`.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
 
@@ -100,7 +101,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 55 Tickets: from emails (IMAP or forwarded), the support page, calls, chats and the API; one page with the whole conversation; teams, categories, rules, answer times with escalation, joining, ratings, report
 - [x] 56 Calls: recorded calls written down by speaker, summed up, searched, marked by words and scored by the AI; agents see their scores and can disagree; conversation report
 - [x] 57 Planning: forecast of calls and people for each half hour, week plan with drafts and suggestions, shift types with breaks, leave with days per year, swaps and free shifts, own schedule, leaderboards with own points, alert rules with a live page and emails
-- [ ] 58 Phone system: desk phone setup, intercom and paging, shared desks, line lamps, greetings, how long recordings are kept
+- [x] 58 Phone system: desk phones that set themselves up (five makers), keys with lamps, transfers from the phone, shared desks, intercom, paging, timed announcements, special days and closing by hand, own greetings, how long recordings stay
 - [ ] 59 Call flows: missing steps, a test without a call, ready examples
 - [ ] 60 Dialer: lead lists and mix, filters, second numbers, time zone by number, daily limits
 - [ ] 61 Order confirmation: risk score, repeat refusers, address check, one-time code, extra offer
@@ -118,5 +119,5 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - The AI ran only against stand-ins for the Claude API and for services in the format of OpenAI. How well a model hears Urdu or a dialect must be tried with real customers. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - AI on the phone: how natural it sounds, how fast real services answer (the stand-ins answer at once) and how well they hear people on a bad line must be tried with real accounts and callers.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
-- No real carrier, no real desk phone, and no TURN server.
+- No real carrier, no real desk phone, and no TURN server. The settings files follow the public templates and guides of Yealink, Grandstream, Fanvil, Snom and Poly; the calls, lamps, keys and transfers were tried with a small SIP phone written for the test (`tests/deskphone.py`). Try one phone of each maker before you set up many.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).

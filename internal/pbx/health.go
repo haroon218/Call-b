@@ -175,7 +175,8 @@ func (e *Engine) remember(ctx context.Context, h *Health) {
 
 const needModules = "res_ari.so res_ari_channels.so res_ari_bridges.so res_ari_playbacks.so res_ari_recordings.so res_ari_events.so res_stasis.so res_stasis_playback.so res_stasis_recording.so res_stasis_snoop.so app_stasis.so " +
 	"chan_pjsip.so res_pjsip.so res_pjsip_session.so res_pjsip_sdp_rtp.so res_pjsip_registrar.so res_pjsip_outbound_registration.so res_pjsip_endpoint_identifier_ip.so res_pjsip_transport_websocket.so res_http_websocket.so " +
-	"res_rtp_asterisk.so res_srtp.so res_odbc.so res_config_odbc.so cel_odbc.so cdr_adaptive_odbc.so app_amd.so res_musiconhold.so format_wav.so codec_ulaw.so codec_alaw.so codec_g722.so bridge_softmix.so bridge_simple.so func_channel.so func_callerid.so"
+	"res_rtp_asterisk.so res_srtp.so res_odbc.so res_config_odbc.so cel_odbc.so cdr_adaptive_odbc.so app_amd.so res_musiconhold.so format_wav.so codec_ulaw.so codec_alaw.so codec_g722.so bridge_softmix.so bridge_simple.so func_channel.so func_callerid.so " +
+	"res_pjsip_notify.so res_pjsip_refer.so res_pjsip_exten_state.so res_pjsip_dialog_info_body_generator.so res_stasis_device_state.so res_ari_device_states.so func_devstate.so pbx_config.so"
 
 func (r *report) server(ctx context.Context, h *Health) bool {
 	e, area, page := r.e, "Phone server", "/platform/asterisk"
@@ -568,6 +569,12 @@ func (r *report) phones(ctx context.Context, h *Health) {
 	each(ctx, e, `SELECT c.id,c.name,string_agg(u.name,', ' ORDER BY u.name),count(*) FROM users u JOIN roles o ON o.id=u.role_id JOIN companies c ON c.id=u.company_id
 		WHERE u.status='active' AND 'agent.use'=ANY(o.permissions) AND o.name='Agent' AND 'calls'=ANY(c.modules) AND c.status<>'suspended' AND NOT EXISTS (SELECT 1 FROM extensions x WHERE x.user_id=u.id AND x.enabled) GROUP BY 1,2`, func(id int64, co, s string, n int) {
 		r.co(id, co, area, fmt.Sprintf("noext:%d", id), "warn", fmt.Sprintf("%d agents have no phone", n), cut(s), "Give each of them an extension under Phone system, Extensions.", "/extensions", "")
+	})
+	each(ctx, e, `SELECT c.id,c.name,string_agg(d.name,', ' ORDER BY d.name),count(*) FROM desk_phones d JOIN companies c ON c.id=d.company_id WHERE d.enabled AND c.status<>'suspended' AND d.fetched_at IS NOT NULL AND NOT phone_online(d.endpoint_id) GROUP BY 1,2`, func(id int64, co, s string, n int) {
+		r.co(id, co, area, fmt.Sprintf("desk:%d", id), "warn", plural(n, "desk phone is", "desk phones are")+" not connected", cut(s)+".", "Check power and network at the desk, then restart the phone.", "/desk-phones?f.is=offline", "")
+	})
+	each(ctx, e, `SELECT c.id,c.name,string_agg(d.name||' ('||d.refused_ip||')',', ' ORDER BY d.name),count(*) FROM desk_phones d JOIN companies c ON c.id=d.company_id WHERE d.enabled AND d.refused_at IS NOT NULL GROUP BY 1,2`, func(id int64, co, s string, n int) {
+		r.co(id, co, area, fmt.Sprintf("refused:%d", id), "warn", plural(n, "desk phone was", "desk phones were")+" refused their settings", cut(s)+" asked from a new address.", "If you moved the phone or have a new internet line, press Allow on the page Desk phones. If not, somebody else asked.", "/desk-phones?f.is=refused", "")
 	})
 	// Agents who say they are there while their phone is not.
 	e.mu.Lock()

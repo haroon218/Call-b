@@ -18,6 +18,7 @@ type party struct {
 	user int64
 	ext  *Ext
 	out  *origin // an outside phone that has to press 1 to take the call
+	at   string  // the device that rings, when the person has several
 }
 
 // talk connects the customer with an agent leg and handles everything that can happen during the conversation.
@@ -151,9 +152,11 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		}
 	}()
 
+	var keys keypad
+	var lost chan struct{}      // closes when a phone that transferred its other side has had time enough
 	promote := func(x *party) { // x becomes the agent of this call
 		old := p
-		p = *x
+		p, lost, keys = *x, nil, keypad{}
 		c.mu.Lock()
 		c.agent, c.user = p.leg, p.user
 		c.mu.Unlock()
@@ -165,6 +168,9 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		e.doneTalking(old.user, c)
 	}
 	cid := func() string { return c.callerIDForAgents() }
+	for len(p.leg.digits) > 0 {
+		<-p.leg.digits
+	}
 
 	for {
 		var consultUp, consultGone <-chan struct{}
@@ -178,7 +184,26 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		if len(extra) > 0 {
 			extraGone = extra[0].leg.Done()
 		}
+		gone := p.leg.Done()
+		if lost != nil {
+			gone = lost
+		}
+		var pressed <-chan string
+		if p.hard() {
+			pressed = p.leg.digits
+		}
 		select {
+		case d := <-pressed:
+			if op, n := keys.press(d); op != "" {
+				go e.guard(func() { e.phoneOp(c, p, op, n) })
+			}
+			continue
+		case <-keys.late:
+			if op, n := keys.end(); op != "" {
+				go e.guard(func() { e.phoneOp(c, p, op, n) })
+			}
+			continue
+
 		case <-c.cust.Done():
 			if len(extra) > 0 && p.leg.Alive() { // the others may finish their conversation
 				select {
@@ -189,7 +214,12 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 			c.by("customer")
 			return errHangup
 
-		case <-p.leg.Done():
+		case <-gone:
+			if p.leg.referred.Swap(false) { // the other side comes back in a moment with the number that was dialed
+				lost = make(chan struct{})
+				time.AfterFunc(5*time.Second, func() { close(lost) })
+				continue
+			}
 			switch {
 			case consult != nil && consult.leg.answered.Load(): // hanging up during a consultation completes the transfer
 				setHeld(false)
@@ -319,6 +349,12 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 					c.recording = false
 					c.mu.Unlock()
 				}
+			case "replace": // the phone joined its two calls: whoever it asked goes on here
+				add(m.party.leg)
+				setHeld(false)
+				c.log(e, "transferred", map[string]any{"to": extNumber(m.party.ext), "kind": "attended", "user_id": m.party.user})
+				e.setBusy(m.party.user, c.ID, true)
+				promote(m.party)
 			case "add": // barge
 				add(m.leg)
 			case "remove":

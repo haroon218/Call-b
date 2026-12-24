@@ -12,12 +12,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/hours"
 	"github.com/haroon218/call-b/internal/pbx"
 	"github.com/haroon218/call-b/internal/provision"
 	"github.com/jackc/pgx/v5"
@@ -258,21 +258,13 @@ func metaHours(tz string, weekly map[string][][2]string, holidays []string, now 
 	if err != nil {
 		loc, tz = time.UTC, "UTC"
 	}
-	today, free := now.In(loc).Format("2006-01-02"), []string{}
-	for _, h := range holidays {
-		if len(h) == 5 { // every year
-			if h = today[:5] + h; h < today {
-				h = fmt.Sprint(atoi(today[:4])+1) + h[4:]
-			}
-		}
-		if _, e := time.Parse("2006-01-02", h); e == nil && h >= today && !slices.Contains(free, h) {
-			free = append(free, h)
-		}
-	}
-	slices.Sort(free)
 	closed := []M{}
-	for _, h := range free[:min(20, len(free))] {
-		closed = append(closed, M{"date": h, "start_time": "0000", "end_time": "2359"})
+	for h, d := hours.New(tz, weekly, holidays), now.In(loc); len(closed) < 20 && d.Before(now.AddDate(1, 0, 0)); d = d.AddDate(0, 0, 1) {
+		if times, special := h.Day(d); special && len(times) == 0 {
+			closed = append(closed, M{"date": d.Format("2006-01-02"), "start_time": "0000", "end_time": "2359"})
+		} else if special {
+			note = "Days with other times than usual are not sent to WhatsApp. Outside of them our side still answers as closed."
+		}
 	}
 	return M{"status": "ENABLED", "timezone_id": tz, "weekly_operating_hours": out, "holiday_schedule": closed}, note
 }
@@ -283,20 +275,20 @@ func (s *Server) waWish(ctx context.Context, l *waLine) (M, string, error) {
 		return M{"status": "DISABLED"}, "", nil
 	}
 	note, on := "", func(b bool) string { return map[bool]string{true: "ENABLED", false: "DISABLED"}[b] }
-	hours := M{"status": "DISABLED"}
+	times := M{"status": "DISABLED"}
 	if l.Schedule != nil {
 		var tz string
 		var weekly map[string][][2]string
 		var free []string
-		if s.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,holidays FROM schedules WHERE id=$1", *l.Schedule).Scan(&tz, &weekly, &free) == nil {
-			if hours, note = metaHours(tz, weekly, free, time.Now()); len(hours["weekly_operating_hours"].([]M)) == 0 {
+		if s.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,special_days(schedules) FROM schedules WHERE id=$1", *l.Schedule).Scan(&tz, &weekly, &free) == nil {
+			if times, note = metaHours(tz, weekly, free, time.Now()); len(times["weekly_operating_hours"].([]M)) == 0 {
 				return nil, "", conflict("These opening hours have no open day.")
 			}
 		}
 	}
 	icons := M{"restrict_to_user_countries": l.Lands}
 	port := atoi(provision.SIPPort(s.Cfg))
-	c := M{"status": "ENABLED", "call_icon_visibility": map[bool]string{true: "DEFAULT", false: "DISABLE_ALL"}[l.Show], "call_icons": icons, "call_hours": hours, "callback_permission_status": on(l.AskBack), "srtp_key_exchange_protocol": "SDES",
+	c := M{"status": "ENABLED", "call_icon_visibility": map[bool]string{true: "DEFAULT", false: "DISABLE_ALL"}[l.Show], "call_icons": icons, "call_hours": times, "callback_permission_status": on(l.AskBack), "srtp_key_exchange_protocol": "SDES",
 		"sip": M{"status": "ENABLED", "webhook_delivery": "ENABLED", "servers": []M{{"hostname": s.sipDomain(ctx), "port": port}}}, "voicemail": M{"status": on(l.Mail)}}
 	if l.Mail {
 		c["voicemail"] = M{"status": "ENABLED", "triggers": []string{"REJECT", "TIMEOUT"}, "audio": M{"default": M{"announcement_source": "preset", "announcement_preset": l.MailText, "announcement_language": l.MailLang, "timeout_seconds": l.MailSecs}}}
