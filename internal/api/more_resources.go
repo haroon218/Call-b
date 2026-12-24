@@ -9,7 +9,7 @@ import (
 	"github.com/haroon218/call-b/internal/flow"
 )
 
-var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "start_sequence"}
+var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "start_sequence", "send_email"}
 
 func moreResources() {
 	define(&Resource{Name: "flows", Label: "Call flows", One: "call flow", Table: "flows", View: "flows.view", Edit: "flows.edit", Search: []string{"name", "description"}, Order: "t.name", Empty: "Draw what happens when someone calls.",
@@ -77,13 +77,16 @@ func moreResources() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("event", "When", "enum").E(slices.DeleteFunc(slices.Clone(WebhookEvents), func(e string) bool { return slices.Contains(loud, e) })...).R().L(), f("conditions", "Only if", "json").D([]any{}), f("actions", "Do", "json").D([]any{}), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["actions"].(string); ok {
-				var as []struct{ Type string }
+				var as []action
 				if json.Unmarshal([]byte(v), &as) != nil || len(as) == 0 || len(as) > 10 {
 					return badField("actions", "Add between 1 and 10 steps.")
 				}
 				for _, a := range as {
 					if !slices.Contains(automationActions, a.Type) {
 						return badField("actions", "Unknown step: "+a.Type)
+					}
+					if err := a.mailProblem(); err != nil {
+						return badField("actions", err.Error())
 					}
 				}
 			}

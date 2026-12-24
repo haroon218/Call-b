@@ -36,6 +36,9 @@ func (s *Server) Emit(company int64, event string, data any) {
 			slog.Error("webhook", "err", err)
 		}
 		s.wakeWorker()
+		if event == "call.ended" {
+			s.mailCall(ctx, company, b)
+		}
 		if !slices.Contains(loud, event) {
 			s.automate(ctx, company, event, b)
 		}
@@ -67,6 +70,8 @@ func Signature(secret string, at int64, body []byte) string {
 func (s *Server) Start(ctx context.Context) {
 	s.aiCallsBroken(ctx)
 	go s.loop(ctx, 5*time.Second, s.wake, s.deliver)
+	go s.loop(ctx, 10*time.Second, s.mailWake, s.mailTick)
+	go s.loop(ctx, time.Minute, nil, s.taskMails)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
 	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)
 	go s.loop(ctx, time.Minute, nil, s.groupTick)
@@ -110,6 +115,8 @@ func (s *Server) cleanup(ctx context.Context) {
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",
+		"DELETE FROM emails WHERE created_at<now()-interval '180 days'",
+		"DELETE FROM password_links WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
 		"DELETE FROM api_replies WHERE created_at<now()-interval '2 days'",
 		"DELETE FROM chat_drafts WHERE updated_at<now()-interval '60 days'",
@@ -255,6 +262,9 @@ type action struct {
 	Amount   float64  `json:"amount"`
 	Points   int      `json:"points"`
 	Sequence int64    `json:"sequence_id"`
+	To       string   `json:"to"` // an email goes to: contact, person or address
+	Address  string   `json:"address"`
+	Subject  string   `json:"subject"`
 }
 
 func (s *Server) automate(ctx context.Context, company int64, event string, data []byte) {
@@ -358,6 +368,26 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 			s.Hub.ToPerm(company, "contacts.view", "notice", M{"text": text, "contact_id": cid})
 		}
 		return nil
+	case "send_email":
+		m := outMail{Company: company, Kind: "automation", Subject: flow.Fill(a.Subject, vars), Text: text}
+		switch a.To {
+		case "person":
+			if s.DB.Sys.QueryRow(ctx, "SELECT email FROM users WHERE id=$1 AND company_id=$2 AND status='active'", a.User, company).Scan(&m.To) != nil {
+				return errors.New("this person no longer exists")
+			}
+			m.User = a.User
+		case "address":
+			m.To = a.Address
+		default:
+			if m.Contact = contact; contact == 0 {
+				return errNoContact
+			}
+			s.DB.Sys.QueryRow(ctx, "SELECT email FROM contacts WHERE id=$1 AND company_id=$2", contact, company).Scan(&m.To)
+			if m.To == "" {
+				return errors.New("this contact has no email address")
+			}
+		}
+		return s.mail(ctx, m)
 	case "send_template":
 		vs := []string{}
 		for _, v := range a.Vars {

@@ -774,6 +774,8 @@ func sequenceRules(h *hook) error {
 				return no("unknown condition.")
 			case x.Type == "send_template" && x.Template == 0:
 				return no("choose a template.")
+			case x.mailProblem() != nil:
+				return no(x.mailProblem().Error())
 			case x.Type == "text" && (strings.TrimSpace(x.Text) == "" || len([]rune(x.Text)) > 1000):
 				return no("write a text of at most 1000 characters.")
 			}

@@ -136,7 +136,15 @@ func (s *Server) createCompany(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	s.audit(r, id, "created", "companies", cid, M{"name": in.Name})
-	return M{"id": cid, "admin_email": in.AdminEmail, "admin_password": pw}, nil
+	out := M{"id": cid, "admin_email": in.AdminEmail, "admin_password": pw}
+	if in.AdminPassword == "" { // with a mail server the administrator gets a link instead of a password that others have seen
+		var admin int64
+		if s.DB.Sys.QueryRow(r.Context(), "SELECT id FROM users WHERE company_id=$1 ORDER BY id LIMIT 1", cid).Scan(&admin) == nil && s.passwordLink(r.Context(), admin, "invite") == nil {
+			delete(out, "admin_password")
+			out["invited"] = in.AdminEmail
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) actAs(r *http.Request, id *Ident) (any, error) {

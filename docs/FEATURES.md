@@ -115,6 +115,16 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Companies, plans, modules, roles, sidebar for each role | ✅ |
 | Every Asterisk table in the database and editable in the panel | ✅ |
 
+## Email
+| Feature | Status |
+|---|---|
+| Mail servers from the panel, for the platform and for each company, with a test that explains the problem | ✅ |
+| Companies without a server send over that of the platform, with a daily limit | ✅ |
+| Invitations and forgotten passwords by a link that works once | ✅ |
+| Voicemail with the recording, missed calls, due tasks; each person chooses; queues and ring groups have their own list | ✅ |
+| "Send an email" in automations and message series | ✅ |
+| List of all emails with status, reason and a new try | ✅ |
+
 ## Sources
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·
 [3CX wallboard](https://www.3cx.com/blog/unified-communications/call-management-wallboard/) ·

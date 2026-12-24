@@ -40,6 +40,7 @@ type Server struct {
 	wake                            chan struct{}
 	kbWake                          chan struct{}
 	shopWake, orderWake, parcelWake chan struct{}
+	mailWake                        chan struct{}
 	tokens                          sync.Map // access to Shopify shops, by address and key
 	aiSlots                         chan struct{}
 	graph                           *http.Client
@@ -61,7 +62,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
+	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
 	s.OrderDecided = func(o int64, by string) { go s.orderDone(o, by) }
 	s.routes()
 	return s

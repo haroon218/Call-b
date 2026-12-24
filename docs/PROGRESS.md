@@ -89,6 +89,23 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
 
+## Round 7: the other modules
+
+Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoho, VICIdial, 3CX, CloudTalk, Talkdesk, Twilio Studio and Shopify apps, and then checked in this code.
+
+- [x] 52 Email: mail server of the platform and of a company, invitations, forgotten password, alerts, log
+- [ ] 53 CRM: companies, several pipelines, own fields, lost reasons, stuck deals, saved views
+- [ ] 54 CRM: lead distribution, email from the contact, calendar, booking page
+- [ ] 55 Tickets: reply targets, categories, email into tickets, escalation
+- [ ] 56 Calls: transcript, summary, word search and automatic scoring of every call
+- [ ] 57 Calls: staff forecast, leave requests, leaderboard, alerts
+- [ ] 58 Phone system: desk phone setup, intercom and paging, shared desks, line lamps, greetings, how long recordings are kept
+- [ ] 59 Call flows: missing steps, a test without a call, ready examples
+- [ ] 60 Dialer: lead lists and mix, filters, second numbers, time zone by number, daily limits
+- [ ] 61 Order confirmation: risk score, repeat refusers, address check, one-time code, extra offer
+- [ ] 62 Reports: report builder, reports by email
+- [ ] 63 Super admin: monthly invoices, sign-up and trial, branding, announcements
+
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.

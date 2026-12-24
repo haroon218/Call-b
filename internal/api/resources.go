@@ -102,7 +102,7 @@ func init() {
 		Empty: "Add the people who will use this company account.",
 		Extra: "(SELECT number FROM extensions e WHERE e.user_id=t.id) AS extension",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("email", "Email", "email").R().L(), f("role_id", "Role", "ref").To("roles").R().L(),
-			f("password", "Password", "virtual").H("They choose a new one at first sign-in."), f("status", "Status", "enum").E("active", "disabled").D("active").L(),
+			f("password", "Password", "virtual").H("Empty: they get an email with a link to choose their own. Without a mail server you see a password once."), f("status", "Status", "enum").E("active", "disabled").D("active").L(),
 			f("skills", "Skills", "json").H("Skill names with a level from 1 to 5, used by skill-based queues."), f("last_login_at", "Last sign-in", "ts").RO().L(), f("must_change_password", "Must change password", "bool").RO(), f("password_hash", "", "virtual").RO(), f("totp_enabled", "Two-step sign-in", "bool").RO()},
 		Before: func(h *hook) error {
 			ctx := h.R.Context()
@@ -146,8 +146,13 @@ func init() {
 				return nil
 			}
 			if pw == "" {
-				pw = secure.Token(9)
-				h.Out["password"] = pw
+				pw = secure.Token(24)
+				if _, _, err := h.S.mailFrom(h.R.Context(), h.ID.Company, true); err == nil && h.str("status") != "disabled" {
+					h.Out["invited"] = h.str("email") // the link goes out in Done, after the account is saved
+				} else {
+					pw = secure.Token(9)
+					h.Out["password"] = pw
+				}
 			}
 			if p := secure.PasswordProblem(pw); p != "" {
 				return badField("password", p)
@@ -160,6 +165,9 @@ func init() {
 				h.S.dropUser(h.R.Context(), h.Row)
 			}
 			h.S.idents.Delete(h.Row)
+			if h.Out["invited"] != nil {
+				return h.S.passwordLink(h.R.Context(), h.Row, "invite")
+			}
 			return nil
 		}})
 
@@ -414,8 +422,11 @@ func init() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("Agents can dial or transfer to it."), f("strategy", "Ring order", "enum").E("longest_idle", "round_robin", "fewest_calls", "ring_all", "skills", "linear", "random").D("longest_idle").L(),
 			f("ring_seconds", "Ring each agent for (seconds)", "int").D(20).B(5, 120), f("wrapup_seconds", "Wrap-up after a call (seconds)", "int").D(20).B(0, 900), f("sla_seconds", "Answer target (seconds)", "int").D(20).B(1, 3600).L(), f("max_wait_seconds", "Longest wait (seconds)", "int").D(300).B(5, 7200), f("max_waiting", "Most callers waiting", "int").D(50).B(1, 1000),
 			f("priority", "Priority", "int").D(0).B(-100, 100).H("Higher is served first when agents work in several queues."), f("required_skill", "Skill needed", "text").When("strategy=skills"), f("moh_class", "Music on hold", "text").D("default"), f("welcome_audio_id", "Welcome message", "ref").To("audio_files"),
-			f("announce_position", "Tell callers their position", "bool").D(true), f("announce_seconds", "Every (seconds)", "int").D(45).B(15, 600), f("callback_enabled", "Offer a call back", "bool").D(false).H("Callers can press 1 to keep their place and be called back."), f("record_calls", "Record calls", "bool").D(true), f("open_join", "Agents may join by themselves", "bool").D(false), f("warn_waiting", "Warn when callers wait: more than", "int").D(5).B(1, 1000), f("warn_seconds", "Warn when someone waits (seconds)", "int").D(60).B(5, 7200), f("else_ai_id", "When nobody answers in time", "ref").To("phone_agents").H("An AI agent takes the caller. Empty: they hear that everybody is busy. In a call flow the step decides."), f("script", "Agent script", "long").H("Shown to the agent. Use {{name}}, {{phone}} or any call variable."), f("enabled", "Enabled", "bool").D(true).L()},
+			f("announce_position", "Tell callers their position", "bool").D(true), f("announce_seconds", "Every (seconds)", "int").D(45).B(15, 600), f("callback_enabled", "Offer a call back", "bool").D(false).H("Callers can press 1 to keep their place and be called back."), f("record_calls", "Record calls", "bool").D(true), f("open_join", "Agents may join by themselves", "bool").D(false), f("warn_waiting", "Warn when callers wait: more than", "int").D(5).B(1, 1000), f("warn_seconds", "Warn when someone waits (seconds)", "int").D(60).B(5, 7200), f("else_ai_id", "When nobody answers in time", "ref").To("phone_agents").H("An AI agent takes the caller. Empty: they hear that everybody is busy. In a call flow the step decides."), f("notify_emails", "Email these people about missed calls and voicemail", "tags").D([]string{}).H("One address each. Empty: nobody."), f("script", "Agent script", "long").H("Shown to the agent. Use {{name}}, {{phone}} or any call variable."), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
+			if err := emailList(h, "notify_emails"); err != nil {
+				return err
+			}
 			if !regexp.MustCompile(`^[A-Za-z0-9_-]*$`).MatchString(h.str("moh_class")) {
 				return badField("moh_class", "Use letters, digits, - and _ only.")
 			}

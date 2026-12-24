@@ -16,7 +16,11 @@ import (
 	"github.com/haroon218/call-b/internal/flow"
 )
 
-type Client struct{ http *http.Client }
+type Client struct {
+	http *http.Client
+	// Dial connects to other services with the same protection.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+}
 
 var blocked = func() []netip.Prefix {
 	out := []netip.Prefix{}
@@ -52,7 +56,7 @@ func New(allowPrivate bool) *Client {
 			return nil
 		}
 	}
-	return &Client{&http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConns: 50, IdleConnTimeout: 30 * time.Second},
+	return &Client{Dial: d.DialContext, http: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConns: 50, IdleConnTimeout: 30 * time.Second},
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) > 3 || r.URL.Host != via[0].URL.Host {
 				return http.ErrUseLastResponse // never carry headers to another host

@@ -207,6 +207,8 @@ var Menu = []MenuItem{
 	{"api-guide", "API guide", "book", "/api-guide", "Integrations", Core, "api.edit"},
 
 	{"settings", "Company settings", "gear", "/settings", "Company", Core, "settings.edit"},
+	{"mail", "Mail server", "mail", "/mail-server", "Company", Core, "settings.edit"},
+	{"emails", "Sent emails", "send", "/sent-emails", "Company", Core, "settings.edit"},
 	{"billing", "Balance and usage", "card", "/billing", "Company", Core, "billing.view"},
 	{"audit", "Audit log", "shield", "/audit", "Company", Core, "audit.view"},
 }

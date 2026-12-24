@@ -67,8 +67,11 @@ func callcentreResources() {
 		Extra: "(SELECT count(*) FROM ring_group_members m WHERE m.group_id=t.id) AS people",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("number", "Internal number", "text").L().H("2 to 6 digits, for example 600. Colleagues dial it."), f("strategy", "Phones ring", "enum").E("all", "order", "random").D("all").L().H("all: together. order: one after the other. random: one after the other in a random order."),
 			f("ring_seconds", "Ring for (seconds)", "int").D(20).B(5, 120).L(), f("record_calls", "Record calls", "bool").D(true), f("else_type", "When nobody answers", "enum").E("queue", "extension", "flow", "group", "ai", "number").H("Empty: the caller hears that nobody is available."),
-			f("else_id", "Go to", "int").When("else_type=queue|extension|flow|group|ai"), f("else_number", "Call this number", "phone").When("else_type=number"), f("enabled", "Enabled", "bool").D(true).L()},
+			f("else_id", "Go to", "int").When("else_type=queue|extension|flow|group|ai"), f("else_number", "Call this number", "phone").When("else_type=number"), f("notify_emails", "Email these people about missed calls and voicemail", "tags").D([]string{}).H("One address each. Empty: nobody."), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
+			if err := emailList(h, "notify_emails"); err != nil {
+				return err
+			}
 			ctx := h.R.Context()
 			if v, ok := h.Vals["number"].(string); ok && v != "" {
 				if err := numberFree(h, "ring_groups", v); err != nil {

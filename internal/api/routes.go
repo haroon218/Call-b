@@ -60,6 +60,7 @@ func (s *Server) routes() {
 	s.public("POST /api/auth/login", s.login)
 	s.public("POST /api/auth/refresh", s.refresh)
 	s.public("POST /api/auth/logout", s.logout)
+	s.mailRoutes()
 	s.public("GET /api/ws", s.ws)
 	s.public("GET /sip-ws", s.sipWS)
 

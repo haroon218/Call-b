@@ -32,6 +32,7 @@ type Ident struct {
 	MustChange          bool
 	Dialer              bool // signed in through an embedded dialer
 	at                  time.Time
+	out                 int64 // milliseconds; tokens from before have ended
 }
 
 var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
@@ -105,8 +106,8 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 	var cstatus *string
 	var trialOver bool
 	err := s.DB.Sys.QueryRow(ctx, `SELECT u.name,u.email,u.is_super,u.company_id,u.role_id,u.status,u.must_change_password,coalesce(r.permissions,'{}'),coalesce(c.modules,'{}'),c.status,
-		coalesce(c.status='trial' AND c.trial_ends_at<now(),false),u.client_id FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
-		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &trialOver, &client)
+		coalesce(c.status='trial' AND c.trial_ends_at<now(),false),u.client_id,coalesce(floor(extract(epoch FROM u.signed_out_at)*1000),0)::bigint FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
+		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &trialOver, &client, &id.out)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errAuth
 	}
@@ -155,6 +156,9 @@ func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, e
 	id, err := s.loadIdent(ctx, uid)
 	if err != nil {
 		return nil, err
+	}
+	if !slices.Contains(claims.Audience, "dialer") && (claims.IssuedAt == nil || claims.IssuedAt.UnixMilli()+1 < id.out) {
+		return nil, errAuth
 	}
 	if slices.Contains(claims.Audience, "dialer") { // a customer's website holds this token: desk rights only
 		var ok bool
@@ -337,6 +341,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) dropUser(ctx context.Context, user int64) {
 	s.idents.Delete(user)
 	s.DB.Sys.Exec(ctx, "UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", user)
+	s.DB.Sys.Exec(ctx, "UPDATE users SET signed_out_at=$2 WHERE id=$1", user, time.Now())
+	s.idents.Delete(user)
 }
 
 func (s *Server) me(r *http.Request, id *Ident) (any, error) {
@@ -486,3 +492,5 @@ func (s *Server) savePrefs(r *http.Request, id *Ident) (any, error) {
 	_, err := s.DB.Sys.Exec(r.Context(), "UPDATE users SET prefs=prefs||$2 WHERE id=$1", id.User, b)
 	return nil, err
 }
+
+func init() { jwt.TimePrecision = time.Millisecond } // so that signing out and in again within one second works

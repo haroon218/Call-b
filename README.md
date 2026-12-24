@@ -32,5 +32,6 @@ scripts/restart.sh           # builds and starts the server on http://localhost:
 | `tests/world/up.sh`, `tests/live.py` | Real SIP calls from a second Asterisk that plays the outside world |
 | `tests/security.py` | Every route without sign-in, without rights and from another company; hostile input |
 | `tests/metamock.py &`, `tests/meta.py`, `tests/hooks.py` | WhatsApp, Messenger, Instagram, ads, web forms, webhooks, against a stand-in for Meta |
+| `tests/mailmock.py &`, `tests/mail.py` | Mail servers, invitations, forgotten passwords, voicemail and reminders by email, against a small mail server |
 | `tests/load.py` | Many callers while the panel is in use |
 | `call-f/tests/*.cjs` | The web app and the dialer SDK in Chromium, with real calls |
