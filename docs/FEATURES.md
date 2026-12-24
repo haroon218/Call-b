@@ -20,6 +20,19 @@ order-confirmation apps (sources at the end). Everything below is built (✅). [
 
 Added in the second round: call forwarding (always, busy, no answer, phone not connected; from the dialer or with *72 and *73), ring my mobile as well, do not disturb (*78, *79), ring groups (all together or one after the other), call pickup (*8), personal callbacks with reminder, missed calls that nobody called back, phone book, blocked callers.
 
+Added in the third round:
+
+| Feature | Seen in | Status |
+|---|---|---|
+| Queue control: who waits, serve next, move up and down, priority, give to one agent, move to another queue | Five9, own idea | ✅ |
+| Assign queues to agents with levels; agents sign in and out of each queue in the browser or with *45 and *46 | 3CX, VICIdial | ✅ |
+| Switchboard: every person and call on one screen, drag a call to a person, queue or room, take over, listen, whisper, join | 3CX, RingCentral | ✅ |
+| Conference rooms: number, code, invite, mute, lock, record, remove, end | 3CX, RingCentral | ✅ |
+| Phone health: automatic checks with what to do, test call, which way a call goes | own idea, Asterisk documentation | ✅ |
+| Carriers, numbers and prefixes from the panel, with the next carrier when one fails | carrier platforms | ✅ |
+| Click to call wherever a number is shown, only if the company and the person may call | HubSpot, Zoho | ✅ |
+| Each module works alone, for example a company that only wants the CRM | own idea | ✅ |
+
 ## Billing
 
 - A price list for each provider (cost) and for companies (price), by the first digits of the number, incoming and outgoing. CSV import.
@@ -81,6 +94,12 @@ Companies can confirm orders for customers of their own. Each customer has shops
 | Every Asterisk table in the database and editable in the panel | ✅ |
 
 ## Sources
+[3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·
+[3CX wallboard](https://www.3cx.com/blog/unified-communications/call-management-wallboard/) ·
+[3CX call centre](https://www.3cx.com/blog/unified-communications/call-center-module/) ·
+[RingCentral supervisor tools](https://www.ringcentral.com/contact-center/supervisor-tools.html) ·
+[RingCentral call monitoring](https://www.ringcentral.com/office/features/call-monitoring/overview.html) ·
+[Asterisk sound quality score](https://docs.asterisk.org/Deployment/Media-Experience-Score/) ·
 [VICIdial guide](https://dev.to/gamlin/vicidial-the-complete-guide-to-open-source-call-center-software-j2n) ·
 [VICIdial features](https://inextrix.com/top-10-vicidial-features-you-should-know-about) ·
 [CloudTalk features](https://cloudtalk.io/features/) · [CloudTalk power dialer](https://www.cloudtalk.io/power-dialer/) ·

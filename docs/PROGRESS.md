@@ -38,7 +38,7 @@ Third round (rules from the user: a page for each sidebar entry, no tabs inside 
 - [x] 24 Carriers: carrier, its numbers, and platform-wide dialing prefixes, all from the screen
 - [x] 25 Click to call everywhere in the CRM, only where calling is allowed; CRM without any calling
 - [x] 26 Switchboard and conference rooms (from 3CX and RingCentral)
-- [ ] 27 New look without green, new sign-in page
+- [x] 27 New look without green, new sign-in page
 - [x] 28 Every module alone: platform owner creates the company, admin creates an agent, both sign in, every page and the main job of the module; with real calls
 
 ## What was tested, and how

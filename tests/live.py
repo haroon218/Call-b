@@ -145,9 +145,13 @@ def t_monitor():
     act("bilal", n, "hangup"); ended(n)
 
 def t_outbound():
-    "Click to call through the outbound route, busy and no-answer results"
+    "Click to call through the outbound route: answered and busy"
     quiet(); a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551047"}); n = new_call(a); status(n, "talking"); act("bilal", n, "hangup"); assert ended(n)["result"] == "answered"
     a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551041"}); assert ended(new_call(a))["result"] == "busy"
+
+def t_noanswer():
+    "Nobody picks up at the other end: the call ends by itself as no answer"
+    quiet(); a = last_id(); api("bilal", "POST", "/desk/dial", {"number": "923005551042"}); r = ended(new_call(a), 70); assert r["result"] == "no_answer", r
 
 def t_internal():
     "One extension calls another"

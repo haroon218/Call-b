@@ -333,7 +333,12 @@ func (e *Engine) Changed(resource string, company int64) {
 		e.Kick()
 	case "trunks", "shared_trunks":
 		if e.Online() {
-			go e.ReloadModule(e.ctx, "res_pjsip_outbound_registration.so")
+			go func() {
+				e.ReloadModule(e.ctx, "res_pjsip_outbound_registration.so")
+				e.ReloadModule(e.ctx, "res_pjsip.so") // it watches only the carriers it knew when it was loaded
+				time.Sleep(time.Second)
+				e.RunHealth(e.ctx) // asks each carrier
+			}()
 		}
 	}
 	e.touch(company)

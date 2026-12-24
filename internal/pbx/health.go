@@ -319,7 +319,7 @@ func (r *report) database(ctx context.Context, h *Health) {
 	switch {
 	case calls == 0:
 		r.add(area, "cel", "ok", "Event log", "No calls in the last hour to compare with", "", "/platform/asterisk")
-	case cel*10 < calls*8 || cdr*10 < calls*8:
+	case cel*10 < calls*8 || calls >= 5 && cdr == 0: // Asterisk writes one record for people who talk in one bridge, so a part of the calls has none
 		r.add(area, "cel", "bad", "Asterisk does not write its event log", fmt.Sprintf("Of %d calls in the last hour, %d have events (CEL) and %d a call record (CDR).", calls, cel, cdr), "Check cel_odbc and cdr_adaptive_odbc, and that sy_asterisk may write to the tables cel and cdr.", "/platform/asterisk")
 	default:
 		r.add(area, "cel", "ok", "Asterisk writes events and call records", fmt.Sprintf("%d of %d calls in the last hour", cel, calls), "", "/platform/asterisk")

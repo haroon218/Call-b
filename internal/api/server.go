@@ -181,6 +181,15 @@ func (s *Server) ip(r *http.Request) string {
 }
 
 func (s *Server) audit(r *http.Request, id *Ident, action, entity string, entityID any, detail any) {
+	if m, ok := detail.(M); ok { // nothing about what was left empty
+		full := M{}
+		for k, v := range m {
+			if v != nil && v != "" && v != int64(0) && v != 0 {
+				full[k] = v
+			}
+		}
+		detail = full
+	}
 	d, _ := json.Marshal(detail)
 	if detail == nil {
 		d = []byte("{}")
