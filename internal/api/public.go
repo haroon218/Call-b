@@ -320,9 +320,11 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 		if tag != "" {
 			in.Tags = []string{tag}
 		}
-		if _, _, err := s.lead(r.Context(), company, "api", in); err != nil {
+		who, _, err := s.lead(r.Context(), company, "api", in)
+		if err != nil {
 			return err
 		}
+		s.Emit(company, "lead.received", M{"contact_id": who, "name": in.Name, "phone": in.Phone, "email": in.Email, "form_id": form})
 		s.DB.Sys.Exec(r.Context(), "UPDATE web_forms SET submissions=submissions+1 WHERE id=$1", form)
 		if next != "" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			http.Redirect(w, r, next, http.StatusSeeOther)
