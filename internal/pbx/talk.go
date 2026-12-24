@@ -25,6 +25,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		moh = "default"
 	}
 	begin := time.Now()
+	c.publish()
 	c.mu.Lock()
 	first := c.connected.IsZero()
 	c.agent, c.user, c.bridge, c.status = p.leg, p.user, bridge, "talking"

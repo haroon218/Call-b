@@ -270,7 +270,7 @@ func (x *callIO) WhatsApp(ctx context.Context, template int64, vars []string) er
 
 func (x *callIO) Order(ctx context.Context, status string) error {
 	if x.c.Order != 0 {
-		x.e.decideOrder(x.c.Order, status, "call")
+		x.e.DecideOrder(x.c.Order, status, "call")
 		x.c.log(x.e, "order", map[string]any{"status": status})
 	}
 	return nil

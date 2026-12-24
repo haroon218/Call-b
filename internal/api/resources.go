@@ -570,6 +570,7 @@ func init() {
 		Done: func(h *hook) error { h.S.idents.Clear(); return nil }})
 
 	metaResources()
+	moreResources()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)

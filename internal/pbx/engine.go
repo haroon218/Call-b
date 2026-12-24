@@ -36,6 +36,9 @@ type Engine struct {
 	// HTTP is the outbound client that refuses private addresses.
 	HTTP func(ctx context.Context, method, url string, headers []flow.Header, body string) (int, []byte, error)
 
+	// OnOrder runs after an order got its result: write-back to the shop, webhooks, WhatsApp.
+	OnOrder func(order int64, by string)
+
 	ctx     context.Context
 	online  atomic.Bool
 	mu      sync.Mutex // guards the maps and all agent fields

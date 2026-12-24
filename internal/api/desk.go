@@ -1,0 +1,602 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/hub"
+	"github.com/haroon218/call-b/internal/pbx"
+	"github.com/haroon218/call-b/internal/provision"
+	"github.com/haroon218/call-b/internal/secure"
+	"github.com/jackc/pgx/v5"
+)
+
+func (s *Server) sameOrigin(r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil {
+		return false
+	}
+	if u.Host == r.Host {
+		return true
+	}
+	for _, a := range s.Cfg.CORSOrigins {
+		if a == o {
+			return true
+		}
+	}
+	return false
+}
+
+// ws is the live event stream. The first message must be {"token":"...","company":"..."}.
+func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true}) // authorised by token, not by cookie
+	if err != nil {
+		return nil
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	conn.SetReadLimit(4096)
+	first, stop := context.WithTimeout(ctx, 10*time.Second)
+	_, b, err := conn.Read(first)
+	stop()
+	var in struct{ Token, Company string }
+	if err != nil || json.Unmarshal(b, &in) != nil {
+		return nil
+	}
+	id, err := s.identToken(ctx, in.Token, in.Company)
+	if err != nil || id.Company == 0 {
+		conn.Close(4401, "sign in again")
+		return nil
+	}
+	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return id.Can(p) }}
+	s.Hub.Add(c)
+	defer s.Hub.Remove(c)
+	go func() { // the browser sends nothing but new tokens to stay signed in
+		defer cancel()
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	c.Out <- []byte(`{"type":"hello"}`)
+	ping := time.NewTicker(20 * time.Second)
+	check := time.NewTicker(time.Minute)
+	defer ping.Stop()
+	defer check.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case m := <-c.Out:
+			wctx, done := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Write(wctx, websocket.MessageText, m)
+			done()
+			if err != nil {
+				return nil
+			}
+		case <-ping.C:
+			pctx, done := context.WithTimeout(ctx, 10*time.Second)
+			err := conn.Ping(pctx)
+			done()
+			if err != nil {
+				return nil
+			}
+		case <-check.C: // role changes and disabled accounts take effect on open connections
+			n, err := s.loadIdent(ctx, id.User)
+			if err != nil {
+				conn.Close(4401, "sign in again")
+				return nil
+			}
+			if !n.Super {
+				id = n
+			}
+		}
+	}
+}
+
+// sipWS passes the softphone's SIP connection to Asterisk, so browsers need only one address.
+func (s *Server) sipWS(w http.ResponseWriter, r *http.Request) error {
+	if !s.limits.ok("sip:"+s.ip(r), 60, time.Minute) {
+		return &Err{429, "slow_down", "Too many connections.", ""}
+	}
+	in, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"sip"}, InsecureSkipVerify: true}) // SIP has its own sign-in
+	if err != nil {
+		return nil
+	}
+	defer in.CloseNow()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	out, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(s.Cfg.ARIURL, "http")+"/ws", &websocket.DialOptions{Subprotocols: []string{"sip"}, HTTPClient: &http.Client{Transport: &http.Transport{Proxy: nil}}})
+	if err != nil {
+		in.Close(websocket.StatusTryAgainLater, "phone system offline")
+		return nil
+	}
+	defer out.CloseNow()
+	in.SetReadLimit(256 << 10)
+	out.SetReadLimit(256 << 10)
+	pipe := func(a, b *websocket.Conn) {
+		defer cancel()
+		for {
+			t, m, err := a.Read(ctx)
+			if err != nil || b.Write(ctx, t, m) != nil {
+				return
+			}
+		}
+	}
+	go pipe(out, in)
+	pipe(in, out)
+	return nil
+}
+
+func (s *Server) pbxErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	m := err.Error()
+	return &Err{409, "phone", strings.ToUpper(m[:1]) + m[1:] + map[bool]string{true: "", false: "."}[strings.HasSuffix(m, ".")], ""}
+}
+
+func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
+	out := s.PBX.Desk(id.Company, id.User)
+	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
+		ctx := r.Context()
+		if out["breaks"], err = db.List(ctx, tx, "SELECT id,name,max_minutes FROM break_reasons ORDER BY id"); err != nil {
+			return
+		}
+		if out["dispositions"], err = db.List(ctx, tx, "SELECT id,name,kind FROM dispositions ORDER BY position,id"); err != nil {
+			return
+		}
+		if out["queues"], err = db.List(ctx, tx, "SELECT q.id,q.name,q.script,q.wrapup_seconds FROM queues q JOIN queue_members m ON m.queue_id=q.id WHERE m.user_id=$1 AND q.enabled ORDER BY q.name", id.User); err != nil {
+			return
+		}
+		if out["campaigns"], err = db.List(ctx, tx, "SELECT c.id,c.name,c.mode,c.script FROM campaigns c WHERE c.status='running' AND c.mode<>'broadcast' AND (c.queue_id IS NULL OR EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=c.queue_id AND m.user_id=$1)) ORDER BY c.name", id.User); err != nil {
+			return
+		}
+		out["recent"], err = db.List(ctx, tx, `SELECT c.id,c.direction,c.from_number,c.to_number,c.result,c.started_at,c.talk_seconds,c.contact_id,k.name,c.disposition_id FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.agent_id=$1 AND c.ended_at IS NOT NULL ORDER BY c.id DESC LIMIT 15`, id.User)
+		return
+	})
+	return out, err
+}
+
+// phone gives the browser a fresh SIP sign-in.
+func (s *Server) phone(r *http.Request, id *Ident) (any, error) {
+	var ext int64
+	var ep, number, kind string
+	if err := s.DB.Sys.QueryRow(r.Context(), "SELECT id,endpoint_id,number,kind FROM extensions WHERE user_id=$1 AND company_id=$2 AND enabled", id.User, id.Company).Scan(&ext, &ep, &number, &kind); err != nil {
+		return nil, &Err{404, "no_extension", "You have no extension yet. Ask an administrator to add one.", ""}
+	}
+	if kind != "webrtc" {
+		return M{"kind": kind, "number": number}, nil
+	}
+	pw := secure.Token(24)
+	if err := provision.SetPassword(r.Context(), s.DB.Sys, s.Box, ext, ep, pw); err != nil {
+		return nil, err
+	}
+	ice := []M{}
+	if s.Cfg.StunServer != "" {
+		ice = append(ice, M{"urls": "stun:" + s.Cfg.StunServer})
+	}
+	if s.Cfg.TurnServer != "" {
+		ice = append(ice, M{"urls": "turn:" + s.Cfg.TurnServer, "username": s.Cfg.TurnUser, "credential": s.Cfg.TurnPass})
+	}
+	return M{"kind": kind, "number": number, "user": ep, "password": pw, "realm": provision.Realm, "ice": ice}, nil
+}
+
+func (s *Server) setState(r *http.Request, id *Ident) (any, error) {
+	var in struct{ State, Reason string }
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	user := id.User
+	if r.PathValue("user") != "" {
+		n, err := pathID(r, "user")
+		if err != nil {
+			return nil, err
+		}
+		var ok bool
+		if s.DB.Sys.QueryRow(r.Context(), "SELECT true FROM users WHERE id=$1 AND company_id=$2", n, id.Company).Scan(&ok); !ok {
+			return nil, notFound()
+		}
+		user = n
+		s.audit(r, id, "set_agent_state", "users", n, M{"state": in.State})
+	}
+	if in.State == "end_wrapup" {
+		s.PBX.EndWrap(user)
+		return nil, nil
+	}
+	if in.State == "extend_wrapup" {
+		s.PBX.ExtendWrap(user, 60*time.Second)
+		return nil, nil
+	}
+	return nil, s.pbxErr(s.PBX.SetState(user, in.State, in.Reason))
+}
+
+func (s *Server) act(r *http.Request, id *Ident) (any, error) {
+	call, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Op   string   `json:"op"`
+		Dest pbx.Dest `json:"dest"`
+	}
+	if err = body(r, &in); err != nil {
+		return nil, err
+	}
+	if !id.Can("agent.use") && !id.Can("floor.control") {
+		return nil, forbidden()
+	}
+	return nil, s.pbxErr(s.PBX.Act(id.Company, call, id.User, in.Op, in.Dest, id.Can("floor.control")))
+}
+
+func (s *Server) monitor(r *http.Request, id *Ident) (any, error) {
+	call, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var in struct{ Mode string }
+	if err = body(r, &in); err != nil {
+		return nil, err
+	}
+	if err = s.PBX.Monitor(id.Company, call, id.User, in.Mode); err != nil {
+		return nil, s.pbxErr(err)
+	}
+	if in.Mode != "" {
+		s.audit(r, id, "monitor_"+in.Mode, "calls", call, nil)
+	}
+	return nil, nil
+}
+
+func (s *Server) dial(r *http.Request, id *Ident) (any, error) {
+	var in struct{ Number string }
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	return nil, s.pbxErr(s.PBX.ClickToCall(r.Context(), id.Company, id.User, cleanNumber(in.Number)))
+}
+
+func cleanNumber(n string) string {
+	d := digitsOnly.ReplaceAllString(n, "")
+	if strings.HasPrefix(strings.TrimSpace(n), "+") {
+		return "+" + d
+	}
+	return d
+}
+
+func (s *Server) directory(r *http.Request, id *Ident) (any, error) {
+	fl, err := s.PBX.Floor(r.Context(), id.Company)
+	if err != nil {
+		return nil, err
+	}
+	people, queues := []M{}, []M{}
+	for _, a := range fl.Agents {
+		if a.User != id.User && a.Extension != "" {
+			people = append(people, M{"user_id": a.User, "name": a.Name, "extension": a.Extension, "state": a.State, "registered": a.Registered})
+		}
+	}
+	for _, q := range fl.Queues {
+		queues = append(queues, M{"id": q.ID, "name": q.Name, "ready": q.Ready, "waiting": len(q.Waiting)})
+	}
+	return M{"people": people, "queues": queues}, nil
+}
+
+// wrapup saves the outcome of a call.
+func (s *Server) wrapup(r *http.Request, id *Ident) (any, error) {
+	call, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Disposition *int64   `json:"disposition_id"`
+		Notes       string   `json:"notes"`
+		CallbackAt  string   `json:"callback_at"`
+		Tags        []string `json:"tags"`
+		Done        bool     `json:"done"`
+	}
+	if err = body(r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Notes) > 20000 || len(in.Tags) > 20 {
+		return nil, badField("notes", "The notes are too long.")
+	}
+	if in.Tags == nil {
+		in.Tags = []string{}
+	}
+	err = s.tenant(r, id, func(tx pgx.Tx) error {
+		ctx := r.Context()
+		var agent, contact, campaign *int64
+		var outside string
+		if err := tx.QueryRow(ctx, "SELECT agent_id,contact_id,campaign_id,CASE WHEN direction='inbound' THEN from_number ELSE to_number END FROM calls WHERE id=$1", call).Scan(&agent, &contact, &campaign, &outside); err != nil {
+			return err
+		}
+		if (agent == nil || *agent != id.User) && !id.Can("floor.control") {
+			return &Err{403, "forbidden", "This is not your call.", ""}
+		}
+		kind := ""
+		if in.Disposition != nil {
+			if err := tx.QueryRow(ctx, "SELECT kind FROM dispositions WHERE id=$1", *in.Disposition).Scan(&kind); err != nil {
+				return badField("disposition_id", "Choose an outcome from the list.")
+			}
+		}
+		if _, err := tx.Exec(ctx, "UPDATE calls SET disposition_id=$2, notes=$3, tags=$4 WHERE id=$1", call, in.Disposition, in.Notes, in.Tags); err != nil {
+			return err
+		}
+		phone := NormPhone(outside, s.countryOf(ctx, id.Company))
+		switch kind {
+		case "dnc":
+			if phone != "" {
+				if _, err := tx.Exec(ctx, "INSERT INTO dnc(company_id,phone,reason) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id.Company, phone, "Asked on call "+strconv.FormatInt(call, 10)); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, "UPDATE campaign_contacts SET status='dnc', result='do not call' WHERE phone=$1 AND status IN ('pending','dialing')", phone); err != nil {
+					return err
+				}
+			}
+		case "callback":
+			at, err := time.Parse(time.RFC3339, in.CallbackAt)
+			if err != nil || at.Before(time.Now().Add(-time.Minute)) {
+				return badField("callback_at", "Choose when to call back.")
+			}
+			if _, err = tx.Exec(ctx, "INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id,notes) VALUES($1,$2,'call',$3,$4,$5,$6)", id.Company, "Call back "+outside, at, contact, id.User, in.Notes); err != nil {
+				return err
+			}
+			if campaign != nil {
+				if _, err = tx.Exec(ctx, "UPDATE campaign_contacts SET status='pending', next_attempt_at=$3, attempts=greatest(attempts-1,0), result='callback' WHERE campaign_id=$1 AND last_call_id=$2", *campaign, call, at); err != nil {
+					return err
+				}
+			}
+		}
+		if contact != nil && in.Notes != "" && in.Done {
+			if _, err := tx.Exec(ctx, "INSERT INTO notes(company_id,contact_id,user_id,body) VALUES($1,$2,$3,$4)", id.Company, *contact, id.User, in.Notes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil && in.Done {
+		s.PBX.EndWrap(id.User)
+	}
+	return nil, err
+}
+
+func (s *Server) countryOf(ctx context.Context, company int64) (c string) {
+	s.DB.Sys.QueryRow(ctx, "SELECT country_code FROM companies WHERE id=$1", company).Scan(&c)
+	return
+}
+
+func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
+	q := r.URL.Query()
+	w := []string{"true"}
+	args := []any{}
+	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
+	if !id.Can("calls.view") { // agents see their own calls
+		w = append(w, "c.agent_id="+arg(id.User))
+	}
+	for k, col := range map[string]string{"direction": "c.direction", "result": "c.result", "queue": "c.queue_id::text", "agent": "c.agent_id::text", "campaign": "c.campaign_id::text", "contact": "c.contact_id::text", "source": "c.source", "disposition": "c.disposition_id::text"} {
+		if v := q.Get(k); v != "" {
+			w = append(w, col+"="+arg(v))
+		}
+	}
+	if v := q.Get("q"); v != "" {
+		p := arg("%" + strings.NewReplacer("%", "", "_", "").Replace(v) + "%")
+		w = append(w, "(c.from_number ILIKE "+p+" OR c.to_number ILIKE "+p+" OR k.name ILIKE "+p+")")
+	}
+	for k, op := range map[string]string{"from": ">=", "to": "<"} {
+		if t, err := time.Parse(time.RFC3339, q.Get(k)); err == nil {
+			w = append(w, "c.started_at"+op+arg(t))
+		}
+	}
+	page, _ := strconv.Atoi(q.Get("page"))
+	page = max(page, 1)
+	where := " FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE " + strings.Join(w, " AND ")
+	var total int64
+	var rows json.RawMessage
+	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
+		if err = tx.QueryRow(r.Context(), "SELECT count(*)"+where, args...).Scan(&total); err != nil {
+			return
+		}
+		rows, err = db.List(r.Context(), tx, `SELECT c.id,c.direction,c.source,c.from_number,c.to_number,c.result,c.status,c.started_at,c.wait_seconds,c.talk_seconds,c.contact_id,k.name AS contact,c.agent_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,
+			(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,c.tags,(SELECT count(*) FROM recordings x WHERE x.call_id=c.id) AS recordings,(SELECT max(score) FROM qa_reviews x WHERE x.call_id=c.id) AS score`+where+" ORDER BY c.id DESC LIMIT 50 OFFSET "+strconv.Itoa((page-1)*50), args...)
+		return
+	})
+	return M{"rows": rows, "total": total}, err
+}
+
+func (s *Server) callGet(r *http.Request, id *Ident) (any, error) {
+	n, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	out := M{}
+	var linked string
+	err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
+		ctx := r.Context()
+		var agent *int64
+		if err = tx.QueryRow(ctx, "SELECT linkedid,agent_id FROM calls WHERE id=$1", n).Scan(&linked, &agent); err != nil {
+			return
+		}
+		if !id.Can("calls.view") && (agent == nil || *agent != id.User) {
+			return forbidden()
+		}
+		if out["call"], err = db.One(ctx, tx, `SELECT c.*,k.name AS contact,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,(SELECT name FROM campaigns x WHERE x.id=c.campaign_id) AS campaign FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.id=$1`, n); err != nil {
+			return
+		}
+		if out["events"], err = db.List(ctx, tx, "SELECT type,detail,at FROM call_events WHERE call_id=$1 ORDER BY id", n); err != nil {
+			return
+		}
+		if out["reviews"], err = db.List(ctx, tx, "SELECT r.*,(SELECT name FROM users u WHERE u.id=r.reviewer_id) AS reviewer,q.name AS form,q.criteria FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.call_id=$1", n); err != nil {
+			return
+		}
+		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at FROM recordings WHERE call_id=$1 ORDER BY id", n)
+		return
+	})
+	if err != nil {
+		return nil, err
+	}
+	out["cel"] = []any{}
+	if linked != "" { // the call was found under this company's row-level security, so its channel events are ours too
+		out["cel"], err = db.List(r.Context(), s.DB.Sys, "SELECT eventtype,eventtime,channame,cid_num,exten,context,appname,peer,extra FROM cel WHERE linkedid=$1 ORDER BY eventtime,id LIMIT 500", linked)
+	}
+	return out, err
+}
+
+func (s *Server) recordingFile(r *http.Request, id *Ident) (string, error) {
+	n, err := pathID(r, "id")
+	if err != nil {
+		return "", err
+	}
+	var path, kind string
+	var agent, extUser *int64
+	err = s.tenant(r, id, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), "SELECT r.path,r.kind,c.agent_id,(SELECT user_id FROM extensions x WHERE x.id=r.extension_id) FROM recordings r JOIN calls c ON c.id=r.call_id WHERE r.id=$1", n).Scan(&path, &kind, &agent, &extUser)
+	})
+	if err != nil {
+		return "", err
+	}
+	if !id.Can("recordings.listen") && !(kind == "voicemail" && extUser != nil && *extUser == id.User) {
+		return "", forbidden()
+	}
+	return filepath.Join(s.Cfg.RecordingsDir, filepath.Clean("/"+path)), nil
+}
+
+func (s *Server) recordingAudio(r *http.Request, id *Ident) (any, error) {
+	p, err := s.recordingFile(r, id)
+	if err != nil {
+		return nil, err
+	}
+	fh, err := os.Open(p)
+	if err != nil {
+		return nil, &Err{404, "not_found", "The recording file is no longer stored.", ""}
+	}
+	s.audit(r, id, "played", "recordings", r.PathValue("id"), nil)
+	s.DB.Sys.Exec(r.Context(), "UPDATE recordings SET heard_at=coalesce(heard_at,now()) WHERE id=$1::text::bigint AND company_id=$2", r.PathValue("id"), id.Company)
+	return fileReply(func(w http.ResponseWriter, r *http.Request) {
+		defer fh.Close()
+		st, _ := fh.Stat()
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Cache-Control", "private, no-store")
+		http.ServeContent(w, r, "call.wav", st.ModTime(), fh)
+	}), nil
+}
+
+func (s *Server) recordingDelete(r *http.Request, id *Ident) (any, error) {
+	p, err := s.recordingFile(r, id)
+	if err != nil {
+		return nil, err
+	}
+	err = s.tenant(r, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(r.Context(), "DELETE FROM recordings WHERE id=$1::text::bigint", r.PathValue("id"))
+		return err
+	})
+	if err == nil {
+		os.Remove(p)
+		s.audit(r, id, "deleted", "recordings", r.PathValue("id"), nil)
+	}
+	return nil, err
+}
+
+func (s *Server) voicemails(r *http.Request, id *Ident) (any, error) {
+	var rows json.RawMessage
+	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
+		rows, err = db.List(r.Context(), tx, `SELECT r.id,r.seconds,r.heard_at,r.created_at,c.from_number,c.id AS call_id,k.name,x.number AS extension FROM recordings r JOIN calls c ON c.id=r.call_id LEFT JOIN contacts k ON k.id=c.contact_id LEFT JOIN extensions x ON x.id=r.extension_id
+			WHERE r.kind='voicemail' AND ($1 OR x.user_id=$2) ORDER BY r.id DESC LIMIT 100`, id.Can("recordings.listen"), id.User)
+		return
+	})
+	return rows, err
+}
+
+// ── audio files ──
+
+func (s *Server) audioUpload(r *http.Request, id *Ident) (any, error) {
+	r.Body = http.MaxBytesReader(nil, r.Body, 25<<20)
+	if r.ParseMultipartForm(4<<20) != nil {
+		return nil, bad("The file is too large. Use at most 25 MB.")
+	}
+	defer r.MultipartForm.RemoveAll()
+	fh, _, err := r.FormFile("file")
+	if err != nil {
+		return nil, badField("file", "Choose an audio file.")
+	}
+	defer fh.Close()
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" || len(name) > 200 {
+		return nil, badField("name", "Name is required.")
+	}
+	tmp, err := os.CreateTemp("", "sy-audio-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.Copy(tmp, fh)
+	tmp.Close()
+	if err != nil {
+		return nil, err
+	}
+	rel := filepath.Join("c"+itoa(id.Company), "up-"+secure.Token(12))
+	out := filepath.Join(s.Cfg.SoundsDir, rel+".wav")
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return nil, err
+	}
+	if err = s.Convert(r.Context(), tmp.Name(), out); err != nil {
+		return nil, badField("file", "This file could not be read as audio.")
+	}
+	return s.saveAudio(r, id, name, "upload", "", "", rel)
+}
+
+func (s *Server) saveAudio(r *http.Request, id *Ident, name, kind, text, lang, rel string) (any, error) {
+	var out json.RawMessage
+	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
+		out, err = db.One(r.Context(), tx, "WITH x AS (INSERT INTO audio_files(company_id,name,kind,tts_text,tts_lang,path,seconds) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,name,seconds) SELECT * FROM x", id.Company, name, kind, text, lang, rel, s.AudioSeconds(filepath.Join(s.Cfg.SoundsDir, rel+".wav")))
+		return
+	})
+	return out, err
+}
+
+func (s *Server) audioTTS(r *http.Request, id *Ident) (any, error) {
+	var in struct{ Name, Text, Lang string }
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Name == "" {
+		return nil, badField("name", "Name is required.")
+	}
+	p, err := s.PBX.TTS.Say(r.Context(), id.Company, in.Lang, in.Text)
+	if err != nil {
+		return nil, badField("text", "This text could not be spoken. Check the language.")
+	}
+	rel, _ := filepath.Rel(s.Cfg.SoundsDir, p)
+	return s.saveAudio(r, id, in.Name, "tts", in.Text, in.Lang, rel)
+}
+
+func (s *Server) audioPlay(r *http.Request, id *Ident) (any, error) {
+	n, err := pathID(r, "id")
+	if err != nil {
+		return nil, err
+	}
+	var rel string
+	if err = s.tenant(r, id, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), "SELECT path FROM audio_files WHERE id=$1", n).Scan(&rel)
+	}); err != nil {
+		return nil, err
+	}
+	return fileReply(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/wav")
+		http.ServeFile(w, r, filepath.Join(s.Cfg.SoundsDir, rel+".wav"))
+	}), nil
+}

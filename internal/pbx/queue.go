@@ -310,8 +310,12 @@ func (e *Engine) ring(ctx context.Context, c *Call, ps []*party, secs int) *part
 		ok bool
 	}
 	ch := make(chan res, len(ps))
+	hdr := map[string]string{"X-Call-Id": fmt.Sprint(c.ID)}
+	if c.Campaign != 0 { // the customer is already waiting, so the softphone answers by itself
+		hdr["X-Auto-Answer"] = "1"
+	}
 	for i, p := range ps {
-		p.leg = e.originate(origin{endpoint: "PJSIP/" + p.ext.Endpoint, callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: map[string]string{"X-Call-Id": fmt.Sprint(c.ID)}})
+		p.leg = e.originate(origin{endpoint: "PJSIP/" + p.ext.Endpoint, callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
 		go func() {
 			select {
 			case <-p.leg.up:

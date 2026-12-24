@@ -158,7 +158,7 @@ type Call struct {
 	hangupBy   string
 	monitors   map[int64]*monitor
 	answeredAt time.Time
-	disp       int64
+	pub        map[string]string // copy of Vars for the screens
 }
 
 type cmd struct {
@@ -238,7 +238,21 @@ func Norm(raw, country string) string {
 	return d
 }
 
+// publish makes the current values visible on the agent's screen. Only the call's own goroutine may use Vars directly.
+func (c *Call) publish() {
+	m := map[string]string{}
+	for k, v := range c.Vars {
+		if !strings.HasPrefix(k, "_") {
+			m[k] = v
+		}
+	}
+	c.mu.Lock()
+	c.pub = m
+	c.mu.Unlock()
+}
+
 func (c *Call) setStatus(e *Engine, s string) {
+	c.publish()
 	c.mu.Lock()
 	c.status = s
 	c.mu.Unlock()
@@ -287,7 +301,7 @@ func (e *Engine) view(c *Call) View {
 		un = a.Name
 	}
 	v := View{ID: c.ID, Dir: c.Dir, Source: c.Source, From: c.From, To: c.To, Phone: c.Outside(), Name: c.name, Contact: c.contact, Status: c.status, Queue: c.queue, QueueName: qn, User: c.user, UserName: un,
-		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Monitors: []int64{}, Vars: map[string]string{}}
+		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Monitors: []int64{}, Vars: c.pub}
 	if !c.queuedAt.IsZero() {
 		t := c.queuedAt
 		v.Queued = &t

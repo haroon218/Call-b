@@ -649,6 +649,11 @@ func (e *Engine) dialCustomer(o outbound) (*Call, error) {
 		c.mu.Lock()
 		c.result = "machine"
 		c.mu.Unlock()
+		if m := e.audio(c.Company, atoi(c.Vars["_machine_audio"])); m != "" && l.Alive() {
+			time.Sleep(1500 * time.Millisecond) // let the beep pass
+			e.play(l.ctx, l, []string{m}, "")
+			c.log(e, "voicemail_drop", nil)
+		}
 		e.finish(c, "system")
 		return c, nil
 	}
