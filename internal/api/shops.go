@@ -156,7 +156,10 @@ type chatOrder struct {
 	Ref, Name, Phone, Email, Address, City, Note, Payment, Currency string
 	Items                                                           []orderLine
 	Delivery, Total                                                 float64
+	Paid                                                            float64 // before the order reached the shop
 }
+
+func (o *chatOrder) allPaid() bool { return o.Paid > 0 && o.Paid >= o.Total-0.005 }
 
 // link is one way to talk to a shop.
 type shopLink interface {
@@ -166,6 +169,7 @@ type shopLink interface {
 	find(ctx context.Context, ref string, since time.Time) (*placed, error) // nil when the shop does not have it
 	status(ctx context.Context, ext string) (*placed, error)
 	cancel(ctx context.Context, ext string) error
+	paid(ctx context.Context, ext string, amount float64, cur string) error // everything is paid
 	hello(ctx context.Context) (name, currency string, err error)
 }
 
@@ -896,6 +900,10 @@ func (c shopify) order(ctx context.Context, o *chatOrder) (*placed, error) {
 	in := M{"lineItems": lines, "currency": o.Currency, "financialStatus": "PENDING", "note": strings.TrimSpace(o.Note + "\nOrdered in chat, " + o.Ref), "tags": []string{"chat", o.Ref}, "sourceIdentifier": o.Ref, "shippingAddress": addr, "billingAddress": addr,
 		"customAttributes": []M{{"key": "chat_reference", "value": o.Ref}, {"key": "payment", "value": first(o.Payment, "Cash on delivery")}},
 		"shippingLines":    []M{{"title": "Delivery", "priceSet": money(o.Delivery)}}}
+	if o.Paid > 0 {
+		in["financialStatus"] = map[bool]string{true: "PAID", false: "PARTIALLY_PAID"}[o.allPaid()]
+		in["transactions"] = []M{{"kind": "SALE", "status": "SUCCESS", "gateway": "Payment link", "amountSet": money(o.Paid)}}
+	}
 	if o.Email != "" {
 		in["email"] = o.Email
 	}
@@ -962,6 +970,19 @@ func (c shopify) cancel(ctx context.Context, ext string) error {
 		err = &shopErr{"Shopify: " + out.OrderCancel.Errors[0].Message, true}
 	}
 	return err
+}
+
+func (c shopify) paid(ctx context.Context, ext string, _ float64, _ string) error {
+	var out struct {
+		OrderMarkAsPaid struct{ UserErrors []struct{ Message string } }
+	}
+	if err := c.gql(ctx, "mutation($input:OrderMarkAsPaidInput!){orderMarkAsPaid(input:$input){userErrors{message}}}", M{"input": M{"id": gid("Order", ext)}}, &out); err != nil {
+		return err
+	}
+	if e := out.OrderMarkAsPaid.UserErrors; len(e) > 0 {
+		return &shopErr{"Shopify: " + e[0].Message, true}
+	}
+	return nil
 }
 
 func (c shopify) hello(ctx context.Context) (string, string, error) {
@@ -1152,8 +1173,8 @@ func (c woo) order(ctx context.Context, o *chatOrder) (*placed, error) {
 	}
 	var out wooPlaced
 	// "processing" takes the stock at once. Payment is on delivery unless the company chose something else.
-	_, err := c.call(ctx, "POST", "orders", M{"status": "processing", "set_paid": false, "currency": o.Currency, "payment_method": map[bool]string{true: "cod", false: "other"}[o.Payment == "" || strings.Contains(strings.ToLower(o.Payment), "cash")], "payment_method_title": first(o.Payment, "Cash on delivery"),
-		"billing": addr(true), "shipping": addr(false), "line_items": lines, "customer_note": o.Note, "shipping_lines": []M{{"method_id": "flat_rate", "method_title": "Delivery", "total": strconv.FormatFloat(o.Delivery, 'f', 2, 64)}}, "meta_data": []M{{"key": "chat_reference", "value": o.Ref}}}, &out)
+	_, err := c.call(ctx, "POST", "orders", M{"status": "processing", "set_paid": o.allPaid(), "currency": o.Currency, "payment_method": map[bool]string{true: "cod", false: "other"}[o.Payment == "" || strings.Contains(strings.ToLower(o.Payment), "cash")], "payment_method_title": first(o.Payment, "Cash on delivery"),
+		"billing": addr(true), "shipping": addr(false), "line_items": lines, "customer_note": strings.TrimSpace(o.Note + map[bool]string{true: "\nPaid in advance: " + cash(o.Paid, o.Currency)}[o.Paid > 0]), "shipping_lines": []M{{"method_id": "flat_rate", "method_title": "Delivery", "total": strconv.FormatFloat(o.Delivery, 'f', 2, 64)}}, "meta_data": []M{{"key": "chat_reference", "value": o.Ref}}}, &out)
 	if err != nil {
 		return nil, err
 	}
@@ -1197,6 +1218,11 @@ func (c woo) status(ctx context.Context, ext string) (*placed, error) {
 
 func (c woo) cancel(ctx context.Context, ext string) error {
 	_, err := c.call(ctx, "PUT", "orders/"+url.PathEscape(ext), M{"status": "cancelled"}, nil)
+	return err
+}
+
+func (c woo) paid(ctx context.Context, ext string, _ float64, _ string) error {
+	_, err := c.call(ctx, "PUT", "orders/"+url.PathEscape(ext), M{"set_paid": true}, nil)
 	return err
 }
 
@@ -1331,7 +1357,7 @@ func (c shopAPI) order(ctx context.Context, o *chatOrder) (*placed, error) {
 		lines = append(lines, M{"product_id": l.Product, "variant_id": l.Variant, "sku": l.SKU, "name": l.Name, "quantity": l.Qty, "price": l.Price})
 	}
 	var out apiPlaced
-	if _, err := c.call(ctx, "POST", "/orders", M{"reference": o.Ref, "customer": M{"name": o.Name, "phone": plus(o.Phone), "email": o.Email}, "address": M{"street": o.Address, "city": o.City}, "items": lines, "delivery": o.Delivery, "total": o.Total, "currency": o.Currency, "payment": o.Payment, "note": o.Note}, &out, o.Ref); err != nil {
+	if _, err := c.call(ctx, "POST", "/orders", M{"reference": o.Ref, "customer": M{"name": o.Name, "phone": plus(o.Phone), "email": o.Email}, "address": M{"street": o.Address, "city": o.City}, "items": lines, "delivery": o.Delivery, "total": o.Total, "paid": o.Paid, "currency": o.Currency, "payment": o.Payment, "note": o.Note}, &out, o.Ref); err != nil {
 		return nil, err
 	}
 	if out.ID == "" {
@@ -1353,6 +1379,14 @@ func (c shopAPI) status(ctx context.Context, ext string) (*placed, error) {
 
 func (c shopAPI) cancel(ctx context.Context, ext string) error {
 	_, err := c.call(ctx, "POST", "/orders/"+url.PathEscape(ext)+"/cancel", M{}, nil, "")
+	return err
+}
+
+func (c shopAPI) paid(ctx context.Context, ext string, amount float64, cur string) error {
+	code, err := c.call(ctx, "POST", "/orders/"+url.PathEscape(ext)+"/paid", M{"paid": amount, "currency": cur}, nil, "")
+	if code == 404 || code == 405 { // a shop that does not want to know
+		return nil
+	}
 	return err
 }
 

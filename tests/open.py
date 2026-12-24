@@ -69,7 +69,7 @@ def t_knowledge():
     ok(k, "DELETE", f"/knowledge/{r}"); assert v1(k, "DELETE", f"/knowledge/{r}")[0] == 404 and not ok(k, "POST", "/knowledge/search", {"q": "zebralamp" + U})["results"]; assert v1(k, "PUT", "/knowledge/x", {"title": "", "text": "x"})[0] == 400
 
 def t_data():
-    k = key("data"); sets = ok(k, "GET", "/data")["data"]; assert len(sets) == 13, len(sets)
+    k = key("data"); sets = ok(k, "GET", "/data")["data"]; assert len(sets) == 14, len(sets)
     for s in sets:
         r = ok(k, "GET", f"/data/{s['key']}?limit=2"); assert not r["rows"] or set(r["rows"][0]) == {c["name"] for c in s["columns"]}, s["key"]
         if r["next"]: assert all(x["id"] > r["next"] for x in ok(k, "GET", f"/data/{s['key']}?limit=2&after={r['next']}")["rows"]), s["key"]
@@ -107,7 +107,7 @@ def t_rights():
         cv, ms, ct, gp, po = (sql(f"SELECT max(id) FROM {t} WHERE company_id=1") for t in ("conversations", "messages", "contacts", "segments", "posts"))
         for m, p in (("GET", f"/conversations/{cv}"), ("PATCH", f"/conversations/{cv}"), ("GET", f"/conversations/{cv}/messages"), ("GET", f"/messages/{ms}"), ("GET", f"/contacts/{ct}"), ("POST", f"/contacts/{ct}/offers"), ("GET", f"/groups/{gp}/contacts"), ("GET", f"/posts/{po}"), ("DELETE", f"/posts/{po}"), ("POST", f"/comments/{ms}/reply")): c, b = v1(o, m, p, {"on": False, "text": "x"} if m != "GET" else None); assert c == 404, (m, p, c, b)
         assert v1(o, "POST", f"/contacts/{ct}/tags", {"add": ["x"]})[0] == 404 and v1(o, "POST", "/messages", {"conversation_id": int(cv), "text": "x"})[0] == 400 and v1(o, "POST", "/messages", {"to": "923001234567", "account_id": WA, "text": "x"})[0] == 400
-        assert v1(o, "GET", "/knowledge")[1]["code"] == "module" and {x["key"] for x in ok(o, "GET", "/data")["data"]} == {"contacts", "conversations", "messages", "comments", "leads", "ads", "posts", "broadcasts", "chat_orders", "form_answers"} and v1(o, "GET", "/data/calls")[0] == 404
+        assert v1(o, "GET", "/knowledge")[1]["code"] == "module" and {x["key"] for x in ok(o, "GET", "/data")["data"]} == {"contacts", "conversations", "messages", "comments", "leads", "ads", "posts", "broadcasts", "chat_orders", "payments", "form_answers"} and v1(o, "GET", "/data/calls")[0] == 404
         assert {e["name"].split(".")[0] for e in ok(o, "GET", "/events")["events"]}.isdisjoint({"call", "order", "deal"})
     finally: sql(f"UPDATE companies SET modules=ARRAY(SELECT json_array_elements_text('{had}')) WHERE id=2; DELETE FROM api_keys WHERE name='Open other'")
     d = json.loads(http_("GET", "/v1/openapi.json")[1]); assert d["openapi"] == "3.0.3" and len(d["paths"]) > 30; g = api("admin", "GET", "/open/guide"); assert len(g["calls"]) == sum(len(x) for x in d["paths"].values()); assert api("ayesha", "GET", "/open/guide", ok=False)[0] == 403

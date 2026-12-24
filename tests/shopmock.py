@@ -76,6 +76,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return 200, order(old or make("plain", b["reference"], [(i["product_id"], i["variant_id"], i["quantity"]) for i in b["items"]], b))
         o = S["plain"]["orders"].get(p[1])
         if not o: return 404, {"message": "no order"}
+        if p[2:] == ["paid"]: o["paid"] = b["paid"]; return 200, {}
         if p[2:] == ["cancel"]:
             if o["status"] in ("sent", "done"): return 409, {"message": "it is on the way"}
             o["status"] = "cancelled"
@@ -100,7 +101,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return 201, order(make("woo", b["meta_data"][0]["value"], [(str(l["product_id"]), str(l.get("variation_id", "")), l["quantity"]) for l in b["line_items"]], b))
         o = S["woo"]["orders"].get(p[1])
         if not o: return 404, {"message": "Invalid ID."}
-        if self.command == "PUT": o["status"] = {"cancelled": "cancelled"}[b["status"]]
+        if self.command == "PUT" and "set_paid" in b: o["paid"] = b["set_paid"]
+        elif self.command == "PUT": o["status"] = {"cancelled": "cancelled"}[b["status"]]
         return 200, order(o)
     # ── Shopify
     def shopify(self, path, q, b):
@@ -124,6 +126,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if not all(re.match(r"gid://shopify/ProductVariant/\d+$", l.get("variantId", "")) for l in o["lineItems"]): return 200, {"errors": [{"message": "Variable $order was provided invalid value"}]}
             try: return d(orderCreate={"order": order(make("shopify", ref, [(None, l["variantId"].split("/")[-1], l["quantity"]) for l in o["lineItems"]], o)), "userErrors": []})
             except Stop as e: return d(orderCreate={"order": None, "userErrors": [{"field": ["order", "lineItems"], "message": str(e)}]})
+        if "orderMarkAsPaid(" in t: S["shopify"]["orders"][v["input"]["id"].split("/")[-1]]["paid"] = True; return d(orderMarkAsPaid={"userErrors": []})
         if "orderCancel(" in t: S["shopify"]["orders"][v["id"].split("/")[-1]]["status"] = "cancelled"; return d(orderCancel={"orderCancelUserErrors": []})
         if "orders(" in t: r = v["q"].split("'")[1]; return d(orders={"nodes": [order(o) for o in S["shopify"]["orders"].values() if o["ref"] == r]})
         if "order(id" in t: o = S["shopify"]["orders"].get(v["id"].split("/")[-1]); return d(order=order(o) if o else None)

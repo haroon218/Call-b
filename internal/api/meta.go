@@ -1264,6 +1264,9 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 			}()
 		}
 	}
+	if kind == "dm" && msg != 0 && (mkind == "image" || mkind == "document") {
+		s.receipt(ctx, a, conv, msg)
+	}
 	if kind == "comment" {
 		if s.autoHide(ctx, a, text, ext) {
 			return nil

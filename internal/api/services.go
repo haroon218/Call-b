@@ -181,11 +181,23 @@ type service struct {
 	Notify                                    *int64
 	Zone                                      string
 	Modules                                   []string
+	Pay                                       string // no, choice, always
+	PayAnswers                                []string
+	PayMethods                                []int64
+	PayPart                                   int
+	PayFixed                                  float64
+	PayFirst                                  bool
+	PayMinutes, PayRemind                     int
+	PayText, PaidText                         string
+}
+
+func (svc *service) doneText() string {
+	return first(svc.Done, map[string]string{"order": "Thank you! Your order {{number}} is placed.", "booking": "Thank you! You are booked for {{day}} at {{time}}. Your number is {{number}}."}[svc.Kind], "Thank you! We have your request. Your number is {{number}}.")
 }
 
 func (s *Server) services(ctx context.Context, where string, args ...any) ([]service, error) {
 	rows, err := s.DB.Sys.Query(ctx, `SELECT s.id,s.company_id,s.name,s.kind,s.about,s.fields,s.shop_ids::bigint[],s.min_amount::float8,s.max_amount::float8,s.max_qty,s.max_open,s.confirm,s.confirm_text,s.yes_label,s.no_label,s.done_text,s.schedule_id,s.slot_minutes,s.slot_places,s.slot_days,s.notice_minutes,s.cancel_minutes,
-		s.action_id,s.call_confirm AND 'robocall'=ANY(c.modules),s.call_first,s.script_id,s.updates,s.tag,s.make_deal AND 'crm'=ANY(c.modules),s.make_ticket AND 'crm'=ANY(c.modules),s.notify_user_id,c.timezone,c.modules FROM chat_services s JOIN companies c ON c.id=s.company_id AND 'meta'=ANY(c.modules) WHERE `+where, args...)
+		s.action_id,s.call_confirm AND 'robocall'=ANY(c.modules),s.call_first,s.script_id,s.updates,s.tag,s.make_deal AND 'crm'=ANY(c.modules),s.make_ticket AND 'crm'=ANY(c.modules),s.notify_user_id,c.timezone,c.modules,s.pay,s.pay_answers,s.pay_method_ids::bigint[],s.pay_part,s.pay_fixed::float8,s.pay_first,s.pay_minutes,s.pay_remind,s.pay_text,s.paid_text FROM chat_services s JOIN companies c ON c.id=s.company_id AND 'meta'=ANY(c.modules) WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -631,9 +643,21 @@ func (s *Server) finish(ctx context.Context, a *metaAccount, c *conv, svc *servi
 		phone = c.peer
 	}
 	name := first(d.Data["name"], c.name)
-	push, callIt := "", svc.Call && phone != ""
+	pays := by != "test" && svc.pays(d.Data) && svc.due(&madeOrder{Amount: d.Total, Currency: d.Currency}) > 0
+	if pays { // without a way to pay the order goes on as usual
+		cur := d.Currency
+		if cur == "" {
+			s.DB.Sys.QueryRow(ctx, "SELECT billing_currency FROM companies WHERE id=$1", a.Company).Scan(&cur)
+		}
+		l, e := s.ways(ctx, a.Company, svc.PayMethods, cur)
+		if pays = e == nil && len(l) > 0; !pays {
+			s.Hub.ToPerm(a.Company, "inbox.reply", "notice", M{"text": "“" + svc.Name + "” has no way to pay in " + cur + ", so no link was sent.", "conversation_id": c.id, "kind": "error"})
+		}
+	}
+	// Who pays in advance has confirmed enough and is not called.
+	push, callIt := "", svc.Call && phone != "" && !(pays && svc.PayFirst)
 	if svc.Kind == "order" && d.shop != nil && d.shop.Platform != "list" && d.shop.Send || svc.Action != nil {
-		push = map[bool]string{true: "held", false: "waiting"}[callIt && svc.CallFirst]
+		push = map[bool]string{true: "held", false: "waiting"}[callIt && svc.CallFirst || pays && svc.PayFirst]
 	}
 	items, _ := json.Marshal(d.Items)
 	if d.Items == nil {
@@ -699,8 +723,13 @@ func (s *Server) finish(ctx context.Context, a *metaAccount, c *conv, svc *servi
 	if e != nil {
 		return id, false, e
 	}
-	if by != "test" {
-		s.post(ctx, a, c, content{Text: o.fill(first(svc.Done, map[string]string{"order": "Thank you! Your order {{number}} is placed.", "booking": "Thank you! You are booked for {{day}} at {{time}}. Your number is {{number}}."}[svc.Kind], "Thank you! We have your request. Your number is {{number}}."))}, "", null(user))
+	if by != "test" && !(pays && svc.PayFirst) {
+		s.post(ctx, a, c, content{Text: o.fill(svc.doneText())}, "", null(user))
+	}
+	if pays && !s.payFor(ctx, a, c, svc, o, user) && svc.PayFirst { // no link could be made, so the order must not wait for ever
+		s.DB.Sys.Exec(ctx, "UPDATE chat_orders SET push='waiting',push_at=now() WHERE id=$1 AND push='held'", id)
+		s.wakePush()
+		s.post(ctx, a, c, content{Text: o.fill(svc.doneText())}, "", null(user))
 	}
 	ev := M{"order_id": id, "conversation_id": c.id, "contact_id": c.contact, "name": name, "phone": phone, "items": d.Items, "amount": d.Total, "currency": d.Currency, "note": d.Data["note"], "service": svc.Name, "kind": svc.Kind, "answers": d.Data, "number": o.Number(), "delivery": d.Delivery}
 	what := map[string]string{"order": "ordered for " + cash(d.Total, d.Currency), "booking": "booked " + d.Data["day"] + " " + d.Data["time"]}[svc.Kind]
@@ -849,6 +878,8 @@ type madeOrder struct {
 	Starts                                             *time.Time
 	Created                                            time.Time
 	Zone                                               string
+	Paid                                               float64
+	PayState                                           string // of the last payment that was asked for
 }
 
 func (o *madeOrder) Number() string { return first(o.ExtNo, "C"+itoa(o.ID)) }
@@ -874,7 +905,7 @@ func (o *madeOrder) fill(t string) string {
 	return strings.TrimSpace(flow.Fill(t, m))
 }
 
-const madeCols = `SELECT o.id,o.company_id,o.conversation_id,o.contact_id,o.service_id,o.shop_id,o.kind,o.name,o.phone,o.currency,o.status,o.push,o.external_id,o.external_number,o.external_url,o.tracking,o.tracking_url,coalesce(s.name,'Order'),coalesce(a.channel,''),o.amount::float8,o.delivery::float8,o.items,o.data,o.starts_at,o.created_at,c.timezone
+const madeCols = `SELECT o.id,o.company_id,o.conversation_id,o.contact_id,o.service_id,o.shop_id,o.kind,o.name,o.phone,o.currency,o.status,o.push,o.external_id,o.external_number,o.external_url,o.tracking,o.tracking_url,coalesce(s.name,'Order'),coalesce(a.channel,''),o.amount::float8,o.delivery::float8,o.items,o.data,o.starts_at,o.created_at,c.timezone,o.paid::float8,coalesce((SELECT p.status FROM payments p WHERE p.order_id=o.id ORDER BY p.id DESC LIMIT 1),'')
 	FROM chat_orders o JOIN companies c ON c.id=o.company_id LEFT JOIN chat_services s ON s.id=o.service_id LEFT JOIN conversations v ON v.id=o.conversation_id LEFT JOIN meta_accounts a ON a.id=v.account_id WHERE `
 
 func (s *Server) chatOrdersBy(ctx context.Context, where string, args ...any) ([]madeOrder, error) {
@@ -884,7 +915,7 @@ func (s *Server) chatOrdersBy(ctx context.Context, where string, args ...any) ([
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (o madeOrder, err error) {
 		var items, data []byte
-		if err = r.Scan(&o.ID, &o.Company, &o.Conv, &o.Contact, &o.Service, &o.Shop, &o.Kind, &o.Name, &o.Phone, &o.Currency, &o.Status, &o.Push, &o.Ext, &o.ExtNo, &o.URL, &o.Track, &o.TrackURL, &o.SvcName, &o.Channel, &o.Amount, &o.Delivery, &items, &data, &o.Starts, &o.Created, &o.Zone); err == nil {
+		if err = r.Scan(&o.ID, &o.Company, &o.Conv, &o.Contact, &o.Service, &o.Shop, &o.Kind, &o.Name, &o.Phone, &o.Currency, &o.Status, &o.Push, &o.Ext, &o.ExtNo, &o.URL, &o.Track, &o.TrackURL, &o.SvcName, &o.Channel, &o.Amount, &o.Delivery, &items, &data, &o.Starts, &o.Created, &o.Zone, &o.Paid, &o.PayState); err == nil {
 			json.Unmarshal(items, &o.Items) // carts from WhatsApp have other rows, that is fine
 			json.Unmarshal(data, &o.Data)
 		}
@@ -992,6 +1023,13 @@ func (s *Server) cancelOrder(ctx context.Context, o *madeOrder, by string) error
 		return nil
 	}
 	s.giveBack(ctx, o)
+	if t, e := s.DB.Sys.Exec(ctx, "UPDATE payments SET status='cancelled' WHERE order_id=$1 AND status IN ('open','check')", o.ID); e == nil && t.RowsAffected() > 0 {
+		s.changed("payments", o.Company)
+	}
+	if o.Paid > 0 {
+		s.DB.Sys.Exec(ctx, "UPDATE payments SET problem='The order was cancelled. Give the money back.' WHERE order_id=$1 AND status='paid'", o.ID)
+		s.Hub.ToPerm(o.Company, "payments.view", "notice", M{"text": o.Number() + " was cancelled, but " + cash(o.Paid, o.Currency) + " is paid. Give the money back.", "conversation_id": o.Conv})
+	}
 	if by != "call" {
 		s.stopOrder(ctx, o.Company, nil, 0, "chat-"+itoa(o.ID))
 	}
@@ -1039,7 +1077,7 @@ func (s *Server) pushOne(ctx context.Context, id int64, most time.Duration) {
 	defer stop()
 	p, err := s.pushTo(c, o, tries)
 	if err == nil {
-		s.DB.Sys.Exec(ctx, "UPDATE chat_orders SET push='done',push_error='',external_id=$2,external_number=$3,external_url=$4,checked_at=now(),status=CASE WHEN status='new' THEN 'accepted' ELSE status END WHERE id=$1", id, p.ID, p.Number, p.URL)
+		s.DB.Sys.Exec(ctx, "UPDATE chat_orders SET push='done',push_error='',external_id=$2,external_number=$3,external_url=$4,checked_at=now(),paid_told=$5,status=CASE WHEN status='new' THEN 'accepted' ELSE status END WHERE id=$1", id, p.ID, p.Number, p.URL, o.Paid)
 		s.changed("chat_orders", o.Company)
 		return
 	}
@@ -1085,7 +1123,7 @@ func (s *Server) pushTo(ctx context.Context, o *madeOrder, tries int) (*placed, 
 			}
 		}
 		var err error
-		if p, err = l.order(ctx, &chatOrder{Ref: o.ref(), Name: first(o.Name, "Customer"), Phone: o.Phone, Email: o.Data["email"], Address: o.Data["address"], City: o.Data["city"], Note: s.orderNote(ctx, o), Payment: o.Data["payment"], Currency: o.Currency, Items: o.Items, Delivery: o.Delivery, Total: o.Amount}); err != nil {
+		if p, err = l.order(ctx, &chatOrder{Ref: o.ref(), Name: first(o.Name, "Customer"), Phone: o.Phone, Email: o.Data["email"], Address: o.Data["address"], City: o.Data["city"], Note: s.orderNote(ctx, o), Payment: o.Data["payment"], Currency: o.Currency, Items: o.Items, Delivery: o.Delivery, Total: o.Amount, Paid: o.Paid}); err != nil {
 			return nil, err
 		}
 	}
@@ -1351,7 +1389,7 @@ func (s *Server) serviceRoutes() {
 		var orders json.RawMessage
 		err = s.tenant(r, id, func(tx pgx.Tx) error {
 			var e error
-			orders, e = db.List(ctx, tx, "SELECT o.id,o.kind,o.items,o.data,o.amount,o.currency,o.status,o.push,o.push_error,o.starts_at,o.created_at,coalesce(nullif(o.external_number,''),'C'||o.id) AS number,o.external_url,o.tracking,o.tracking_url,coalesce(s.name,CASE WHEN o.data='{}' THEN 'Cart from WhatsApp' ELSE 'Deleted service' END) AS service FROM chat_orders o LEFT JOIN chat_services s ON s.id=o.service_id WHERE o.conversation_id=$1 OR o.contact_id=$2 ORDER BY o.id DESC LIMIT 20", c.id, c.contact)
+			orders, e = db.List(ctx, tx, "SELECT o.id,o.kind,o.items,o.data,o.amount,o.currency,o.status,o.push,o.push_error,o.starts_at,o.created_at,coalesce(nullif(o.external_number,''),'C'||o.id) AS number,o.external_url,o.tracking,o.tracking_url,o.paid,(SELECT p.status FROM payments p WHERE p.order_id=o.id ORDER BY p.id DESC LIMIT 1) AS pay_state,coalesce(s.name,CASE WHEN o.data='{}' THEN 'Cart from WhatsApp' ELSE 'Deleted service' END) AS service FROM chat_orders o LEFT JOIN chat_services s ON s.id=o.service_id WHERE o.conversation_id=$1 OR o.contact_id=$2 ORDER BY o.id DESC LIMIT 20", c.id, c.contact)
 			return e
 		})
 		known := M{"name": c.name}

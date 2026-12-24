@@ -11,6 +11,7 @@ Every request has `Authorization: Bearer <key>`. Everything is JSON in UTF-8. Pr
 | `POST /orders` | Makes an order. |
 | `GET /orders/{id}` | How the order is getting on. |
 | `POST /orders/{id}/cancel` | Cancels it. Answer 409 when it is too late. |
+| `POST /orders/{id}/paid` | Optional. The customer paid everything after the order was made: `{"paid": 1300, "currency": "PKR"}`. Answer 404 when you do not need it. |
 
 ## Products
 
@@ -31,7 +32,7 @@ Needed are `id`, `name` and `price`. Leave `stock` out when you do not count it.
 {"reference": "C1042", "customer": {"name": "Rabia Khan", "phone": "+923005551000", "email": ""},
  "address": {"street": "5 Mall Road", "city": "Lahore"},
  "items": [{"product_id": "101", "variant_id": "1011", "sku": "SH-M-B", "name": "Cotton shirt (M / Blue)", "quantity": 2, "price": 2500}],
- "delivery": 100, "total": 5100, "currency": "PKR", "payment": "Cash on delivery", "note": ""}
+ "delivery": 100, "total": 5100, "paid": 0, "currency": "PKR", "payment": "Cash on delivery", "note": ""}
 ```
 
 Answer:

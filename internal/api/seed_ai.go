@@ -225,6 +225,13 @@ func seedSelling(co, agent int64, contacts []int64, ins func(string, ...any) int
 	order := ins("INSERT INTO chat_services(company_id,name,kind,about,fields,shop_ids,cancel_minutes,remind_minutes,remind_text,updates) VALUES($1,'Order','order','When the customer wants to buy something.',$2,ARRAY[$3::int],60,60,'Hi {{name}}, your order is almost done. Shall I finish it for you?',$4)", co,
 		js([]serviceField{ask("name", "Name", "text", true), ask("phone", "Phone", "phone", true), ask("address", "Address", "text", true), ask("city", "City", "text", true), ask("payment", "Payment", "choice", true, "Cash on delivery", "Bank transfer")}), shop,
 		js([]M{{"status": "sent", "text": "Good news, {{name}}! Your order {{number}} is on its way. {{tracking}}", "template_id": 0}}))
+	bank := ins("INSERT INTO pay_methods(company_id,name,kind,details,hint,last_at) VALUES($1,'Bank transfer','transfer',$2,'Usually confirmed within an hour.',now())", co, "Demo Bank\nNorthwind Living\nPK00 DEMO 0000 0000 0000")
+	run("UPDATE chat_services SET pay='choice',pay_answers='{Bank transfer}',pay_first=false,pay_part=50 WHERE id=$1", order)
+	for i := range min(9, len(contacts)) {
+		run(`INSERT INTO payments(company_id,code,contact_id,name,phone,about,amount,currency,status,method_id,reference,paid_by,opened_at,paid_at,expires_at,created_at) SELECT $1,$3,c.id,c.name,c.phone_norm,$4,$5,'PKR',$6,CASE WHEN $6 IN ('paid','check') THEN $7::bigint END,$8,CASE WHEN $6='paid' THEN 'Bilal' ELSE '' END,
+			CASE WHEN $6<>'open' THEN now()-make_interval(hours=>$9) END,CASE WHEN $6='paid' THEN now()-make_interval(hours=>$9-1) END,now()+interval '1 day',now()-make_interval(hours=>$9,mins=>25) FROM contacts c WHERE c.id=$2`,
+			co, contacts[(i*3+1)%len(contacts)], shortCode()+shortCode(), []string{"Repair of the sofa", "Half in advance, corner sofa", "Delivery to Karachi"}[i%3], 3500+i*2150, []string{"paid", "open", "paid", "check", "paid", "expired"}[i%6], bank, []string{"FT-20418", "", "FT-20455", "FT-20479", "FT-20502", ""}[i%6], 3+i*21)
+	}
 	visit := ins(`INSERT INTO chat_services(company_id,name,kind,about,fields,schedule_id,slot_minutes,slot_places,cancel_minutes) VALUES($1,'Showroom visit','booking','When the customer wants to see the furniture.',$2,(SELECT id FROM schedules WHERE company_id=$1 ORDER BY id LIMIT 1),30,2,43200)`, co,
 		js([]serviceField{ask("name", "Name", "text", true), ask("phone", "Phone", "phone", true), ask("day", "Day", "date", true), ask("time", "Time", "time", true), ask("", "Interested in", "text", false)}))
 	run("UPDATE ai_agents SET topic='Furniture, lamps and showroom visits',service_ids=ARRAY[$2::int,$3::int],shop_ids=ARRAY[$4::int] WHERE id=$1", agent, order, visit, shop)

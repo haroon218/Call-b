@@ -65,9 +65,10 @@ def think(b):
         if "Everything is there" in t: return say("Please check this.")
         pr = re.search(r"Problems: (.*)", t); mi = re.search(r"Still missing: (.*)\. Ask", t)
         return say(((pr[1] + " ") if pr else "") + ("Please tell me: " + mi[1] + "?" if mi else ""))
-    if turn and turn[-1] in ("my_requests", "cancel_request", "show_pictures") or turn and turn[-1].startswith("free_times"): return say(out())
+    if turn and turn[-1] in ("my_requests", "cancel_request", "payment_link", "show_pictures") or turn and turn[-1].startswith("free_times"): return say(out())
     m = re.search(r"cancel (\w+)", ask)
     if m and "cancel_request" in tools: return use("cancel_request", number=m[1].upper(), reason="")
+    if "how can i pay" in ask and "payment_link" in tools: return use("payment_link", number="")
     if "where is my" in ask and "my_requests" in tools: return use("my_requests")
     m = re.search(r"free on ([\d-]+)", ask); ft = [t for t in tools if t.startswith("free_times")]
     if m and ft: return use(ft[0], day=m[1])

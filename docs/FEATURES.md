@@ -87,6 +87,7 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | AI | Any AI service: Claude, OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure or your own server; a backup model, a model for each agent, own accounts of a company | ✅ |
 | AI | Voice messages: understood, written out in the inbox, and answered by voice when you want it | ✅ |
 | AI | Test chat, open questions, sources of each answer, summary, translation, limits and prices for each company | ✅ |
+| Payments | Links to pay in the chat, from the CRM or the API: card services, any other service without new code, bank transfer with receipt; orders can wait for the money | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
 | WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |
 | Chat sales | Shops: Shopify, WooCommerce, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |

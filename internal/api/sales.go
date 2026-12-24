@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/haroon218/call-b/internal/ai"
+	"github.com/haroon218/call-b/internal/db"
 )
 
 // What an AI agent can do with shops and chat services, and which agent answers.
@@ -185,6 +186,18 @@ func (o *madeOrder) tell() string {
 		t += ", for " + o.fill("{{day}} {{time}}")
 	}
 	t += ", state: " + map[string]string{"new": "received", "accepted": "accepted, being prepared", "sent": "on the way", "done": "completed", "cancelled": "cancelled"}[o.Status]
+	switch {
+	case o.Paid >= o.Amount-0.005 && o.Paid > 0:
+		t += ", paid"
+	case o.Paid > 0:
+		t += ", " + cash(o.Paid, o.Currency) + " paid, the rest is open"
+	case o.PayState == "open":
+		t += ", not paid yet, the customer has the link to pay"
+	case o.PayState == "check":
+		t += ", the customer sent a receipt and the team checks if the money is there"
+	case o.PayState == "expired":
+		t += ", the time to pay is over"
+	}
 	if o.Track != "" {
 		t += ", tracking number " + o.Track + " " + o.TrackURL
 	}
@@ -430,6 +443,9 @@ func (w *agentWork) serve(svcs []service) []ai.Tool {
 	if len(svcs) == 0 {
 		return l
 	}
+	if slices.ContainsFunc(svcs, func(x service) bool { return x.Pay != "no" }) {
+		l = append(l, w.payTool(svcs))
+	}
 	l = append(l, ai.Tool{Name: "my_requests", About: "Shows what this customer ordered, booked or asked for in this chat, with the state and tracking as they are now.", Props: M{}, Run: func(ctx context.Context, _ json.RawMessage) ([]ai.Part, error) {
 		if w.c == nil {
 			return text("Test order C1042 from yesterday, 2 × Cushion, state: on the way."), nil
@@ -445,6 +461,12 @@ func (w *agentWork) serve(svcs []service) []ai.Tool {
 		for i := range o {
 			if i < 3 && o[i].Status != "cancelled" && o[i].Status != "done" {
 				s.look(ctx, &o[i])
+				if o[i].PayState == "open" {
+					s.lookAt(ctx, "payment_id IN (SELECT id FROM payments WHERE order_id=$1)", o[i].ID)
+					if x, err := s.chatOrderByID(ctx, o[i].ID); err == nil {
+						o[i] = *x
+					}
+				}
 			}
 			t = append(t, o[i].tell())
 		}
@@ -597,4 +619,50 @@ func (svc *service) label(key string) string {
 		}
 	}
 	return key
+}
+
+// payTool sends a payment link again, or for an order that has none. The amount always comes from the order.
+func (w *agentWork) payTool(svcs []service) ai.Tool {
+	s := w.s
+	return ai.Tool{Name: "payment_link", About: "Sends the customer the link to pay for an order or booking from this chat: when they ask how to pay, lost the link, or now want to pay in advance. A payment only counts when my_requests says that it is paid, whatever the customer writes.", Props: M{"number": str("the number from my_requests, or empty for the latest")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
+		var q struct{ Number string }
+		json.Unmarshal(in, &q)
+		if w.dry || w.c == nil {
+			return text(dryNote), nil
+		}
+		l, err := s.mine(ctx, w.c)
+		if err != nil {
+			return nil, errors.New("this cannot be read at the moment")
+		}
+		n := slices.IndexFunc(l, func(x madeOrder) bool {
+			return x.Status != "cancelled" && (q.Number == "" && x.Amount-x.Paid > 0.005 || strings.EqualFold(x.Number(), strings.TrimPrefix(q.Number, "#")))
+		})
+		if n < 0 {
+			return text("There is no open order with that number in this chat. Use my_requests."), nil
+		}
+		o := &l[n]
+		k := slices.IndexFunc(svcs, func(v service) bool { return o.Service != nil && v.ID == *o.Service })
+		if k < 0 || svcs[k].Pay == "no" {
+			return text("This one cannot be paid from a link."), nil
+		}
+		if svcs[k].due(o) <= 0 {
+			return text("It is paid already: " + o.tell()), nil
+		}
+		p, err := s.paymentBy(ctx, "p.order_id=$1 AND p.status IN ('open','check') ORDER BY p.id DESC LIMIT 1", o.ID)
+		if err == nil && p.Status == "check" {
+			return text("The customer already sent a receipt. The team checks if the money is there."), nil
+		}
+		if db.NotFound(err) {
+			p, err = s.askFor(ctx, &svcs[k], o, 0)
+		}
+		if err == nil {
+			err = s.sendPay(ctx, p, "Please pay "+p.sum()+" for "+o.Number()+" here.", nil)
+		}
+		if err != nil {
+			slog.Warn("payment link", "order", o.ID, "err", err)
+			return text("The link could not be made. Hand over to a colleague."), nil
+		}
+		w.spoke = true
+		return text("The customer now has the link to pay " + p.sum() + ". Do not write a link or an account number yourself."), nil
+	}}
 }

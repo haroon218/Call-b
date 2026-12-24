@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "payments": "meta|crm", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -72,6 +72,12 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		chatSalesReport(sp, one, list, grid)
 	case "whatsapp":
 		whatsappReport(sp, one, list)
+	case "payments":
+		const in = "p.created_at>=$1 AND p.created_at<$2"
+		one("totals", "SELECT count(*) AS asked,count(*) FILTER (WHERE status IN ('paid','returned')) AS paid,count(*) FILTER (WHERE opened_at IS NOT NULL) AS opened,count(*) FILTER (WHERE status='check') AS checking,count(*) FILTER (WHERE status='open') AS open,count(*) FILTER (WHERE status='expired') AS expired,coalesce(sum(amount) FILTER (WHERE status='paid' AND currency=$3),0)::float8 AS amount,coalesce(sum(amount) FILTER (WHERE status IN ('open','check') AND currency=$3),0)::float8 AS waiting,coalesce(sum(amount) FILTER (WHERE status='returned' AND currency=$3),0)::float8 AS returned,coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM paid_at-created_at)/60) FILTER (WHERE paid_at IS NOT NULL),0)::float8 AS minutes,$3::text AS currency FROM payments p WHERE "+in, sp.from, sp.to, sp.cur)
+		list("series", "SELECT to_char(d,'YYYY-MM-DD') AS t,count(p.id) FILTER (WHERE p.status IN ('paid','returned')) AS paid,count(p.id) FILTER (WHERE p.status NOT IN ('paid','returned')) AS unpaid FROM generate_series(($1::timestamptz AT TIME ZONE $3)::date,(($2::timestamptz-interval '1 second') AT TIME ZONE $3)::date,interval '1 day') d LEFT JOIN payments p ON (p.created_at AT TIME ZONE $3)::date=d::date AND "+in+" GROUP BY d ORDER BY d", sp.from, sp.to, sp.tz)
+		list("methods", "SELECT coalesce(m.name,'Deleted') AS name,p.currency,count(*) AS n,sum(p.amount)::float8 AS amount FROM payments p LEFT JOIN pay_methods m ON m.id=p.method_id WHERE p.status='paid' AND p.paid_at>=$1 AND p.paid_at<$2 GROUP BY 1,2 ORDER BY amount DESC", sp.from, sp.to)
+		list("people", "SELECT coalesce(u.name,'Automatic') AS name,count(*) AS asked,count(*) FILTER (WHERE p.status IN ('paid','returned')) AS paid,coalesce(sum(p.amount) FILTER (WHERE p.status='paid' AND p.currency=$3),0)::float8 AS amount FROM payments p LEFT JOIN users u ON u.id=p.user_id WHERE "+in+" GROUP BY 1 ORDER BY asked DESC", sp.from, sp.to, sp.cur)
 	case "lines":
 		one("totals", "SELECT count(*) AS calls,count(*) FILTER (WHERE direction='inbound') AS inbound,count(*) FILTER (WHERE direction='outbound') AS outbound,count(*) FILTER (WHERE direction='outbound' AND answered_at IS NOT NULL) AS out_answered,count(*) FILTER (WHERE direction='outbound' AND result IN ('failed','bad_number')) AS out_failed FROM calls c WHERE direction<>'internal' AND"+w, sp.from, sp.to)
 		list("series", calls("count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound"), sp.from, sp.to, sp.tz)

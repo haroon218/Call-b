@@ -70,7 +70,7 @@ func init() {
 
 type aiInput struct{ Name, About string }
 
-var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "pass_to"}
+var ownTools = []string{"search_knowledge", "hand_over", "note_open_question", "find_orders", "save_details", "add_tag", "open_ticket", "open_deal", "show_products", "find_products", "show_pictures", "free_times", "my_requests", "cancel_request", "payment_link", "track_parcel", "pass_to"}
 
 func (s *Server) aiRoutes() {
 	h := s.handle

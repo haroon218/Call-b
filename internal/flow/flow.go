@@ -576,6 +576,9 @@ func Pick(doc any, path string) string {
 			doc = x[k]
 		case []any:
 			i, err := strconv.Atoi(k)
+			if i < 0 { // -1 is the last one
+				i += len(x)
+			}
 			if err != nil || i < 0 || i >= len(x) {
 				return ""
 			}
