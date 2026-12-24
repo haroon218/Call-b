@@ -719,6 +719,7 @@ func (s *Server) autoComment(ctx context.Context, a *metaAccount, conv int64, te
 				err = s.addMessage(ctx, a.Company, conv, "out", "private_reply", x.Text, out.id(), x.media(), nil)
 			}
 		}
+		s.DB.Sys.Exec(ctx, "UPDATE messages SET reply_to=(SELECT id FROM messages WHERE company_id=$1 AND external_id=$2) WHERE conversation_id=$3 AND direction='out' AND reply_to IS NULL AND created_at>now()-interval '1 minute'", a.Company, comment, conv)
 		s.ran(ctx, a, &r, conv, post, err)
 		return
 	}

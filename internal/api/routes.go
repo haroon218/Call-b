@@ -165,6 +165,7 @@ func (s *Server) routes() {
 	s.richRoutes()
 	s.growthRoutes()
 	s.adsRoutes()
+	s.socialRoutes()
 	s.aiRoutes()
 	s.publicRoutes()
 }

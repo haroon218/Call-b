@@ -109,6 +109,7 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 	seedWhatsApp(co, wa, contacts, names, ins, run)
 	seedMarketing(co, wa, contacts, ins, run)
 	seedAds(co, contacts, run)
+	seedSocial(co, people[0], ins, run)
 	return nil
 }
 

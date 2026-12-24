@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """A stand-in for Meta's Graph API on :9100, for development and tests. It checks requests the way Meta does.
 Requests are kept at GET /_log, POST /_fail {"code":130429,"times":1} makes the next sends fail."""
-import http.server, json, re, sys, threading, time, urllib.parse as U, datetime
+import http.server, json, re, sys, threading, time, urllib.parse as U, urllib.request, datetime
 log, lock, seq = [], threading.Lock(), [1000]
 templates, fail = {}, {"code": 0, "times": 0}
 camps = {str(7000 + i): {"id": str(7000 + i), "name": n, "objective": o, "status": s, "effective_status": s, "daily_budget": b} for i, (n, o, s, b) in enumerate([
     ("Winter sofas: leads", "OUTCOME_LEADS", "ACTIVE", "350000"), ("Retarget cart visitors", "OUTCOME_SALES", "ACTIVE", "500000"), ("Click to WhatsApp: lamps", "OUTCOME_ENGAGEMENT", "ACTIVE", "200000"), ("Brand film", "OUTCOME_AWARENESS", "PAUSED", "150000")])}
-posts = {"3000001": [], "4000001": []}
+posts, boxes, photos = {"3000001": [], "4000001": []}, {}, set()
+def now(): return time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime())
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360606060000000050001a5f645400000000049454e44ae426082")
 def nid():
     with lock: seq[0] += 1; return str(seq[0]) + str(int(time.time()))
@@ -36,6 +37,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/_fail": fail.update(js); return self.out(200, {})
         m = re.match(r"^/v\d+\.\d+/(.*)$", u.path)
         if u.path == "/file.png": return self.out(200, PNG, "image/png") if self.headers.get("Authorization") == "Bearer dev-token" else self.out(401, b"no", "text/plain")
+        if u.path.startswith("/upload/"):
+            f = self.headers.get("file_url"); ok = self.headers.get("Authorization") == "OAuth dev-token" and f and urllib.request.urlopen(f, timeout=5).read(8)[4:] == b"ftyp"
+            if ok: boxes[u.path[8:]]["file"] = f
+            return self.out(200 if ok else 400, {"success": bool(ok)})
         if not m: return self.out(404, {"error": {"message": "Unknown path", "code": 2500}})
         log.append({"method": self.command, "path": m[1], "query": q, "body": js or len(raw)})
         if m[1] in sessions:
@@ -142,14 +147,37 @@ class H(http.server.BaseHTTPRequestHandler):
             return {"result": "success"}
         if a[-1] == "media" and me == "POST":
             if a[0] == "4000001":
-                if not b["image_url"].startswith("https://"): raise Bad("bad image")
-                return {"id": nid()}
+                t = b.get("media_type", "")
+                if t == "CAROUSEL":
+                    if not 2 <= len(b["children"]) <= 10 or any(boxes[k].get("used") or not boxes[k].get("is_carousel_item") for k in b["children"]): raise Bad("bad children")
+                else:
+                    u = b.get("video_url") if t in ("REELS", "VIDEO") else b.get("image_url") or (t == "STORIES" and b.get("video_url")); d = urllib.request.urlopen(u, timeout=5).read(12)
+                    if "image_url" in b and d[:3] != b"\xff\xd8\xff": raise Bad("Only JPEG is supported")
+                    if t == "STORIES" and b.get("caption"): raise Bad("no caption on stories")
+                    if "video_url" in b and not t: raise Bad("media_type is missing")
+                i = nid(); boxes[i] = dict(b, polls=0); return {"id": i}
             if b'name="messaging_product"' not in raw or b"filename=" not in raw: raise Bad("file is missing")
             return {"id": nid()}
-        if a[-1] == "media_publish": i = nid(); posts[a[0]].insert(0, {"id": i, "caption": "Posted from Switchyard", "timestamp": "2026-12-24T08:00:00+0000", "permalink": "https://www.instagram.com/p/" + i, "like_count": 0, "comments_count": 0}); return {"id": i}
-        if a[-1] in ("feed", "photos") and me == "POST":
-            if b.get("published") is False and not isinstance(b.get("scheduled_publish_time"), int): raise Bad("scheduled_publish_time")
-            i = a[0] + "_" + nid(); posts[a[0]].insert(0, {"id": i, "message": b.get("message", b.get("caption", "")), "created_time": "2026-12-24T08:00:00+0000", "permalink_url": "https://www.facebook.com/" + i, "likes": {"data": [], "summary": {"total_count": 3}}, "comments": {"data": [], "summary": {"total_count": 1}}}); return {"id": i}
+        if a[-1] == "media_publish":
+            x = boxes[b["creation_id"]]
+            if x.get("used") or not x["polls"]: raise Bad("Media ID is not available")
+            x["used"] = True; i = nid(); posts[a[0]].insert(0, {"id": i, "caption": x.get("caption", ""), "timestamp": now(), "permalink": "https://www.instagram.com/p/" + i, "media_type": "VIDEO" if "video_url" in x else "IMAGE", "media_product_type": {"REELS": "REELS", "STORIES": "STORY"}.get(x.get("media_type"), "FEED"), "like_count": 0, "comments_count": 0}); return {"id": i}
+        if a[-1] in ("video_reels", "video_stories", "photo_stories", "videos", "feed", "photos") and me == "POST":
+            if a[-1].startswith("video_") and b.get("upload_phase") == "start": i = nid(); boxes[i] = {}; return {"video_id": i, "upload_url": "http://127.0.0.1:9100/upload/" + i}
+            if a[-1].startswith("video_") and (b.get("upload_phase") != "finish" or not boxes[b["video_id"]].get("file")): raise Bad("The video was not uploaded")
+            if a[-1] == "photo_stories" and b["photo_id"] not in photos: raise Bad("photo_id")
+            for k in b.get("attached_media", []):
+                if k["media_fbid"] not in photos: raise Bad("media_fbid")
+            for k in ("url", "file_url"):
+                if k in b: urllib.request.urlopen(b[k], timeout=5).read(12)
+            if a[-1] == "photos" and b.get("published") is False: i = nid(); photos.add(i); return {"id": i}
+            if "FORBIDDEN" in json.dumps(b): raise Bad("This content is not allowed")
+            i = a[0] + "_" + nid(); posts[a[0]].insert(0, {"id": i, "message": b.get("message", b.get("caption", b.get("description", ""))), "created_time": now(), "permalink_url": "https://www.facebook.com/" + ("reel/" if a[-1] == "video_reels" else "") + i, "shares": {"count": 2}, "likes": {"data": [], "summary": {"total_count": 3}}, "comments": {"data": [], "summary": {"total_count": 1}}, "insights": {"data": [{"name": "post_media_view", "values": [{"value": 140}]}, {"name": "post_total_media_view_unique", "values": [{"value": 90}]}]}}); return {"post_id": i} if "video" in a[-1] or "stories" in a[-1] else {"id": i}
+        if a[-1] == "stories": return {"data": []}
+        if a[-1] == "insights" and any(x["id"] == a[0] for x in posts["4000001"]): return {"data": [{"name": k, "values": [{"value": v}]} for k, v in {"views": 210, "reach": 160, "shares": 4, "saved": 5}.items() if k in q["metric"]]}
+        if q.get("fields") == "followers_count": return {"followers_count": 8431 if a[0] == "3000001" else 12671, "id": a[0]}
+        if a[-1] == "likes" and me == "POST": return {"success": True}
+        if len(a) == 1 and me == "POST" and ("is_hidden" in b or "hide" in b): return {"success": True}
         if a[-1] in ("posts", "media"): return {"data": posts[a[0]]}
         if a[-1] in ("comments", "replies"): return {"id": nid()}
         if a[-1] == "campaigns":
@@ -240,9 +268,13 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "3000001": return {"id": p, "name": "Northwind Living"}
         if p == "4000001": return {"id": p, "username": "northwind.living"}
         if p == "555001": return {"id": p, "created_time": "2026-12-24", "campaign_name": "Winter sofas: leads", "form_id": "66", "ad_id": "901", "field_data": [{"name": "full_name", "values": ["Lead Person"]}, {"name": "phone_number", "values": ["+923007770001"]}, {"name": "email", "values": ["lead@example.com"]}, {"name": "sofa_size", "values": ["3 seats"]}]}
+        if me == "DELETE" or me == "POST" and ("is_hidden" in b or "hide" in b): return {"success": True}
         if p == "777001": return {"url": "http://127.0.0.1:9100/file.png", "mime_type": "image/png"}
         if re.match(r"^88\d+$", p): return {"first_name": "Nida", "last_name": "Faisal"}
         if re.match(r"^99\d+$", p): return {"name": "Saad R", "username": "saad.r"}
-        if q.get("fields") == "status_code": return {"status_code": "FINISHED"}
+        if q.get("fields", "").startswith("status_code"):
+            x = boxes.get(a[0], {}); x["polls"] = x.get("polls", 0) + 1
+            if "BROKEN" in x.get("caption", ""): return {"status_code": "ERROR", "status": "Error: the file is broken"}
+            return {"status_code": "IN_PROGRESS" if "video_url" in x and x["polls"] < 2 else "FINISHED"}
         raise Bad("Unsupported get request. Object with ID '" + p + "' does not exist")
 if __name__ == "__main__": http.server.ThreadingHTTPServer(("127.0.0.1", 9100), H).serve_forever()

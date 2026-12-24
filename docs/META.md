@@ -88,3 +88,18 @@ What customers write is data. The tools take no customer number from the model, 
 [Fin: unresolved questions](https://intercom.help/fin4all/en/articles/10672146-analyze-unresolved-questions) ·
 [AI to person hand-over](https://www.freshworks.com/theworks/ai-assisted-service/ai-human-handoff/) ·
 [Shared inbox problems](https://postengage.ai/blog/whatsapp-multi-agent-inbox)
+
+## Sources for ads and posts (items 36 and 37)
+
+Read as search results, because the pages themselves cannot be opened from the development environment.
+
+- Audiences: https://developers.facebook.com/documentation/ads-commerce/marketing-api/audiences/guides/custom-audiences
+- Lead forms: https://developers.facebook.com/docs/graph-api/reference/page/leadgen_forms/
+- Results of chats: https://developers.facebook.com/documentation/ads-commerce/conversions-api/business-messaging
+- Reels on pages: https://developers.facebook.com/docs/video-api/guides/reels-publishing (at most 30 a day by API)
+- Publishing on Instagram: https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/content-publishing
+- Numbers of Instagram posts: https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights/
+- Comments on Instagram: https://developers.facebook.com/docs/instagram-platform/comment-moderation
+- Comments on pages (`is_hidden`): https://developers.facebook.com/docs/graph-api/reference/comment
+
+Not confirmed yet, to be checked with a real account: stories on pages (`photo_stories`, `video_stories`), `post_media_view` and `post_total_media_view_unique`, writing `is_hidden`, `page_welcome_message`, the thank-you page of lead forms, the smallest radius of a city.

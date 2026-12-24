@@ -133,7 +133,10 @@ var Menu = []MenuItem{
 	{"opt-outs", "Opt-outs", "bell", "/opt-outs", "Marketing", "meta", "meta.edit"},
 	{"r-marketing", "Marketing report", "chart", "/reports/marketing", "Marketing", "meta", "reports.view"},
 
-	{"posts", "Posts", "image", "/posts", "Social media", "meta", "meta.edit"},
+	{"posts", "Post calendar", "calendar", "/posts", "Social media", "meta", "meta.edit"},
+	{"post-list", "Published posts", "image", "/published-posts", "Social media", "meta", "meta.edit"},
+	{"comments", "Comments", "chat", "/comments", "Social media", "meta", "inbox.view"},
+	{"r-posts", "Posts report", "chart", "/reports/posts", "Social media", "meta", "reports.view"},
 
 	{"ads", "Ad campaigns", "target", "/ads", "Ads", "meta", "ads.view"},
 	{"ad-leads", "Leads from ads", "inbox", "/ad-leads", "Ads", "meta", "ads.view"},

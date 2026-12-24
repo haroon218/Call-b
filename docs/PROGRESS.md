@@ -51,7 +51,7 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 - [x] 34 Rich templates, customer forms, catalog and orders in chat
 - [x] 35 Segments, sequences, better broadcasts
 - [x] 36 Ads: full ads, audiences, lead forms, rules, sending results back to Meta
-- [ ] 37 Posts: calendar, video, reels, stories, carousels, results, comments, AI text
+- [x] 37 Posts: calendar, video, reels, stories, carousels, results, comments, AI text
 - [ ] 38 API, events and live data for other systems, with a guide in the panel
 - [ ] 39 A report for each part
 - [ ] 40 Meta alone: from platform owner to end customer

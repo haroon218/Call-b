@@ -175,7 +175,6 @@ func (s *Server) metaRoutes() {
 	h("POST /api/meta/templates/{id}/submit", "meta.edit", s.templateSubmit)
 	h("DELETE /api/meta/templates/{id}", "meta.edit", s.templateRemove)
 	h("GET /api/meta/accounts/{id}/posts", "meta.edit", s.postList)
-	h("POST /api/meta/accounts/{id}/posts", "meta.edit", s.postCreate)
 	h("POST /api/meta/accounts/{id}/sync-templates", "meta.edit", s.templateSync)
 	h("GET /api/inbox", "inbox.view", s.inbox)
 	h("GET /api/inbox/{id}", "inbox.view", s.conversation)
@@ -801,6 +800,9 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, metaErr(err)
 	}
+	if c.kind == "comment" {
+		defer s.DB.Sys.Exec(ctx, "UPDATE messages SET reply_to=(SELECT id FROM messages WHERE company_id=$1 AND external_id=$3) WHERE company_id=$1 AND external_id=$2", a.Company, ext, fmt.Sprint(c.context["comment_id"]))
+	}
 	if in.ReplyTo != 0 && c.kind == "dm" {
 		defer s.DB.Sys.Exec(ctx, "UPDATE messages SET reply_to=$3 WHERE company_id=$1 AND external_id=$2", a.Company, ext, in.ReplyTo)
 	}
@@ -1199,6 +1201,9 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	}
 	s.Emit(a.Company, "message.received", data)
 	if kind == "comment" {
+		if s.autoHide(ctx, a, text, ext) {
+			return nil
+		}
 		s.autoComment(ctx, a, conv, text, ext, fmt.Sprint(about["post_id"]))
 		return nil
 	}
@@ -1323,7 +1328,10 @@ func (s *Server) metaChange(ctx context.Context, via *metaAccount, object, entry
 		}
 		json.Unmarshal(raw, &v)
 		if a := s.asset(ctx, via, "facebook", entry); a != nil && v.Item == "comment" && v.Verb == "add" && v.From.ID != entry {
-			return s.receive(ctx, a, "comment", first(v.From.ID, v.Comment), v.From.Name, "in", "comment", v.Message, v.Comment, M{}, M{"comment_id": v.Comment, "post_id": v.Post})
+			return s.receive(ctx, a, "comment", first(v.From.ID, v.Comment), v.From.Name, "in", "comment", v.Message, v.Comment, M{"post_id": v.Post}, M{"comment_id": v.Comment, "post_id": v.Post})
+		} else if a != nil && v.Item == "comment" && v.Verb == "remove" {
+			_, err := s.DB.Sys.Exec(ctx, "UPDATE messages SET gone=true WHERE company_id=$1 AND external_id=$2", a.Company, v.Comment)
+			return err
 		}
 	case "instagram/comments":
 		var v struct {
@@ -1333,7 +1341,7 @@ func (s *Server) metaChange(ctx context.Context, via *metaAccount, object, entry
 		}
 		json.Unmarshal(raw, &v)
 		if a := s.asset(ctx, via, "instagram", entry); a != nil && v.From.ID != entry {
-			return s.receive(ctx, a, "comment", v.From.ID, v.From.Username, "in", "comment", v.Text, v.ID, M{}, M{"comment_id": v.ID, "post_id": v.Media.ID})
+			return s.receive(ctx, a, "comment", v.From.ID, v.From.Username, "in", "comment", v.Text, v.ID, M{"post_id": v.Media.ID}, M{"comment_id": v.ID, "post_id": v.Media.ID})
 		}
 	}
 	return nil

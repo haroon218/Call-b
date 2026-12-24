@@ -64,15 +64,8 @@ def t_facebook_instagram():
     hook("instagram", {"object": "instagram", "entry": [{"id": "4000001", "changes": [{"field": "comments", "value": {"id": "5" + N, "text": "Nice", "from": {"id": "66" + N, "username": "ig.person"}, "media": {"id": "1"}}}]}]})
     c = int(sql(f"SELECT id FROM conversations WHERE peer_id='66{N}'")); api("bilal", "POST", f"/inbox/{c}/messages", {"text": "Thanks"}); assert last("/replies")["path"] == f"5{N}/replies"
 
-def t_posts():
-    f, i = acc["facebook"][0], acc["instagram"][0]
-    api("admin", "POST", f"/meta/accounts/{f}/posts", {"text": "Sale starts today", "link": "https://shop.example"}); assert api("admin", "GET", f"/meta/accounts/{f}/posts")["rows"][0]["text"] == "Sale starts today"
-    api("admin", "POST", f"/meta/accounts/{f}/posts", {"text": "Later", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 7200))}); assert last("3000001/feed")["body"]["published"] is False
-    assert api("admin", "POST", f"/meta/accounts/{i}/posts", {"text": "x"}, ok=False)[0] == 400
-    api("admin", "POST", f"/meta/accounts/{i}/posts", {"text": "New lamp", "image": "https://shop.example/a.jpg"}); assert last("media_publish")
-
 def t_leads():
-    sql("DELETE FROM contacts WHERE phone_norm='923007770001'")
+    sql("DELETE FROM ad_leads WHERE external_id='555001'; DELETE FROM contacts WHERE phone_norm='923007770001'")
     assert hook("facebook", {"object": "page", "entry": [{"id": "3000001", "changes": [{"field": "leadgen", "value": {"leadgen_id": 555001, "form_id": 66, "page_id": 3000001}}]}]}) == 200
     r = json.loads(sql("SELECT row_to_json(c) FROM contacts c WHERE phone_norm='923007770001'")); assert r["source"] == "leadads" and r["name"] == "Lead Person" and r["custom"]["sofa_size"] == "3 seats", r
 
