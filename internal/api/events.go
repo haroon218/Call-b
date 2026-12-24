@@ -73,6 +73,9 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 10*time.Second, s.mailWake, s.mailTick)
 	go s.loop(ctx, time.Minute, nil, s.taskMails)
 	go s.loop(ctx, time.Minute, nil, s.stuckDeals)
+	go s.loop(ctx, 4*time.Second, s.leadWake, s.leadTick)
+	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
+	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
 	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)
 	go s.loop(ctx, time.Minute, nil, s.groupTick)
@@ -383,9 +386,13 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 			if m.Contact = contact; contact == 0 {
 				return errNoContact
 			}
-			s.DB.Sys.QueryRow(ctx, "SELECT email FROM contacts WHERE id=$1 AND company_id=$2", contact, company).Scan(&m.To)
+			var off bool
+			s.DB.Sys.QueryRow(ctx, "SELECT email,email_off_at IS NOT NULL FROM contacts WHERE id=$1 AND company_id=$2", contact, company).Scan(&m.To, &off)
 			if m.To == "" {
 				return errors.New("this contact has no email address")
+			}
+			if off {
+				return errors.New("this contact does not want automatic emails")
 			}
 		}
 		return s.mail(ctx, m)

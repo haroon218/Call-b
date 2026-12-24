@@ -33,7 +33,7 @@ class Mail(socketserver.StreamRequestHandler):
                     b += x[1:] if x.startswith(b".") else x
                 if conf["after"]: self.say(conf["after"]); continue
                 m = email.message_from_bytes(b, policy=email.policy.default); text, html = m.get_body(("plain",)), m.get_body(("html",))
-                log.append({"from": frm, "to": to, "head": {k: str(v) for k, v in m.items()}, "text": text.get_content() if text else "", "html": html.get_content() if html else "", "files": [{"name": f.get_filename(), "mime": f.get_content_type(), "size": len(f.get_content())} for f in m.iter_attachments()]})
+                log.append({"from": frm, "to": to, "head": {k: str(v) for k, v in m.items()}, "text": text.get_content() if text else "", "html": html.get_content() if html else "", "files": [{"name": f.get_filename(), "mime": f.get_content_type(), "size": len(f.get_content()), "text": f.get_content() if f.get_content_maintype() == "text" else ""} for f in m.iter_attachments()]})
                 self.say("250 ok")
             elif c == "QUIT": self.say("221 bye"); return
             else: self.say("250 ok")

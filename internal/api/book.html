@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.P.Name}}, {{.Company}}</title>
+<meta property="og:title" content="{{.P.Name}}, {{.Company}}"><meta property="og:description" content="Choose a time that suits you.">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:28px 16px 40px}
+.card{background:#fff;border:1px solid #dbe1ec;border-radius:14px;overflow:hidden}
+.top{padding:24px;background:#101d38;color:#fff}
+.top p{margin:0;color:#b9c5de}.top .intro{margin-top:10px;color:#dbe3f3;white-space:pre-line}
+h1{margin:2px 0;font-size:26px;line-height:1.25;letter-spacing:-.015em;font-weight:650}
+h2{margin:0 0 12px;font-size:17px}
+section{padding:20px 24px;border-top:1px solid #e6eaf2}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}
+.days a,.times a,.who a{display:block;text-align:center;text-decoration:none;color:#0f172a;border:1px solid #cbd5e4;border-radius:10px;background:#fff}
+.days a{padding:9px 2px}.days small{display:block;color:#475569;font-size:13px;margin:0}
+.days b{font-weight:600;white-space:nowrap}
+.times{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.times a{padding:11px 4px;font-weight:600;color:#1d4ed8;border-color:#93aef0}
+.who{display:flex;gap:8px;flex-wrap:wrap}.who a{padding:8px 14px}
+a:hover{border-color:#1d4ed8}a[aria-current]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}a[aria-current] small{color:#dbe6ff}
+.move{display:flex;justify-content:space-between;margin-top:12px}.move a{color:#1d4ed8;padding:6px 0}
+label{display:block;font-weight:600;margin:14px 0 6px;font-size:15px}
+input,textarea,select{width:100%;min-height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
+textarea{padding:12px 14px;min-height:88px;resize:vertical}
+.hp{position:absolute;left:-9999px}
+button{width:100%;min-height:50px;margin-top:18px;padding:10px 18px;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#1a44bd}
+button.second{background:#fff;color:#1d4ed8;border:1px solid #1d4ed8}
+.zone{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.zone label{margin:0}.zone select{width:auto;min-height:42px;flex:1}.zone button{width:auto;margin:0;min-height:42px}
+a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+.bad{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:#fdecec;color:#991b1b}
+.chosen{padding:14px 16px;border-radius:10px;background:#eaf0ff;border-left:5px solid #1d4ed8;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.chosen a{color:#1d4ed8}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#475569}dd{margin:0;overflow-wrap:anywhere;font-weight:560}
+.state{padding:20px 24px;border-left:5px solid #1d4ed8;background:#eaf0ff}.state b{display:block;font-size:18px}.state.no{border-color:#b45309;background:#fff5e6}
+.both{display:grid;grid-template-columns:1fr 1fr;gap:10px}.both button{margin:0}.link{display:block;margin-bottom:14px;color:#1d4ed8}
+@media(max-width:520px){.days{grid-template-columns:repeat(4,1fr)}.both{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main><div class="card">
+<div class="top"><p>{{.Company}}</p><h1>{{.P.Name}}</h1><p>{{.P.Minutes}} minutes, {{if eq .P.Place "phone"}}by phone{{else if eq .P.Place "whatsapp"}}on WhatsApp{{else if eq .P.Place "video"}}by video{{else}}in person{{end}}</p>{{if and .P.Intro (not .Meeting)}}<p class="intro">{{.P.Intro}}</p>{{end}}</div>
+{{define "times"}}
+{{if .Bad}}<section><p class="bad" role="alert" style="margin:0">{{.Bad}}</p></section>{{end}}
+{{if .People}}<section><h2>With whom?</h2><div class="who">{{range .People}}<a href="{{.Link}}"{{if .On}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</div></section>{{end}}
+<section><h2>Choose a day</h2>{{if .Days}}<div class="days">{{range .Days}}<a href="{{.Link}}"{{if .On}} aria-current="date"{{end}}><small>{{.Name}}</small><b>{{.Date}}</b></a>{{end}}</div>{{if or .Earlier .Later}}<div class="move"><span>{{if .Earlier}}<a href="{{.Earlier}}">Earlier days</a>{{end}}</span><span>{{if .Later}}<a href="{{.Later}}">Later days</a>{{end}}</span></div>{{end}}{{else}}<p>There is no free time at the moment. Please write to {{.Company}}.</p>{{end}}</section>
+{{if .Times}}<section><h2>{{.DayName}}</h2><div class="times">{{range .Times}}<a href="{{.Link}}">{{.Clock}}</a>{{end}}</div></section>{{end}}
+<section><form class="zone" method="get"><label for="tz">Your time zone</label><select id="tz" name="tz">{{range .Zones}}<option value="{{.ID}}"{{if .On}} selected{{end}}>{{.Name}}</option>{{end}}</select>{{if .With}}<input type="hidden" name="with" value="{{.With}}">{{end}}<button class="second">Change</button></form></section>
+{{if .Ask}}<script nonce="{{.Nonce}}">(function(){try{var z=Intl.DateTimeFormat().resolvedOptions().timeZone,u=new URL(location.href);if(z&&!u.searchParams.has('tz')){u.searchParams.set('tz',z);location.replace(u)}}catch(e){}})()</script>{{end}}
+{{end}}
+{{if .Robot}}<div class="state" role="status"><b>Thank you</b></div>
+{{else if and .Meeting (not .Move)}}
+{{if eq .Meeting.Status "cancelled"}}<div class="state no" role="status"><b>This meeting is cancelled</b>You can close this page.</div>
+{{else if .Past}}<div class="state" role="status"><b>This meeting is over</b></div>
+{{else if .New}}<div class="state" role="status"><b>Your meeting is booked</b>{{if .P.Thanks}}{{.P.Thanks}}{{else if .Meeting.Guest.Email}}We have sent you an email with the details.{{else}}Keep this page to change it later.{{end}}</div>{{else}}<div class="state" role="status"><b>Your meeting</b></div>{{end}}
+<section><dl><dt>When</dt><dd>{{.When}}</dd><dt>With</dt><dd>{{.Meeting.Host}}</dd>{{if .Where}}<dt>Where</dt><dd>{{.Where}}</dd>{{end}}<dt>Name</dt><dd>{{.Meeting.Guest.Name}}</dd></dl></section>
+{{if and (eq .Meeting.Status "planned") (not .Past)}}<section><a class="link" href="/booked/{{.Meeting.Code}}/meeting.ics">Add it to your calendar</a>{{if and .New .P.Redirect}}<a class="link" href="{{.P.Redirect}}">Go on to {{.Company}}</a>{{end}}
+{{if .Can}}<div class="both"><form method="get" action="/booked/{{.Meeting.Code}}/move"><button>Choose another time</button></form><form method="post" action="/booked/{{.Meeting.Code}}/cancel"><button class="second">Cancel the meeting</button></form></div>{{else}}<p style="margin:0;color:#475569">It is too late to change it here. Please contact {{.Company}}.</p>{{end}}</section>
+{{else if eq .Meeting.Status "cancelled"}}{{if .P.On}}<section><a class="link" href="/book/{{.P.Code}}" style="margin:0">Book a new time</a></section>{{end}}{{end}}
+{{else if .At}}<section>{{if .Bad}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}<div class="chosen"><b>{{.AtName}}</b><a href="{{.Back}}">Change</a></div>
+{{if .Move}}<form method="post" action="/booked/{{.Meeting.Code}}/move"><input type="hidden" name="at" value="{{.At}}"><button>Move my meeting</button></form>
+{{else}}<form method="post" action="/book/{{.P.Code}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="tz" value="{{.Zone}}">{{if .With}}<input type="hidden" name="with" value="{{.With}}">{{end}}<div class="hp" aria-hidden="true"><label>Website<input name="_website" tabindex="-1" autocomplete="off"></label></div>
+<label for="n">Your name</label><input id="n" name="name" maxlength="150" required autocomplete="name" value="{{index .V "name"}}">
+{{if .Phone}}<label for="p">Phone number</label><input id="p" name="phone" type="tel" maxlength="30" required autocomplete="tel" value="{{index .V "phone"}}">{{end}}
+{{if .Mail}}<label for="e">Email address</label><input id="e" name="email" type="email" maxlength="200" required autocomplete="email" value="{{index .V "email"}}">{{end}}
+{{$v := .V}}{{range $i, $q := .P.Questions}}{{$k := printf "q%d" $i}}<label for="{{$k}}">{{$q.Name}}{{if not $q.Need}} <span style="font-weight:400;color:#475569">(if you like)</span>{{end}}</label><textarea id="{{$k}}" name="{{$k}}" maxlength="2000"{{if $q.Need}} required{{end}}>{{index $v $k}}</textarea>{{end}}
+<button>Book this time</button></form>{{end}}</section>
+{{else}}{{if .Move}}<section><div class="chosen"><span>Now: <b>{{.When}}</b></span><a href="/booked/{{.Meeting.Code}}">Keep it</a></div></section>{{end}}{{template "times" .}}{{end}}
+</div></main></body></html>

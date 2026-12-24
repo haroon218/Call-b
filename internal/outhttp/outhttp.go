@@ -96,6 +96,28 @@ func (c *Client) Do(ctx context.Context, method, url string, headers []flow.Head
 	return res.StatusCode, b, err
 }
 
+// Get reads a larger file, up to max bytes.
+func (c *Client) Get(ctx context.Context, url string, max int64) (int, []byte, error) {
+	r, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	if r.URL.Scheme != "http" && r.URL.Scheme != "https" {
+		return 0, nil, errors.New("only http and https addresses are allowed")
+	}
+	r.Header.Set("User-Agent", "Switchyard/1.0")
+	res, err := c.http.Do(r)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
+	if err == nil && int64(len(b)) > max {
+		err = errors.New("the file is too large")
+	}
+	return res.StatusCode, b, err
+}
+
 // HTTP is a client with the same protection for longer requests.
 func (c *Client) HTTP(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: c.http.Transport, CheckRedirect: c.http.CheckRedirect}

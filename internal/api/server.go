@@ -40,7 +40,7 @@ type Server struct {
 	wake                            chan struct{}
 	kbWake                          chan struct{}
 	shopWake, orderWake, parcelWake chan struct{}
-	mailWake                        chan struct{}
+	mailWake, leadWake, calWake     chan struct{}
 	tokens                          sync.Map // access to Shopify shops, by address and key
 	aiSlots                         chan struct{}
 	graph                           *http.Client
@@ -62,7 +62,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
+	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
 	s.OrderDecided = func(o int64, by string) { go s.orderDone(o, by) }
 	s.routes()
 	return s
@@ -94,35 +94,38 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+// explain turns an error into words for people.
+func explain(err error) *Err {
 	var e *Err
 	if errors.As(err, &e) {
-		writeJSON(w, e.Status, M{"error": e})
-		return
+		return e
 	}
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "23505":
-			writeJSON(w, 409, M{"error": conflict("This already exists. Use a different name or number.")})
-			return
+			return conflict("This already exists. Use a different name or number.")
 		case "23503":
-			writeJSON(w, 409, M{"error": conflict("Something else still uses this item, so it cannot be removed.")})
-			return
+			return conflict("Something else still uses this item, so it cannot be removed.")
 		case "23514", "22P02", "22007", "22008", "22003", "23502":
-			writeJSON(w, 400, M{"error": bad("One of the values is not allowed.")})
-			return
+			return bad("One of the values is not allowed.")
 		}
 	}
 	if db.NotFound(err) {
-		writeJSON(w, 404, M{"error": notFound()})
-		return
+		return notFound()
 	}
+	return &Err{500, "internal", "Something went wrong on the server. Try again.", ""}
+}
+
+func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-	writeJSON(w, 500, M{"error": &Err{Code: "internal", Message: "Something went wrong on the server. Try again."}})
+	e := explain(err)
+	if e.Status == 500 {
+		slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	writeJSON(w, e.Status, M{"error": e})
 }
 
 // handle registers a route. perm "" = any signed-in company user, "super" = platform admin, "self" = any signed-in user.
@@ -287,7 +290,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || p == "/sip-ws" || p == "/healthz" {
+		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/book/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || p == "/sip-ws" || p == "/healthz" {
 			s.mux.ServeHTTP(w, r)
 			return
 		}

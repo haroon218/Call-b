@@ -136,6 +136,23 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Event `deal.stuck` for automations and webhooks | ✅ |
 | Sales report by pipeline: how deals move on, reasons, time to win, best companies, likely income | ✅ |
 
+## CRM daily work
+
+| Feature | State |
+|---|---|
+| Lead rules: which leads (source and any field), who gets them, in turns with shares or to the person with the fewest open leads, only people who are there, most open leads | ✅ |
+| Time to get in touch, counted in the opening hours; the lead goes to the next person when nobody did, and the supervisor hears of it | ✅ |
+| Change, tag, email, share out or delete many lines at once, also all lines of a filter | ✅ |
+| Emails from the contact: own mailbox, texts to start from, files, copies, send later, signature; all of it in the history | ✅ |
+| Emails to many contacts, each with their own words and a link to stop them | ✅ |
+| Calendar by day, week and month: move with the mouse, colleagues, shifts, tasks | ✅ |
+| Invitations with a calendar file, reminders by email, and what became of the meeting | ✅ |
+| Calendars of Google, Outlook and others as busy times; own meetings on the phone | ✅ |
+| Booking pages without code: people, hours, length, breaks, questions; the guest moves or cancels alone; also in a frame on a website | ✅ |
+| Lead report (how fast answers win) and meeting report | ✅ |
+
+Sources: [Dynamics 365 lead distribution](https://learn.microsoft.com/en-us/dynamics365/sales/understand-lead-distributions-assignment-rules) · [RealGeeks lead assignment](https://support.realgeeks.com/Lead-Assignment) · [monday.com lead routing](https://monday.com/blog/crm-and-sales/automated-lead-routing/) · [LeadSquared lead routing](https://www.leadsquared.com/learn/sales/lead-routing-guide/) · [Zoho calendar booking](https://help.zoho.com/portal/en/kb/crm/collaborate-and-increase-team-productivity/calendar-management/articles/calendar-booking) · [Nutshell scheduler](https://www.nutshell.com/features/meeting-scheduler)
+
 ## Sources
 [Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·
 [3CX switchboard](https://www.3cx.com/blog/unified-communications/call-management-switchboard/) ·

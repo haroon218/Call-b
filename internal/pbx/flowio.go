@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/haroon218/call-b/internal/flow"
+	"github.com/haroon218/call-b/internal/hours"
 )
 
 // callIO lets a call flow act on a real call.
@@ -109,29 +110,7 @@ func (x *callIO) Open(ctx context.Context, id int64) (bool, error) {
 
 // IsOpen checks opening hours. weekly maps "1" (Monday) to "7" to lists of [from, to].
 func IsOpen(now time.Time, tz string, weekly map[string][][2]string, holidays []string) bool {
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		loc = time.UTC
-	}
-	t := now.In(loc)
-	for _, h := range holidays {
-		if h == t.Format("2006-01-02") || h == t.Format("01-02") {
-			return false
-		}
-	}
-	day := func(t time.Time) string { return fmt.Sprint((int(t.Weekday())+6)%7 + 1) }
-	hm := t.Format("15:04")
-	for _, r := range weekly[day(t)] {
-		if r[0] <= r[1] && hm >= r[0] && hm < r[1] || r[0] > r[1] && hm >= r[0] {
-			return true
-		}
-	}
-	for _, r := range weekly[day(t.AddDate(0, 0, -1))] { // a night shift that began yesterday
-		if r[0] > r[1] && hm < r[1] {
-			return true
-		}
-	}
-	return false
+	return hours.New(tz, weekly, holidays).Open(now)
 }
 
 func (x *callIO) Queue(ctx context.Context, id int64, priority int) (string, error) {

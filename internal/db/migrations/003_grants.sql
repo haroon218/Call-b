@@ -42,4 +42,4 @@ GRANT SELECT ON ai_call_lines TO sy_app;
 GRANT SELECT (id,company_id,call_id,agent_id,agent,contact_id,conversation_id,phone,name,direction,task,started_at,ended_at,seconds,outcome,reason,summary,topic,mood,questions,answers,cuts,wait_ms,tools,live,price,currency) ON ai_calls TO sy_app;
 -- Emails are written by the server only. The links inside them are for their receiver alone.
 REVOKE ALL ON emails, mail_platform, password_links FROM sy_app;
-GRANT SELECT (id,company_id,account_id,shared,kind,to_email,subject,body,button,files,status,attempts,next_attempt_at,error,user_id,contact_id,created_at,sent_at) ON emails TO sy_app;
+GRANT SELECT (id,company_id,account_id,shared,kind,to_email,subject,body,button,files,status,attempts,next_attempt_at,error,user_id,contact_id,created_at,sent_at,cc,from_name,reply_to,by_user_id,deal_id) ON emails TO sy_app;

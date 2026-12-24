@@ -218,7 +218,7 @@ func init() {
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
 			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "api").D("manual").L(),
-			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("created_at", "Added", "ts").RO().L()},
+			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
 		After: func(h *hook) error {
 			if h.New || h.Vals["phone"] != nil {
 				_, err := h.Tx.Exec(h.R.Context(), "UPDATE contacts SET phone_norm=$2, updated_at=now() WHERE id=$1", h.Row, NormPhone(h.str("phone"), h.S.country(h)))
@@ -747,7 +747,7 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "ai_call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "ai_call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}

@@ -1074,6 +1074,18 @@ func chatText(event string, data json.RawMessage) string {
 		return "Message " + v("message_id") + " is " + v("status") + ". " + v("error")
 	case "lead.received":
 		return strings.TrimSpace("New lead: " + who + " " + v("email") + map[bool]string{true: ", from " + v("campaign")}[v("campaign") != ""])
+	case "lead.assigned":
+		return who + " is now with " + v("user") + "."
+	case "lead.late":
+		return "Nobody has called " + who + " yet."
+	case "meeting.booked":
+		return "New meeting with " + who + ", " + v("when")
+	case "meeting.moved":
+		return "New time for the meeting with " + who + ", " + v("when")
+	case "meeting.cancelled":
+		return "Cancelled: the meeting with " + who + ", " + v("when")
+	case "meeting.soon":
+		return "Soon: meeting with " + who + ", " + v("when")
 	case "contact.created":
 		return "New contact: " + who + ", from " + v("source")
 	case "conversation.handed_over":

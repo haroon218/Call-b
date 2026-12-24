@@ -91,6 +91,8 @@ func mailAfter(h *hook) error {
 type mailFile struct {
 	Name      string `json:"name"`
 	Recording int64  `json:"recording,omitempty"`
+	Media     int64  `json:"media,omitempty"`
+	Calendar  string `json:"calendar,omitempty"` // the file itself
 }
 
 type outMail struct {
@@ -101,6 +103,10 @@ type outMail struct {
 	Files            []mailFile
 	User, Contact    int64
 	Once             string // the same email never goes out twice
+	CC               []string
+	FromName, Reply  string
+	By, Deal         int64     // who wrote it
+	At               time.Time // not before
 }
 
 var errNoMail = errors.New("no mail server is set up")
@@ -148,8 +154,11 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if r := []rune(subject); len(r) > 250 {
 		subject = string(r[:250])
 	}
-	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,'')) ON CONFLICT DO NOTHING`,
-		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once)
+	if m.CC == nil {
+		m.CC = []string{}
+	}
+	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now())) ON CONFLICT DO NOTHING`,
+		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At)
 	if err == nil {
 		select {
 		case s.mailWake <- struct{}{}:
@@ -183,12 +192,15 @@ type waitingMail struct {
 	Link, MessageID, CompanyName    string
 	Files                           []mailFile
 	Attempts                        int
+	CC                              []string
+	FromName, Reply                 string
+	Contact                         int64
 }
 
 func (s *Server) mailTick(ctx context.Context) {
 	for {
 		rows, err := s.DB.Sys.Query(ctx, `UPDATE emails e SET attempts=attempts+1,next_attempt_at=now()+interval '5 minutes' WHERE id IN (SELECT id FROM emails WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
-			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts`)
+			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts,cc,from_name,reply_to,coalesce(contact_id,0)`)
 		if err != nil {
 			slog.Error("emails", "err", err)
 			return
@@ -225,6 +237,10 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 		if a.From.Name == "" || owner == 0 && m.CompanyName != "" { // over the server of the platform, but in the name of the company
 			a.From.Name = first(m.CompanyName, a.From.Name, "Switchyard")
 		}
+		if m.FromName != "" { // a person writes
+			a.From.Name = m.FromName
+		}
+		a.ReplyTo = first(m.Reply, a.ReplyTo)
 		if m.MessageID == "" { // the same for every try, so that a second copy is recognised
 			m.MessageID = mail.NewID(a.From.Address)
 			if _, err = s.DB.Sys.Exec(ctx, "UPDATE emails SET message_id=$2 WHERE id=$1", m.ID, m.MessageID); err != nil {
@@ -237,8 +253,27 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 				return mail.Permanent{Err: err}
 			}
 		}
-		msg := mail.Message{ID: m.MessageID, To: []string{m.To}, Subject: m.Subject, Headers: map[string]string{"Auto-Submitted": "auto-generated"}}
+		msg := mail.Message{ID: m.MessageID, To: []string{m.To}, Cc: m.CC, Subject: m.Subject, Headers: map[string]string{}}
+		if m.Kind != "personal" {
+			msg.Headers["Auto-Submitted"] = "auto-generated"
+		}
 		for _, f := range m.Files {
+			if f.Calendar != "" {
+				msg.Files = append(msg.Files, mail.File{Name: f.Name, Mime: "text/calendar; charset=utf-8", Data: []byte(f.Calendar)})
+				continue
+			}
+			if f.Media != 0 {
+				x, err := s.fileOf(ctx, m.Company, f.Media)
+				if err != nil {
+					return mail.Permanent{Err: errors.New("the file " + f.Name + " was deleted")}
+				}
+				b, err := os.ReadFile(s.mediaPath(x.Token))
+				if err != nil {
+					return err
+				}
+				msg.Files = append(msg.Files, mail.File{Name: x.Name, Mime: x.Mime, Data: b})
+				continue
+			}
 			var path string
 			if s.DB.Sys.QueryRow(ctx, "SELECT path FROM recordings WHERE id=$1 AND company_id=$2", f.Recording, m.Company).Scan(&path) == nil {
 				if b, err := os.ReadFile(filepath.Join(s.Cfg.RecordingsDir, filepath.Clean("/"+path))); err == nil && len(b) < 15<<20 {
@@ -246,7 +281,16 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 				}
 			}
 		}
-		msg.Text, msg.HTML = mailText(m.Body, m.Button, link), mailHTML(first(m.CompanyName, "Switchyard"), m.Body, m.Button, link)
+		body := m.Body
+		if m.Kind == "personal" {
+			msg.Text, msg.HTML = body+"\n", plainHTML(body)
+			return mail.Send(ctx, a, msg, time.Now())
+		}
+		if off := s.stopLink(m.Kind, m.Contact); off != "" {
+			body += "\n\nNo more of these emails: " + off
+			msg.Headers["List-Unsubscribe"], msg.Headers["List-Unsubscribe-Post"] = "<"+off+">", "List-Unsubscribe=One-Click"
+		}
+		msg.Text, msg.HTML = mailText(body, m.Button, link), mailHTML(first(m.CompanyName, "Switchyard"), body, m.Button, link)
 		return mail.Send(ctx, a, msg, time.Now())
 	}()
 	var final mail.Permanent
@@ -666,7 +710,8 @@ func (s *Server) mailRoutes() {
 			var kind, status string
 			var co int64
 			var user *int64
-			if s.DB.Sys.QueryRow(r.Context(), "SELECT kind,status,coalesce(company_id,0),user_id FROM emails WHERE id=$1 AND (company_id IS NULL OR shared OR $2)", n, own).Scan(&kind, &status, &co, &user) != nil || own && co != id.Company {
+			var from int64
+			if s.DB.Sys.QueryRow(r.Context(), "SELECT kind,status,coalesce(company_id,0),user_id,coalesce((SELECT a.id FROM mail_accounts a WHERE a.id=emails.account_id AND a.user_id IS NOT NULL AND a.enabled),0) FROM emails WHERE id=$1 AND (company_id IS NULL OR shared OR $2)", n, own).Scan(&kind, &status, &co, &user, &from) != nil || own && co != id.Company {
 				return nil, notFound()
 			}
 			if status == "sent" {
@@ -675,7 +720,10 @@ func (s *Server) mailRoutes() {
 			if kind == "invite" || kind == "reset" {
 				return nil, conflict("This email had a link that works once. Send the person a new link under People.")
 			}
-			account, shared, err := s.mailFrom(r.Context(), co, false)
+			account, shared, err := from, false, error(nil)
+			if from == 0 {
+				account, shared, err = s.mailFrom(r.Context(), co, false)
+			}
 			if err != nil {
 				return nil, conflict("No mail server is set up yet, so no email can be sent.")
 			}

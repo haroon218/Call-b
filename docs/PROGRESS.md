@@ -86,6 +86,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - WhatsApp calls: `tests/wacalls.py` and `call-f/tests/wacalls.cjs` with real calls over TLS, SRTP and Opus from a second Asterisk that behaves as Meta describes it (sign-in of each number, refused strangers, busy, permission, calls back).
 - AI on the phone: `tests/phoneai.py` with real calls and spoken sound (interrupting, silence, key 0, an order, a booking, a confirmation call, a caller who must prove who they are, a full queue, a WhatsApp call, a model that fails in the middle of a call, no balance) and `call-f/tests/phoneai.cjs`, where a supervisor reads along and takes the call over.
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
+- Daily work in the CRM: `tests/work.py` (turns and shares, office hours, a lead that nobody touched, mail to many with a stop link, reminders, two guests who want the same time, other calendars) and `call-f/tests/work.cjs`, where a guest books and moves a meeting on a phone.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
 
@@ -95,7 +96,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 
 - [x] 52 Email: mail server of the platform and of a company, invitations, forgotten password, alerts, log
 - [x] 53 CRM: companies, several pipelines, own fields, lost reasons, stuck deals, saved views
-- [ ] 54 CRM: lead distribution, email from the contact, calendar, booking page
+- [x] 54 CRM: lead rules, change many lines at once, email from the contact, calendar, booking pages, two reports
 - [ ] 55 Tickets: reply targets, categories, email into tickets, escalation
 - [ ] 56 Calls: transcript, summary, word search and automatic scoring of every call
 - [ ] 57 Calls: staff forecast, leave requests, leaderboard, alerts

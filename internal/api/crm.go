@@ -122,6 +122,8 @@ func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
 			SELECT 'call' AS type,c.id,c.started_at AS at,c.direction AS a,c.result AS b,coalesce(c.notes,'') AS text,(SELECT name FROM users u WHERE u.id=c.agent_id) AS by,c.talk_seconds AS n FROM calls c WHERE c.contact_id=$1
 			UNION ALL SELECT 'note',t.id,t.created_at,'','',t.body,(SELECT name FROM users u WHERE u.id=t.user_id),0 FROM notes t WHERE t.contact_id=$1
 			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tickets t WHERE t.contact_id=$1
+			UNION ALL SELECT 'email',e.id,coalesce(e.sent_at,CASE WHEN e.status='pending' AND e.attempts=0 THEN e.next_attempt_at END,e.created_at),CASE WHEN e.status='pending' AND e.attempts=0 AND e.next_attempt_at>now() THEN 'waiting' ELSE e.status END,e.subject,left(e.body,600),coalesce((SELECT name FROM users u WHERE u.id=e.by_user_id),''),0 FROM emails e WHERE e.contact_id=$1 AND e.kind IN ('personal','bulk','automation','meeting') AND (e.user_id IS NULL)
+			UNION ALL SELECT 'meeting',m.id,m.starts_at,m.kind,m.status,m.title,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM meetings m WHERE m.contact_id=$1
 			UNION ALL SELECT 'deal',d.id,d.created_at,(SELECT name FROM stages s WHERE s.id=d.stage_id),d.currency,d.title,(SELECT name FROM users u WHERE u.id=d.owner_id),d.amount FROM deals d WHERE d.contact_id=$1
 			UNION ALL SELECT 'task',t.id,coalesce(t.done_at,t.due_at,t.created_at),t.kind,CASE WHEN t.done_at IS NULL THEN 'open' ELSE 'done' END,t.title,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tasks t WHERE t.contact_id=$1
 			UNION ALL SELECT 'order',o.id,o.created_at,o.status,o.currency,'Order '||o.number,'',o.amount FROM orders o WHERE o.contact_id=$1
@@ -644,6 +646,11 @@ func (s *Server) home(r *http.Request, id *Ident) (any, error) {
 		}
 		if id.Can("deals.view") {
 			if out["deals"], err = db.One(ctx, tx, "SELECT coalesce(sum(amount) FILTER (WHERE s.kind='open'),0) AS open,count(*) FILTER (WHERE s.kind='open') AS n,coalesce(sum(amount) FILTER (WHERE s.kind='won' AND closed_at>=date_trunc('month',now())),0) AS won FROM deals d JOIN stages s ON s.id=d.stage_id"); err != nil {
+				return
+			}
+		}
+		if id.moduleOn("crm") && id.Can("contacts.view") {
+			if out["meetings"], err = db.List(ctx, tx, "SELECT m.id,m.title,m.kind,m.starts_at,m.ends_at,m.contact_id,coalesce(k.name,m.guest->>'name') AS contact FROM meetings m LEFT JOIN contacts k ON k.id=m.contact_id WHERE (m.user_id=$1 OR $1=ANY(m.others)) AND m.status='planned' AND m.ends_at>now() AND m.starts_at<date_trunc('day',now() AT TIME ZONE $2)::timestamp AT TIME ZONE $2+interval '2 days' ORDER BY m.starts_at LIMIT 6", id.User, s.zone(ctx, id.Company)); err != nil {
 				return
 			}
 		}

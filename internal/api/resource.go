@@ -266,15 +266,12 @@ func (s *Server) res(r *http.Request, id *Ident, write bool) (*Resource, error) 
 
 func (id *Ident) hasRes(res *Resource) bool { return res.Module == "" || id.moduleOn(res.Module) }
 
-func (s *Server) list(r *http.Request, id *Ident) (any, error) {
-	res, err := s.res(r, id, false)
-	if err != nil {
-		return nil, err
-	}
+// where turns the search and the filters of a list address into SQL.
+func (s *Server) where(r *http.Request, id *Ident, res *Resource) (where []string, args []any, own []customField, err error) {
 	q := r.URL.Query()
-	args := []any{}
+	args = []any{}
 	arg := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
-	where := []string{"true"}
+	where = []string{"true"}
 	if res.Where != "" {
 		where = append(where, res.Where)
 	}
@@ -310,21 +307,33 @@ func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 	}
 	conds, err := parseConds(q.Get("w"))
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	var own []customField
 	if res.field("custom") != nil && !res.Platform {
 		if own, err = s.customFields(r.Context(), s.DB.Sys, id.Company); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if len(conds) > 0 {
 		more, err := res.filter(conds, own, id.User, s.zone(r.Context(), id.Company), arg)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		where = append(where, more...)
 	}
+	return where, args, own, nil
+}
+
+func (s *Server) list(r *http.Request, id *Ident) (any, error) {
+	res, err := s.res(r, id, false)
+	if err != nil {
+		return nil, err
+	}
+	where, args, own, err := s.where(r, id, res)
+	if err != nil {
+		return nil, err
+	}
+	q := r.URL.Query()
 	order := res.Order
 	if order == "" {
 		order = "t.id DESC"
@@ -382,21 +391,26 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &hook{S: s, R: r, ID: id, Vals: map[string]any{}, New: r.Method == http.MethodPost, Out: M{}}
-	if h.New && res.NoCreate {
-		return nil, notFound()
-	}
-	if !h.New {
-		if h.Row, err = pathID(r, "id"); err != nil {
-			return nil, err
+	var row int64
+	if r.Method == http.MethodPost {
+		if res.NoCreate {
+			return nil, notFound()
 		}
+	} else if row, err = pathID(r, "id"); err != nil {
+		return nil, err
 	}
 	in := map[string]any{}
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
+	return s.saveRow(r, id, res, row, in)
+}
+
+// saveRow adds a row (row 0) or changes one.
+func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, in map[string]any) (any, error) {
+	h := &hook{S: s, R: r, ID: id, Vals: map[string]any{}, New: row == 0, Row: row, Out: M{}}
 	var out json.RawMessage
-	err = s.within(r, id, res, func(tx pgx.Tx) error {
+	err := s.within(r, id, res, func(tx pgx.Tx) error {
 		h.Tx = tx
 		for i := range res.Fields {
 			f := &res.Fields[i]
@@ -508,6 +522,7 @@ func (s *Server) save(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 		}
+		var err error
 		out, err = db.One(r.Context(), tx, res.selectSQL()+" WHERE t.id=$1", h.Row)
 		return err
 	})
@@ -567,10 +582,14 @@ func (s *Server) remove(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return nil, s.removeRow(r, id, res, n)
+}
+
+func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) error {
 	if res.NoDelete {
-		return nil, bad("This item cannot be deleted.")
+		return bad("This item cannot be deleted.")
 	}
-	err = s.within(r, id, res, func(tx pgx.Tx) error {
+	err := s.within(r, id, res, func(tx pgx.Tx) error {
 		if res.Remove != nil {
 			if err := res.Remove(&hook{S: s, R: r, ID: id, Tx: tx, Row: n}); err != nil {
 				return err
@@ -587,14 +606,14 @@ func (s *Server) remove(r *http.Request, id *Ident) (any, error) {
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if res.Done != nil {
 		if err = res.Done(&hook{S: s, R: r, ID: id, Row: n}); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	s.audit(r, id, "deleted", res.Name, n, nil)
 	s.changed(res.Name, id.Company)
-	return nil, nil
+	return nil
 }
