@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -60,9 +60,16 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		list("series", grid("count(x.id) FILTER (WHERE x.direction='in') AS received,count(x.id) FILTER (WHERE x.direction='out') AS sent", "messages", "created_at", ""), sp.from, sp.to, sp.tz)
 		list("channels", "SELECT a.channel AS name,count(*) AS n FROM messages m JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id WHERE m.created_at>=$1 AND m.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("rows", "SELECT u.name,count(*) AS sent,count(DISTINCT m.conversation_id) AS conversations FROM messages m JOIN users u ON u.id=m.user_id WHERE m.direction='out' AND m.created_at>=$1 AND m.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
-		list("broadcasts", "SELECT b.name,b.status,count(r.id) AS total,count(*) FILTER (WHERE r.status IN ('sent','delivered','read','replied')) AS sent,count(*) FILTER (WHERE r.status IN ('delivered','read','replied')) AS delivered,count(*) FILTER (WHERE r.status IN ('read','replied')) AS read,count(*) FILTER (WHERE r.status='failed') AS failed FROM wa_broadcasts b LEFT JOIN wa_recipients r ON r.broadcast_id=b.id WHERE b.created_at>=$1 AND b.created_at<$2 GROUP BY b.id ORDER BY b.id DESC LIMIT 50", sp.from, sp.to)
 		// How long people waited for the first reply.
 		one("speed", "SELECT coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY s),0)::int AS median FROM (SELECT extract(epoch FROM (SELECT min(o.created_at) FROM messages o WHERE o.conversation_id=m.conversation_id AND o.direction='out' AND o.user_id IS NOT NULL AND o.created_at>m.created_at)-m.created_at) AS s FROM messages m WHERE m.direction='in' AND m.created_at>=$1 AND m.created_at<$2 AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.conversation_id=m.conversation_id AND p.id=(SELECT max(id) FROM messages q WHERE q.conversation_id=m.conversation_id AND q.id<m.id) AND p.direction='in')) y WHERE s IS NOT NULL", sp.from, sp.to)
+		// Each rating belongs to the person who looked after the conversation, or who wrote last.
+		list("ratings", "SELECT g AS name,count(v.id) AS n FROM generate_series(5,1,-1) g LEFT JOIN conversations v ON v.rating=g AND v.rated_at>=$1 AND v.rated_at<$2 GROUP BY 1 ORDER BY 1 DESC", sp.from, sp.to)
+		list("rated", "SELECT coalesce(u.name,'AI or automatic') AS name,round(avg(v.rating),1)::float8 AS stars,count(*) AS n FROM conversations v LEFT JOIN users u ON u.id=coalesce(v.assignee_id,(SELECT m.user_id FROM messages m WHERE m.conversation_id=v.id AND m.user_id IS NOT NULL AND m.created_at<=v.rated_at ORDER BY m.id DESC LIMIT 1)) WHERE v.rating IS NOT NULL AND v.rated_at>=$1 AND v.rated_at<$2 GROUP BY 1 ORDER BY 2 DESC,3 DESC LIMIT 20", sp.from, sp.to)
+		list("rules", "SELECT r.name,r.kind,count(*) AS n,count(DISTINCT x.conversation_id) AS conversations FROM chat_rule_runs x JOIN chat_rules r ON r.id=x.rule_id WHERE x.at>=$1 AND x.at<$2 GROUP BY r.id ORDER BY 3 DESC LIMIT 10", sp.from, sp.to)
+		list("writers", "SELECT CASE WHEN ai THEN 'AI' WHEN user_id IS NOT NULL THEN 'People' ELSE 'Automatic' END AS name,count(*) AS n FROM messages WHERE direction='out' AND created_at>=$1 AND created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+		list("hours", "SELECT extract(hour FROM created_at AT TIME ZONE $3)::int AS hour,count(*) AS n FROM messages WHERE direction='in' AND created_at>=$1 AND created_at<$2 GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
+	case "whatsapp":
+		whatsappReport(sp, one, list)
 	case "lines":
 		one("totals", "SELECT count(*) AS calls,count(*) FILTER (WHERE direction='inbound') AS inbound,count(*) FILTER (WHERE direction='outbound') AS outbound,count(*) FILTER (WHERE direction='outbound' AND answered_at IS NOT NULL) AS out_answered,count(*) FILTER (WHERE direction='outbound' AND result IN ('failed','bad_number')) AS out_failed FROM calls c WHERE direction<>'internal' AND"+w, sp.from, sp.to)
 		list("series", calls("count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound"), sp.from, sp.to, sp.tz)

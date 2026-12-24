@@ -53,7 +53,7 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 - [x] 36 Ads: full ads, audiences, lead forms, rules, sending results back to Meta
 - [x] 37 Posts: calendar, video, reels, stories, carousels, results, comments, AI text
 - [x] 38 API, events and live data for other systems, with a guide in the panel
-- [ ] 39 A report for each part
+- [x] 39 A report for each part
 - [ ] 40 Meta alone: from platform owner to end customer
 
 ## What was tested, and how

@@ -43,8 +43,8 @@ var Catalog = []Module{
 	{"robocall", "Order confirmation", "Calls customers to confirm online orders.", []Perm{{Key: "orders.view", Label: "See orders"}, {Key: "orders.edit", Label: "Change orders, stores and scripts"}, {Key: "clients.edit", Label: "Add customers, their connections and balance"}}},
 	{"meta", "Meta channels", "WhatsApp, Messenger, Instagram and ads.", []Perm{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"}}},
-	{"ai", "AI assistant", "Answers customers from your knowledge base. Needs Meta channels.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}}},
-	{"reports", "Reports", "Call history, recordings and quality scores.", []Perm{
+	{"ai", "AI assistant", "Answers customers from your knowledge base, in Meta channels and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}}},
+	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
 }
 
@@ -54,7 +54,7 @@ var shared = map[string]string{
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
 	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
-	"reports.view": "reports|crm|calls|telephony|dialer|robocall|meta",
+	"reports.view": "reports|crm|calls|telephony|dialer|robocall|meta|ai",
 }
 
 // Menu is the sidebar: one entry for every page, grouped by module. Each module ends with its own reports.
@@ -125,6 +125,7 @@ var Menu = []MenuItem{
 	{"form-answers", "Form answers", "list", "/form-answers", "WhatsApp", "meta", "inbox.view"},
 	{"chat-products", "Products", "tag", "/chat-products", "WhatsApp", "meta", "inbox.view"},
 	{"chat-orders", "Orders from chats", "clip", "/chat-orders", "WhatsApp", "meta", "inbox.view"},
+	{"r-whatsapp", "WhatsApp report", "chart", "/reports/whatsapp", "WhatsApp", "meta", "reports.view"},
 
 	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "meta", "meta.edit"},
 	{"sequences", "Message series", "list", "/message-series", "Marketing", "meta", "meta.edit"},

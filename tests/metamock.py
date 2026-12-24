@@ -264,7 +264,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p in camps and me == "POST": camps[p].update({k: str(v) for k, v in b.items()}); camps[p]["effective_status"] = camps[p]["status"]; return {"success": True}
         if p in templates and me == "POST": templates[p].update(components=b["components"], status="PENDING"); return {"success": True}
         if p.startswith("act_"): return {"id": p, "name": "Northwind ads", "currency": "PKR", "account_status": 1, "amount_spent": "918200"}
-        if p == "1000001": return {"id": p, "display_phone_number": "+92 21 35550100", "verified_name": "Northwind Living", "quality_rating": "GREEN", "messaging_limit_tier": "TIER_10K", "name_status": "APPROVED", "code_verification_status": "VERIFIED", "status": "CONNECTED", "throughput": {"level": "STANDARD"}}
+        if p in ("1000001", "1000009"): return {"id": p, "display_phone_number": "+92 21 35550100", "verified_name": "Northwind Living", "quality_rating": "GREEN", "messaging_limit_tier": "TIER_10K", "name_status": "APPROVED", "code_verification_status": "VERIFIED", "status": "CONNECTED", "throughput": {"level": "STANDARD"}}
         if p == "3000001": return {"id": p, "name": "Northwind Living"}
         if p == "4000001": return {"id": p, "username": "northwind.living"}
         if p == "555001": return {"id": p, "created_time": "2026-12-24", "campaign_name": "Winter sofas: leads", "form_id": "66", "ad_id": "901", "field_data": [{"name": "full_name", "values": ["Lead Person"]}, {"name": "phone_number", "values": ["+923007770001"]}, {"name": "email", "values": ["lead@example.com"]}, {"name": "sofa_size", "values": ["3 seats"]}]}

@@ -465,3 +465,20 @@ func (s *Server) cameFrom(ctx context.Context, a *metaAccount, conv int64, ref, 
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE conversations v SET link_id=l.id,link_at=now() FROM short_links l WHERE v.id=$1 AND l.account_id=$2 AND l.kind='chat' AND ($3<>'' AND l.code=$3 OR $3='' AND l.text<>'' AND lower(trim(l.text))=lower(trim($4)))", conv, a.ID, ref, text)
 }
+
+// whatsappReport shows what WhatsApp costs, and what forms, links and the catalogue bring.
+func whatsappReport(sp span, one, list query) {
+	const in = "created_at>=$1 AND created_at<$2"
+	const out = "FROM messages m JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id AND a.channel='whatsapp' WHERE m.direction='out' AND m.created_at>=$1 AND m.created_at<$2"
+	const kind = "coalesce(nullif(m.price_kind,''),'unknown')"
+	const sums = "count(*) AS sent,count(*) FILTER (WHERE m.status IN ('delivered','read')) AS delivered,count(*) FILTER (WHERE m.status='read') AS read,count(*) FILTER (WHERE m.status='failed') AS failed,count(*) FILTER (WHERE m.billable AND m.status<>'failed') AS paid,count(*) FILTER (WHERE m.billable IS FALSE) AS free,round(coalesce(sum(CASE WHEN m.billable AND m.status<>'failed' THEN coalesce((a.rates->>" + kind + ")::numeric,0) END),0),2)::float8 AS cost"
+	one("totals", "SELECT "+sums+",coalesce(max(a.rate_currency),'') AS currency,count(DISTINCT a.rate_currency) FILTER (WHERE a.rate_currency<>'')>1 AS mixed,(SELECT count(*) FROM chat_form_answers WHERE "+in+") AS forms,(SELECT count(*) FROM short_links WHERE clicked_at>=$1 AND clicked_at<$2) AS links "+out, sp.from, sp.to)
+	one("orders", "SELECT count(*) AS n,count(*) FILTER (WHERE status='cancelled') AS cancelled,coalesce(sum(amount) FILTER (WHERE status<>'cancelled' AND currency=$3),0)::float8 AS amount,$3::text AS currency FROM chat_orders WHERE "+in, sp.from, sp.to, sp.cur)
+	list("series", "SELECT to_char(d,'YYYY-MM-DD') AS t,count(m.id) FILTER (WHERE m.billable) AS paid,count(m.id) FILTER (WHERE m.billable IS NOT TRUE) AS free FROM generate_series(($1::timestamptz AT TIME ZONE $3)::date,(($2::timestamptz-interval '1 second') AT TIME ZONE $3)::date,interval '1 day') d LEFT JOIN (SELECT m.id,m.billable,(m.created_at AT TIME ZONE $3)::date AS day "+out+") m ON m.day=d::date GROUP BY d ORDER BY d", sp.from, sp.to, sp.tz)
+	list("kinds", "SELECT "+kind+" AS name,a.rate_currency AS currency,"+sums+" "+out+" GROUP BY 1,2 ORDER BY sent DESC", sp.from, sp.to)
+	list("numbers", "SELECT a.name,a.info->>'quality_rating' AS quality,a.rate_currency AS currency,"+sums+" "+out+" GROUP BY a.id ORDER BY sent DESC", sp.from, sp.to)
+	list("forms", "SELECT f.name,count(*) AS n FROM chat_form_answers x JOIN chat_forms f ON f.id=x.form_id WHERE x.created_at>=$1 AND x.created_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 8", sp.from, sp.to)
+	list("links", "SELECT l.name,count(*) AS n FROM conversations v JOIN short_links l ON l.id=v.link_id WHERE v.link_at>=$1 AND v.link_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 8", sp.from, sp.to)
+	list("products", "SELECT coalesce((SELECT p.name FROM chat_products p WHERE p.company_id=o.company_id AND p.retailer_id=i->>'id' LIMIT 1),i->>'name',i->>'id') AS name,sum(coalesce((i->>'quantity')::numeric,1))::int AS n FROM chat_orders o,jsonb_array_elements(o.items) i WHERE o.status<>'cancelled' AND o.created_at>=$1 AND o.created_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 8", sp.from, sp.to)
+	list("problems", "SELECT left(m.error,120) AS name,count(*) AS n "+out+" AND m.status='failed' AND m.error<>'' GROUP BY 1 ORDER BY 2 DESC LIMIT 8", sp.from, sp.to)
+}

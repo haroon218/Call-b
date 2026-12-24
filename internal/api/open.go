@@ -148,7 +148,7 @@ func (s *Server) openRoutes() {
 		return func(r *http.Request, k *apiKey) (any, error) { return fn(r, k.ident()) }
 	}
 	s.v1("GET /v1/me", "", func(r *http.Request, k *apiKey) (any, error) {
-		one, err := db.One(r.Context(), s.DB.Sys, "SELECT name,timezone,billing_currency AS currency,modules FROM companies WHERE id=$1", k.Company)
+		one, err := db.One(r.Context(), s.DB.Sys, "SELECT name,timezone,coalesce(nullif(settings->>'currency',''),'USD') AS currency,modules FROM companies WHERE id=$1", k.Company)
 		return M{"company": one, "key": k.Name, "scopes": k.Scopes}, err
 	})
 
@@ -329,6 +329,9 @@ func (s *Server) openRoutes() {
 		}
 		if in.Agent == 0 {
 			s.DB.Sys.QueryRow(r.Context(), "SELECT id FROM ai_agents WHERE company_id=$1 AND enabled ORDER BY id LIMIT 1", k.Company).Scan(&in.Agent)
+			if in.Agent == 0 {
+				return nil, conflict("No AI agent is turned on. Turn one on under AI agents.")
+			}
 		}
 		return s.aiAsk(r.Context(), k.Company, 0, in.Agent, "api", "This question comes from the company's own website or software.", in.Messages)
 	})

@@ -101,4 +101,4 @@ if __name__ == "__main__":
     for k, f in [(k, f) for k, f in list(globals().items()) if k.startswith("t_")]:
         try: f(); print("PASS", k[2:], flush=True)
         except Exception as e: bad += 1; print("FAIL", k[2:], type(e).__name__, str(e)[:500], flush=True)
-    sys.exit(bad > 0)
+    sql("UPDATE ai_agents SET enabled=true WHERE company_id=1"); sys.exit(bad > 0)
