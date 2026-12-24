@@ -238,7 +238,7 @@ CREATE TABLE meta_accounts (
 );
 CREATE TABLE wa_templates (
   id bigserial PRIMARY KEY, company_id bigint NOT NULL REFERENCES companies(id) ON DELETE CASCADE, account_id bigint NOT NULL REFERENCES meta_accounts(id) ON DELETE CASCADE, external_id text NOT NULL DEFAULT '',
-  name text NOT NULL CHECK (name ~ '^[a-z0-9_]{1,512}$'), language text NOT NULL DEFAULT 'en_US', category text NOT NULL DEFAULT 'UTILITY' CHECK (category IN ('UTILITY','MARKETING','AUTHENTICATION')),
+  name text NOT NULL CHECK (name ~ '^[a-z0-9_]+$'), language text NOT NULL DEFAULT 'en_US', category text NOT NULL DEFAULT 'UTILITY' CHECK (category IN ('UTILITY','MARKETING','AUTHENTICATION')),
   header text NOT NULL DEFAULT '', body text NOT NULL, footer text NOT NULL DEFAULT '', buttons jsonb NOT NULL DEFAULT '[]', examples text[] NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'DRAFT', reject_reason text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(account_id, name, language)
 );
@@ -251,7 +251,7 @@ CREATE TABLE messages (
   id bigserial PRIMARY KEY, company_id bigint NOT NULL REFERENCES companies(id) ON DELETE CASCADE, conversation_id bigint NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, direction text NOT NULL CHECK (direction IN ('in','out')),
   kind text NOT NULL DEFAULT 'text', body text NOT NULL DEFAULT '', external_id text, status text NOT NULL DEFAULT 'sent', error text NOT NULL DEFAULT '', user_id bigint, created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX messages_ext ON messages(external_id) WHERE external_id IS NOT NULL;
+CREATE UNIQUE INDEX messages_ext ON messages(company_id, external_id) WHERE external_id IS NOT NULL;
 CREATE INDEX ON messages(conversation_id, id);
 
 -- ───────────── database roles and row-level security ─────────────

@@ -1,0 +1,131 @@
+package api
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/haroon218/call-b/internal/flow"
+	"github.com/haroon218/call-b/internal/tts"
+)
+
+func (s *Server) changed(resource string, company int64) {
+	if s.PBX != nil {
+		s.PBX.Changed(resource, company)
+	}
+}
+
+func (s *Server) Convert(ctx context.Context, in, out string) error { return tts.Convert(ctx, in, out) }
+func (s *Server) AudioSeconds(path string) float64                  { return tts.Seconds(path) }
+
+func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
+	if err := s.DB.Sys.Ping(r.Context()); err != nil {
+		writeJSON(w, 503, M{"ok": false})
+		return nil
+	}
+	writeJSON(w, 200, M{"ok": true, "asterisk": s.PBX != nil && s.PBX.Online()})
+	return nil
+}
+
+// schema describes every screen that is a list with a form.
+func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
+	out := M{}
+	for n, res := range resources {
+		if res.Platform && id.Super || !res.Platform && id.Company != 0 && id.Can(res.View) {
+			out[n] = M{"def": res, "can_edit": res.Platform || id.Can(res.Edit)}
+		}
+	}
+	return M{"resources": out, "flow_nodes": flow.Specs, "events": WebhookEvents, "actions": automationActions}, nil
+}
+
+func (s *Server) routes() {
+	h := s.handle
+	s.public("GET /healthz", s.health)
+	s.public("POST /api/auth/login", s.login)
+	s.public("POST /api/auth/refresh", s.refresh)
+	s.public("POST /api/auth/logout", s.logout)
+	s.public("GET /api/ws", s.ws)
+	s.public("GET /sip-ws", s.sipWS)
+
+	h("GET /api/me", "self", s.me)
+	h("POST /api/me/password", "self", s.changePassword)
+	h("POST /api/me/totp", "self", s.totpStart)
+	h("PUT /api/me/totp", "self", s.totpSet)
+	h("PUT /api/me/prefs", "self", s.savePrefs)
+	h("GET /api/schema", "self", s.schema)
+
+	// platform
+	h("GET /api/platform/stats", "super", s.platformStats)
+	h("GET /api/platform/catalog", "self", func(*http.Request, *Ident) (any, error) {
+		return M{"modules": Catalog, "menu": Menu}, nil
+	})
+	h("POST /api/platform/companies", "super", s.createCompany)
+	h("POST /api/platform/companies/{id}/open", "super", s.actAs)
+	h("GET /api/platform/asterisk", "super", s.astList)
+	h("GET /api/platform/asterisk/{table}", "super", s.astRows)
+	h("POST /api/platform/asterisk/{table}", "super", s.astSave)
+	h("DELETE /api/platform/asterisk/{table}", "super", s.astDelete)
+	h("POST /api/platform/asterisk/{table}/reload", "super", s.astReload)
+	h("GET /api/platform/numbers", "super", s.platformNumbers)
+	h("POST /api/platform/numbers", "super", s.platformNumberSave)
+	h("DELETE /api/platform/numbers/{id}", "super", s.platformNumberDelete)
+
+	// generic lists and forms
+	h("GET /api/r/{res}", "self", s.list)
+	h("POST /api/r/{res}", "self", s.save)
+	h("GET /api/r/{res}/{id}", "self", s.get)
+	h("PATCH /api/r/{res}/{id}", "self", s.save)
+	h("DELETE /api/r/{res}/{id}", "self", s.remove)
+	h("GET /api/lookup/{res}", "self", s.lookup)
+	h("GET /api/search", "", s.search)
+
+	// agent desk and calls
+	h("GET /api/desk", "agent.use", s.desk)
+	h("POST /api/desk/phone", "agent.use", s.phone)
+	h("POST /api/desk/state", "agent.use", s.setState)
+	h("POST /api/desk/dial", "agent.use", s.dial)
+	h("GET /api/desk/directory", "agent.use", s.directory)
+	h("POST /api/desk/preview/{id}", "agent.use", s.previewNext)
+	h("DELETE /api/desk/preview/{entry}", "agent.use", s.previewSkip)
+	h("GET /api/desk/voicemails", "agent.use", s.voicemails)
+	h("GET /api/floor", "floor.view", func(r *http.Request, id *Ident) (any, error) { return s.PBX.Floor(r.Context(), id.Company) })
+	h("POST /api/floor/agents/{user}/state", "floor.control", s.setState)
+	h("GET /api/calls", "", s.callList)
+	h("GET /api/calls/{id}", "", s.callGet)
+	h("POST /api/calls/{id}/act", "", s.act)
+	h("POST /api/calls/{id}/monitor", "floor.monitor", s.monitor)
+	h("POST /api/calls/{id}/wrapup", "agent.use", s.wrapup)
+	h("GET /api/recordings/{id}/audio", "", s.recordingAudio)
+	h("DELETE /api/recordings/{id}", "recordings.delete", s.recordingDelete)
+	h("POST /api/audio/upload", "telephony.edit", s.audioUpload)
+	h("POST /api/audio/tts", "telephony.edit", s.audioTTS)
+	h("GET /api/audio/{id}/play", "", s.audioPlay)
+
+	// call flows
+	h("POST /api/flows/check", "flows.edit", s.flowCheck)
+	h("POST /api/flows/simulate", "flows.view", s.flowSimulate)
+	h("POST /api/flows/{id}/publish", "flows.edit", s.flowPublish)
+	h("GET /api/flows/{id}/versions", "flows.view", s.flowVersions)
+
+	// CRM and campaigns
+	h("GET /api/contacts/{id}/timeline", "contacts.view", s.timeline)
+	h("GET /api/contacts/duplicates", "contacts.edit", s.duplicates)
+	h("POST /api/contacts/merge", "contacts.edit", s.merge)
+	h("POST /api/contacts/import", "contacts.edit", s.importContacts)
+	h("GET /api/contacts/export", "contacts.export", s.exportContacts)
+	h("POST /api/campaigns/{id}/import", "campaigns.edit", s.campaignImport)
+	h("POST /api/campaigns/{id}/act/{act}", "campaigns.edit", s.campaignAct)
+	h("GET /api/campaigns/{id}/stats", "campaigns.view", s.campaignStats)
+
+	// insight and settings
+	h("GET /api/home", "", s.home)
+	h("GET /api/reports/{kind}", "reports.view", s.reportData)
+	h("PUT /api/company", "settings.edit", s.settingsSave)
+	h("GET /api/integrations/callback-secret", "api.edit", s.callbackSecretGet)
+	h("POST /api/webhooks/{id}/test", "api.edit", s.webhookTest)
+	h("POST /api/deliveries/{id}/retry", "api.edit", s.deliveryRetry)
+	h("POST /api/orders/test", "orders.edit", s.orderTest)
+	h("POST /api/orders/{id}/retry", "orders.edit", s.orderRetry)
+
+	s.metaRoutes()
+	s.publicRoutes()
+}

@@ -21,24 +21,35 @@ import (
 	"github.com/haroon218/call-b/internal/config"
 	"github.com/haroon218/call-b/internal/db"
 	"github.com/haroon218/call-b/internal/hub"
+	"github.com/haroon218/call-b/internal/outhttp"
+	"github.com/haroon218/call-b/internal/pbx"
 	"github.com/haroon218/call-b/internal/secure"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Server struct {
-	Cfg    *config.Config
-	DB     *db.DB
-	Box    *secure.Box
-	Hub    *hub.Hub
-	jwtKey []byte
-	limits *limiter
-	idents sync.Map // user id -> cachedIdent
-	mux    *http.ServeMux
+	Cfg     *config.Config
+	DB      *db.DB
+	Box     *secure.Box
+	Hub     *hub.Hub
+	jwtKey  []byte
+	limits  *limiter
+	idents  sync.Map // user id -> cachedIdent
+	mux     *http.ServeMux
+	wake    chan struct{}
+	graph   *http.Client
+	origins sync.Map // website -> when its permission was last checked
+
+	PBX *pbx.Engine
+	Out *outhttp.Client // for addresses that customers typed in
+	// OrderDecided runs the follow-up of a result that a person set by hand.
+	OrderDecided func(order int64, by string)
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux()}
+	s := &Server{Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
+	s.OrderDecided = func(o int64, by string) { go s.orderDone(o, by) }
 	s.routes()
 	return s
 }
@@ -229,12 +240,46 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		p := r.URL.Path
+		if o := r.Header.Get("Origin"); o != "" && h.Get("Access-Control-Allow-Origin") == "" && strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/api/auth/") && s.embedOrigin(r.Context(), o) {
+			// Websites that embed the dialer. No cookies: they sign in with a short-lived token.
+			h.Set("Access-Control-Allow-Origin", o)
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE")
+			h.Set("Access-Control-Max-Age", "600")
+			h.Add("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(204)
+				return
+			}
+		}
 		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || p == "/sip-ws" || p == "/healthz" {
 			s.mux.ServeHTTP(w, r)
 			return
 		}
 		static.ServeHTTP(w, r)
 	})
+}
+
+type originCheck struct {
+	ok bool
+	at time.Time
+}
+
+func (s *Server) embedOrigin(ctx context.Context, origin string) bool {
+	if v, ok := s.origins.Load(origin); ok && time.Since(v.(originCheck).at) < 30*time.Second {
+		return v.(originCheck).ok
+	}
+	var ok bool
+	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM api_keys WHERE $1=ANY(allowed_origins) AND revoked_at IS NULL)", origin).Scan(&ok)
+	if ok || len(origin) < 200 {
+		n := 0
+		s.origins.Range(func(any, any) bool { n++; return true })
+		if n > 5000 {
+			s.origins.Clear()
+		}
+		s.origins.Store(origin, originCheck{ok, time.Now()})
+	}
+	return ok
 }
 
 // static serves the built Angular app, with index.html for client-side routes.
@@ -251,7 +296,7 @@ func (s *Server) static() http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 		p := filepath.Clean("/" + r.URL.Path)
 		if st, err := os.Stat(filepath.Join(s.Cfg.StaticDir, p)); err != nil || st.IsDir() {
-			if strings.HasPrefix(p, "/sdk/") {
+			if strings.HasPrefix(p, "/sdk/") && filepath.Ext(p) != "" {
 				http.NotFound(w, r)
 				return
 			}
@@ -259,7 +304,11 @@ func (s *Server) static() http.Handler {
 			http.ServeFile(w, r, filepath.Join(s.Cfg.StaticDir, "index.html"))
 			return
 		}
-		if !strings.HasPrefix(p, "/sdk/") && p != "/index.html" {
+		if strings.HasPrefix(p, "/sdk/") { // loaded by other websites
+			h.Set("Access-Control-Allow-Origin", "*")
+			h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+			h.Set("Cache-Control", "public, max-age=300")
+		} else if p != "/index.html" {
 			h.Set("Cache-Control", "public, max-age=86400")
 		}
 		http.FileServer(fs).ServeHTTP(w, r)

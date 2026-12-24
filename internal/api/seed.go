@@ -1,0 +1,235 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"time"
+
+	"github.com/haroon218/call-b/internal/config"
+	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/provision"
+	"github.com/haroon218/call-b/internal/secure"
+	"github.com/jackc/pgx/v5"
+)
+
+// Seed makes a demo company for development. All people and numbers in it are invented.
+func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, password string) error {
+	var done bool
+	if err := d.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM companies WHERE slug='northwind')").Scan(&done); err != nil || done {
+		return err
+	}
+	if err := CreateSuper(ctx, d, "Platform Admin", "super@switchyard.test", password); err != nil {
+		return err
+	}
+	if _, err := d.Sys.Exec(ctx, "INSERT INTO plans(name,price_month,max_users,max_channels,modules) VALUES('Starter',49,5,5,'{crm,calls,telephony,reports}'),('Growth',199,25,30,'{crm,calls,telephony,flows,dialer,reports}'),('Everything',499,100,100,$1)", AllModules()); err != nil {
+		return err
+	}
+	var plan int64
+	d.Sys.QueryRow(ctx, "SELECT id FROM plans WHERE name='Everything'").Scan(&plan)
+	co, _, err := CreateCompany(ctx, d, NewCompany{Name: "Northwind Living", Slug: "northwind", Timezone: "Asia/Karachi", CountryCode: "92", PlanID: &plan, AdminName: "Sana Malik", AdminEmail: "admin@northwind.test", AdminPassword: password})
+	if err != nil {
+		return err
+	}
+	if _, _, err = CreateCompany(ctx, d, NewCompany{Name: "Bluebird Travel", Slug: "bluebird", Timezone: "Asia/Dubai", CountryCode: "971", AdminName: "Omar Aziz", AdminEmail: "admin@bluebird.test", AdminPassword: password, Modules: []string{"crm", "calls", "telephony", "reports"}, TrialDays: 14}); err != nil {
+		return err
+	}
+	hash := secure.HashPassword(password)
+	var exts, trunks []int64
+	err = d.Tenant(ctx, co, func(tx pgx.Tx) error {
+		var ferr error
+		ins := func(sql string, a ...any) (id int64) {
+			if ferr == nil {
+				if ferr = tx.QueryRow(ctx, sql+" RETURNING id", a...).Scan(&id); ferr != nil {
+					ferr = fmt.Errorf("%w: %s", ferr, sql)
+				}
+			}
+			return
+		}
+		run := func(sql string, a ...any) {
+			if ferr == nil {
+				if _, ferr = tx.Exec(ctx, sql, a...); ferr != nil {
+					ferr = fmt.Errorf("%w: %s", ferr, sql)
+				}
+			}
+		}
+		js := func(v any) []byte { b, _ := json.Marshal(v); return b }
+		one := func(sql string, a ...any) (id int64) {
+			if ferr == nil {
+				ferr = tx.QueryRow(ctx, sql, a...).Scan(&id)
+			}
+			return
+		}
+		sup, agt := one("SELECT id FROM roles WHERE name='Supervisor'"), one("SELECT id FROM roles WHERE name='Agent'")
+		people := []struct {
+			Name, Mail string
+			Role       int64
+		}{{"Bilal Ahmed", "bilal", sup}, {"Ayesha Khan", "ayesha", agt}, {"Hamza Tariq", "hamza", agt}, {"Zara Hussain", "zara", agt}, {"Usman Raza", "usman", agt}, {"Mariam Shah", "mariam", agt}}
+		users := []int64{}
+		for i, p := range people {
+			u := ins("INSERT INTO users(company_id,role_id,name,email,password_hash,skills) VALUES($1,$2,$3,$4,$5,$6)", co, p.Role, p.Name, p.Mail+"@northwind.test", hash, js(M{"sales": 1 + i%5, "urdu": 5}))
+			users = append(users, u)
+			exts = append(exts, ins("INSERT INTO extensions(company_id,user_id,number,name) VALUES($1,$2,$3,$4)", co, u, fmt.Sprint(101+i), p.Name))
+		}
+		adm := one("SELECT id FROM users WHERE email='admin@northwind.test'")
+		exts = append(exts, ins("INSERT INTO extensions(company_id,user_id,number,name) VALUES($1,$2,'100','Sana Malik')", co, adm))
+		trunk := ins("INSERT INTO trunks(company_id,name,host,port,mode,match_ips,caller_id,max_channels) VALUES($1,'Test carrier','127.0.0.2',5080,'ip','127.0.0.2','922135550100',30)", co)
+		trunks = append(trunks, trunk)
+		run("INSERT INTO outbound_routes(company_id,name,trunk_id) VALUES($1,'All calls',$2)", co, trunk)
+		sales := ins("INSERT INTO queues(company_id,name,number,strategy,wrapup_seconds,callback_enabled,script) VALUES($1,'Sales','600','longest_idle',15,true,$2)", co, "Hello {{name}}, thank you for calling Northwind Living. How can I help you today?\n\n• Ask which room they are furnishing\n• Offer the free fabric samples\n• Agree a delivery day before you end the call")
+		support := ins("INSERT INTO queues(company_id,name,number,strategy,wrapup_seconds) VALUES($1,'Support','601','round_robin',20)", co)
+		conf := ins("INSERT INTO queues(company_id,name,number,strategy,wrapup_seconds) VALUES($1,'Order desk','602','ring_all',10)", co)
+		for i, u := range users {
+			run("INSERT INTO queue_members(company_id,queue_id,user_id,level) VALUES($1,$2,$3,1)", co, []int64{sales, support}[i%2], u)
+			run("INSERT INTO queue_members(company_id,queue_id,user_id,level) VALUES($1,$2,$3,2)", co, conf, u)
+		}
+		wk := M{}
+		for _, day := range []string{"1", "2", "3", "4", "5", "6"} {
+			wk[day] = [][]string{{"09:00", "21:00"}}
+		}
+		sch := ins("INSERT INTO schedules(company_id,name,timezone,weekly,holidays) VALUES($1,'Shop hours','Asia/Karachi',$2,'[]')", co, js(wk))
+		say := func(t string) M { return M{"text": t, "lang": "en"} }
+		n := func(id, typ, name string, x, y int, data any) M {
+			return M{"id": id, "type": typ, "name": name, "x": x, "y": y, "data": data}
+		}
+		e := func(f, p, t string) M { return M{"from": f, "port": p, "to": t} }
+		menu := say("Welcome to Northwind Living. For sales press 1. For support press 2. To leave a message press 3.")
+		menu["options"], menu["tries"], menu["timeout"] = []M{{"key": "1", "label": "Sales"}, {"key": "2", "label": "Support"}, {"key": "3", "label": "Message"}}, 3, 6
+		graph := M{"nodes": []M{
+			n("start", "start", "", 60, 240, M{}), n("hours", "hours", "Open now?", 300, 240, M{"schedule_id": sch}), n("menu", "menu", "Main menu", 560, 120, menu),
+			n("vip", "condition", "Is a customer?", 830, 20, M{"var": "stage", "op": "eq", "value": "customer"}), n("who", "contact", "Look up caller", 560, -60, M{"create": true}),
+			n("salesq", "queue", "Sales, first in line", 1110, -60, M{"queue_id": sales, "priority": 10}), n("salesn", "queue", "Sales", 1110, 100, M{"queue_id": sales}),
+			n("supq", "queue", "Support", 830, 240, M{"queue_id": support}), n("vm", "voicemail", "Take a message", 830, 420, M{"extension_id": exts[0], "text": "Please leave a message after the tone.", "lang": "en"}),
+			n("closed", "say", "We are closed", 560, 420, say("Our shop is closed right now. Please leave a message and we will call you back.")),
+		}, "edges": []M{e("start", "next", "who"), e("who", "known", "hours"), e("who", "new", "hours"), e("hours", "open", "menu"), e("hours", "closed", "closed"), e("menu", "key:1", "vip"), e("menu", "key:2", "supq"), e("menu", "key:3", "vm"), e("menu", "none", "salesn"), e("salesq", "timeout", "vm"), e("salesn", "timeout", "vm"), e("supq", "timeout", "vm"),
+			e("vip", "yes", "salesq"), e("vip", "no", "salesn"), e("closed", "next", "vm")}}
+		main := ins("INSERT INTO flows(company_id,name,description,draft,published,version,published_at) VALUES($1,'Main line','Greets callers, checks the hours and sends them to the right team',$2,$2,1,now())", co, js(graph))
+		run("INSERT INTO flow_versions(company_id,flow_id,version,graph,user_id) VALUES($1,$2,1,$3,$4)", co, main, js(graph), adm)
+		poll := say("Hello from Northwind Living. Our winter sale starts tomorrow. Press 1 to talk to our team. Press 2 to stop these calls.")
+		poll["options"], poll["tries"], poll["timeout"] = []M{{"key": "1", "label": "Talk"}, {"key": "2", "label": "Stop"}}, 1, 6
+		bg := M{"nodes": []M{n("start", "start", "", 60, 200, M{}), n("m", "menu", "Offer", 320, 200, poll), n("q", "queue", "Sales", 620, 100, M{"queue_id": sales}), n("t", "tag", "No more calls", 620, 280, M{"tag": "no-promo"}), n("h", "hangup", "", 880, 280, M{})}, "edges": []M{e("start", "next", "m"), e("m", "key:1", "q"), e("m", "key:2", "t"), e("t", "next", "h"), e("m", "none", "h")}}
+		bflow := ins("INSERT INTO flows(company_id,name,description,draft,published,version,published_at) VALUES($1,'Sale announcement','Played by the winter broadcast campaign',$2,$2,1,now())", co, js(bg))
+		run("INSERT INTO numbers(company_id,trunk_id,number,label,dest_type,dest_id) VALUES($1,$2,'922135550100','Main line','flow',$3),($1,$2,'922135550101','Sales direct','queue',$4),($1,$2,'922135550102','Bilal','extension',$5)", co, trunk, main, sales, exts[0])
+
+		first := []string{"Ali", "Fatima", "Hassan", "Noor", "Imran", "Hina", "Kamran", "Sadia", "Tariq", "Rabia", "Faisal", "Amna", "Danish", "Iqra", "Saad", "Maha"}
+		last := []string{"Qureshi", "Butt", "Siddiqui", "Farooq", "Mirza", "Sheikh", "Akhtar", "Baig"}
+		cities := []string{"Karachi", "Lahore", "Islamabad", "Faisalabad", "Multan"}
+		rnd := rand.New(rand.NewPCG(7, 9))
+		cs := []int64{}
+		names := []string{}
+		for i := range 64 {
+			nm := first[rnd.IntN(len(first))] + " " + last[rnd.IntN(len(last))]
+			ph := fmt.Sprintf("92300555%04d", 1000+i)
+			tags := []string{}
+			if i%4 == 0 {
+				tags = append(tags, "vip")
+			}
+			if i%3 == 0 {
+				tags = append(tags, "winter-sale")
+			}
+			names = append(names, nm)
+			cs = append(cs, ins("INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,city,status,source,owner_id,tags,score,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()-make_interval(hours=>$13))", co, nm, "+"+ph, ph, fmt.Sprintf("customer%d@example.com", i+1), []string{"", "", "Studio Eleven", "Crescent Builders"}[i%4], cities[i%5],
+				[]string{"new", "contacted", "qualified", "customer", "lost"}[rnd.IntN(5)], []string{"call", "order", "whatsapp", "leadads", "import"}[i%5], users[i%len(users)], tags, rnd.IntN(90), i*7))
+		}
+		stage := []int64{}
+		for _, sn := range []string{"New", "Contacted", "Proposal", "Won", "Lost"} {
+			stage = append(stage, one("SELECT id FROM stages WHERE name=$1", sn))
+		}
+		what := []string{"Living room set", "Office chairs", "Kitchen fit-out", "Curtains and blinds", "Bedroom furniture", "Café tables", "Show flat furniture"}
+		for i := range 26 {
+			st := []int{0, 0, 1, 1, 2, 2, 3, 3, 4}[rnd.IntN(9)]
+			run("INSERT INTO deals(company_id,title,contact_id,stage_id,amount,currency,owner_id,expected_close,position,closed_at,created_at) VALUES($1,$2,$3,$4,$5,'PKR',$6,current_date+$7::int,$8,CASE WHEN $9 THEN now()-make_interval(days=>$10) END,now()-interval '20 days')", co, what[i%len(what)]+" — "+names[i], cs[i], stage[st], 15000+rnd.IntN(60)*5000, users[i%len(users)], 3+rnd.IntN(60), i, st > 2, rnd.IntN(14))
+		}
+		for i := range 9 {
+			run("INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id) VALUES($1,$2,$3,now()+make_interval(hours=>$4),$5,$6)", co, []string{"Send fabric samples", "Call about delivery day", "Confirm measurements"}[i%3], []string{"todo", "call", "meeting"}[i%3], i*5-6, cs[i], users[i%len(users)])
+			run("INSERT INTO tickets(company_id,subject,body,status,priority,contact_id,assignee_id) VALUES($1,$2,'Reported by phone.',$3,$4,$5,$6)", co, []string{"Drawer does not close", "Wrong colour delivered", "Invoice needs a tax number"}[i%3], []string{"open", "waiting", "resolved"}[i%3], []string{"normal", "high", "urgent", "low"}[i%4], cs[i+10], users[i%len(users)])
+		}
+		for i, p := range []struct {
+			N     string
+			Price int
+		}{{"Oslo sofa, three seats", 145000}, {"Oak dining table", 98000}, {"Linen curtains, pair", 12500}, {"Task chair", 32000}} {
+			run("INSERT INTO products(company_id,name,sku,price,currency) VALUES($1,$2,$3,$4,'PKR')", co, p.N, fmt.Sprintf("NW-%03d", i+1), p.Price)
+		}
+		run("INSERT INTO targets(company_id,name,metric,period,goal) VALUES($1,'Team sales','won_amount','month',2000000),($1,'Team calls','calls','day',120)", co)
+		run("INSERT INTO qa_forms(company_id,name,criteria) VALUES($1,'Sales call',$2)", co, js([]M{{"label": "Greeted the customer by name", "max": 10}, {"label": "Asked what they need", "max": 30}, {"label": "Offered a next step", "max": 30}, {"label": "Friendly and clear", "max": 30}}))
+
+		// Three weeks of calls, busier on weekdays and in the late morning.
+		var disps []int64
+		rows, err := tx.Query(ctx, "SELECT id FROM dispositions ORDER BY position")
+		if err != nil {
+			return err
+		}
+		disps, _ = pgx.CollectRows(rows, pgx.RowTo[int64])
+		loc, _ := time.LoadLocation("Asia/Karachi")
+		now := time.Now().In(loc)
+		for day := 21; day >= 0; day-- {
+			d0 := time.Date(now.Year(), now.Month(), now.Day(), 9, 0, 0, 0, loc).AddDate(0, 0, -day)
+			count := 34 + rnd.IntN(22)
+			if d0.Weekday() == time.Sunday {
+				count = 8
+			}
+			for range count {
+				at := d0.Add(time.Duration((rnd.Float64()+rnd.Float64())/2*11.5*3600) * time.Second)
+				if at.After(now.Add(-time.Hour)) {
+					continue
+				}
+				k := rnd.IntN(len(cs))
+				u := users[1+rnd.IntN(len(users)-1)]
+				q := []int64{sales, sales, support}[rnd.IntN(3)]
+				ph := fmt.Sprintf("92300555%04d", 1000+k)
+				wait, talk := rnd.IntN(38), 40+rnd.IntN(420)
+				if rnd.IntN(100) < 62 {
+					if rnd.IntN(100) < 11 {
+						run("INSERT INTO calls(company_id,direction,source,from_number,to_number,status,result,queue_id,contact_id,started_at,answered_at,queued_at,ended_at,wait_seconds,hangup_by) VALUES($1,'inbound','trunk',$2,'922135550100','ended','abandoned',$3,$4,$5::timestamptz,$5,$5,$5::timestamptz+make_interval(secs=>$6),$6::int,'customer')", co, ph, q, cs[k], at, wait+20)
+						continue
+					}
+					run("INSERT INTO calls(company_id,direction,source,from_number,to_number,status,result,queue_id,agent_id,contact_id,started_at,answered_at,queued_at,connected_at,ended_at,wait_seconds,talk_seconds,hangup_by,disposition_id) VALUES($1,'inbound','trunk',$2,'922135550100','ended','answered',$3,$4,$5,$6::timestamptz,$6,$6,$6::timestamptz+make_interval(secs=>$7),$6::timestamptz+make_interval(secs=>$7+$8),$7::int,$8::int,'customer',$9)", co, ph, q, u, cs[k], at, wait, talk, disps[rnd.IntN(4)])
+				} else if rnd.IntN(100) < 30 {
+					run("INSERT INTO calls(company_id,direction,source,from_number,to_number,status,result,agent_id,contact_id,started_at,ended_at,hangup_by) VALUES($1,'outbound','manual','101',$2,'ended','no_answer',$3,$4,$5::timestamptz,$5::timestamptz+interval '30 seconds','system')", co, ph, u, cs[k], at)
+				} else {
+					run("INSERT INTO calls(company_id,direction,source,from_number,to_number,status,result,agent_id,contact_id,started_at,answered_at,connected_at,ended_at,talk_seconds,hangup_by,disposition_id) VALUES($1,'outbound','manual','101',$2,'ended','answered',$3,$4,$5::timestamptz,$5::timestamptz+interval '9 seconds',$5::timestamptz+interval '9 seconds',$5::timestamptz+make_interval(secs=>9+$6),$6::int,'agent',$7)", co, ph, u, cs[k], at, talk, disps[rnd.IntN(4)])
+				}
+			}
+			for _, u := range users {
+				run("INSERT INTO agent_state_log(company_id,user_id,state,started_at,ended_at) SELECT $1,$2,s,$3::timestamptz+a,$3::timestamptz+b FROM (VALUES('available',interval '0',interval '3 hours'),('on_call',interval '3 hours',interval '4 hours 40 minutes'),('break',interval '4 hours 40 minutes',interval '5 hours 20 minutes'),('available',interval '5 hours 20 minutes',interval '8 hours')) v(s,a,b) WHERE $3::timestamptz+b<now()", co, u, d0)
+			}
+		}
+		camp := ins("INSERT INTO campaigns(company_id,name,mode,queue_id,dial_ratio,max_channels,timezone,window_start,window_end,days,script,caller_id) VALUES($1,'Winter sale follow-up','progressive',$2,1.5,10,'Asia/Karachi','00:00','23:59','{1,2,3,4,5,6,7}','Hello {{name}}, this is Northwind Living. You asked about our winter sale…','922135550101')", co, sales)
+		prev := ins("INSERT INTO campaigns(company_id,name,mode,queue_id,max_channels,timezone,window_start,window_end,days,script) VALUES($1,'Showroom invitations','preview',$2,5,'Asia/Karachi','00:00','23:59','{1,2,3,4,5,6,7}','Invite {{name}} to the new showroom.')", co, sales)
+		run("INSERT INTO campaigns(company_id,name,mode,flow_id,max_channels,timezone) VALUES($1,'Sale announcement','broadcast',$2,10,'Asia/Karachi')", co, bflow)
+		for i := range 30 {
+			run("INSERT INTO campaign_contacts(company_id,campaign_id,contact_id,name,phone) VALUES($1,$2,$3,$4,$5)", co, []int64{camp, prev}[i%2], cs[i], names[i], fmt.Sprintf("92300555%04d", 1000+i))
+		}
+		script := ins("INSERT INTO robocall_templates(company_id,name,lang,greeting,keys,queue_id,is_default,window_start,window_end,retry_minutes) VALUES($1,'Cash on delivery','en',$2,$3,$4,true,'00:00','23:59',1)", co, "Hello {{customer_name}}. This is {{store}}. You ordered {{items}} for {{amount}} {{currency}}. Press 1 to confirm your order. Press 2 to cancel it. Press 3 to talk to our team. Press 9 to hear this again.",
+			js([]M{{"key": "1", "action": "confirm"}, {"key": "2", "action": "cancel"}, {"key": "3", "action": "agent"}, {"key": "9", "action": "repeat"}}), conf)
+		secret := box.Seal("demo-shop-secret-for-development")
+		store := ins("INSERT INTO stores(company_id,platform,name,base_url,template_id,webhook_secret_enc) VALUES($1,'shopify','Northwind Online','https://northwind.example.com',$2,$3)", co, script, secret)
+		for i := range 42 {
+			st := []string{"confirmed", "confirmed", "confirmed", "confirmed", "cancelled", "no_answer", "agent"}[rnd.IntN(7)]
+			run("INSERT INTO orders(company_id,store_id,external_id,number,customer_name,phone,amount,currency,items,status,attempts,contact_id,decided_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'PKR',$8,$9,1,$10,CASE WHEN $9 IN ('confirmed','cancelled') THEN now()-make_interval(hours=>$11) END,now()-make_interval(hours=>$11))", co, store, fmt.Sprint(880000+i), fmt.Sprint(1001+i), names[i], fmt.Sprintf("92300555%04d", 1000+i), 2500+rnd.IntN(40)*500, js([]M{{"name": what[i%len(what)], "qty": 1 + i%3}}), st, cs[i], i*9+2)
+		}
+		if cfg.AllowPrivateHTTP { // the development stack has a stand-in for Meta, so the inbox can be tried
+			tok, sec := box.Seal("dev-token"), box.Seal("dev-app-secret")
+			wa := ins("INSERT INTO meta_accounts(company_id,channel,name,external_id,waba_id,token_enc,app_secret_enc) VALUES($1,'whatsapp','Northwind WhatsApp','1000001','2000001',$2,$3)", co, tok, sec)
+			run("INSERT INTO meta_accounts(company_id,channel,name,external_id,token_enc,app_secret_enc,lead_campaign_id) VALUES($1,'facebook','Northwind page','3000001',$2,$3,$4),($1,'instagram','northwind.living','4000001',$2,$3,NULL),($1,'ads','Northwind ads','5000001',$2,$3,NULL)", co, tok, sec, camp)
+			run("INSERT INTO wa_templates(company_id,account_id,external_id,name,language,category,body,buttons,examples,status) VALUES($1,$2,'7000001','order_confirm','en_US','UTILITY','Hello {{1}}, please confirm your order {{2}} for {{3}}.',$3,'{Ali,1042,PKR 4500}','APPROVED')", co, wa, js([]M{{"type": "QUICK_REPLY", "text": "Confirm"}, {"type": "QUICK_REPLY", "text": "Cancel"}}))
+			run("INSERT INTO wa_templates(company_id,account_id,name,language,category,body,footer,examples) VALUES($1,$2,'winter_sale','en_US','MARKETING','Hi {{1}}, our winter sale starts tomorrow. Reply YES for early access.','Northwind Living','{Ali}')", co, wa)
+		}
+		return ferr
+	})
+	if err != nil {
+		return err
+	}
+	for _, x := range exts {
+		if err = provision.Extension(ctx, d.Sys, box, x); err != nil {
+			return err
+		}
+	}
+	for _, t := range trunks {
+		if err = provision.Trunk(ctx, d.Sys, box, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -22,6 +22,7 @@ COOKIE_INSECURE=1
 ALLOW_PRIVATE_HTTP=1
 SOUNDS_DIR=$root/run/sounds
 RECORDINGS_DIR=$root/run/spool/recording
+SEED_PASSWORD=$(r)Aa1
 META_GRAPH_URL=http://127.0.0.1:9100
 STATIC_DIR=$root/../call-f/dist/switchyard/browser
 ENV

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ type Ident struct {
 	Perms               map[string]bool
 	Modules             map[string]bool
 	MustChange          bool
+	Dialer              bool // signed in through an embedded dialer
 	at                  time.Time
 }
 
@@ -44,6 +46,9 @@ func (id *Ident) allow(perm string) error {
 	}
 	switch perm {
 	case "self":
+		if id.Dialer {
+			return forbidden()
+		}
 		return nil
 	case "super":
 		if id.Super {
@@ -119,6 +124,18 @@ func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, e
 	id, err := s.loadIdent(ctx, uid)
 	if err != nil {
 		return nil, err
+	}
+	if slices.Contains(claims.Audience, "dialer") { // a customer's website holds this token: desk rights only
+		var ok bool
+		if s.DB.Sys.QueryRow(ctx, "SELECT true FROM api_keys WHERE id=$1::text::bigint AND company_id=$2 AND revoked_at IS NULL", claims.ID, id.Company).Scan(&ok); !ok || id.Super {
+			return nil, errAuth
+		}
+		id.Dialer, id.MustChange = true, false
+		keep := map[string]bool{}
+		for _, p := range []string{"agent.use", "contacts.view"} {
+			keep[p] = id.Perms[p]
+		}
+		id.Perms = keep
 	}
 	if id.Super && actAs != "" {
 		cid, _ := strconv.ParseInt(actAs, 10, 64)

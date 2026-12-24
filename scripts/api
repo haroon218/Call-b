@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Calls the development API as a demo user:  scripts/api admin GET /desk   |   scripts/api super POST /platform/companies '{"name":"X"}'
+cd "$(dirname "$0")/.."; . run/dev.env
+u=$1 m=$2 p=$3 d=${4:-}; mail=$u@northwind.test; [ "$u" = super ] && mail=super@switchyard.test
+f=run/token-$u; if [ ! -f "$f" ] || [ -n "$(find "$f" -mmin +8)" ]; then curl -s localhost:8080/api/auth/login -d "{\"email\":\"$mail\",\"password\":\"$SEED_PASSWORD\"}" | sed -E 's/.*"access":"([^"]+)".*/\1/' > "$f"; fi
+curl -s -X "$m" "localhost:8080/api$p" -H "Authorization: Bearer $(cat "$f")" ${COMPANY:+-H "X-Company: $COMPANY"} ${d:+-d "$d"}; echo

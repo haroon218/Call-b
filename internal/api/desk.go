@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -20,26 +20,6 @@ import (
 	"github.com/haroon218/call-b/internal/secure"
 	"github.com/jackc/pgx/v5"
 )
-
-func (s *Server) sameOrigin(r *http.Request) bool {
-	o := r.Header.Get("Origin")
-	if o == "" {
-		return true
-	}
-	u, err := url.Parse(o)
-	if err != nil {
-		return false
-	}
-	if u.Host == r.Host {
-		return true
-	}
-	for _, a := range s.Cfg.CORSOrigins {
-		if a == o {
-			return true
-		}
-	}
-	return false
-}
 
 // ws is the live event stream. The first message must be {"token":"...","company":"..."}.
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
@@ -63,7 +43,9 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 		conn.Close(4401, "sign in again")
 		return nil
 	}
-	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return id.Can(p) }}
+	var cur atomic.Pointer[Ident] // other goroutines ask Can while this one refreshes it
+	cur.Store(id)
+	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return cur.Load().Can(p) }}
 	s.Hub.Add(c)
 	defer s.Hub.Remove(c)
 	go func() { // the browser sends nothing but new tokens to stay signed in
@@ -103,8 +85,8 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 				conn.Close(4401, "sign in again")
 				return nil
 			}
-			if !n.Super {
-				id = n
+			if !n.Super && !id.Dialer {
+				cur.Store(n)
 			}
 		}
 	}
@@ -560,12 +542,12 @@ func (s *Server) audioUpload(r *http.Request, id *Ident) (any, error) {
 }
 
 func (s *Server) saveAudio(r *http.Request, id *Ident, name, kind, text, lang, rel string) (any, error) {
-	var out json.RawMessage
-	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		out, err = db.One(r.Context(), tx, "WITH x AS (INSERT INTO audio_files(company_id,name,kind,tts_text,tts_lang,path,seconds) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,name,seconds) SELECT * FROM x", id.Company, name, kind, text, lang, rel, s.AudioSeconds(filepath.Join(s.Cfg.SoundsDir, rel+".wav")))
-		return
+	secs := s.AudioSeconds(filepath.Join(s.Cfg.SoundsDir, rel+".wav"))
+	var n int64
+	err := s.tenant(r, id, func(tx pgx.Tx) error {
+		return tx.QueryRow(r.Context(), "INSERT INTO audio_files(company_id,name,kind,tts_text,tts_lang,path,seconds) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", id.Company, name, kind, text, lang, rel, secs).Scan(&n)
 	})
-	return out, err
+	return M{"id": n, "name": name, "seconds": secs}, err
 }
 
 func (s *Server) audioTTS(r *http.Request, id *Ident) (any, error) {
