@@ -133,6 +133,7 @@ type Call struct {
 	onConnect       func()
 	onEnd           func(c *Call)
 	priority        int
+	left            bool          // the agent hung up while the caller stays, for a survey
 	noAgentWithin   time.Duration // campaigns: play a message when no agent is free in time
 
 	mu         sync.Mutex // guards the fields below
@@ -323,6 +324,9 @@ func (e *Engine) view(c *Call) View {
 func (e *Engine) show(c *Call) {
 	c.mu.Lock()
 	user, peer, ended := c.user, c.peerUser, c.status == "ended"
+	if c.left { // the agent is done with this call, only the caller is still on it
+		user = 0
+	}
 	c.mu.Unlock()
 	e.touch(c.Company)
 	if ended {

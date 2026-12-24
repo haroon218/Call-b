@@ -115,7 +115,7 @@ func (e *Engine) settle(a *Agent) {
 	}
 	v := e.agentView(a)
 	e.dirty[a.Company] = true
-	go e.Hub.ToUser(a.User, "agent", v)
+	e.Hub.ToUser(a.User, "agent", v) // never waits, and keeps the order of events
 	if a.free() {
 		e.Kick()
 	}

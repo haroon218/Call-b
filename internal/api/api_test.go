@@ -397,3 +397,80 @@ func TestOnce(t *testing.T) {
 		t.Error("a ticket has nothing to show once", b)
 	}
 }
+
+// The numbers that managers look at: score, forecast, targets, scorecards and shifts.
+func TestManagersNumbers(t *testing.T) {
+	e := setup(t)
+	tok := e.login(e.tag + "-0@t.test")
+	ctx := context.Background()
+	val := func(dst any, q string, args ...any) {
+		t.Helper()
+		if err := e.d.Sys.QueryRow(ctx, q, args...).Scan(dst); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	num := func(m map[string]any, k string) float64 { f, _ := m[k].(float64); return f }
+	add := func(res string, in M) int64 { return int64(num(e.must(tok, "POST", "/api/r/"+res, in), "id")) }
+	var me, open, won, call int64
+	val(&me, "SELECT id FROM users WHERE email=$1", e.tag+"-0@t.test")
+	val(&open, "SELECT id FROM stages WHERE company_id=$1 AND kind='open' ORDER BY position LIMIT 1", e.a)
+	val(&won, "SELECT id FROM stages WHERE company_id=$1 AND kind='won' LIMIT 1", e.a)
+
+	next := time.Now().UTC().AddDate(0, 0, 40)
+	add("deals", M{"title": "one", "amount": 100, "stage_id": open, "expected_close": next.Format("2006-01-02")})
+	add("deals", M{"title": "two", "amount": 50, "stage_id": open, "expected_close": next.Format("2006-01-02")})
+	d := add("deals", M{"title": "three", "amount": 70, "stage_id": open, "owner_id": me})
+	e.must(tok, "PATCH", fmt.Sprintf("/api/r/deals/%d", d), M{"stage_id": won})
+	fc, _ := e.must(tok, "GET", "/api/reports/sales", nil)["forecast"].([]any)
+	if len(fc) != 1 || num(fc[0].(map[string]any), "amount") != 150 || fc[0].(map[string]any)["month"] != next.Format("2006-01") {
+		t.Error("forecast", fc)
+	}
+
+	add("targets", M{"name": "team", "metric": "won_amount", "period": "month", "goal": 1000})
+	add("targets", M{"name": "mine", "metric": "won_deals", "period": "week", "goal": 2, "user_id": me})
+	got := map[string]float64{}
+	for _, x := range e.must(tok, "GET", "/api/home", nil)["targets"].([]any) {
+		m := x.(map[string]any)
+		got[m["name"].(string)] = num(m, "value")
+	}
+	if got["team"] != 70 || got["mine"] != 1 {
+		t.Error("targets", got)
+	}
+
+	newCall := "INSERT INTO calls(company_id,direction,from_number,to_number,agent_id,connected_at,ended_at,status) VALUES($1,'inbound','1','2',$2,now(),now(),'ended') RETURNING id"
+	val(&call, newCall, e.a, me)
+	form := add("qa_forms", M{"name": "Card", "criteria": []M{{"label": "Greeting", "max": 5}, {"label": "Close", "max": 15}}})
+	add("qa_reviews", M{"call_id": call, "form_id": form, "scores": M{"0": 5, "1": 100}}) // more than the most counts as the most
+	val(&call, newCall, e.a, me)
+	add("qa_reviews", M{"call_id": call, "form_id": form, "scores": M{"0": 2, "1": 8}})
+	for _, x := range e.must(tok, "GET", "/api/reports/agents", nil)["rows"].([]any) {
+		if m := x.(map[string]any); int64(num(m, "id")) == me && fmt.Sprint(m["qa"]) != "75" {
+			t.Error("average of 100 and 50 percent", m["qa"])
+		}
+	}
+
+	// Two hours of a four hour shift are over, one of them worked.
+	h := func(n int) time.Time { return time.Now().Add(time.Duration(n) * time.Hour) }
+	if _, err := e.d.Sys.Exec(ctx, "INSERT INTO agent_state_log(company_id,user_id,state,started_at,ended_at) VALUES($1,$2,'offline',$3,$4),($1,$2,'available',$4,$5),($1,$2,'break',$5,NULL)", e.a, me, h(-3), h(-2), h(-1)); err != nil {
+		t.Fatal(err)
+	}
+	add("shifts", M{"user_id": me, "starts_at": h(-2), "ends_at": h(2)})
+	r := e.must(tok, "GET", "/api/r/shifts", nil)["rows"].([]any)[0].(map[string]any)
+	if a := num(r, "adherence"); a < 49 || a > 51 {
+		t.Error("adherence", r["adherence"])
+	}
+	e.deny(400, tok, "POST", "/api/r/shifts", M{"user_id": me, "starts_at": h(2), "ends_at": h(-2)})
+
+	c := add("contacts", M{"name": "Lead", "phone": "03001112233"})
+	add("automations", M{"name": "score", "event": "deal.won", "actions": []M{{"type": "add_score", "points": 15}}})
+	d = add("deals", M{"title": "four", "amount": 1, "stage_id": open, "contact_id": c})
+	e.must(tok, "PATCH", fmt.Sprintf("/api/r/deals/%d", d), M{"stage_id": won})
+	var score int
+	for i := 0; i < 30 && score == 0; i++ {
+		time.Sleep(100 * time.Millisecond)
+		val(&score, "SELECT score FROM contacts WHERE id=$1", c)
+	}
+	if score != 15 {
+		t.Error("score", score)
+	}
+}

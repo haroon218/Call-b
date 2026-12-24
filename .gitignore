@@ -3,3 +3,4 @@
 *.log
 .env
 /deploy/docker/.env
+__pycache__/

@@ -23,7 +23,7 @@ Tests: `go test ./...`, `tests/live.py` (real SIP calls), `python3 tests/metamoc
 
 ## What was tested, and how
 
-- Real SIP calls between two Asterisk servers (`tests/live.py`, 12 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).
+- Real SIP calls between two Asterisk servers (`tests/live.py`, 15 scenarios) and real WebRTC calls in Chromium (`call-f/tests/calls.cjs`, `sdk.cjs`).
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
@@ -31,5 +31,6 @@ Tests: `go test ./...`, `tests/live.py` (real SIP calls), `python3 tests/metamoc
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation.
+- Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).

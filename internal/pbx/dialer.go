@@ -62,9 +62,10 @@ type campaign struct {
 	MachineAudio    *int64
 	Recycle         map[string]int
 	Local           bool
+	Wait            int // seconds until the message that nobody is free
 }
 
-const campaignSQL = `SELECT id,company_id,name,mode,queue_id,flow_id,caller_id,dial_ratio::float8,abandon_cap::float8,max_channels,ring_seconds,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI'),days,timezone,amd,abandon_audio_id,machine_audio_id,recycle,local_presence FROM campaigns WHERE `
+const campaignSQL = `SELECT id,company_id,name,mode,queue_id,flow_id,caller_id,dial_ratio::float8,abandon_cap::float8,max_channels,ring_seconds,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI'),days,timezone,amd,abandon_audio_id,machine_audio_id,recycle,local_presence,agent_wait_seconds FROM campaigns WHERE `
 
 func (e *Engine) campaigns(where string, args ...any) []*campaign {
 	rows, err := e.DB.Sys.Query(e.ctx, campaignSQL+where, args...)
@@ -75,7 +76,7 @@ func (e *Engine) campaigns(where string, args ...any) []*campaign {
 	out := []*campaign{}
 	for rows.Next() {
 		c := &campaign{}
-		if rows.Scan(&c.ID, &c.Company, &c.Name, &c.Mode, &c.Queue, &c.Flow, &c.Caller, &c.Ratio, &c.Cap, &c.Max, &c.Ring, &c.Attempts, &c.Retry, &c.From, &c.To, &c.Days, &c.TZ, &c.AMD, &c.AbandonAudio, &c.MachineAudio, &c.Recycle, &c.Local) == nil {
+		if rows.Scan(&c.ID, &c.Company, &c.Name, &c.Mode, &c.Queue, &c.Flow, &c.Caller, &c.Ratio, &c.Cap, &c.Max, &c.Ring, &c.Attempts, &c.Retry, &c.From, &c.To, &c.Days, &c.TZ, &c.AMD, &c.AbandonAudio, &c.MachineAudio, &c.Recycle, &c.Local, &c.Wait) == nil {
 			out = append(out, c)
 		}
 	}
@@ -255,7 +256,7 @@ func (e *Engine) dialTarget(c *campaign, t target) {
 		o.dest = Dest{Type: "flow", ID: *c.Flow}
 	} else {
 		o.then = func(k *Call) error {
-			k.noAgentWithin = 10 * time.Second
+			k.noAgentWithin = time.Duration(c.Wait) * time.Second
 			port, err := e.toQueue(k, *c.Queue, 10)
 			if err == nil && port != "after" && k.cust.Alive() {
 				k.mu.Lock()

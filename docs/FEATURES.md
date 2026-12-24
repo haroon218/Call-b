@@ -1,62 +1,71 @@
 # Feature matrix
 
 Built from public feature pages and listings of VICIdial, CloudTalk, Five9, Talkdesk, Genesys, HubSpot, Pipedrive, Zoho and Shopify
-order-confirmation apps (sources at the end). Status: ✅ built and tested · 🔨 in progress · ⬜ planned.
+order-confirmation apps (sources at the end). Everything below is built (✅). [PROGRESS.md](PROGRESS.md) says how it was tested and what could not be tested.
 
 ## Call centre
 | Feature | Seen in | Status |
 |---|---|---|
-| Visual call flow designer, key menus, text to speech | CloudTalk, Talkdesk | 🔨 |
-| Queues: 7 ring orders, skills, priority, overflow, position, callback | Five9, Genesys, CloudTalk | 🔨 |
-| Blended inbound and outbound agents | VICIdial | 🔨 |
-| Browser softphone, hold, warm and blind transfer, conference, park | CloudTalk | 🔨 |
-| Listen, whisper, barge | CloudTalk, VICIdial | 🔨 |
-| Live floor and wallboard | all | ⬜ |
-| Outcomes with hotkeys, call tags, notes, scripts, screen pop | VICIdial, CloudTalk | ⬜ |
-| Recording, voicemail | all | 🔨 |
-| QA scorecards and coaching notes | Five9, Genesys | ⬜ |
-| Shifts and adherence | Genesys | ⬜ |
-| Caller survey after the call (flow after agent hangs up) | Talkdesk | 🔨 |
+| Visual call flow designer, key menus, text to speech | CloudTalk, Talkdesk | ✅ |
+| Queues: 7 ring orders, skills, priority, overflow, position, callback | Five9, Genesys, CloudTalk | ✅ |
+| Blended inbound and outbound agents | VICIdial | ✅ |
+| Browser softphone, hold, warm and blind transfer, conference, park | CloudTalk | ✅ |
+| Listen, whisper, barge | CloudTalk, VICIdial | ✅ |
+| Live floor and wallboard | all | ✅ |
+| Outcomes, call tags, notes, scripts, screen pop, hotkeys for answer, mute, hold, transfer and hang up | VICIdial, CloudTalk | ✅ |
+| Recording, voicemail | all | ✅ |
+| QA scorecards and coaching notes | Five9, Genesys | ✅ |
+| Shifts and adherence | Genesys | ✅ |
+| Caller survey after the call (steps after a queue or extension run when the agent hangs up) | Talkdesk | ✅ |
 
 ## Dialer
 | Feature | Seen in | Status |
 |---|---|---|
-| Preview, progressive, power, predictive, broadcast | VICIdial, Five9 | 🔨 |
-| Lead recycling: wait time per result | VICIdial | ⬜ |
-| Calling hours and days per campaign time zone, do-not-call | VICIdial | 🔨 |
-| Answering machine detection, voicemail drop | CloudTalk | ⬜ |
-| Local presence (caller ID by area) | CloudTalk | ⬜ |
-| Abandon limit and message when no agent is free (US rule: 3%, 2 seconds) | FTC rule | 🔨 |
+| Preview, progressive, power, predictive, broadcast | VICIdial, Five9 | ✅ |
+| Lead recycling: wait time per result | VICIdial | ✅ |
+| Calling hours and days per campaign time zone, do-not-call | VICIdial | ✅ |
+| Answering machine detection, voicemail drop | CloudTalk | ✅ |
+| Local presence (caller ID by area) | CloudTalk | ✅ |
+| Abandon limit and message when no agent is free (limit applies to predictive; the wait is a setting, 10 seconds at first. The US rule is 3% and 2 seconds) | FTC rule | ✅ |
 
 ## Sales CRM
 | Feature | Seen in | Status |
 |---|---|---|
-| Contacts with timeline, import, export, custom fields, tags | all | ⬜ |
-| Duplicate detection and merge | HubSpot, Zoho | ⬜ |
-| Lead score | HubSpot, Zoho | ⬜ |
-| Deal board, forecast | Pipedrive, Zoho | ⬜ |
-| Products and quotes | HubSpot, Zoho | ⬜ |
-| Sales targets | Pipedrive | ⬜ |
-| Web forms that create leads and can start a call | HubSpot, Pipedrive | ⬜ |
-| Automations (when X happens, do Y) | HubSpot, Pipedrive | ⬜ |
-| Tasks, tickets, notes | all | ⬜ |
+| Contacts with timeline, import, export, custom fields, tags | all | ✅ |
+| Duplicate detection and merge | HubSpot, Zoho | ✅ |
+| Lead score | HubSpot, Zoho | ✅ |
+| Deal board, forecast | Pipedrive, Zoho | ✅ |
+| Products and quotes | HubSpot, Zoho | ✅ |
+| Sales targets | Pipedrive | ✅ |
+| Web forms that create leads and can start a call | HubSpot, Pipedrive | ✅ |
+| Automations (when X happens, do Y) | HubSpot, Pipedrive | ✅ |
+| Tasks, tickets, notes | all | ✅ |
 
 ## Order confirmation
 | Feature | Seen in | Status |
 |---|---|---|
-| Automatic call for new cash-on-delivery orders, press to confirm or cancel | ScaleIVR, Moose, IVRSolutions | 🔨 |
-| Retries, calling hours, call result log | ScaleIVR | 🔨 |
-| Tag or status written back to the shop | IVRSolutions, Cashify, Confirmify | 🔨 |
-| WhatsApp message with buttons when nobody answers | CODPilot, Konfirm | ⬜ |
-| Talk to an agent, change request | not found in the listings: our difference | 🔨 |
+| Automatic call for new cash-on-delivery orders, press to confirm or cancel | ScaleIVR, Moose, IVRSolutions | ✅ |
+| Retries, calling hours, call result log | ScaleIVR | ✅ |
+| Tag or status written back to the shop | IVRSolutions, Cashify, Confirmify | ✅ |
+| WhatsApp message with buttons when nobody answers | CODPilot, Konfirm | ✅ |
+| Talk to an agent, change request | not found in the listings: our difference | ✅ |
 
 ## Meta
 | Feature | Status |
 |---|---|
-| WhatsApp templates: write, submit, sync; broadcasts with delivery and read counts | ⬜ |
-| Shared inbox: WhatsApp, Messenger, Instagram messages and comments | ⬜ |
-| Ad campaigns: status, budget, daily results | ⬜ |
-| Lead forms → contact → automatic call | ⬜ |
+| WhatsApp templates: write, submit, sync; broadcasts with delivery and read counts | ✅ |
+| Shared inbox: WhatsApp, Messenger, Instagram messages and comments | ✅ |
+| Ad campaigns: status, budget, daily results | ✅ |
+| Lead forms → contact → automatic call | ✅ |
+
+## Connections and platform
+| Feature | Status |
+|---|---|
+| Dialer SDK: the phone inside any website, click to call, events | ✅ |
+| API and signed webhooks for orders, calls and contacts | ✅ |
+| Shopify, WooCommerce and own shops | ✅ |
+| Companies, plans, modules, roles, sidebar for each role | ✅ |
+| Every Asterisk table in the database and editable in the panel | ✅ |
 
 ## Sources
 [VICIdial guide](https://dev.to/gamlin/vicidial-the-complete-guide-to-open-source-call-center-software-j2n) ·

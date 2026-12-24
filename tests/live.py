@@ -229,6 +229,43 @@ def t_machine():
     try: wait("machine", lambda: sql(f"SELECT result FROM campaign_contacts WHERE campaign_id={c}") == "machine", 50)
     finally: api("admin", "POST", f"/campaigns/{c}/act/pause"); state("bilal", "offline")
 
+def t_survey():
+    "The agent hangs up, is free again at once, and the caller answers a survey"
+    quiet(); q = int(sql("SELECT id FROM queues WHERE company_id=1 AND name='Sales'")); state("bilal", "available")
+    node = lambda i, t, **d: {"id": i, "type": t, "x": 0, "y": 0, "data": d}; edge = lambda a, p, b: {"from": a, "port": p, "to": b}
+    fl = api("admin", "POST", "/r/flows", {"name": "live survey", "draft": {"nodes": [node("s", "start"), node("q", "queue", queue_id=q), node("i", "input", text="How was the call? Press one to five.", var="rating", max_digits=1, seconds=15), node("t", "tag", tag="surveyed"), node("h", "hangup")], "edges": [edge("s", "next", "q"), edge("q", "after", "i"), edge("i", "ok", "t"), edge("t", "next", "h")]}})["id"]
+    r = api("admin", "POST", f"/flows/{fl}/publish"); assert not r.get("problems"), r
+    num = next(n for n in api("admin", "GET", "/r/numbers")["rows"] if n["number"] == "922135550101")
+    try:
+        api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": "flow", "dest_id": fl}); before = last_id(); call_in("922135550101", "press4", "923005551006"); n = new_call(before)
+        status(n, "talking"); time.sleep(.7); act("bilal", n, "hangup")
+        wait("the agent to be done while the caller stays", lambda: (d := api("bilal", "GET", "/desk"))["call"] is None and d["agent"]["state"] == "wrapup" and view(n), 5)
+        r = ended(n); v = json.loads(sql(f"SELECT variables FROM calls WHERE id={n}")); assert v.get("rating") == "4", v
+        assert sql(f"SELECT result||hangup_by FROM calls WHERE id={n}") == "answeredagent"
+    finally: api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]}); state("bilal", "offline"); api("admin", "DELETE", f"/r/flows/{fl}")
+
+def t_drop():
+    "A machine gets a recorded message; the caller ID is the company number closest to the customer; busy waits as long as its own rule says"
+    quiet(); state("bilal", "available"); a = int(sql("SELECT id FROM audio_files WHERE company_id=1 ORDER BY id LIMIT 1") or 0) or api("admin", "POST", "/audio/tts", {"name": "live drop", "text": "Please call us back."})["id"]
+    c = campaign("live drop", "progressive", ["03005556146", "03005556141"], amd=True, machine_audio_id=a, local_presence=True, recycle={"busy": 45}); api("admin", "POST", f"/campaigns/{c}/act/start")
+    get = lambda f, p: sql(f"SELECT {f} FROM campaign_contacts WHERE campaign_id={c} AND phone='{p}'")
+    try:
+        wait("both results", lambda: get("result", "923005556146") == "machine" and get("result", "923005556141") == "busy", 55)
+        assert "voicemail_drop" in events(get("last_call_id", "923005556146")), events(get("last_call_id", "923005556146"))
+        m = float(get("extract(epoch FROM next_attempt_at-now())/60", "923005556141")); assert 43 < m <= 45, m
+        num = sql("SELECT number FROM numbers WHERE company_id=1 ORDER BY id LIMIT 1"); f = sql(f"SELECT from_number FROM calls WHERE id={get('last_call_id', '923005556146')}"); assert f == num, (f, num)
+    finally: api("admin", "POST", f"/campaigns/{c}/act/pause"); state("bilal", "offline")
+
+def t_power():
+    "Power campaign: dials ahead of the agents, connects those who answer, and tells the rest that nobody is free"
+    quiet(); state("bilal", "available"); state("ayesha", "offline"); q = int(sql("SELECT id FROM queues WHERE company_id=1 AND name='Sales'"))
+    c = campaign("live power", "power", ["03005557047", "03005557147", "03005557247"], dial_ratio=3, agent_wait_seconds=3); api("admin", "POST", f"/campaigns/{c}/act/start")
+    try:
+        got = wait("three calls for one agent", lambda: int(sql(f"SELECT count(*) FROM calls WHERE campaign_id={c}")) == 3, 15)
+        n = int(wait("one with the agent", lambda: next((str(v["id"]) for v in api("admin", "GET", "/floor")["calls"] if v["status"] == "talking"), None), 20))
+        wait("the others to be told", lambda: int(sql(f"SELECT count(*) FROM calls WHERE campaign_id={c} AND result='abandoned'")) == 2, 40); assert view(n), "the first conversation goes on"; act("bilal", n, "hangup"); ended(n)
+    finally: api("admin", "POST", f"/campaigns/{c}/act/pause"); state("bilal", "offline")
+
 if __name__ == "__main__":
     names = sys.argv[1:] or [k[2:] for k in globals() if k.startswith("t_")]
     setup(); bad = 0

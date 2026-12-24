@@ -29,6 +29,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 	c.mu.Lock()
 	first := c.connected.IsZero()
 	c.agent, c.user, c.bridge, c.status = p.leg, p.user, bridge, "talking"
+	c.left = false
 	if first {
 		c.connected = begin
 	}
@@ -132,9 +133,13 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		c.talk += time.Since(begin)
 		last := c.user
 		c.bridge, c.agent, c.members, c.recording = "", nil, 0, false
+		c.left = true
 		c.mu.Unlock()
 		e.hangup(p.leg)
 		e.doneTalking(last, c)
+		if last != 0 && c.cust.Alive() { // the call goes on without this agent: take it off their screen
+			e.Hub.ToUser(last, "call_end", map[string]any{"id": c.ID, "result": "left"})
+		}
 	}()
 
 	promote := func(x *party) { // x becomes the agent of this call
@@ -312,6 +317,9 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 			case "hangup":
 				m.reply <- nil
 				c.by("agent")
+				if m.user == p.user && c.cust.Alive() { // like putting down the phone: a flow may go on, with a survey for example
+					return nil
+				}
 				return errHangup // the caller of talk ends the customer leg
 			default:
 				err = errors.New("not possible during a conversation")

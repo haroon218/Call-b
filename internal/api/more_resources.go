@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/haroon218/call-b/internal/flow"
 )
@@ -124,13 +125,22 @@ func moreResources() {
 			return nil
 		}})
 	define(&Resource{Name: "shifts", Label: "Shifts", One: "shift", Table: "shifts", View: "", Edit: "floor.control", Order: "t.starts_at DESC", Empty: "Plan who works when.",
+		Before: func(h *hook) error {
+			a, e1 := time.Parse(time.RFC3339, h.str("starts_at"))
+			b, e2 := time.Parse(time.RFC3339, h.str("ends_at"))
+			if e1 == nil && e2 == nil && !b.After(a) {
+				return badField("ends_at", "The end must be after the start.")
+			}
+			return nil
+		},
 		Extra:  `(SELECT round(100*least(1,coalesce(sum(extract(epoch FROM least(coalesce(l.ended_at,now()),t.ends_at)-greatest(l.started_at,t.starts_at))),0)/greatest(1,extract(epoch FROM least(now(),t.ends_at)-t.starts_at)))) FROM agent_state_log l WHERE l.user_id=t.user_id AND l.state NOT IN ('offline','break') AND l.started_at<t.ends_at AND coalesce(l.ended_at,now())>t.starts_at AND t.starts_at<now()) AS adherence`,
-		Fields: []Field{f("user_id", "Person", "ref").To("users").R().L(), f("starts_at", "Starts", "ts").R().L(), f("ends_at", "Ends", "ts").R().L(), f("note", "Note", "text").L()}})
+		Fields: []Field{f("user_id", "Person", "ref").To("users").R().L(), f("starts_at", "Starts", "ts").R().L(), f("ends_at", "Ends", "ts").R().L(), f("adherence", "Worked so far (%)", "virtual").RO().L(), f("note", "Note", "text").L()}})
 
 	// Columns added after the first version of a table.
 	add := func(res string, fs ...Field) { resources[res].Fields = append(resources[res].Fields, fs...) }
 	add("contacts", f("score", "Score", "int").D(0).B(-1000, 1000).L())
-	add("campaigns", f("recycle", "Wait by result (minutes)", "json").D(map[string]any{}).H("For example busy after 10, no_answer after 120."), f("machine_audio_id", "Message for answering machines", "ref").To("audio_files").When("amd=true"), f("local_presence", "Use the caller ID closest to the customer's number", "bool").D(false))
+	add("campaigns", f("recycle", "Wait by result (minutes)", "json").D(map[string]any{}).H("For example busy after 10, no_answer after 120."), f("machine_audio_id", "Message for answering machines", "ref").To("audio_files").When("amd=true"), f("local_presence", "Use the caller ID closest to the customer's number", "bool").D(false),
+		f("agent_wait_seconds", "Wait for an agent (seconds)", "int").D(10).B(1, 60).When("mode=progressive|power|predictive").H("Then the person hears that nobody is free. The United States ask for 2 seconds: agents must answer at once."))
 	add("robocall_templates", f("wa_template_id", "WhatsApp when nobody answers", "ref").To("wa_templates"))
 	resources["deals"].Done = func(h *hook) error {
 		if h.Vals["stage_id"] == nil {

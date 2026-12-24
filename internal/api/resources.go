@@ -57,7 +57,7 @@ func companyDefault(h *hook, f *Field) any {
 	switch {
 	case h.ID.Company == 0:
 	case f.Name == "currency":
-		h.Tx.QueryRow(h.R.Context(), "SELECT nullif(settings->>'currency','') FROM companies WHERE id=$1", h.ID.Company).Scan(&v)
+		h.S.DB.Sys.QueryRow(h.R.Context(), "SELECT nullif(settings->>'currency','') FROM companies WHERE id=$1", h.ID.Company).Scan(&v)
 	case f.Name == "stage_id":
 		var id *int64
 		if h.Tx.QueryRow(h.R.Context(), "SELECT id FROM stages WHERE kind='open' ORDER BY position,id LIMIT 1").Scan(&id); id != nil {
