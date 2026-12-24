@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "marketing": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "marketing": "meta", "ads": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -49,6 +49,8 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		list("uses", "SELECT purpose AS name,count(*) AS n FROM ai_runs WHERE error='' AND"+in+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("rows", "SELECT coalesce(g.name,'No agent') AS name,count(*) AS answers,count(DISTINCT r.conversation_id) AS conversations,count(*) FILTER (WHERE r.outcome='handed') AS handed FROM ai_runs r LEFT JOIN ai_agents g ON g.id=r.agent_id WHERE r.purpose IN ('answer','draft') AND r.error='' AND r.at>=$1 AND r.at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("questions", "SELECT question AS name,times AS n FROM ai_questions WHERE status='open' AND last_at>=$1 AND last_at<$2 ORDER BY times DESC LIMIT 8", sp.from, sp.to)
+	case "ads":
+		adsReport(sp, one, list, grid)
 	case "marketing":
 		marketingReport(sp, one, list, grid)
 	case "messages":

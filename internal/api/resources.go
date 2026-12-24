@@ -639,6 +639,7 @@ func init() {
 	whatsappResources()
 	richResources()
 	growthResources()
+	adsResources()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)
@@ -651,6 +652,6 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "message.received", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "lead.received", "ads.rule"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

@@ -14,6 +14,13 @@ profile = {"about": "Furniture made to last", "address": "12 Canal Road, Lahore"
 sessions, handles, flows, blocked = {}, set(), {}, set()
 goods = [{"retailer_id": r, "name": n, "description": d, "price": p, "availability": a, "image_url": "", "url": "https://shop.example/" + r} for r, n, d, p, a in [
     ("SOFA-3", "Harbor sofa, 3 seats", "Linen sofa with oak feet", "PKR 145,000.00", "in stock"), ("LAMP-1", "Arc floor lamp", "Brass lamp, 1.9 m high", "PKR 18,500.00", "in stock"), ("TABLE-6", "Oak dining table", "Seats six people", "PKR 96,000.00", "in stock"), ("CUSH-2", "Cushion pair", "Two velvet cushions", "PKR 4,500.00", "in stock"), ("BED-K", "Haven king bed", "Bed with storage", "PKR 172,000.00", "out of stock")]]
+sets, ads, arts, pics, films = {}, {}, {}, set(), set()
+for i, c in enumerate(list(camps)):
+    sets["8%d" % i] = {"id": "8%d" % i, "name": ["Lahore, 25 to 45", "Cart visitors", "Karachi, 22 to 50", "Everyone"][i], "campaign_id": c, "status": "ACTIVE", "effective_status": "ACTIVE", "optimization_goal": ["LEAD_GENERATION", "OFFSITE_CONVERSIONS", "CONVERSATIONS", "REACH"][i]}
+    for j in (1, 2): ads["9%d%d" % (i, j)] = {"id": "9%d%d" % (i, j), "name": ["", "Oak table, bright room", "Sofa set, family"][j], "adset_id": "8%d" % i, "campaign_id": c, "status": "ACTIVE", "effective_status": "ACTIVE", "creative": {"title": "Sofas from 45,000", "body": "Free delivery this week"},
+        "insights": {"data": [{"spend": str(9000 * j + 700 * i), "impressions": str(21000 * j), "clicks": str(400 + 90 * j), "actions": [{"action_type": "lead" if i == 0 else "onsite_conversion.messaging_conversation_started_7d", "value": str(18 - 7 * j + i)}]}]}}
+auds = {"6601": {"id": "6601", "name": "Website visitors, 30 days", "subtype": "WEBSITE", "approximate_count_lower_bound": 5200, "approximate_count_upper_bound": 6100, "delivery_status": {"code": 200, "description": "This audience is ready for use."}, "operation_status": {"code": 200, "description": "Normal"}}}
+lforms = {"66": {"id": "66", "name": "Sofa offer", "status": "ACTIVE", "questions": [{"key": "full_name", "type": "FULL_NAME", "label": "Full name"}, {"key": "phone_number", "type": "PHONE", "label": "Phone"}, {"key": "sofa_size", "type": "CUSTOM", "label": "Sofa size?", "options": [{"key": "a", "value": "2 seats"}, {"key": "b", "value": "3 seats"}]}], "privacy_policy_url": "https://northwind.example/privacy"}}
 class Bad(Exception): pass
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -158,15 +165,81 @@ class H(http.server.BaseHTTPRequestHandler):
                     d.append({"campaign_id": c["id"], "date_start": str(day), "impressions": str(int(4200 * v)), "reach": str(int(3100 * v)), "clicks": str(int(96 * v)), "spend": f"{int(c['daily_budget']) / 100 * .8 * v / 1.5:.2f}",
                               "actions": [{"action_type": ["lead", "purchase", "onsite_conversion.messaging_conversation_started_7d", "link_click"][n], "value": str(int(5 * v))}]})
             return {"data": d}
-        if a[-1] == "adsets": return {"data": [{"id": "81", "name": "Lahore, 25 to 45", "effective_status": "ACTIVE", "daily_budget": "150000", "optimization_goal": "LEAD_GENERATION"}, {"id": "82", "name": "Karachi, lookalike", "effective_status": "ACTIVE", "daily_budget": "200000", "optimization_goal": "LEAD_GENERATION"}]}
-        if a[-1] == "ads": return {"data": [{"id": "91", "name": "Carousel A", "effective_status": "ACTIVE", "creative": {"title": "Sofas from 45,000", "body": "Free delivery this week"}}]}
+        if a[-1] == "adimages":
+            h = __import__("hashlib").md5(__import__("base64").b64decode(b["bytes"])).hexdigest(); pics.add(h); return {"images": {"bytes": {"hash": h, "url": "https://scontent.example/x.png"}}}
+        if a[-1] == "advideos":
+            if not b["file_url"].startswith("http"): raise Bad("file_url")
+            i = nid(); films.add(i); return {"id": i}
+        if a[-1] == "adcreatives":
+            st = b["object_story_spec"]; d = st.get("link_data") or st["video_data"]; v = d["call_to_action"]["value"]; t = d["call_to_action"]["type"]
+            if st["page_id"] != "3000001" or not d["message"]: raise Bad("Invalid story")
+            for x in [d] + d.get("child_attachments", []):
+                if "image_hash" in x and x["image_hash"] not in pics: raise Bad("Unknown picture")
+            if "child_attachments" in d and not 2 <= len(d["child_attachments"]) <= 10: raise Bad("cards")
+            if "video_data" in st and d["video_id"] not in films: raise Bad("Unknown video")
+            if "link_data" in st and not d["link"].startswith("https://"): raise Bad("link")
+            if {"WHATSAPP_MESSAGE": "WHATSAPP", "MESSAGE_PAGE": "MESSENGER", "INSTAGRAM_MESSAGE": "INSTAGRAM_DIRECT"}.get(t, v.get("app_destination")) != v.get("app_destination"): raise Bad("app_destination")
+            if "lead_gen_form_id" in v and lforms[v["lead_gen_form_id"]]["status"] != "ACTIVE": raise Bad("form")
+            if "FORBIDDEN" in d["message"]: raise Bad("This text is not allowed in ads.")
+            i = nid(); arts[i] = d; return {"id": i}
+        if a[-1] == "adsets" and me == "POST":
+            t = b["targeting"]; geo = t["geo_locations"]; po = b.get("promoted_object", {})
+            if b["campaign_id"] not in camps or not (geo.get("countries") or geo.get("cities")) or "advantage_audience" not in t["targeting_automation"]: raise Bad("Invalid targeting")
+            if t["targeting_automation"]["advantage_audience"] and (t["age_max"] != 65 or t["age_min"] > 25): raise Bad("Age limits do not work with Advantage+ audience")
+            if "DE" in geo.get("countries", []) and not b.get("dsa_payor"): raise Bad("Beneficiary is required")
+            if any(x["id"] not in auds for k in ("custom_audiences", "excluded_custom_audiences") for x in t.get(k, [])): raise Bad("audience")
+            if b["destination_type"] == "WHATSAPP" and (b["optimization_goal"] != "CONVERSATIONS" or po.get("whatsapp_phone_number") != "922135550100"): raise Bad("WhatsApp number")
+            if b["optimization_goal"] == "LEAD_GENERATION" and (b["destination_type"] != "ON_AD" or po.get("page_id") != "3000001"): raise Bad("page")
+            i = nid(); sets[i] = {"id": i, **{k: b[k] for k in ("name", "campaign_id", "status", "optimization_goal", "destination_type")}, "effective_status": "CAMPAIGN_PAUSED"}; return {"id": i}
+        if a[-1] == "ads" and me == "POST":
+            if b["adset_id"] not in sets or b["creative"]["creative_id"] not in arts: raise Bad("Invalid parameter")
+            i = nid(); d = arts[b["creative"]["creative_id"]]; ads[i] = {"id": i, "name": b["name"], "adset_id": b["adset_id"], "campaign_id": sets[b["adset_id"]]["campaign_id"], "status": "ACTIVE", "effective_status": "PENDING_REVIEW", "creative": {"title": d.get("name", d.get("title", "")), "body": d["message"]}}; return {"id": i}
+        if a[-1] in ("adsets", "ads"): return {"data": [x for x in (sets if a[-1] == "adsets" else ads).values() if a[0].startswith("act_") or x["campaign_id"] == a[0]]}
+        if p == "search":
+            t = q["q"].lower()
+            if q["type"] == "adinterest": return {"data": [{"id": i, "name": n, "audience_size_lower_bound": z, "audience_size_upper_bound": z * 1.2, "path": ["Interests", g, n]} for i, n, z, g in [("6003", "Furniture", 41e7, "Home and garden"), ("6004", "Interior design", 38e7, "Home and garden"), ("6005", "Home improvement", 52e7, "Home and garden")] if t in n.lower()]}
+            if "country" in q["location_types"]: return {"data": [{"key": k, "name": n, "type": "country", "country_code": k} for k, n in [("PK", "Pakistan"), ("AE", "United Arab Emirates"), ("DE", "Germany"), ("GB", "United Kingdom")] if t in n.lower()]}
+            return {"data": [{"key": k, "name": n, "type": "city", "region": r, "country_code": "PK", "country_name": "Pakistan", "supports_region": True} for k, n, r in [("1700", "Lahore", "Punjab"), ("1701", "Karachi", "Sindh"), ("1702", "Islamabad", "Islamabad Capital Territory")] if t in n.lower()]}
+        if a[-1] == "delivery_estimate":
+            t = json.loads(q["targeting_spec"]); n = (9e6 if t["geo_locations"].get("countries") else 21e5) // (3 if "flexible_spec" in t else 1) * (t["age_max"] - t["age_min"]) / 47; return {"data": [{"estimate_ready": True, "estimate_mau_lower_bound": int(n), "estimate_mau_upper_bound": int(n * 1.18)}]}
+        if a[-1] == "customaudiences":
+            if me == "GET": return {"data": list(auds.values())}
+            if b["subtype"] == "LOOKALIKE":
+                l = json.loads(b["lookalike_spec"])
+                if b["origin_audience_id"] not in auds or not .01 <= l["ratio"] <= .2 or not l["country"]: raise Bad("lookalike")
+            elif b.get("customer_file_source") != "USER_PROVIDED_ONLY": raise Bad("customer_file_source")
+            i = nid(); auds[i] = {"id": i, "name": b["name"], "subtype": b["subtype"], "approximate_count_lower_bound": 90000 if b["subtype"] == "LOOKALIKE" else 1000, "approximate_count_upper_bound": 110000 if b["subtype"] == "LOOKALIKE" else 1100, "delivery_status": {"code": 200, "description": "Ready"}, "operation_status": {"code": 200}}; return {"id": i}
+        if a[-1] in ("users", "usersreplace"):
+            pl = b["payload"]
+            if a[0] not in auds or any(len(r) != len(pl["schema"]) or any(x and not re.match(r"^[0-9a-f]{64}$", x) for x in r) for r in pl["data"]): raise Bad("Invalid payload")
+            return {"audience_id": a[0], "num_received": len(pl["data"]), "num_invalid_entries": 0}
+        if a[-1] == "leadgen_forms":
+            if me == "GET": return {"data": list(lforms.values())}
+            if not b["questions"] or not b["privacy_policy"]["url"] or any(x["type"] == "CUSTOM" and not x.get("label") for x in b["questions"]): raise Bad("Invalid form")
+            i = nid(); lforms[i] = {"id": i, "name": b["name"], "status": "ACTIVE", "questions": [{**x, "label": x.get("label", x["type"].title())} for x in b["questions"]]}; return {"id": i}
+        if a[-1] == "leads": return {"data": [{"id": "555002", "created_time": "2026-12-20T09:15:00+0000", "campaign_name": "Winter sofas: leads", "form_id": "66", "ad_id": "901", "field_data": [{"name": "full_name", "values": ["Late Lead"]}, {"name": "phone_number", "values": ["+923007770002"]}, {"name": "sofa_size", "values": ["2 seats"]}]}] if a[0] == "66" else []}
+        if a[-1] == "dataset" and me == "POST": return {"id": "77" + a[0]}
+        if a[-1] == "events":
+            for e in b["data"]:
+                bm = e["action_source"] == "business_messaging"
+                if bm and (e["event_name"] not in ("LeadSubmitted", "Purchase") or not (e["user_data"].get("ctwa_clid") if e["messaging_channel"] == "whatsapp" else e["user_data"].get("page_scoped_user_id"))): raise Bad("Invalid event")
+                if not bm and not e["user_data"].get("lead_id"): raise Bad("lead_id")
+                if e["event_name"] == "Purchase" and not (e["custom_data"]["value"] > 0 and e["custom_data"]["currency"]): raise Bad("value")
+                if e["event_time"] > time.time() + 60 or e["event_time"] < time.time() - 7 * 86400: raise Bad("event_time")
+            return {"events_received": len(b["data"])}
+        for box in (sets, ads, lforms, auds):
+            if p in box:
+                if me == "DELETE": box.pop(p); return {"success": True}
+                if me == "POST": box[p].update(b); box[p]["effective_status"] = b.get("status"); return {"success": True}
+                return box[p]
+        if p in camps and me == "DELETE": camps.pop(p); return {"success": True}
         if p in camps and me == "POST": camps[p].update({k: str(v) for k, v in b.items()}); camps[p]["effective_status"] = camps[p]["status"]; return {"success": True}
         if p in templates and me == "POST": templates[p].update(components=b["components"], status="PENDING"); return {"success": True}
         if p.startswith("act_"): return {"id": p, "name": "Northwind ads", "currency": "PKR", "account_status": 1, "amount_spent": "918200"}
         if p == "1000001": return {"id": p, "display_phone_number": "+92 21 35550100", "verified_name": "Northwind Living", "quality_rating": "GREEN", "messaging_limit_tier": "TIER_10K", "name_status": "APPROVED", "code_verification_status": "VERIFIED", "status": "CONNECTED", "throughput": {"level": "STANDARD"}}
         if p == "3000001": return {"id": p, "name": "Northwind Living"}
         if p == "4000001": return {"id": p, "username": "northwind.living"}
-        if p == "555001": return {"id": p, "created_time": "2026-12-24", "campaign_name": "Winter sofas: leads", "form_id": "66", "field_data": [{"name": "full_name", "values": ["Lead Person"]}, {"name": "phone_number", "values": ["+923007770001"]}, {"name": "email", "values": ["lead@example.com"]}, {"name": "sofa_size", "values": ["3 seats"]}]}
+        if p == "555001": return {"id": p, "created_time": "2026-12-24", "campaign_name": "Winter sofas: leads", "form_id": "66", "ad_id": "901", "field_data": [{"name": "full_name", "values": ["Lead Person"]}, {"name": "phone_number", "values": ["+923007770001"]}, {"name": "email", "values": ["lead@example.com"]}, {"name": "sofa_size", "values": ["3 seats"]}]}
         if p == "777001": return {"url": "http://127.0.0.1:9100/file.png", "mime_type": "image/png"}
         if re.match(r"^88\d+$", p): return {"first_name": "Nida", "last_name": "Faisal"}
         if re.match(r"^99\d+$", p): return {"name": "Saad R", "username": "saad.r"}

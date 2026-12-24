@@ -50,7 +50,7 @@ Fourth round: the Meta side (research, gaps and design in `META.md`):
 - [x] 33 WhatsApp: opt-outs, usernames, number quality and limits, business profile, chat links with QR code, blocking
 - [x] 34 Rich templates, customer forms, catalog and orders in chat
 - [x] 35 Segments, sequences, better broadcasts
-- [ ] 36 Ads: full ads, audiences, lead forms, rules, sending results back to Meta
+- [x] 36 Ads: full ads, audiences, lead forms, rules, sending results back to Meta
 - [ ] 37 Posts: calendar, video, reels, stories, carousels, results, comments, AI text
 - [ ] 38 API, events and live data for other systems, with a guide in the panel
 - [ ] 39 A report for each part

@@ -136,6 +136,12 @@ var Menu = []MenuItem{
 	{"posts", "Posts", "image", "/posts", "Social media", "meta", "meta.edit"},
 
 	{"ads", "Ad campaigns", "target", "/ads", "Ads", "meta", "ads.view"},
+	{"ad-leads", "Leads from ads", "inbox", "/ad-leads", "Ads", "meta", "ads.view"},
+	{"lead-forms", "Lead forms", "form", "/lead-forms", "Ads", "meta", "ads.view"},
+	{"audiences", "Audiences", "users", "/audiences", "Ads", "meta", "ads.view"},
+	{"ad-rules", "Ad rules", "bolt", "/ad-rules", "Ads", "meta", "ads.view"},
+	{"ad-results", "Results for Meta", "send", "/ad-results", "Ads", "meta", "ads.view"},
+	{"r-ads", "Ads report", "chart", "/reports/ads", "Ads", "meta", "reports.view"},
 
 	{"flows", "Call flows", "flow", "/flows", "Phone system", "flows", "flows.view"},
 	{"numbers", "Numbers", "keypad", "/numbers", "Phone system", "telephony|calls|flows", "telephony.view"},

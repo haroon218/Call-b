@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -107,6 +108,7 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 	}
 	seedWhatsApp(co, wa, contacts, names, ins, run)
 	seedMarketing(co, wa, contacts, ins, run)
+	seedAds(co, contacts, run)
 	return nil
 }
 
@@ -172,5 +174,21 @@ func seedMarketing(co, wa int64, contacts []int64, ins func(string, ...any) int6
 			run("INSERT INTO sequence_people(company_id,sequence_id,contact_id,step,next_at,status,why,started_at,ended_at) SELECT $1,$2,$3,1,now()+make_interval(days=>$4),CASE WHEN $5::boolean THEN 'stopped' ELSE 'active' END,CASE WHEN $5 THEN 'They answered' ELSE '' END,now()-interval '4 days',CASE WHEN $5 THEN now()-interval '1 day' END", co, series, c, 3+i%9, gone)
 			run("INSERT INTO wa_recipients(company_id,sequence_id,phone,contact_id,name,status,sent_at,read_at,replied_at) SELECT $1,$2,phone_norm,id,name,CASE WHEN $4::boolean THEN 'replied' ELSE 'read' END,now()-interval '2 days',now()-interval '47 hours',CASE WHEN $4 THEN now()-interval '1 day' END FROM contacts WHERE id=$3 AND phone_norm<>''", co, series, c, gone)
 		}
+	}
+}
+
+// seedAds fills the ads pages. The campaigns themselves come from Meta, or its stand-in.
+func seedAds(co int64, contacts []int64, run func(string, ...any)) {
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	const page, ads = "(SELECT id FROM meta_accounts WHERE company_id=$1 AND external_id='3000001')", "(SELECT id FROM meta_accounts WHERE company_id=$1 AND external_id='5000001')"
+	run("INSERT INTO lead_forms(company_id,account_id,external_id,name,status,intro_title,intro,questions,privacy_url,website,tags) SELECT $1,"+page+",'66','Sofa offer','ACTIVE','Get a sofa offer','Tell us what you need. We call you the same day.',$2,'https://northwind.example.com/privacy','https://northwind.example.com','{sofa}'", co,
+		js([]leadQuestion{{"FULL_NAME", "", nil}, {"PHONE", "", nil}, {"CUSTOM", "Sofa size?", []string{"2 seats", "3 seats", "Corner"}}}))
+	run("INSERT INTO ad_audiences(company_id,account_id,name,kind,segment_id) SELECT $1,"+ads+",'Good customers','group',id FROM segments WHERE company_id=$1 AND name='Good customers'", co)
+	run("INSERT INTO ad_rules(company_id,name,metric,op,value,days,min_spend,action,percent,budget_limit) VALUES($1,'Leads too expensive','cost','more',2500,3,3000,'notify',20,NULL),($1,'More money for good ads','cost','less',250,7,5000,'raise',15,9000)", co)
+	for i, c := range contacts {
+		if i%3 != 0 {
+			continue
+		}
+		run(`INSERT INTO ad_leads(company_id,account_id,external_id,form,ad,campaign,contact_id,name,phone,email,answers,filled_at) SELECT $1,`+page+`,$3,'66',$4,'Winter sofas: leads',id,name,phone,email,$5,now()-make_interval(hours=>$6) FROM contacts WHERE id=$2 ON CONFLICT DO NOTHING`, co, c, strconv.Itoa(556000+i), []string{"901", "902"}[i%2], js(M{"Sofa size?": []string{"3 seats", "2 seats", "Corner"}[i/3%3]}), 9+i*7)
 	}
 }

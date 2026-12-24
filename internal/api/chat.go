@@ -129,7 +129,7 @@ func buttonsOK(l []string) error {
 
 func (s *Server) chatRoutes() {
 	h := s.handle
-	h("POST /api/files", "inbox.reply|meta.edit", s.fileUpload)
+	h("POST /api/files", "inbox.reply|meta.edit|ads.edit", s.fileUpload)
 	h("POST /api/inbox/{id}/note", "inbox.reply", s.noteAdd)
 	h("POST /api/inbox/{id}/typing", "inbox.reply", s.typingHint)
 	h("POST /api/inbox/{id}/react", "inbox.reply", s.react)

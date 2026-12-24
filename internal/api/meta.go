@@ -1536,61 +1536,6 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 }
 
 // leadAd reads a new entry of a lead form and hands it to the CRM and the dialer.
-func (s *Server) leadAd(ctx context.Context, a *metaAccount, lead string) error {
-	var v struct {
-		Fields []struct {
-			Name   string
-			Values []string
-		} `json:"field_data"`
-		Campaign string `json:"campaign_name"`
-		Form     string `json:"form_id"`
-	}
-	if err := s.g(ctx, a.Token, "GET", lead, url.Values{"fields": {"field_data,campaign_name,form_id,created_time"}}, nil, &v); err != nil {
-		return err
-	}
-	in := leadIn{Tags: []string{"lead-ad"}, Custom: map[string]any{}, Campaign: a.LeadCampaign}
-	fn, ln := "", ""
-	for _, f := range v.Fields {
-		if len(f.Values) == 0 {
-			continue
-		}
-		x := f.Values[0]
-		switch strings.ToLower(f.Name) {
-		case "full_name", "name":
-			in.Name = x
-		case "first_name":
-			fn = x
-		case "last_name":
-			ln = x
-		case "phone_number", "phone":
-			in.Phone = x
-		case "email":
-			in.Email = x
-		case "city":
-			in.City = x
-		case "company_name":
-			in.Organization = x
-		default:
-			in.Custom[f.Name] = x
-		}
-	}
-	in.Name = first(in.Name, fn+" "+ln)
-	if v.Campaign != "" {
-		in.Custom["ad_campaign"] = v.Campaign
-	}
-	id, _, err := s.lead(ctx, a.Company, "leadads", in)
-	var e *Err
-	if errors.As(err, &e) {
-		slog.Warn("lead skipped", "lead", lead, "why", e.Message)
-		return nil
-	}
-	if err == nil {
-		s.Emit(a.Company, "lead.received", M{"contact_id": id, "name": in.Name, "phone": in.Phone, "email": in.Email, "campaign": v.Campaign, "form_id": v.Form})
-		s.Hub.ToPerm(a.Company, "contacts.view", "notice", M{"text": "New lead: " + in.Name, "contact_id": id})
-	}
-	return err
-}
-
 // ── ads ──
 
 // Meta sends budgets in the smallest unit of the currency. These have none smaller.
@@ -1614,8 +1559,10 @@ func (s *Server) adsTick(ctx context.Context) {
 			if _, err = s.syncAds(ctx, a); err != nil {
 				slog.Warn("ad sync", "account", id, "err", err)
 			}
+			s.syncAudiences(ctx, a)
 		}
 	}
+	s.ruleTick(ctx)
 }
 
 func (s *Server) adsSync(r *http.Request, id *Ident) (any, error) {
@@ -1627,6 +1574,9 @@ func (s *Server) adsSync(r *http.Request, id *Ident) (any, error) {
 		return nil, bad("This is not an ad account.")
 	}
 	n, err := s.syncAds(r.Context(), a)
+	if err == nil {
+		s.ruleTick(r.Context())
+	}
 	return M{"campaigns": n}, metaErr(err)
 }
 
@@ -1661,6 +1611,24 @@ func (s *Server) syncAds(ctx context.Context, a *metaAccount) (n int, err error)
 		return err
 	})
 	if err != nil {
+		return
+	}
+	// Chats and leads name the ad they came from, so we keep which campaign it belongs to.
+	if err = s.pages(ctx, a.Token, "act_"+a.External+"/ads", url.Values{"limit": {"200"}, "fields": {"id,name,campaign_id,effective_status,creative{thumbnail_url}"}}, func(raw json.RawMessage) error {
+		var x struct {
+			ID, Name string
+			Campaign string `json:"campaign_id"`
+			Status   string `json:"effective_status"`
+			Creative struct {
+				Picture string `json:"thumbnail_url"`
+			}
+		}
+		if json.Unmarshal(raw, &x) != nil || ids[x.Campaign] == 0 {
+			return nil
+		}
+		_, err := s.DB.Sys.Exec(ctx, "INSERT INTO ad_items(company_id,ad_campaign_id,external_id,name,status,picture) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT (ad_campaign_id,external_id) DO UPDATE SET name=excluded.name,status=excluded.status,picture=excluded.picture,synced_at=now()", a.Company, ids[x.Campaign], x.ID, x.Name, x.Status, x.Creative.Picture)
+		return err
+	}); err != nil {
 		return
 	}
 	err = s.pages(ctx, a.Token, "act_"+a.External+"/insights", url.Values{"level": {"campaign"}, "time_increment": {"1"}, "date_preset": {"last_30d"}, "limit": {"500"}, "fields": {"campaign_id,impressions,reach,clicks,spend,actions"}}, func(raw json.RawMessage) error {
@@ -1784,7 +1752,7 @@ func (s *Server) adDetail(r *http.Request, id *Ident) (any, error) {
 	if out["days"], err = db.List(r.Context(), s.DB.Sys, "SELECT day,impressions,reach,clicks,spend,leads,messages,purchases FROM ad_insights WHERE ad_campaign_id=$1 ORDER BY day", n); err != nil {
 		return nil, err
 	}
-	for k, f := range map[string]string{"adsets": "id,name,effective_status,daily_budget,optimization_goal", "ads": "id,name,effective_status,creative{thumbnail_url,title,body}"} {
+	for k, f := range map[string]string{"adsets": "id,name,status,effective_status,daily_budget,optimization_goal,destination_type", "ads": "id,name,adset_id,status,effective_status,issues_info,creative{thumbnail_url,title,body},insights.date_preset(last_30d){spend,impressions,clicks,actions}"} {
 		list := []json.RawMessage{}
 		if e := s.pages(r.Context(), a.Token, ext+"/"+k, url.Values{"fields": {f}, "limit": {"50"}}, func(m json.RawMessage) error { list = append(list, m); return nil }); e != nil {
 			out["warning"] = e.Error()

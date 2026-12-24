@@ -164,6 +164,7 @@ func (s *Server) routes() {
 	s.whatsappRoutes()
 	s.richRoutes()
 	s.growthRoutes()
+	s.adsRoutes()
 	s.aiRoutes()
 	s.publicRoutes()
 }
