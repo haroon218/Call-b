@@ -127,8 +127,11 @@ var Menu = []MenuItem{
 	{"chat-orders", "Orders from chats", "clip", "/chat-orders", "WhatsApp", "meta", "inbox.view"},
 
 	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "meta", "meta.edit"},
+	{"sequences", "Message series", "list", "/message-series", "Marketing", "meta", "meta.edit"},
+	{"segments", "Customer groups", "users", "/customer-groups", "Marketing", "meta", "meta.edit"},
 	{"templates", "Templates", "file", "/templates", "Marketing", "meta", "meta.edit"},
 	{"opt-outs", "Opt-outs", "bell", "/opt-outs", "Marketing", "meta", "meta.edit"},
+	{"r-marketing", "Marketing report", "chart", "/reports/marketing", "Marketing", "meta", "reports.view"},
 
 	{"posts", "Posts", "image", "/posts", "Social media", "meta", "meta.edit"},
 

@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/haroon218/call-b/internal/db"
@@ -178,8 +177,6 @@ func (s *Server) metaRoutes() {
 	h("GET /api/meta/accounts/{id}/posts", "meta.edit", s.postList)
 	h("POST /api/meta/accounts/{id}/posts", "meta.edit", s.postCreate)
 	h("POST /api/meta/accounts/{id}/sync-templates", "meta.edit", s.templateSync)
-	h("POST /api/meta/broadcasts/{id}/recipients", "meta.edit", s.broadcastFill)
-	h("POST /api/meta/broadcasts/{id}/act/{act}", "meta.edit", s.broadcastAct)
 	h("GET /api/inbox", "inbox.view", s.inbox)
 	h("GET /api/inbox/{id}", "inbox.view", s.conversation)
 	h("PATCH /api/inbox/{id}", "inbox.reply", s.conversationSet)
@@ -1165,7 +1162,7 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	}
 	if about != nil {
 		b, _ := json.Marshal(about)
-		s.DB.Sys.Exec(ctx, "UPDATE conversations SET context=context||$2 WHERE id=$1", conv, b)
+		s.DB.Sys.Exec(ctx, "UPDATE conversations SET context=context||$2,ad_at=CASE WHEN $2::jsonb ? 'ad' THEN now() ELSE ad_at END WHERE id=$1", conv, b)
 	}
 	var gone bool
 	if s.DB.Sys.QueryRow(ctx, "SELECT blocked FROM conversations WHERE id=$1", conv).Scan(&gone); gone && dir == "in" {
@@ -1191,7 +1188,7 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 			}
 		}
 		data["contact_id"] = contact
-		s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='replied',updated_at=now() WHERE id=(SELECT id FROM wa_recipients WHERE company_id=$1 AND phone=$2 AND status IN ('sent','delivered','read') AND updated_at>now()-interval '3 days' ORDER BY id DESC LIMIT 1)", a.Company, peer)
+		s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='replied',replied_at=now(),read_at=coalesce(read_at,now()),updated_at=now() WHERE id=(SELECT id FROM wa_recipients WHERE company_id=$1 AND phone=$2 AND status IN ('sent','delivered','read') AND updated_at>now()-interval '3 days' ORDER BY id DESC LIMIT 1)", a.Company, peer)
 	}
 	if order := media["order"]; order != nil {
 		s.keepOrder(ctx, a, conv, media, strings.TrimSpace(fmt.Sprint(media["note"])))
@@ -1232,7 +1229,7 @@ func (s *Server) messageStatus(ctx context.Context, company int64, ext, status, 
 	if s.DB.Sys.QueryRow(ctx, "UPDATE messages SET status=$3,error=$4 WHERE company_id=$1 AND external_id=$2 AND direction='out' AND (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 4 ELSE 1 END)<$5 RETURNING conversation_id", company, ext, status, problem, n).Scan(&conv) == nil {
 		s.Hub.ToPerm(company, "inbox.view", "inbox", M{"id": conv, "status": status})
 	}
-	s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status=$3,error=$4,updated_at=now() WHERE company_id=$1 AND external_id=$2 AND (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 4 WHEN 'replied' THEN 5 ELSE 0 END)<$5", company, ext, status, problem, n)
+	s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status=$3,error=$4,read_at=CASE WHEN $3='read' THEN now() ELSE read_at END,updated_at=now() WHERE company_id=$1 AND external_id=$2 AND status<>'pending' AND (CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'failed' THEN 4 WHEN 'replied' THEN 5 ELSE 0 END)<$5", company, ext, status, problem, n)
 }
 
 func (s *Server) metaChange(ctx context.Context, via *metaAccount, object, entry, field string, raw json.RawMessage) error {
@@ -1430,6 +1427,7 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 				p = "This person stopped offers from you in WhatsApp."
 			case 131049:
 				p = "WhatsApp limits how many offers a person gets. Try again after a day or more."
+				s.tryLater(ctx, a.Company, x.ID, p)
 			}
 		}
 		if x.Pricing != nil {
@@ -1591,182 +1589,6 @@ func (s *Server) leadAd(ctx context.Context, a *metaAccount, lead string) error 
 		s.Hub.ToPerm(a.Company, "contacts.view", "notice", M{"text": "New lead: " + in.Name, "contact_id": id})
 	}
 	return err
-}
-
-// ── broadcasts ──
-
-func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
-	n, err := pathID(r, "id")
-	if err != nil {
-		return nil, err
-	}
-	var in struct{ Tag, Stage, Phones string }
-	if err = body(r, &in); err != nil {
-		return nil, err
-	}
-	var added int64
-	cc := s.countryOf(r.Context(), id.Company)
-	err = s.tenant(r, id, func(tx pgx.Tx) error {
-		var st string
-		if err := tx.QueryRow(r.Context(), "SELECT status FROM wa_broadcasts WHERE id=$1", n).Scan(&st); err != nil {
-			return err
-		}
-		if st == "finished" {
-			return conflict("This broadcast is finished. Create a new one.")
-		}
-		if in.Phones != "" {
-			for _, p := range regexp.MustCompile(`[\n,;]+`).Split(in.Phones, 20000) {
-				if p = NormPhone(p, cc); len(p) >= 7 && len(p) <= 15 {
-					tag, err := tx.Exec(r.Context(), "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT $1,$2,$3,(SELECT id FROM contacts WHERE phone_norm=$3 LIMIT 1),coalesce((SELECT name FROM contacts WHERE phone_norm=$3 LIMIT 1),'') WHERE NOT EXISTS (SELECT 1 FROM dnc WHERE phone=$3) AND NOT EXISTS (SELECT 1 FROM contacts WHERE phone_norm=$3 AND marketing_off_at IS NOT NULL) ON CONFLICT DO NOTHING", id.Company, n, p)
-					if err != nil {
-						return err
-					}
-					added += tag.RowsAffected()
-				}
-			}
-			return nil
-		}
-		tag, err := tx.Exec(r.Context(), "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT DISTINCT ON (phone_norm) $1::bigint,$2::bigint,phone_norm,id,name FROM contacts k WHERE length(phone_norm) BETWEEN 7 AND 15 AND ($3='' OR $3=ANY(tags)) AND ($4='' OR status=$4) AND marketing_off_at IS NULL AND NOT EXISTS (SELECT 1 FROM dnc d WHERE d.phone=k.phone_norm) ORDER BY phone_norm,id ON CONFLICT DO NOTHING", id.Company, n, in.Tag, in.Stage)
-		added = tag.RowsAffected()
-		return err
-	})
-	return M{"added": added}, err
-}
-
-func (s *Server) broadcastAct(r *http.Request, id *Ident) (any, error) {
-	n, err := pathID(r, "id")
-	if err != nil {
-		return nil, err
-	}
-	act := r.PathValue("act")
-	err = s.tenant(r, id, func(tx pgx.Tx) error {
-		ctx := r.Context()
-		var tplStatus string
-		var same bool
-		var waiting int
-		var at *time.Time
-		if err := tx.QueryRow(ctx, "SELECT t.status,t.account_id=b.account_id,(SELECT count(*) FROM wa_recipients x WHERE x.broadcast_id=b.id AND x.status='pending'),b.send_at FROM wa_broadcasts b JOIN wa_templates t ON t.id=b.template_id WHERE b.id=$1", n).Scan(&tplStatus, &same, &waiting, &at); err != nil {
-			return err
-		}
-		switch act {
-		case "send":
-			if tplStatus != "APPROVED" {
-				return conflict("Meta has not approved this template yet.")
-			}
-			if !same {
-				return conflict("The template belongs to another WhatsApp account.")
-			}
-			if waiting == 0 {
-				return conflict("Add recipients first.")
-			}
-			st := "sending"
-			if at != nil && at.After(time.Now()) {
-				st = "scheduled"
-			}
-			_, err := tx.Exec(ctx, "UPDATE wa_broadcasts SET status=$2 WHERE id=$1", n, st)
-			return err
-		case "pause":
-			_, err := tx.Exec(ctx, "UPDATE wa_broadcasts SET status='paused' WHERE id=$1 AND status IN ('sending','scheduled')", n)
-			return err
-		}
-		return notFound()
-	})
-	if err == nil {
-		s.audit(r, id, act, "wa_broadcasts", n, nil)
-	}
-	return nil, err
-}
-
-func (s *Server) broadcastTick(ctx context.Context) {
-	s.DB.Sys.Exec(ctx, "UPDATE wa_broadcasts SET status='sending' WHERE status='scheduled' AND send_at<=now()")
-	rows, err := s.DB.Sys.Query(ctx, "SELECT b.id,b.company_id,b.template_id,b.variables FROM wa_broadcasts b JOIN companies c ON c.id=b.company_id AND c.status<>'suspended' WHERE b.status='sending'")
-	if err != nil {
-		return
-	}
-	type job struct {
-		ID, Company, Template int64
-		Vars                  []string
-	}
-	jobs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[job])
-	if err != nil {
-		slog.Error("broadcasts", "err", err)
-		return
-	}
-	for _, j := range jobs {
-		pause := func(why string) {
-			s.DB.Sys.Exec(ctx, "UPDATE wa_broadcasts SET status='paused' WHERE id=$1", j.ID)
-			s.Hub.ToPerm(j.Company, "meta.edit", "notice", M{"text": "Broadcast paused: " + why, "kind": "error"})
-		}
-		t, err := s.template(ctx, j.Company, j.Template)
-		if err != nil || t.Status != "APPROVED" {
-			pause("the template is not approved")
-			continue
-		}
-		a, err := s.account(ctx, "a.id=$1 AND a.enabled", t.Account)
-		if err != nil {
-			pause("the WhatsApp account is switched off")
-			continue
-		}
-		rows, err := s.DB.Sys.Query(ctx, "SELECT r.id,r.phone,r.name,coalesce(k.email,''),coalesce(k.city,''),coalesce(k.organization,'') FROM wa_recipients r LEFT JOIN contacts k ON k.id=r.contact_id WHERE r.broadcast_id=$1 AND r.status='pending' ORDER BY r.id LIMIT 60", j.ID)
-		if err != nil {
-			continue
-		}
-		type person struct {
-			ID                             int64
-			Phone, Name, Email, City, Orga string
-		}
-		ps, err := pgx.CollectRows(rows, pgx.RowToStructByPos[person])
-		if err != nil {
-			continue
-		}
-		if len(ps) == 0 {
-			s.DB.Sys.Exec(ctx, "UPDATE wa_broadcasts SET status='finished' WHERE id=$1 AND status='sending'", j.ID)
-			s.Hub.ToPerm(j.Company, "meta.edit", "broadcast", M{"id": j.ID})
-			continue
-		}
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		slow, sem := "", make(chan struct{}, 10)
-		for _, p := range ps {
-			sem <- struct{}{}
-			mu.Lock()
-			halt := slow != ""
-			mu.Unlock()
-			if halt {
-				<-sem
-				break
-			}
-			wg.Go(func() {
-				defer func() { <-sem }()
-				vars := []string{}
-				for _, v := range j.Vars {
-					vars = append(vars, flow.Fill(v, map[string]string{"name": p.Name, "phone": p.Phone, "email": p.Email, "city": p.City, "organization": p.Orga}))
-				}
-				ext, err := s.sendTpl(ctx, a, t, p.Phone, vars, nil)
-				var g *graphErr
-				if errors.As(err, &g) && g.limited() {
-					mu.Lock()
-					slow = g.Error()
-					mu.Unlock()
-					return // still pending: goes out later
-				}
-				if err != nil {
-					s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='failed',error=$2,updated_at=now() WHERE id=$1", p.ID, err.Error())
-					return
-				}
-				s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status='sent',external_id=$2,updated_at=now() WHERE id=$1", p.ID, ext)
-				if err := s.logOut(ctx, a, p.Phone, p.Name, t.fill(vars), "template", ext, s.tplMedia(ctx, t), nil); err != nil {
-					slog.Error("broadcast log", "err", err)
-				}
-			})
-		}
-		wg.Wait()
-		if slow != "" {
-			s.DB.Sys.Exec(ctx, "UPDATE wa_broadcasts SET status='scheduled',send_at=now()+interval '5 minutes' WHERE id=$1 AND status='sending'", j.ID)
-			s.Hub.ToPerm(j.Company, "meta.edit", "notice", M{"text": "Broadcast waits 5 minutes. " + slow})
-		}
-		s.Hub.ToPerm(j.Company, "meta.edit", "broadcast", M{"id": j.ID})
-	}
 }
 
 // ── ads ──

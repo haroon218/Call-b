@@ -449,6 +449,9 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request) error {
 	// The preview robots of chat apps are not people.
 	if ua := strings.ToLower(r.UserAgent()); r.Method == "GET" && !regexp.MustCompile(`bot|crawl|spider|facebookexternalhit|whatsapp/|preview`).MatchString(ua) {
 		s.DB.Sys.Exec(r.Context(), "UPDATE short_links SET clicks=clicks+1,clicked_at=now() WHERE code=$1", code)
+		if kind == "message" {
+			s.clicked(r.Context(), code)
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, to, http.StatusFound)
@@ -460,5 +463,5 @@ func (s *Server) cameFrom(ctx context.Context, a *metaAccount, conv int64, ref, 
 	if ref == "" && (a.Channel != "whatsapp" || text == "") {
 		return
 	}
-	s.DB.Sys.Exec(ctx, "UPDATE conversations v SET link_id=l.id FROM short_links l WHERE v.id=$1 AND l.account_id=$2 AND l.kind='chat' AND ($3<>'' AND l.code=$3 OR $3='' AND l.text<>'' AND lower(trim(l.text))=lower(trim($4)))", conv, a.ID, ref, text)
+	s.DB.Sys.Exec(ctx, "UPDATE conversations v SET link_id=l.id,link_at=now() FROM short_links l WHERE v.id=$1 AND l.account_id=$2 AND l.kind='chat' AND ($3<>'' AND l.code=$3 OR $3='' AND l.text<>'' AND lower(trim(l.text))=lower(trim($4)))", conv, a.ID, ref, text)
 }

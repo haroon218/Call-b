@@ -65,6 +65,8 @@ func Signature(secret string, at int64, body []byte) string {
 func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, s.wake, s.deliver)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
+	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)
+	go s.loop(ctx, time.Minute, nil, s.groupTick)
 	go s.loop(ctx, time.Second, nil, s.aiTick)
 	go s.loop(ctx, 10*time.Second, s.kbWake, s.kbTick)
 	go s.loop(ctx, time.Hour, nil, s.adsTick)
@@ -211,6 +213,7 @@ type action struct {
 	Minutes  int      `json:"minutes"`
 	Amount   float64  `json:"amount"`
 	Points   int      `json:"points"`
+	Sequence int64    `json:"sequence_id"`
 }
 
 func (s *Server) automate(ctx context.Context, company int64, event string, data []byte) {
@@ -228,10 +231,15 @@ func (s *Server) automate(ctx context.Context, company int64, event string, data
 		slog.Error("automations", "err", err)
 		return
 	}
-	if len(rules) == 0 {
+	var series bool
+	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM sequences WHERE company_id=$1 AND enabled)", company).Scan(&series)
+	if len(rules) == 0 && !series {
 		return
 	}
 	vars, contact := s.eventVars(ctx, company, data)
+	if series && contact != 0 {
+		s.sequenceEvent(ctx, company, contact, event, vars)
+	}
 	for _, ru := range rules {
 		if slices.ContainsFunc(ru.Conds, func(c struct{ Field, Op, Value string }) bool { return !flow.Compare(vars[c.Field], c.Op, c.Value) }) {
 			continue
@@ -293,6 +301,11 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		if contact == 0 {
 			return errNoContact
 		}
+	case "start_sequence":
+		if contact == 0 {
+			return errNoContact
+		}
+		return s.enroll(ctx, company, a.Sequence, contact, vars)
 	case "notify":
 		if a.User != 0 {
 			var ok bool

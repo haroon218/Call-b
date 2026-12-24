@@ -106,6 +106,7 @@ func seedChats(ctx context.Context, tx pgx.Tx, co, wa int64, people []int64, con
 		}
 	}
 	seedWhatsApp(co, wa, contacts, names, ins, run)
+	seedMarketing(co, wa, contacts, ins, run)
 	return nil
 }
 
@@ -140,4 +141,36 @@ func seedWhatsApp(co, wa int64, contacts []int64, names []string, ins func(strin
 	}
 	run("UPDATE contacts SET marketing_on_at=created_at,marketing_on_from='Checkout in the shop' WHERE company_id=$1 AND marketing_off_at IS NULL AND id%3>0", co)
 	run(`INSERT INTO wa_templates(company_id,account_id,name,language,category,body,examples,buttons,offer,status) VALUES($1,$2,'eid_offer','en_US','MARKETING','Hi {{1}}, 20% off all lamps until the clock runs out.','{Sana}','[{"type":"COPY_CODE","code":"LAMPS20"},{"type":"URL","text":"Shop lamps","url":"https://northwind.example.com/lamps","track":true}]','{"text":"20% off lamps","hours":48}','APPROVED')`, co, wa)
+}
+
+// seedMarketing adds customer groups, a finished broadcast with a test of two templates, a message series and the sales they brought.
+func seedMarketing(co, wa int64, contacts []int64, ins func(string, ...any) int64, run func(string, ...any)) {
+	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
+	run("INSERT INTO segments(company_id,name,about,rules) VALUES($1,'Good customers','Bought for 50,000 or more',$2),($1,'Quiet for a month','Bought once, silent since',$3),($1,'Agreed to offers','Everyone we may write to',$4)", co,
+		js([]M{{"field": "spent", "op": "more", "value": "50000"}}), js([]M{{"field": "orders", "op": "more", "value": "1"}, {"field": "ordered", "op": "before", "value": "30"}}), js([]M{{"field": "offers", "op": "is", "value": "yes"}}))
+	tpl := "INSERT INTO wa_templates(company_id,account_id,name,language,category,body,examples,buttons,status) VALUES($1,$2,$3,'en_US',$4,$5,'{Sana}',$6,'APPROVED')"
+	offer := ins(tpl, co, wa, "spring_sofas", "MARKETING", "Hi {{1}}, our new sofas are here. Come and try them this week.", js([]M{{"type": "URL", "text": "See the sofas", "url": "https://northwind.example.com/sofas", "track": true}}))
+	short := ins(tpl, co, wa, "spring_sofas_short", "MARKETING", "New sofas, {{1}}. Want to see them first?", js([]M{{"type": "QUICK_REPLY", "text": "Yes, show me"}}))
+	welcome := ins(tpl, co, wa, "after_order", "UTILITY", "Hi {{1}}, thank you for your order. Is everything as you hoped?", "[]")
+	name := js([]string{"{{name}}"})
+	cast := ins("INSERT INTO wa_broadcasts(company_id,name,account_id,template_id,variables,template_b_id,variables_b,test_share,winner,quiet_days,from_hour,to_hour,status,started_at,created_at) VALUES($1,'New sofas',$2,$3,$5,$4,$5,40,'b',3,10,20,'finished',now()-interval '5 days',now()-interval '6 days')", co, wa, offer, short, name)
+	series := ins("INSERT INTO sequences(company_id,name,account_id,enabled,start_on,event,steps) VALUES($1,'After an order',$2,true,'event','chat.order',$3)", co, wa,
+		js([]M{{"wait": 2, "unit": "days", "only": "", "type": "send_template", "template_id": welcome, "vars": []string{"{{name}}"}}, {"wait": 14, "unit": "days", "only": "read", "type": "send_template", "template_id": offer, "vars": []string{"{{name}}"}}, {"wait": 1, "unit": "days", "only": "clicked", "type": "create_task", "text": "Call {{name}} about sofas"}}))
+	for i, c := range contacts {
+		if i%6 == 5 {
+			continue
+		}
+		st, v := []string{"read", "replied", "delivered", "read", "read", "sent", "replied"}[i%7], []string{"a", "b"}[i%2]
+		opened := st == "read" || st == "replied"
+		run(`INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name,status,variant,sent_at,updated_at,read_at,clicked_at,replied_at) SELECT $1,$2,phone_norm,id,name,$4,$5,t,t,CASE WHEN $6::boolean THEN t+interval '40 minutes' END,CASE WHEN $7::boolean THEN t+interval '1 hour' END,CASE WHEN $8::boolean THEN t+interval '2 hours' END
+			FROM (SELECT *,now()-interval '5 days'+make_interval(mins=>$9) AS t FROM contacts WHERE id=$3 AND phone_norm<>'') k ON CONFLICT DO NOTHING`, co, cast, c, st, v, opened, opened && v == "a" && i%3 > 0, st == "replied", i*2)
+		if i%9 == 2 {
+			run(`INSERT INTO chat_orders(company_id,conversation_id,contact_id,name,phone,items,amount,currency,status,created_at) SELECT $1,(SELECT id FROM conversations WHERE contact_id=$2 LIMIT 1),id,name,phone_norm,$3,145000,'PKR','accepted',now()-interval '3 days' FROM contacts WHERE id=$2`, co, c, js([]M{{"id": "SOFA-3", "name": "Harbor sofa, 3 seats", "qty": 1, "price": 145000}}))
+		}
+		if i%8 == 1 {
+			gone := i/8%3 == 1
+			run("INSERT INTO sequence_people(company_id,sequence_id,contact_id,step,next_at,status,why,started_at,ended_at) SELECT $1,$2,$3,1,now()+make_interval(days=>$4),CASE WHEN $5::boolean THEN 'stopped' ELSE 'active' END,CASE WHEN $5 THEN 'They answered' ELSE '' END,now()-interval '4 days',CASE WHEN $5 THEN now()-interval '1 day' END", co, series, c, 3+i%9, gone)
+			run("INSERT INTO wa_recipients(company_id,sequence_id,phone,contact_id,name,status,sent_at,read_at,replied_at) SELECT $1,$2,phone_norm,id,name,CASE WHEN $4::boolean THEN 'replied' ELSE 'read' END,now()-interval '2 days',now()-interval '47 hours',CASE WHEN $4 THEN now()-interval '1 day' END FROM contacts WHERE id=$3 AND phone_norm<>''", co, series, c, gone)
+		}
+	}
 }

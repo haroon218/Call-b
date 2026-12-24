@@ -155,7 +155,10 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if n != 2 {
 			return notFound()
 		}
-		for _, t := range []string{"calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients"} {
+		if _, err := tx.Exec(ctx, "UPDATE sequence_people SET status='stopped',why='Two contacts were joined',ended_at=now() WHERE contact_id=$1 AND status='active'", in.Drop); err != nil {
+			return err
+		}
+		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}
@@ -510,11 +513,12 @@ type span struct {
 	from, to time.Time
 	tz       string
 	step     string
+	cur      string // currency of the company
 }
 
 func (s *Server) span(r *http.Request, id *Ident) span {
-	sp := span{tz: "UTC", step: "day"}
-	s.DB.Sys.QueryRow(r.Context(), "SELECT timezone FROM companies WHERE id=$1", id.Company).Scan(&sp.tz)
+	sp := span{tz: "UTC", step: "day", cur: "USD"}
+	s.DB.Sys.QueryRow(r.Context(), "SELECT timezone,coalesce(nullif(settings->>'currency',''),'USD') FROM companies WHERE id=$1", id.Company).Scan(&sp.tz, &sp.cur)
 	loc, err := time.LoadLocation(sp.tz)
 	if err != nil {
 		loc = time.UTC

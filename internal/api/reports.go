@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "marketing": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -49,12 +49,14 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		list("uses", "SELECT purpose AS name,count(*) AS n FROM ai_runs WHERE error='' AND"+in+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("rows", "SELECT coalesce(g.name,'No agent') AS name,count(*) AS answers,count(DISTINCT r.conversation_id) AS conversations,count(*) FILTER (WHERE r.outcome='handed') AS handed FROM ai_runs r LEFT JOIN ai_agents g ON g.id=r.agent_id WHERE r.purpose IN ('answer','draft') AND r.error='' AND r.at>=$1 AND r.at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("questions", "SELECT question AS name,times AS n FROM ai_questions WHERE status='open' AND last_at>=$1 AND last_at<$2 ORDER BY times DESC LIMIT 8", sp.from, sp.to)
+	case "marketing":
+		marketingReport(sp, one, list, grid)
 	case "messages":
 		one("totals", "SELECT count(*) FILTER (WHERE direction='in') AS received,count(*) FILTER (WHERE direction='out') AS sent,count(*) FILTER (WHERE direction='out' AND status='failed') AS failed,count(DISTINCT conversation_id) AS conversations FROM messages WHERE created_at>=$1 AND created_at<$2", sp.from, sp.to)
 		list("series", grid("count(x.id) FILTER (WHERE x.direction='in') AS received,count(x.id) FILTER (WHERE x.direction='out') AS sent", "messages", "created_at", ""), sp.from, sp.to, sp.tz)
 		list("channels", "SELECT a.channel AS name,count(*) AS n FROM messages m JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id WHERE m.created_at>=$1 AND m.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("rows", "SELECT u.name,count(*) AS sent,count(DISTINCT m.conversation_id) AS conversations FROM messages m JOIN users u ON u.id=m.user_id WHERE m.direction='out' AND m.created_at>=$1 AND m.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
-		list("broadcasts", "SELECT b.name,b.status,count(r.id) AS total,count(*) FILTER (WHERE r.status IN ('sent','delivered','read')) AS sent,count(*) FILTER (WHERE r.status IN ('delivered','read')) AS delivered,count(*) FILTER (WHERE r.status='read') AS read,count(*) FILTER (WHERE r.status='failed') AS failed FROM wa_broadcasts b LEFT JOIN wa_recipients r ON r.broadcast_id=b.id WHERE b.created_at>=$1 AND b.created_at<$2 GROUP BY b.id ORDER BY b.id DESC LIMIT 50", sp.from, sp.to)
+		list("broadcasts", "SELECT b.name,b.status,count(r.id) AS total,count(*) FILTER (WHERE r.status IN ('sent','delivered','read','replied')) AS sent,count(*) FILTER (WHERE r.status IN ('delivered','read','replied')) AS delivered,count(*) FILTER (WHERE r.status IN ('read','replied')) AS read,count(*) FILTER (WHERE r.status='failed') AS failed FROM wa_broadcasts b LEFT JOIN wa_recipients r ON r.broadcast_id=b.id WHERE b.created_at>=$1 AND b.created_at<$2 GROUP BY b.id ORDER BY b.id DESC LIMIT 50", sp.from, sp.to)
 		// How long people waited for the first reply.
 		one("speed", "SELECT coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY s),0)::int AS median FROM (SELECT extract(epoch FROM (SELECT min(o.created_at) FROM messages o WHERE o.conversation_id=m.conversation_id AND o.direction='out' AND o.user_id IS NOT NULL AND o.created_at>m.created_at)-m.created_at) AS s FROM messages m WHERE m.direction='in' AND m.created_at>=$1 AND m.created_at<$2 AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.conversation_id=m.conversation_id AND p.id=(SELECT max(id) FROM messages q WHERE q.conversation_id=m.conversation_id AND q.id<m.id) AND p.direction='in')) y WHERE s IS NOT NULL", sp.from, sp.to)
 	case "lines":
