@@ -52,10 +52,15 @@ type Engine struct {
 	kick    chan struct{}
 	cos     sync.Map // company cache
 	version string
+
+	AMI      *ari.Manager // status only
+	health   atomic.Pointer[Health]
+	healthMu sync.Mutex
+	stray    map[string]bool // guarded by healthMu
 }
 
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
-	return &Engine{ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
+	return &Engine{AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
 		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{},
 		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, kick: make(chan struct{}, 1)}
 }
@@ -94,6 +99,8 @@ func (e *Engine) Start(ctx context.Context) error {
 	go e.pushLoop()
 	go e.billingLoop()
 	go e.phoneLoop()
+	go e.qualityLoop()
+	go e.healthLoop()
 	return nil
 }
 

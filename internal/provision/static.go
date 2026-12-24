@@ -30,6 +30,9 @@ func staticSections(c *config.Config) []section {
 		{"http.conf", "general", []kv{{"enabled", "yes"}, {"bindaddr", c.AsteriskHTTPBind}, {"bindport", c.AsteriskHTTPPort}, {"enable_static", "no"}}},
 		{"ari.conf", "general", []kv{{"enabled", "yes"}, {"pretty", "no"}}},
 		{"ari.conf", c.ARIUser, []kv{{"type", "user"}, {"read_only", "no"}, {"password", c.ARIPass}, {"password_format", "plain"}}},
+		// Read-only status over the same local HTTP port: registrations and answer times, which ARI does not tell.
+		{"manager.conf", "general", []kv{{"enabled", "yes"}, {"webenabled", "yes"}, {"bindaddr", "127.0.0.1"}, {"port", "5038"}, {"httptimeout", "300"}, {"displayconnects", "no"}}},
+		{"manager.conf", c.ARIUser, []kv{{"secret", c.ARIPass}, {"read", "system,reporting"}, {"write", "system,reporting"}, {"displayconnects", "no"}}},
 		{"rtp.conf", "general", []kv{{"rtpstart", c.RTPStart}, {"rtpend", c.RTPEnd}, {"strictrtp", "yes"}, {"icesupport", "yes"}}},
 		{"cel.conf", "general", []kv{{"enable", "yes"}, {"apps", "all"}, {"events", "CHAN_START,CHAN_END,ANSWER,HANGUP,BRIDGE_ENTER,BRIDGE_EXIT,BLINDTRANSFER,ATTENDEDTRANSFER,PICKUP,LINKEDID_END,USER_DEFINED,APP_START,APP_END,LOCAL_OPTIMIZE"}, {"dateformat", "%F %T"}}},
 		{"cel_odbc.conf", "switchyard", []kv{{"connection", "asterisk"}, {"table", "cel"}, {"usegmtime", "yes"}, {"allowleapsecond", "no"}}},
@@ -59,7 +62,7 @@ func Static(ctx context.Context, owner string, c *config.Config) error {
 	}
 	defer pool.Close()
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "DELETE FROM ast_config_static WHERE filename IN ('ari.conf','http.conf')"); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM ast_config_static WHERE filename IN ('ari.conf','http.conf','manager.conf')"); err != nil {
 			return err
 		}
 		for i, s := range staticSections(c) {

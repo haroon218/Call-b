@@ -19,7 +19,7 @@ def http_(method, url, data=None, headers=None):
 
 def api(user, method, path, data=None, ok=True):
     if user not in tokens or time.time() - tokens[user][1] > 400:
-        c, b = http_("POST", "/api/auth/login", {"email": user + "@northwind.test", "password": ENV["SEED_PASSWORD"]})
+        c, b = http_("POST", "/api/auth/login", {"email": user if "@" in user else user + "@northwind.test", "password": ENV["SEED_PASSWORD"]})
         tokens[user] = (json.loads(b)["access"], time.time())
     c, b = http_(method, "/api" + path, data, {"Authorization": "Bearer " + tokens[user][0]})
     if ok and c != 200: raise ApiError(f"{method} {path}: {c} {b.decode()[:300]}")
@@ -377,6 +377,57 @@ def t_control():
     finally:
         api("admin", "PATCH", f"/r/numbers/{num['id']}", {"dest_type": num["dest_type"], "dest_id": num["dest_id"]})
         ids = ",".join(str(m["id"]) for m in json.loads(was)) or "0"; sql(f"DELETE FROM queue_members WHERE company_id=1 AND id NOT IN ({ids}); UPDATE queue_members SET signed_in=true WHERE company_id=1"); api("admin", "PUT", "/queue-agents", {"set": [{"queue_id": m["queue_id"], "user_id": m["user_id"], "level": m["level"], "signed_in": m["signed_in"]} for m in json.loads(was)]})
+
+SUPER = "super@switchyard.test"
+def health(user=SUPER, fresh=True):
+    if fresh: time.sleep(2.1)
+    return api(user, "GET", ("/platform/health" if user == SUPER else "/telephony/health") + ("?fresh=1" if fresh else ""))
+def finding(d, key): return next((c for c in d["health"]["checks"] if c["key"] == key), None)
+
+def t_health():
+    """Breaks things on purpose and looks whether the health page says so, and says when they work again."""
+    call = lambda number, trunk=1, user=SUPER, path="/platform/health/call": api(user, "POST", path, {"trunk_id": trunk, "number": number})
+    d = health(); assert finding(d, "ari")["level"] == "ok" and finding(d, "trunk:1")["level"] == "ok", d["health"]["checks"]
+    t = d["health"]["trunks"][0]; assert t["state"] == "online" and t["rtt_ms"] > 0, t
+    # test calls: answered, busy, nobody there
+    ok = call("923001110047"); assert ok["ok"] and not ok["silent"] and ok["mos"] > 4 and ok["answer_ms"] > 0, ok
+    busy = call("923001110041"); assert not busy["ok"] and busy["cause"] == 17 and "busy" in busy["text"], busy
+    # the way a call takes
+    way = api(SUPER, "POST", "/platform/health/route", {"company_id": 1, "number": "+92 300-1110047"})
+    assert way["steps"] and way["steps"][0]["trunk"] == "Test carrier" and way["steps"][0]["send"], way
+    # a call is measured on both sides
+    n = last_id(); state("ayesha", "available"); api("ayesha", "POST", "/desk/dial", {"number": "923001110050"}); c = new_call(n); status(c, "talking"); time.sleep(8); act("ayesha", c, "hangup"); ended(c)
+    q = json.loads(wait("the sound to be measured", lambda: sql(f"SELECT json_agg(q) FROM call_quality q WHERE call_id={c} HAVING count(*)=2")))
+    assert {x["side"] for x in q} == {"agent", "outside"} and all(float(x["mos"]) > 3.6 and not x["silent"] for x in q), q
+    # a carrier that refuses the password
+    tid = api("admin", "POST", "/r/trunks", {"name": "Wrong password", "host": "127.0.0.2", "port": 5080, "mode": "register", "username": "nobody", "secret": "not-the-password-1", "max_channels": 5})["id"]
+    try:
+        f = wait("the refused sign-in to be found", lambda: (f := finding(health(), f"trunk:{tid}")) and f["level"] == "bad" and f, 30); assert "refuses" in f["title"] or "not signed in" in f["title"], f
+        print("   ", f["title"], "|", f["text"])
+        mine = health("admin"); assert finding(mine, f"trunk:{tid}")["admin"] == "" and not finding(mine, "db") and all(c["company_id"] in (0, 1) for c in mine["health"]["checks"]), mine["health"]
+    finally: api("admin", "DELETE", f"/r/trunks/{tid}")
+    assert not finding(health(), f"trunk:{tid}")
+    # a line that no call knows about
+    subprocess.run(["asterisk", "-C", ROOT + "/run/etc/asterisk.conf", "-rx", "channel originate PJSIP/923001110050@t1 application Wait 60"], capture_output=True)
+    time.sleep(2); health(); f = finding(health(), "stray"); assert f["level"] == "warn", f
+    assert api(SUPER, "POST", "/platform/health/end-lines", {})["ended"] == 1; assert finding(health(), "stray")["level"] == "ok"
+    # a number that leads nowhere
+    num = api("admin", "GET", "/r/numbers")["rows"][0]; sql(f"UPDATE numbers SET dest_type='' WHERE id={num['id']}")
+    try: f = finding(health(), "nodest:1"); assert f["level"] == "bad" and num["number"] in f["text"], f
+    finally: sql(f"UPDATE numbers SET dest_type='{num['dest_type']}' WHERE id={num['id']}")
+    # the carrier goes away, and comes back
+    world("core stop now"); time.sleep(1)
+    f = wait("the dead carrier to be found", lambda: (f := finding(health(), "trunk:1")) and f["level"] == "bad" and f, 30); assert "cannot be reached" in f["title"], f
+    dead = call("923001110047"); assert not dead["ok"], dead; print("   ", dead["text"])
+    subprocess.run([ROOT + "/tests/world/up.sh", PHONE_PW], check=True, stdout=subprocess.DEVNULL)
+    wait("the carrier to be fine again", lambda: finding(health(), "trunk:1")["level"] == "ok", 40)
+    assert any(e["key"] == "trunk:1" and e["ended_at"] for e in health()["history"])
+    # Asterisk itself stops
+    pbx("core stop now"); time.sleep(1); f = finding(health(), "ari"); assert f["level"] == "bad", f; print("   ", f["title"], "|", f["text"][:120])
+    assert finding(health("admin"), "ari")["level"] == "bad"
+    subprocess.run(["asterisk", "-C", ROOT + "/run/etc/asterisk.conf"], env={**os.environ, "ODBCINI": ROOT + "/run/etc/odbc.ini"}, check=True)
+    d = wait("Asterisk to be back", lambda: (x := health()) and finding(x, "ari")["level"] == "ok" and x, 40); assert finding(d, "restart")["level"] == "warn"
+    subprocess.run([ROOT + "/tests/world/up.sh", PHONE_PW], check=True, stdout=subprocess.DEVNULL); wait("the desk phones to come back", lambda: all(agent(u)["registered"] for u in AG), 90)
 
 if __name__ == "__main__":
     names = sys.argv[1:] or [k[2:] for k in globals() if k.startswith("t_")]

@@ -106,6 +106,7 @@ var Menu = []MenuItem{
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Phone system", "telephony", "telephony.view"},
 	{"hours", "Opening hours", "clock", "/opening-hours", "Phone system", "telephony", "telephony.view"},
 	{"audio", "Audio", "speaker", "/audio", "Phone system", "telephony", "telephony.view"},
+	{"health", "Phone health", "activity", "/phone-health", "Phone system", "telephony", "telephony.view"},
 	{"r-lines", "Line report", "chart", "/reports/lines", "Phone system", "telephony", "reports.view"},
 
 	{"people", "People", "users", "/people", "Team", Core, "users.view"},

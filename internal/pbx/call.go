@@ -34,6 +34,8 @@ type Leg struct {
 	made         time.Time
 	bill         *bill // money, for lines to the outside
 	onUp         func()
+	upNano       atomic.Int64
+	sound        atomic.Pointer[quality]
 }
 
 func (l *Leg) markUp() {
@@ -41,6 +43,7 @@ func (l *Leg) markUp() {
 		if l.onUp != nil {
 			l.onUp()
 		}
+		l.upNano.Store(time.Now().UnixNano())
 		l.answered.Store(true)
 		close(l.up)
 	})
@@ -69,6 +72,9 @@ func (e *Engine) dropLeg(l *Leg, cause int) {
 	l.cancel()
 	if l.bill != nil {
 		go e.closed(l.bill)
+	}
+	if l.sound.Load() != nil {
+		go e.keepQuality(l)
 	}
 }
 
