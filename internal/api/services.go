@@ -858,9 +858,11 @@ func (s *Server) called(ctx context.Context, robo int64, status string) {
 	}
 }
 
-func (s *Server) wakePush() {
+func (s *Server) wakePush() { wake(s.orderWake) }
+
+func wake(c chan struct{}) {
 	select {
-	case s.orderWake <- struct{}{}:
+	case c <- struct{}{}:
 	default:
 	}
 }
@@ -948,6 +950,9 @@ func (s *Server) setOrder(ctx context.Context, o *madeOrder, status, by string, 
 		return false
 	}
 	o.Status = status
+	if o.Track != "" {
+		wake(s.parcelWake)
+	}
 	s.moved(ctx, o, by)
 	return true
 }

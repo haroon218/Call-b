@@ -76,6 +76,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, s.orderWake, s.pushTick)
 	go s.loop(ctx, 10*time.Second, nil, s.chatOrderTick)
 	go s.loop(ctx, 10*time.Second, nil, s.payTick)
+	go s.loop(ctx, 15*time.Second, s.parcelWake, s.parcelTick)
 	go s.loop(ctx, time.Hour, nil, s.socialTick)
 	go s.loop(ctx, time.Hour, nil, s.adsTick)
 	go s.loop(ctx, 5*time.Second, nil, s.audienceTick)

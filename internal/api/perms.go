@@ -43,7 +43,8 @@ var Catalog = []Module{
 	{"robocall", "Order confirmation", "Calls customers to confirm online orders.", []Perm{{Key: "orders.view", Label: "See orders"}, {Key: "orders.edit", Label: "Change orders, stores and scripts"}, {Key: "clients.edit", Label: "Add customers, their connections and balance"}}},
 	{"meta", "Meta channels", "WhatsApp, Messenger, Instagram and ads.", []Perm{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"},
-		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"}}},
+		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"},
+		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
 	{"ai", "AI assistant", "Answers customers from your knowledge base, in Meta channels and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
@@ -54,6 +55,7 @@ var Catalog = []Module{
 var shared = map[string]string{
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"payments.view": "meta|crm", "payments.check": "meta|crm", "payments.edit": "meta|crm",
+	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
 	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
 	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
 	"reports.view": "reports|crm|calls|telephony|dialer|robocall|meta|ai",
@@ -136,6 +138,11 @@ var Menu = []MenuItem{
 	{"payments", "Payments", "card", "/payments", "Payments", "meta|crm", "payments.view"},
 	{"pay-methods", "Ways to pay", "gear", "/ways-to-pay", "Payments", "meta|crm", "payments.edit"},
 	{"r-payments", "Payment report", "chart", "/reports/payments", "Payments", "meta|crm", "reports.view"},
+
+	{"parcels", "Parcels", "truck", "/parcels", "Parcels", "meta|crm|robocall", "parcels.view"},
+	{"couriers", "Couriers", "gear", "/couriers", "Parcels", "meta|crm|robocall", "parcels.edit"},
+	{"parcel-texts", "Parcel messages", "chat", "/parcel-messages", "Parcels", "meta", "parcels.edit"},
+	{"r-parcels", "Parcel report", "chart", "/reports/parcels", "Parcels", "meta|crm|robocall", "reports.view"},
 
 	{"wa-numbers", "Numbers", "phone", "/whatsapp-numbers", "WhatsApp", "meta", "meta.edit"},
 	{"chat-links", "Chat links", "globe", "/chat-links", "WhatsApp", "meta", "meta.edit"},
@@ -234,6 +241,6 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "ai.use", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "ai.use"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
+	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
 }

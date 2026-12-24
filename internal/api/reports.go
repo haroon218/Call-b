@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
-	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "payments": "meta|crm", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
+	"sales": "crm", "tickets": "crm", "messages": "meta", "chat-sales": "meta", "payments": "meta|crm", "parcels": "meta|crm|robocall", "whatsapp": "meta", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "lines": "telephony",
 }
 
 type query func(key, sql string, args ...any)
@@ -72,6 +72,8 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		chatSalesReport(sp, one, list, grid)
 	case "whatsapp":
 		whatsappReport(sp, one, list)
+	case "parcels":
+		parcelReport(sp, one, list)
 	case "payments":
 		const in = "p.created_at>=$1 AND p.created_at<$2"
 		one("totals", "SELECT count(*) AS asked,count(*) FILTER (WHERE status IN ('paid','returned')) AS paid,count(*) FILTER (WHERE opened_at IS NOT NULL) AS opened,count(*) FILTER (WHERE status='check') AS checking,count(*) FILTER (WHERE status='open') AS open,count(*) FILTER (WHERE status='expired') AS expired,coalesce(sum(amount) FILTER (WHERE status='paid' AND currency=$3),0)::float8 AS amount,coalesce(sum(amount) FILTER (WHERE status IN ('open','check') AND currency=$3),0)::float8 AS waiting,coalesce(sum(amount) FILTER (WHERE status='returned' AND currency=$3),0)::float8 AS returned,coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM paid_at-created_at)/60) FILTER (WHERE paid_at IS NOT NULL),0)::float8 AS minutes,$3::text AS currency FROM payments p WHERE "+in, sp.from, sp.to, sp.cur)

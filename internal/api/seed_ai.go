@@ -232,6 +232,17 @@ func seedSelling(co, agent int64, contacts []int64, ins func(string, ...any) int
 			CASE WHEN $6<>'open' THEN now()-make_interval(hours=>$9) END,CASE WHEN $6='paid' THEN now()-make_interval(hours=>$9-1) END,now()+interval '1 day',now()-make_interval(hours=>$9,mins=>25) FROM contacts c WHERE c.id=$2`,
 			co, contacts[(i*3+1)%len(contacts)], shortCode()+shortCode(), []string{"Repair of the sofa", "Half in advance, corner sofa", "Delivery to Karachi"}[i%3], 3500+i*2150, []string{"paid", "open", "paid", "check", "paid", "expired"}[i%6], bank, []string{"FT-20418", "", "FT-20455", "FT-20479", "FT-20502", ""}[i%6], 3+i*21)
 	}
+	courier := ins("INSERT INTO couriers(company_id,name,patterns,link) VALUES($1,'Demo Express','{DX########}','https://courier.example.com/track?number={{number}}')", co)
+	for i := range min(12, len(contacts)) {
+		st := []string{"delivered", "on_way", "delivered", "out", "delivered", "failed", "delivered", "delivered", "returned", "on_way", "delivered", "booked"}[i]
+		city, words := []string{"Lahore", "Karachi", "Islamabad"}[i%3], map[string]string{"delivered": "Delivered", "on_way": "Arrived at the sorting centre", "out": "Out for delivery", "failed": "Customer not at home", "returned": "Returned to shipper", "booked": ""}[st]
+		run(`INSERT INTO parcels(company_id,courier_id,number,contact_id,name,phone,city,state,words,place,seen_at,changed_at,delivered_at,look_at,created_at,history) SELECT $1,$3,$4,c.id,c.name,c.phone_norm,$5,$6,$7,CASE WHEN $7<>'' THEN $5 ELSE '' END,t.last,t.last,CASE WHEN $6='delivered' THEN t.last END,NULL,t.first,
+			CASE WHEN $7='' THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object('at',t.first+interval '4 hours','state','on_way','words','Picked up','place','Lahore'),jsonb_build_object('at',t.last,'state',$6::text,'words',$7::text,'place',$5::text)) END
+			FROM contacts c,LATERAL (SELECT now()-make_interval(hours=>$8) AS first,now()-make_interval(hours=>$8)+make_interval(hours=>$9) AS last) t WHERE c.id=$2`, co, contacts[(i*3+2)%len(contacts)], courier, fmt.Sprint("DX204180", 11+i*7), city, st, words, 60+i*22, 26+i%4*11)
+	}
+	for st, t := range map[string]string{"out": "Good news, {{name}}! Your parcel comes today. Please keep your phone near you.", "failed": "{{courier}} could not deliver your parcel {{number}}. When are you at home, and is the address right?"} {
+		run("INSERT INTO parcel_texts(company_id,state,enabled,text) VALUES($1,$2,true,$3)", co, st, t)
+	}
 	visit := ins(`INSERT INTO chat_services(company_id,name,kind,about,fields,schedule_id,slot_minutes,slot_places,cancel_minutes) VALUES($1,'Showroom visit','booking','When the customer wants to see the furniture.',$2,(SELECT id FROM schedules WHERE company_id=$1 ORDER BY id LIMIT 1),30,2,43200)`, co,
 		js([]serviceField{ask("name", "Name", "text", true), ask("phone", "Phone", "phone", true), ask("day", "Day", "date", true), ask("time", "Time", "time", true), ask("", "Interested in", "text", false)}))
 	run("UPDATE ai_agents SET topic='Furniture, lamps and showroom visits',service_ids=ARRAY[$2::int,$3::int],shop_ids=ARRAY[$4::int] WHERE id=$1", agent, order, visit, shop)

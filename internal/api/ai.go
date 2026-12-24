@@ -28,7 +28,7 @@ func init() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("enabled", "On", "bool").D(false).L(), f("mode", "What it does", "enum").E("answer", "draft").D("answer").L(), f("about", "About your company", "long"), f("instructions", "How it should work", "long"), f("never", "What it must never do or say", "long"),
 			f("tone", "Tone", "enum").E("friendly", "formal", "short", "warm").D("friendly"), f("language", "Language", "text"), f("intro", "First words", "long"), f("account_ids", "Accounts", "ints").D([]int{}), f("folders", "Knowledge folders", "tags").D([]string{}),
 			f("works", "Works", "enum").E("always", "open", "closed").D("always").L(), f("schedule_id", "Opening hours", "ref").To("schedules"), f("wait_seconds", "Wait before answering (seconds)", "int").D(5).B(0, 120), f("max_answers", "Answers in one conversation at most", "int").D(25).B(1, 200),
-			f("can_orders", "Look up the customer's own orders", "bool").D(true), f("can_details", "Save name, email and city", "bool").D(true), f("can_tags", "Add tags", "bool").D(false), f("tags", "Tags it may add", "tags").D([]string{}), f("can_ticket", "Open tickets", "bool").D(false), f("can_deal", "Open deals", "bool").D(false),
+			f("can_orders", "Look up the customer's own orders", "bool").D(true), f("can_parcels", "Say where a parcel is", "bool").D(true), f("can_details", "Save name, email and city", "bool").D(true), f("can_tags", "Add tags", "bool").D(false), f("tags", "Tags it may add", "tags").D([]string{}), f("can_ticket", "Open tickets", "bool").D(false), f("can_deal", "Open deals", "bool").D(false),
 			f("handover_text", "Words at hand-over", "long").D("I am passing you to a colleague. They will answer here."), f("handover_user_id", "Hand over to", "ref").To("users"), f("handover_when", "Hand over when", "long"), f("model_id", "AI model", "int"),
 			f("speak", "Answers by voice", "enum").E("never", "voice", "always").D("never"), f("voice", "Voice", "text")},
 		Before: func(h *hook) error {
@@ -383,9 +383,10 @@ type agent struct {
 	ActionIDs                                                     []int64
 	Accounts                                                      []int64
 	Speak, Voice                                                  string
+	Parcels                                                       bool
 }
 
-const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[],a.speak,a.voice
+const agentCols = `SELECT a.id,a.company_id,a.name,a.mode,a.about,a.instructions,a.never,a.tone,a.language,a.intro,a.folders,a.tags,a.works,a.schedule_id,a.wait_seconds,a.max_answers,a.can_orders,a.can_details,a.can_tags,a.can_ticket,a.can_deal,a.handover_text,a.handover_user_id,a.handover_when,c.name,c.timezone,c.modules,a.topic,a.shop_ids::bigint[],a.service_ids::bigint[],a.can_actions,a.action_ids::bigint[],a.account_ids::bigint[],a.speak,a.voice,a.can_parcels
 	FROM ai_agents a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND 'ai'=ANY(c.modules) WHERE `
 
 func (s *Server) agents(ctx context.Context, where string, args ...any) ([]agent, error) {

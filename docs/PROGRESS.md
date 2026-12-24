@@ -69,7 +69,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - [x] 46 Any AI service: Claude, OpenAI, Gemini, Groq, DeepSeek, Mistral, OpenRouter, Azure and every server with the same format; prices for each model, a backup that takes over, a model for each agent, own accounts of companies
 - [x] 47 Voice messages: the AI listens, answers what was said and can answer by voice; languages and difficult words, written words in the inbox, price for each minute
 - [x] 48 Payments from a link: Stripe, Razorpay, Paystack, every other service that is described in the panel, and bank transfer with a receipt that the team confirms; orders that wait for the money, a part in advance, reminders, late and double payments, shops are told, own report
-- [ ] 49 Courier tracking in the chat
+- [x] 49 Parcels: every courier described in the panel (how its numbers look, its page, the request, what its words mean); numbers from orders, by hand, many at once or through the API; the AI answers “where is my parcel”, customers get messages, the order goes along, failed deliveries reach the team, own report
 - [ ] 50 WhatsApp calls in the queues
 - [ ] 51 AI on phone calls
 
@@ -82,6 +82,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - One company with only messages, from the platform owner to the customer who writes (`call-f/tests/social-only.cjs`).
 - AI services and voice: `tests/providers.py`, `tests/voice.py` (real sound through ffmpeg) and `call-f/tests/ai.cjs`, `voice.cjs`.
 - Payments: `tests/pay.py` (nothing counts as paid before the service says so: false webhooks, too little money, two payments, money after the end) and `call-f/tests/pay.cjs`; the requests to Stripe, Razorpay and Paystack in `payways_test.go`.
+- Parcels: `tests/parcels.py` (new words of a courier, false news, breaks, a number of somebody else, each message once) and `call-f/tests/parcels.cjs`.
 - Load on 4 cores, everything on one machine: 60 callers at once while 24 clients made 1,255 requests a second; no errors, 95% answered within 40 ms.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
 - The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
@@ -90,6 +91,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
+- Couriers: no real courier was asked. The form for the request was tried with a stand-in for JSON over GET and POST.
 - The AI ran only against stand-ins for the Claude API and for services in the format of OpenAI. How well a model hears Urdu or a dialect must be tried with real customers. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server.
