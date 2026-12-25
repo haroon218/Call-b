@@ -50,7 +50,7 @@ var Catalog = []Module{
 		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
 	{"ai", "AI assistant", "Answers customers from your knowledge base: in Meta channels, on the phone and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}, {Key: "aicalls.view", Label: "See and read the calls of the AI"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
-		{Key: "reports.view", Label: "See reports"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
+		{Key: "reports.view", Label: "See reports"}, {Key: "reports.build", Label: "Build reports and dashboards"}, {Key: "reports.mail", Label: "Send reports by email"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
 }
 
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
@@ -62,6 +62,7 @@ var shared = map[string]string{
 	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
 	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
 	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
+	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai",
 	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai",
 }
 
@@ -256,6 +257,10 @@ var Menu = []MenuItem{
 	{"breaks", "Breaks", "pause", "/breaks", "Team", "calls|dialer", "settings.edit"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "calls|dialer", "reports.view"},
 
+	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.view"},
+	{"own-reports", "Own reports", "chart", "/own-reports", "Reports", "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.view"},
+	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.mail"},
+
 	{"automations", "Automations", "bolt", "/automations", "Integrations", Core, "api.edit"},
 	{"forms", "Website forms", "form", "/website-forms", "Integrations", "crm", "api.edit"},
 	{"sdk", "Dialer for your site", "code", "/dialer-sdk", "Integrations", "calls|dialer", "api.edit"},
@@ -313,6 +318,6 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "plan.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "calls.view", "recordings.listen", "flows.view"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "plan.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
 	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
 }

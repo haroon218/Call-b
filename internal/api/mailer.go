@@ -110,6 +110,14 @@ type outMail struct {
 	ID, After        string    // the number of this email and of the one it answers
 	Refs             []string
 	Ticket           int64
+	HTML             string     // a ready page in place of the words
+	Attach           []mailData // files that belong to this email alone
+}
+
+type mailData struct {
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+	Data []byte `json:"data"`
 }
 
 var errNoMail = errors.New("no mail server is set up")
@@ -149,6 +157,10 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 		m.Files = []mailFile{}
 	}
 	files, _ := json.Marshal(m.Files)
+	if m.Attach == nil {
+		m.Attach = []mailData{}
+	}
+	attach, _ := json.Marshal(m.Attach)
 	link := ""
 	if m.Link != "" {
 		link = s.Box.Seal(m.Link)
@@ -163,8 +175,8 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if m.Refs == nil {
 		m.Refs = []string{}
 	}
-	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,ticket_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,nullif($23,0)) ON CONFLICT DO NOTHING`,
-		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.Ticket)
+	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0)) ON CONFLICT DO NOTHING`,
+		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket)
 	if err == nil {
 		select {
 		case s.mailWake <- struct{}{}:
@@ -203,12 +215,14 @@ type waitingMail struct {
 	Contact                         int64
 	After                           string
 	Refs                            []string
+	HTML                            string
+	Attach                          []mailData
 }
 
 func (s *Server) mailTick(ctx context.Context) {
 	for {
 		rows, err := s.DB.Sys.Query(ctx, `UPDATE emails e SET attempts=attempts+1,next_attempt_at=now()+interval '5 minutes' WHERE id IN (SELECT id FROM emails WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
-			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts,cc,from_name,reply_to,coalesce(contact_id,0),in_reply_to,refs`)
+			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts,cc,from_name,reply_to,coalesce(contact_id,0),in_reply_to,refs,html,attached`)
 		if err != nil {
 			slog.Error("emails", "err", err)
 			return
@@ -290,6 +304,9 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 				}
 			}
 		}
+		for _, f := range m.Attach {
+			msg.Files = append(msg.Files, mail.File{Name: f.Name, Mime: f.Mime, Data: f.Data})
+		}
 		body := m.Body
 		if typed {
 			msg.Text, msg.HTML = body+"\n", plainHTML(body)
@@ -300,6 +317,9 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 			msg.Headers["List-Unsubscribe"], msg.Headers["List-Unsubscribe-Post"] = "<"+off+">", "List-Unsubscribe=One-Click"
 		}
 		msg.Text, msg.HTML = mailText(body, m.Button, link), mailHTML(first(m.CompanyName, "Switchyard"), body, m.Button, link)
+		if m.HTML != "" {
+			msg.HTML = m.HTML
+		}
 		return mail.Send(ctx, a, msg, time.Now())
 	}()
 	var final mail.Permanent
@@ -307,10 +327,10 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 	broken := errors.As(err, &acc)
 	switch {
 	case err == nil:
-		_, err = s.DB.Sys.Exec(ctx, "UPDATE emails SET status='sent',sent_at=now(),error='',link_enc='' WHERE id=$1", m.ID)
+		_, err = s.DB.Sys.Exec(ctx, "UPDATE emails SET status='sent',sent_at=now(),error='',link_enc='',attached='[]' WHERE id=$1", m.ID)
 		s.DB.Sys.Exec(ctx, "UPDATE mail_accounts SET last_error='' WHERE id=$1 AND last_error<>''", m.Account)
 	case errors.As(err, &final) && !broken || m.Attempts > len(backoff): // a wrong password can be corrected, a wrong address cannot
-		_, err = s.DB.Sys.Exec(ctx, "UPDATE emails SET status='failed',error=$2,link_enc='' WHERE id=$1", m.ID, shortErr(err))
+		_, err = s.DB.Sys.Exec(ctx, "UPDATE emails SET status='failed',error=$2,link_enc='',attached='[]' WHERE id=$1", m.ID, shortErr(err))
 	default:
 		if broken {
 			s.DB.Sys.Exec(ctx, "UPDATE mail_accounts SET last_error=$2 WHERE id=$1", m.Account, shortErr(err))

@@ -10,10 +10,10 @@ type query func(key, sql string, args ...any)
 
 func moduleReport(kind string, out M, sp span, one, list query, calls func(cols string) string) {
 	const w = " c.started_at>=$1 AND c.started_at<$2 "
-	fm := map[string]string{"hour": "YYYY-MM-DD HH24:00", "day": "YYYY-MM-DD"}[sp.step]
+	fm := sp.form()
 	// grid makes one row for each hour or day, also when nothing happened.
 	grid := func(cols, table, at, where string) string {
-		return "SELECT to_char(g,'" + fm + "') AS t," + cols + " FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 " + sp.step + "') g LEFT JOIN " + table + " x ON x." + at + ">=(g AT TIME ZONE $3) AND x." + at + "<((g+interval '1 " + sp.step + "') AT TIME ZONE $3)" + where + " GROUP BY g ORDER BY g"
+		return "SELECT to_char(g,'" + fm + "') AS t," + cols + " FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 " + sp.step + "') g LEFT JOIN " + table + " x ON x." + at + ">=(g AT TIME ZONE $3) AND x." + at + "<((g+interval '1 " + sp.step + "') AT TIME ZONE $3) AND x." + at + "<$2" + where + " GROUP BY g ORDER BY g"
 	}
 	switch kind {
 	case "dialer":

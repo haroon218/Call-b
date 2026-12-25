@@ -284,7 +284,29 @@ Tests: `tests/phones.py` and `tests/phones.cjs` in the frontend.
 
 Tests: `tests/flows.py` with real calls, `internal/flow/flow_test.go`, and `tests/builder.cjs` in the frontend.
 
+## Own reports, dashboards and reports by email
+
+Every module keeps its own report. On top of them each company builds its own, without code.
+
+| What people want | How it is solved |
+|---|---|
+| Count anything the company records | Calls, scores, time of agents, contacts, deals, tasks, meetings, tickets, orders, parcels, payments, messages, ads and more. A list appears only when its module is on |
+| Different ways to count | Number of records, share, sum, average, middle value, lowest, highest, different values, and one sum divided by another. Each number can have its own conditions |
+| Look at it the right way | Big numbers with the time before and a goal, columns, line, bars, ring, table, grid with darker cells, or the records themselves |
+| Split and narrow | By any field, by hour, day, week, month, quarter, year, weekday or hour of the day, and by a second field. Conditions as in all other lists |
+| See what is behind a number | A click opens the records. Only for roles that may open that list; others see sums and never names or numbers of customers |
+| A quick start | 36 ready reports and 7 ready dashboards. Each is a copy that can be changed |
+| One screen for the team | Dashboards with order and width by hand, one time for all, full screen for a wall, refreshed every minute |
+| Share it | Only me, some roles, or everyone who may see reports. Only the maker and the administrator change it |
+| Take it along | Excel with real numbers, times and percentages, or CSV. Also for the report of every module |
+| Let it arrive by itself | Any report or dashboard, every day, week or month, to people and other addresses, with a file, or only when there is something to report. It is made with the rights of the person who set it up, and stops when that person may not see it any more |
+| Use it in other software | `GET /v1/reports` and `GET /v1/reports/{id}` for reports that are shared with everyone |
+
+Tests: `tests/reports.py` compares the results with the database, checks rights, files and emails; `tests/reports.cjs` in the frontend does it as people do.
+
 ## Sources
+Reports: [HubSpot report builder](https://knowledge.hubspot.com/reports/create-reports-with-the-custom-report-builder) and [how it works](https://knowledge.hubspot.com/reports/understand-the-custom-report-builder), [Zoho scheduled reports](https://help.zoho.com/portal/en/community/topic/enhancements-in-reports-schedule-static-reports-group-date-and-time-based-fields-using-more-criteria-and-more), [3CX scheduled reports](https://www.3cx.com/docs/scheduled-reports) and [call reports](https://www.3cx.com/docs/manual/call-reports/), [Yeastar scheduled reports](https://help.yeastar.com/en/p-series-cloud-edition/administrator-guide/schedule-call-reports.html), [RingCentral performance report](https://support.ringcentral.com/s/article/10752-Analytics-Portal-Create-Performance-Report-RingCentral), [RingCX scheduled reports](https://support.ringcentral.com/engagevoice/analytics/scheduling-reports-historical-reports.html), [RingCX analytics](https://assets.ringcentral.com/us/datasheet/ringcx-analytics.pdf)
+
 Dialer: [Genesys attempt limits](https://help.genesys.cloud/articles/limit-contact-attempts/) and [their newer rules](https://help.genesys.cloud/announcements/genesys-cloud/attempt-control-enhancements/), [Google campaign management](https://docs.cloud.google.com/contact-center/ccai-platform/docs/campaign-management), [RingCX outbound](https://support.ringcentral.com/au/en/ringcx/admins/outbound-routing.html), [VICIdial lists](https://dev.to/gamlin/vicidial-list-management-best-practices-stop-burning-your-best-leads-4267), [Convoso list mix](https://help.convoso.com/hc/en-us/articles/27653861149851). Time zones by number come from [libphonenumber](https://github.com/google/libphonenumber) (Apache 2.0).
 
 Call flows: [Twilio Studio widgets](https://www.twilio.com/docs/studio/widget-library), [Twilio Studio guide](https://www.twilio.com/docs/studio/user-guide), [3CX Call Flow Designer](https://www.3cx.com/docs/manual/call-flow-designer/), [Talkdesk waiting time](https://studio.talkdesk.com/docs/estimated-waiting-time), [Talkdesk callback](https://studio.talkdesk.com/docs/callback), [Talkdesk same agent](https://studio.talkdesk.com/docs/assigning-a-call-to-the-same-agent), [NICE CXone simulation](https://help.nicecxone.com/Content/Studio/testdebug/simulateinteractions.htm), [Amazon Connect simulation](https://docs.aws.amazon.com/connect/latest/adminguide/simulation-example.md)

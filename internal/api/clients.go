@@ -164,7 +164,7 @@ const orderSums = "count(*) AS orders,count(*) FILTER (WHERE status='confirmed')
 
 // orderReport fills the numbers for all orders, or for one customer.
 func orderReport(out M, sp span, one, list func(key, sql string, a ...any), client int64) {
-	fm := map[string]string{"hour": "YYYY-MM-DD HH24:00", "day": "YYYY-MM-DD"}[sp.step]
+	fm := sp.form()
 	const w = " AND ($3::bigint=0 OR client_id=$3) "
 	one("totals", "SELECT "+orderSums+" FROM orders WHERE kind='order' AND created_at>=$1 AND created_at<$2"+w, sp.from, sp.to, client)
 	list("series", "SELECT to_char(g,'"+fm+"') AS t,count(o.id) FILTER (WHERE status='confirmed') AS confirmed,count(o.id) FILTER (WHERE status='cancelled') AS cancelled,count(o.id) FILTER (WHERE status NOT IN ('confirmed','cancelled')) AS other FROM generate_series($1::timestamptz AT TIME ZONE $4,($2::timestamptz AT TIME ZONE $4)-interval '1 minute',interval '1 "+sp.step+"') g LEFT JOIN orders o ON o.kind='order' AND o.created_at>=(g AT TIME ZONE $4) AND o.created_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $4)"+w+"GROUP BY g ORDER BY g", sp.from, sp.to, client, sp.tz)

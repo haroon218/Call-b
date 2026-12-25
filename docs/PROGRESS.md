@@ -105,7 +105,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 59 Call flows: 13 new steps, test calls that are kept and guard publishing, traffic on the canvas, report, shared values, 19 examples, files
 - [x] 60 Dialer: lead lists with shares, conditions, up to three numbers, the time where each person lives, calling rules by country, daily limits, call again, test call, a page for each campaign and list, two reports
 - [x] 61 Order confirmation: risk signs with points, order paths that decide what happens, buyers with their history and blocking, address check and correction in the call, offers after the confirmation, one-time codes, a page for each order with payment before delivery, parcels that could not be handed over, two reports
-- [ ] 62 Reports: report builder, reports by email
+- [x] 62 Reports: a report builder over all lists of the system, 36 ready reports and 7 ready dashboards, sharing by role, the records behind each number, Excel and CSV for own reports and for the report of every module, more periods everywhere, reports and dashboards by email
 - [ ] 63 Super admin: monthly invoices, sign-up and trial, branding, announcements
 
 ## Not tested, because no accounts were available

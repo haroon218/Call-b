@@ -697,6 +697,7 @@ func init() {
 	planResources()
 	boardResources()
 	alertResources()
+	repResources()
 	adsResources()
 	openResources()
 	phoneResources()

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Live tests: real SIP calls through Asterisk, driven by the public API. Needs scripts/dev-up.sh --seed and scripts/serve.sh.
 Run all: tests/live.py    Run some: tests/live.py queue transfer"""
-import base64, hashlib, hmac, http.server, json, os, subprocess, sys, threading, time, urllib.request, urllib.error
+import base64, hashlib, hmac, http.server, json, os, subprocess, sys, threading, time, urllib.request, urllib.error, urllib.parse
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = dict(l.strip().split("=", 1) for l in open(ROOT + "/run/dev.env") if "=" in l)
 BASE = "http://127.0.0.1:8080"
+_u = urllib.parse.urlsplit(ENV["DB_SYS_URL"])
+PG = {"PGHOST": _u.hostname, "PGPORT": str(_u.port), "PGUSER": _u.username, "PGPASSWORD": _u.password, "PGDATABASE": _u.path[1:]}
 PHONE_PW = "live-test-phone-password"
 tokens = {}
 
@@ -27,7 +29,9 @@ def api(user, method, path, data=None, ok=True):
     except ValueError: return b
 
 def sql(q):
-    return subprocess.run(["psql", ENV["DB_SYS_URL"].split("?")[0], "-Atc", q], capture_output=True, text=True, check=True).stdout.strip()
+    r = subprocess.run(["psql", "-Atc", q], capture_output=True, text=True, env={**os.environ, **PG})
+    if r.returncode: raise RuntimeError("database: " + r.stderr.strip()[:900]) # never the address, it holds the password
+    return r.stdout.strip()
 
 def world(cmd): return subprocess.run(["asterisk", "-C", ROOT + "/run/world/etc/asterisk.conf", "-rx", cmd], capture_output=True, text=True).stdout
 def pbx(cmd): return subprocess.run(["asterisk", "-C", ROOT + "/run/etc/asterisk.conf", "-rx", cmd], capture_output=True, text=True).stdout

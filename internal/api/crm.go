@@ -466,17 +466,28 @@ func (s *Server) span(r *http.Request, id *Ident) span {
 	if err != nil {
 		loc = time.UTC
 	}
-	now := time.Now().In(loc)
-	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	days := map[string]int{"today": 1, "7d": 7, "30d": 30, "90d": 90}[r.URL.Query().Get("range")]
-	if days == 0 {
-		days = 7
+	q, now := r.URL.Query(), time.Now().In(loc)
+	key := first(q.Get("range"), "7d")
+	a, b, _, _, err := periodOf(key, q.Get("from"), q.Get("to"), now)
+	if err != nil || key == "all" || b.Sub(a) > 800*24*time.Hour {
+		a, b, _, _, _ = periodOf("7d", "", "", now)
 	}
-	if days == 1 {
+	sp.from, sp.to = a, b
+	switch days := b.Sub(a).Hours() / 24; {
+	case days < 1.5:
 		sp.step = "hour"
+	case days > 100:
+		sp.step = "week"
 	}
-	sp.from, sp.to = day.AddDate(0, 0, 1-days), day.AddDate(0, 0, 1)
 	return sp
+}
+
+// form is how a step of the time is written.
+func (sp span) form() string {
+	if sp.step == "hour" {
+		return "YYYY-MM-DD HH24:00"
+	}
+	return "YYYY-MM-DD"
 }
 
 func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
@@ -489,9 +500,9 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 	}
 	out := M{"from": sp.from, "to": sp.to, "step": sp.step}
 	const window = " c.started_at>=$1 AND c.started_at<$2 "
-	fm := map[string]string{"hour": "YYYY-MM-DD HH24:00", "day": "YYYY-MM-DD"}[sp.step]
+	fm := sp.form()
 	series := func(cols string) string {
-		return `SELECT to_char(g,'` + fm + `') AS t,` + cols + ` FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 ` + sp.step + `') g LEFT JOIN calls c ON c.started_at>=(g AT TIME ZONE $3) AND c.started_at<((g+interval '1 ` + sp.step + `') AT TIME ZONE $3) GROUP BY g ORDER BY g`
+		return `SELECT to_char(g,'` + fm + `') AS t,` + cols + ` FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 ` + sp.step + `') g LEFT JOIN calls c ON c.started_at>=(g AT TIME ZONE $3) AND c.started_at<((g+interval '1 ` + sp.step + `') AT TIME ZONE $3) AND c.started_at<$2 GROUP BY g ORDER BY g`
 	}
 	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
 		ctx := r.Context()

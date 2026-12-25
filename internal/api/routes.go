@@ -96,6 +96,7 @@ func (s *Server) routes() {
 	s.meetingRoutes()
 	s.bookingRoutes()
 	s.ticketRoutes()
+	s.reportRoutes()
 	s.callTextRoutes()
 	s.planRoutes()
 	s.boardRoutes()
