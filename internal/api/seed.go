@@ -28,7 +28,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err := CreateSuper(ctx, d, "Platform Admin", "super@switchyard.test", password); err != nil {
 		return err
 	}
-	if _, err := d.Sys.Exec(ctx, "INSERT INTO plans(name,price_month,max_users,max_channels,modules) VALUES('Starter',49,5,5,'{crm,calls,telephony,reports}'),('Social and messages',99,15,5,'{crm,meta,outreach,ai}'),('Growth',199,25,30,'{crm,calls,telephony,flows,dialer,reports}'),('Everything',499,100,100,$1)", AllModules()); err != nil {
+	if _, err := d.Sys.Exec(ctx, "INSERT INTO plans(name,price_month,max_users,max_channels,modules) VALUES('Starter',49,5,5,'{crm,calls,telephony,reports}'),('Social and messages',99,15,5,'{crm,meta,ai}'),('Growth',199,25,30,'{crm,calls,telephony,flows,dialer,reports}'),('Everything',499,100,100,$1)", AllModules()); err != nil {
 		return err
 	}
 	var plan int64
