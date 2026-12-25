@@ -301,7 +301,7 @@ func (s *Server) tellLead(ctx context.Context, company int64, g *givenLead, why 
 
 func (s *Server) leadTick(ctx context.Context) {
 	for {
-		rows, err := s.DB.Sys.Query(ctx, `UPDATE lead_waiting w SET next_at=now()+interval '30 seconds' FROM companies c WHERE w.contact_id IN (SELECT contact_id FROM lead_waiting WHERE next_at<=now() ORDER BY next_at,contact_id LIMIT 100 FOR UPDATE SKIP LOCKED) AND c.id=w.company_id
+		rows, err := s.DB.Sys.Query(ctx, `UPDATE lead_waiting w SET next_at=now()+interval '30 seconds' FROM companies c WHERE w.contact_id = ANY(ARRAY(SELECT contact_id FROM lead_waiting WHERE next_at<=now() ORDER BY next_at,contact_id LIMIT 100 FOR UPDATE SKIP LOCKED)) AND c.id=w.company_id
 			RETURNING w.contact_id,w.company_id,coalesce(w.rule_id,0),c.status IN ('active','trial') AND 'crm'=ANY(c.modules)`)
 		if err != nil {
 			slog.Error("leads", "err", err)

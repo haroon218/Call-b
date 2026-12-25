@@ -112,8 +112,8 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 
 - [x] 64 Sidebar: 12 groups; lines, call flows, phones and queues belong to Call centre, in parts that fold; Call centre brings the phone system and call flows with it; a company with one module sees its lines inside that module; the sidebar of roles is its own page
 - [x] 65 Native Asterisk queues (app_queue) from the database, controlled over AMI
-- [ ] 66 Call centre: what the native queue and other solutions offer; live Asterisk queues for the platform owner
-- [ ] 67 Robo calls and marketing: gaps
+- [x] 66 Call centre: hold music lists for the company and each queue, checked with real calls; a deeper queue report; live Asterisk queues for the platform owner
+- [x] 67 Marketing: email, SMS and robo call campaigns, reminders, campaigns on demand, landing pages, SMS services for companies and the platform, three reports; a module that works alone
 - [ ] 68 Ready connections to HubSpot, Salesforce, Zoho and Pipedrive with fields matched in the panel
 - [ ] 69 Own record types and deeper automations without code
 - [ ] 70 Final check
@@ -122,6 +122,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
+- SMS services (Twilio, Vonage, Plivo, Telnyx, MessageBird): the requests follow their public documentation, but no real account was used. The page SMS services has a test for each.
 - Couriers: no real courier was asked. The form for the request was tried with a stand-in for JSON over GET and POST.
 - WhatsApp calls were not tried with Meta itself. That needs a public domain, port 5061 and a number that Meta allows to take calls.
 - A company with AI and calls but without Meta is tested on its own: everything about Meta itself is closed there, also in the API.

@@ -499,7 +499,7 @@ func (s *Server) parcelTick(ctx context.Context) {
 			slog.Warn("parcel of an order", "order", x.Order, "err", err)
 		}
 	}
-	ids, err := s.DB.Sys.Query(ctx, `UPDATE parcels SET look_at=now()+interval '10 minutes' WHERE id IN (SELECT p.id FROM parcels p JOIN couriers c ON c.id=p.courier_id AND c.enabled AND c.recipe->>'url'<>'' JOIN companies k ON k.id=p.company_id AND k.status<>'suspended' WHERE p.look_at<=now() ORDER BY p.look_at LIMIT 40 FOR UPDATE OF p SKIP LOCKED) RETURNING id`)
+	ids, err := s.DB.Sys.Query(ctx, `UPDATE parcels SET look_at=now()+interval '10 minutes' WHERE id = ANY(ARRAY(SELECT p.id FROM parcels p JOIN couriers c ON c.id=p.courier_id AND c.enabled AND c.recipe->>'url'<>'' JOIN companies k ON k.id=p.company_id AND k.status<>'suspended' WHERE p.look_at<=now() ORDER BY p.look_at LIMIT 40 FOR UPDATE OF p SKIP LOCKED)) RETURNING id`)
 	if err != nil {
 		slog.Error("parcels", "err", err)
 		return

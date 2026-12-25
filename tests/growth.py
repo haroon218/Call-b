@@ -8,7 +8,7 @@ from whatsapp import phone, con, template
 W = int(A["whatsapp"]); TAG = "g" + U
 def person(tag=TAG, **k):
     p = phone(); return api("admin", "POST", "/r/contacts", {"name": "Growth " + p[-3:], "phone": "+" + p, "tags": [tag], **k})["id"], p
-def look(rules, match="all"): return api("admin", "POST", "/meta/segments/preview", {"match": match, "rules": rules})
+def look(rules, match="all"): return api("admin", "POST", "/segments/preview", {"match": match, "rules": rules})
 def rule(f, o, v): return {"field": f, "op": o, "value": v}
 def cast(**k): return api("admin", "POST", "/r/wa_broadcasts", {"name": U + " cast", "account_id": W, **k})["id"]
 def go(b, act="send", ok=True): return api("admin", "POST", f"/meta/broadcasts/{b}/act/{act}", ok=ok)
@@ -37,11 +37,11 @@ def t_groups():
     # every field works, and what a person types never becomes a command
     for f, o, v in [("organization", "has", "x'); DROP TABLE contacts;--"), ("source", "is", "import"), ("owner", "is", 1), ("score", "less", 5), ("called", "within", 9), ("ad", "is", "yes"), ("ad", "is", "no"), ("form", "is", 1), ("link", "not", 1), ("label", "is", 1), ("sequence", "is", 1)] + [("broadcast", o, 1) for o in "got not read unread clicked unclicked replied quiet".split()]: look([rule(f, o, v)])
     for f, o, v in [("password", "is", 1), ("score", "more", "abc"), ("tag", "is", ""), ("broadcast", "drop", 1), ("form", "is", "1 OR 1=1")]:
-        assert api("admin", "POST", "/meta/segments/preview", {"match": "all", "rules": [rule(f, o, v)]}, ok=False)[0] == 400, f
+        assert api("admin", "POST", "/segments/preview", {"match": "all", "rules": [rule(f, o, v)]}, ok=False)[0] == 400, f
     g = api("admin", "POST", "/r/segments", {"name": U + " group", "match": "all", "rules": [mine, rule("city", "is", "Quetta")]})["id"]
-    l = next(x for x in api("admin", "GET", "/meta/segments")["rows"] if x["id"] == g); assert l["people"] == 1 and l["reach"] == 1
-    assert api("admin", "POST", f"/meta/segments/{g}/tag", {"tag": "vip" + U})["changed"] == 1 and f"vip{U}" in sql(f"SELECT tags FROM contacts WHERE id={a}")
-    assert api("ayesha", "POST", "/meta/segments/preview", {"rules": []}, ok=False)[0] == 403
+    l = next(x for x in api("admin", "GET", "/segments")["rows"] if x["id"] == g); assert l["people"] == 1 and l["reach"] == 1
+    assert api("admin", "POST", f"/segments/{g}/tag", {"tag": "vip" + U})["changed"] == 1 and f"vip{U}" in sql(f"SELECT tags FROM contacts WHERE id={a}")
+    assert api("ayesha", "POST", "/segments/preview", {"rules": []}, ok=False)[0] == 403
     assert api("admin", "POST", "/r/segments", {"name": U + " bad", "rules": []}, ok=False)[0] == 400
 
 def t_broadcast():

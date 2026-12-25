@@ -82,6 +82,9 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, nil, s.alertTick)
 	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
+	go s.loop(ctx, 2*time.Second, s.smsWake, s.smsTick)
+	go s.loop(ctx, 2*time.Second, nil, s.outreachTick)
+	go s.loop(ctx, 30*time.Second, nil, s.remindTick)
 	go s.loop(ctx, 2*time.Second, nil, s.sequenceTick)
 	go s.loop(ctx, time.Minute, nil, s.groupTick)
 	go s.loop(ctx, time.Second, nil, s.aiTick)
@@ -161,7 +164,7 @@ type delivery struct {
 // deliver sends waiting webhooks, up to 10 at the same time.
 func (s *Server) deliver(ctx context.Context) {
 	for {
-		rows, err := s.DB.Sys.Query(ctx, `UPDATE webhook_deliveries d SET attempts=attempts+1, next_attempt_at=now()+interval '2 minutes' WHERE id IN (SELECT id FROM webhook_deliveries WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED)
+		rows, err := s.DB.Sys.Query(ctx, `UPDATE webhook_deliveries d SET attempts=attempts+1, next_attempt_at=now()+interval '2 minutes' WHERE id = ANY(ARRAY(SELECT id FROM webhook_deliveries WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED))
 			RETURNING id,company_id,url,event,payload,attempts,created_at,coalesce((SELECT secret_enc FROM webhooks w WHERE w.id=d.webhook_id),''),webhook_id,coalesce((SELECT format FROM webhooks w WHERE w.id=d.webhook_id),'json')`)
 		if err != nil {
 			slog.Error("webhooks", "err", err)
@@ -281,6 +284,7 @@ type action struct {
 	To       string   `json:"to"`      // an email goes to: contact, person or address
 	Address  string   `json:"address"`
 	Subject  string   `json:"subject"`
+	Outreach int64    `json:"outreach_id"`
 }
 
 func (s *Server) automate(ctx context.Context, company int64, event string, data []byte) {
@@ -408,6 +412,21 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 			}
 		}
 		return s.mail(ctx, m)
+	case "send_sms":
+		m := outSMS{Company: company, Source: "automation", Text: text, Marketing: true}
+		if a.To == "address" {
+			m.Phone = flow.Fill(a.Address, vars)
+		} else if m.Contact, m.Phone = contact, vars["phone"]; contact == 0 {
+			return errNoContact
+		}
+		_, err := s.sendSMS(ctx, m)
+		return err
+	case "robo_call":
+		if contact == 0 {
+			return errNoContact
+		}
+		_, err := s.outAdd(ctx, company, a.Outreach, contact, "", "", vars)
+		return err
 	case "send_template":
 		vs := []string{}
 		for _, v := range a.Vars {

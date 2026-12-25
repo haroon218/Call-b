@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}}</title>
+<meta name="description" content="{{.About}}"><meta property="og:title" content="{{.Title}}"><meta property="og:description" content="{{.About}}">{{if .Picture}}<meta property="og:image" content="{{.Picture}}">{{end}}
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#0f172a;font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header,main>*,footer{padding-left:max(20px,calc(50vw - 540px));padding-right:max(20px,calc(50vw - 540px))}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:16px;padding-bottom:16px;border-bottom:1px solid #e3e8f1}
+header b{font-size:18px}.logo{display:block;height:42px;max-width:220px;object-fit:contain;object-position:left center}
+header a{color:var(--a,#1d4ed8);font-weight:600;text-decoration:none;white-space:nowrap}
+.hero{display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:center;background:var(--as,#eaf0ff);padding-top:64px;padding-bottom:64px}
+.hero.solo{grid-template-columns:minmax(0,760px)}
+h1{margin:0;font-size:clamp(32px,5vw,52px);line-height:1.12;letter-spacing:-.025em;font-weight:680;text-wrap:balance}
+.hero p{margin:18px 0 0;font-size:19px;color:#334155;white-space:pre-line}
+img{display:block;width:100%;height:auto;border-radius:12px}
+h2{margin:0;font-size:clamp(24px,3.4vw,34px);line-height:1.2;letter-spacing:-.015em;font-weight:660;text-wrap:balance}
+.h{padding-top:52px}.t{padding-top:14px;padding-bottom:6px}.t p{margin:0 0 14px;max-width:70ch;white-space:pre-line}
+.i,.b{padding-top:24px;padding-bottom:12px}
+.btn,button{display:inline-block;min-height:52px;padding:13px 28px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:650;text-decoration:none;cursor:pointer}
+.btn:hover,button:hover{background:var(--ah,#1a44bd)}.hero .btn{margin-top:26px}
+.points{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px;padding-top:26px;padding-bottom:14px;margin:0;list-style:none}
+.points li{border:1px solid #d8dfeb;border-radius:12px;padding:20px 22px}.points b{display:block;font-size:18px;margin-bottom:4px}.points span{color:#475569}
+.quote{padding-top:36px;padding-bottom:20px}blockquote{margin:0;max-width:62ch;font-size:22px;line-height:1.45}blockquote p{margin:0;white-space:pre-line}blockquote footer{padding:10px 0 0;font-size:16px;color:#475569;border:0;background:none}
+.faq{padding-top:22px;padding-bottom:14px}details{border-top:1px solid #d8dfeb;max-width:760px}details:last-child{border-bottom:1px solid #d8dfeb}summary{cursor:pointer;padding:16px 0;font-weight:620}details p{margin:0 0 18px;color:#334155;white-space:pre-line}
+.form{padding-top:44px;padding-bottom:56px}.card{max-width:560px;border:1px solid #d8dfeb;border-radius:14px;padding:28px;box-shadow:0 10px 30px -18px rgb(15 23 42/.35)}.card h2{font-size:24px}
+label{display:block;font-weight:600;margin:16px 0 6px;font-size:15px}
+input{width:100%;min-height:50px;padding:0 14px;border:1px solid #8393ab;border-radius:10px;font:inherit;background:#fff;color:inherit}
+.card button{width:100%;margin-top:22px}.hp{position:absolute;left:-9999px}
+.bad{margin:14px 0 0;padding:12px 14px;border-radius:8px;background:#fdecec;color:#991b1b}.done{margin:14px 0 0;padding:16px;border-left:4px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}
+:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+body>footer{margin-top:56px;padding-top:24px;padding-bottom:32px;border-top:1px solid #e3e8f1;color:#475569;font-size:15px}
+@media(max-width:760px){.hero{grid-template-columns:1fr;gap:28px;padding-top:40px;padding-bottom:40px}}
+</style>{{.Look.Head}}
+</head>
+<body>
+<header>{{if .Look.Logo}}{{.Look.Logo}}{{else}}<b>{{.Company}}</b>{{end}}{{if .Phone}}<a href="tel:{{.Phone}}">{{.Phone}}</a>{{end}}</header>
+<main>{{$d := .}}
+{{range .Blocks}}{{if eq .Type "hero"}}<section class="hero{{if not .Image}} solo{{end}}"><div><h1>{{.Title}}</h1>{{if .Text}}<p>{{.Text}}</p>{{end}}{{if .Button}}<a class="btn" href="{{if .URL}}{{.URL}}{{else}}#form{{end}}">{{.Button}}</a>{{end}}</div>{{if .Image}}<img src="{{.Image}}" alt="">{{end}}</section>
+{{else if eq .Type "heading"}}<div class="h"><h2>{{.Title}}</h2></div>
+{{else if eq .Type "text"}}<div class="t"><p>{{.Text}}</p></div>
+{{else if eq .Type "image"}}<div class="i"><img src="{{.Image}}" alt="{{.Title}}"></div>
+{{else if eq .Type "button"}}<div class="b"><a class="btn" href="{{if .URL}}{{.URL}}{{else}}#form{{end}}">{{.Button}}</a></div>
+{{else if eq .Type "points"}}<ul class="points">{{range .Items}}<li><b>{{.Title}}</b><span>{{.Text}}</span></li>{{end}}</ul>
+{{else if eq .Type "quote"}}<div class="quote"><blockquote><p>“{{.Text}}”</p>{{if .Title}}<footer>{{.Title}}</footer>{{end}}</blockquote></div>
+{{else if eq .Type "questions"}}<div class="faq">{{range .Items}}<details><summary>{{.Title}}</summary><p>{{.Text}}</p></details>{{end}}</div>
+{{else if and (eq .Type "form") $d.Fields}}<section class="form" id="form"><div class="card"><h2>{{if .Title}}{{.Title}}{{else}}Get in touch{{end}}</h2>
+{{if $d.Done}}<p class="done" role="status">{{if .Thanks}}{{.Thanks}}{{else}}Thank you. We will get back to you soon.{{end}}</p>
+{{else}}{{if $d.Bad}}<p class="bad" role="alert">{{$d.Bad}}</p>{{end}}<form method="post" action="?{{$d.Query}}#form">{{range $d.Fields}}<label for="f-{{.Key}}">{{.Label}}</label><input id="f-{{.Key}}" name="{{.Key}}" type="{{.Kind}}"{{if .Auto}} autocomplete="{{.Auto}}"{{end}} value="{{.Value}}" maxlength="1000"{{if .Must}} required{{end}}>{{end}}<input class="hp" name="_website" tabindex="-1" autocomplete="off" aria-hidden="true"><button>{{if .Button}}{{.Button}}{{else}}Send{{end}}</button></form>{{end}}</div></section>
+{{end}}{{end}}</main>
+<footer>{{.Company}}</footer>
+</body>
+</html>

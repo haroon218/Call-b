@@ -30,7 +30,7 @@ type MenuItem struct {
 const Core = "core"
 
 // lineMods need lines to the outside: a call centre and a phone system, a dialer and calls that confirm orders.
-const lineMods = "telephony|dialer|robocall"
+const lineMods = "telephony|dialer|robocall|outreach"
 
 // brings lists the modules that come with another one: a call centre cannot work without lines, phones and call flows.
 // The function with_modules in the database adds them, so every place that reads the modules of a company agrees.
@@ -58,6 +58,7 @@ var Catalog = []Module{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"},
 		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"},
 		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
+	{"outreach", "Email, SMS and robo calls", "Campaigns, reminders and landing pages, with its own lines.", []Perm{{Key: "outreach.view", Label: "See campaigns by email, SMS and robo call"}, {Key: "outreach.edit", Label: "Send campaigns, set up SMS services and landing pages"}}},
 	{"ai", "AI assistant", "Answers customers from your knowledge base: in Meta channels, on the phone and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}, {Key: "aicalls.view", Label: "See and read the calls of the AI"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "reports.build", Label: "Build reports and dashboards"}, {Key: "reports.mail", Label: "Send reports by email"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
@@ -66,14 +67,15 @@ var Catalog = []Module{
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
+	"contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": "meta|" + phoneMod, "inbox.reply": "meta|" + phoneMod, "meta.edit": "meta|" + phoneMod, // an AI on the phone sells with the same services and shops
 	"payments.view": "meta|crm|robocall", "payments.check": "meta|crm|robocall", "payments.edit": "meta|crm|robocall",
 	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
-	"telephony.view": "telephony|dialer|robocall|flows", "telephony.edit": "telephony|dialer|robocall|flows",
-	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
-	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai",
-	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai",
+	"telephony.view": "telephony|dialer|robocall|flows|outreach", "telephony.edit": "telephony|dialer|robocall|flows|outreach",
+	"calls.view": "reports|calls|dialer|robocall|outreach", "recordings.listen": "reports|calls|dialer|robocall|outreach", "recordings.delete": "reports|calls|dialer|robocall|outreach",
+	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai",
+	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai",
 }
 
 // Menu is the sidebar: one entry for every page, by group and part. A page is there once. Each group ends with its own reports.
@@ -90,7 +92,7 @@ var Menu = []MenuItem{
 	{"floor", "Live floor", "activity", "/floor", "Call centre", "Live", "calls|dialer", "floor.view"},
 	{"switchboard", "Switchboard", "swap", "/switchboard", "Call centre", "Live", "calls", "floor.view"},
 	{"control", "Queue control", "queue", "/queue-control", "Call centre", "Live", "calls", "floor.view"},
-	{"calls", "Call history", "history", "/calls", "Call centre", "Live", "reports|calls|dialer|robocall", "calls.view"},
+	{"calls", "Call history", "history", "/calls", "Call centre", "Live", "reports|calls|dialer|robocall|outreach", "calls.view"},
 	{"missed", "Missed calls", "missed", "/missed", "Call centre", "Live", "calls", "callbacks.view"},
 	{"callbacks", "Callbacks", "callback", "/callbacks", "Call centre", "Live", "calls|dialer", "callbacks.view"},
 	{"voicemail", "Voicemail", "voicemail", "/voicemail", "Call centre", "Live", "calls", "agent.use"},
@@ -102,9 +104,10 @@ var Menu = []MenuItem{
 	{"flows", "Call flows", "flow", "/flows", "Call centre", "Call flows", "flows", "flows.view"},
 	{"flow-values", "Shared values", "edit", "/shared-values", "Call centre", "Call flows", "flows", "flows.view"},
 	{"hours", "Opening hours", "clock", "/opening-hours", "Call centre", "Call flows", "telephony|flows|meta|crm", "telephony.view|settings.edit"},
-	{"audio", "Audio", "speaker", "/audio", "Call centre", "Call flows", "telephony|dialer|robocall|flows", "telephony.view"},
+	{"audio", "Audio", "speaker", "/audio", "Call centre", "Call flows", "telephony|dialer|robocall|flows|outreach", "telephony.view"},
+	{"hold-music", "Hold music", "speaker", "/hold-music", "Call centre", "Call flows", "calls|telephony|dialer", "telephony.view"},
 	{"trunks", "Trunks", "database", "/trunks", "Call centre", "Lines", lineMods, "telephony.view"},
-	{"numbers", "Numbers", "keypad", "/numbers", "Call centre", "Lines", "telephony|dialer|robocall|flows", "telephony.view"},
+	{"numbers", "Numbers", "keypad", "/numbers", "Call centre", "Lines", "telephony|dialer|robocall|flows|outreach", "telephony.view"},
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Call centre", "Lines", lineMods, "telephony.view"},
 	{"dial-codes", "Dial codes", "list", "/dial-codes", "Call centre", "Lines", "telephony|dialer", "telephony.view|agent.use"},
 	{"storage", "Recording storage", "database", "/recording-storage", "Call centre", "Lines", lineMods, "telephony.view"},
@@ -137,7 +140,7 @@ var Menu = []MenuItem{
 	{"dial-lists", "Lead lists", "list", "/lead-lists", "Auto dialer", "", "dialer", "campaigns.view"},
 	{"leads-people", "People to call", "users", "/people-to-call", "Auto dialer", "", "dialer", "campaigns.view"},
 	{"dial-rules", "Calling rules", "clock", "/calling-rules", "Auto dialer", "", "dialer", "campaigns.view"},
-	{"dnc", "Do not call", "ban", "/do-not-call", "Auto dialer", "", "dialer", "campaigns.view"},
+	{"dnc", "Do not call", "ban", "/do-not-call", "Auto dialer", "", "dialer|outreach", "campaigns.view|outreach.view"},
 	{"r-dialer", "Dialer report", "chart", "/reports/dialer", "Auto dialer", "Reports", "dialer", "reports.view"},
 	{"r-lists", "Lead list report", "chart", "/reports/lists", "Auto dialer", "Reports", "dialer", "reports.view"},
 	{"r-callers", "Caller ID report", "chart", "/reports/callers", "Auto dialer", "Reports", "dialer", "reports.view"},
@@ -164,18 +167,18 @@ var Menu = []MenuItem{
 	{"r-payments", "Payment report", "chart", "/reports/payments", "Orders", "Reports", "meta|crm|robocall", "reports.view"},
 	{"r-parcels", "Parcel report", "chart", "/reports/parcels", "Orders", "Reports", "meta|crm|robocall", "reports.view"},
 
-	{"contacts", "Contacts", "users", "/contacts", "Sales", "", "crm", "contacts.view"},
+	{"contacts", "Contacts", "users", "/contacts", "Sales", "", "crm|outreach", "contacts.view"},
 	{"orgs", "Companies", "building", "/companies", "Sales", "", "crm", "contacts.view"},
 	{"deals", "Deals", "columns", "/deals", "Sales", "", "crm", "deals.view"},
 	{"quotes", "Quotes", "file", "/quotes", "Sales", "", "crm", "deals.view"},
 	{"products", "Products", "tag", "/products", "Sales", "", "crm", "deals.view"},
-	{"forms", "Website forms", "form", "/website-forms", "Sales", "", "crm", "api.edit"},
+	{"forms", "Website forms", "form", "/website-forms", "Sales", "", "crm|outreach", "api.edit"},
 	{"booking", "Booking pages", "globe", "/booking-pages", "Sales", "", "crm", "settings.edit"},
 	{"lead-rules", "Lead rules", "branch", "/lead-rules", "Sales", "Setup", "crm", "settings.edit"},
 	{"targets", "Targets", "target", "/targets", "Sales", "Setup", "crm", "users.view"},
 	{"stages", "Pipelines", "list", "/pipelines", "Sales", "Setup", "crm", "settings.edit"},
 	{"lost-reasons", "Lost reasons", "flag", "/lost-reasons", "Sales", "Setup", "crm", "settings.edit"},
-	{"own-fields", "Own fields", "form", "/own-fields", "Sales", "Setup", "crm", "settings.edit"},
+	{"own-fields", "Own fields", "form", "/own-fields", "Sales", "Setup", "crm|outreach", "settings.edit"},
 	{"email-texts", "Email texts", "mail", "/email-texts", "Sales", "Setup", "crm", "contacts.edit"},
 	{"r-sales", "Sales report", "chart", "/reports/sales", "Sales", "Reports", "crm", "reports.view"},
 	{"r-leads", "Lead report", "chart", "/reports/leads", "Sales", "Reports", "crm", "reports.view"},
@@ -208,9 +211,17 @@ var Menu = []MenuItem{
 	{"r-whatsapp", "WhatsApp report", "chart", "/reports/whatsapp", "Messages", "Reports", "meta", "reports.view"},
 	{"r-wa-calls", "WhatsApp call report", "chart", "/reports/whatsapp-calls", "Messages", "Reports", "meta+calls", "reports.view"},
 
+	{"email-campaigns", "Email campaigns", "mail", "/email-campaigns", "Marketing", "Campaigns", smsMod, "outreach.view"},
+	{"sms-campaigns", "SMS campaigns", "chat", "/sms-campaigns", "Marketing", "Campaigns", smsMod, "outreach.view"},
+	{"robo-calls", "Robo calls", "phone", "/robo-calls", "Marketing", "Campaigns", smsMod, "outreach.view"},
+	{"reminders", "Reminders", "bell", "/reminders", "Marketing", "Campaigns", smsMod, "outreach.view"},
+	{"landing-pages", "Landing pages", "globe", "/landing-pages", "Marketing", "Campaigns", smsMod, "outreach.view"},
+	{"sms-log", "SMS messages", "list", "/sms-messages", "Marketing", "SMS", smsMod, "outreach.view"},
+	{"sms-services", "SMS services", "plug", "/sms-services", "Marketing", "SMS", smsMod, "outreach.edit"},
+	{"unsubscribed", "Unsubscribed", "ban", "/unsubscribed", "Marketing", "SMS", smsMod, "outreach.view"},
 	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "Broadcasts", "meta", "meta.edit"},
-	{"sequences", "Message series", "list", "/message-series", "Marketing", "Broadcasts", "meta", "meta.edit"},
-	{"segments", "Customer groups", "users", "/customer-groups", "Marketing", "Broadcasts", "meta", "meta.edit"},
+	{"sequences", "Message series", "list", "/message-series", "Marketing", "Broadcasts", "meta|outreach", "meta.edit|outreach.edit"},
+	{"segments", "Customer groups", "users", "/customer-groups", "Marketing", "Broadcasts", "meta|outreach", "meta.edit|outreach.edit"},
 	{"templates", "Templates", "file", "/templates", "Marketing", "Broadcasts", "meta", "meta.edit"},
 	{"opt-outs", "Opt-outs", "bell", "/opt-outs", "Marketing", "Broadcasts", "meta", "meta.edit"},
 	{"posts", "Post calendar", "calendar", "/posts", "Marketing", "Social media", "meta", "meta.edit"},
@@ -222,6 +233,9 @@ var Menu = []MenuItem{
 	{"audiences", "Audiences", "users", "/audiences", "Marketing", "Ads", "meta", "ads.view"},
 	{"ad-rules", "Ad rules", "bolt", "/ad-rules", "Marketing", "Ads", "meta", "ads.view"},
 	{"ad-results", "Results for Meta", "send", "/ad-results", "Marketing", "Ads", "meta", "ads.view"},
+	{"r-email", "Email report", "chart", "/reports/email", "Marketing", "Reports", smsMod, "reports.view"},
+	{"r-sms", "SMS report", "chart", "/reports/sms", "Marketing", "Reports", smsMod, "reports.view"},
+	{"r-robo", "Robo call report", "chart", "/reports/robo", "Marketing", "Reports", smsMod, "reports.view"},
 	{"r-marketing", "Marketing report", "chart", "/reports/marketing", "Marketing", "Reports", "meta", "reports.view"},
 	{"r-posts", "Posts report", "chart", "/reports/posts", "Marketing", "Reports", "meta", "reports.view"},
 	{"r-ads", "Ads report", "chart", "/reports/ads", "Marketing", "Reports", "meta", "reports.view"},
@@ -262,9 +276,9 @@ var Menu = []MenuItem{
 	{"board-setup", "Leaderboard setup", "star", "/leaderboard-setup", "Team", "Planning", Core, "settings.edit"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "Reports", "calls|dialer", "reports.view"},
 
-	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.view"},
-	{"own-reports", "Own reports", "chart", "/own-reports", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.view"},
-	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai", "reports.mail"},
+	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.view"},
+	{"own-reports", "Own reports", "chart", "/own-reports", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.view"},
+	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.mail"},
 
 	{"settings", "Company settings", "gear", "/settings", "Settings", "Company", Core, "settings.edit"},
 	{"alert-rules", "Alert rules", "bell", "/alert-rules", "Settings", "Company", "calls|dialer|meta|telephony", "settings.edit"},
@@ -309,7 +323,7 @@ func (id *Ident) menuFor() []MenuItem {
 		}
 		return l[len(l)-1]
 	}
-	calls := first("calls", "Call centre", "telephony", "Phone system", "dialer", "Auto dialer", "robocall", "Orders", "flows", "Phone system", "reports", "Call centre", "Settings")
+	calls := first("calls", "Call centre", "telephony", "Phone system", "dialer", "Auto dialer", "robocall", "Orders", "flows", "Phone system", smsMod, "Marketing", "reports", "Call centre", "Settings")
 	out := []MenuItem{}
 	for _, m := range Menu {
 		if !id.moduleOn(m.Module) {
@@ -322,6 +336,8 @@ func (id *Ident) menuFor() []MenuItem {
 			if m.Group = calls; m.Part == "Live" && !id.moduleOn("dialer") {
 				m.Part = "Calls"
 			}
+		case m.Group == "Sales" && !id.moduleOn("crm"), m.Key == "dnc" && !id.moduleOn("dialer"):
+			m.Group, m.Part = "Marketing", "People"
 		case m.Part == "Selling in chats" && !id.moduleOn("ai"):
 			m.Group = "Messages"
 		}

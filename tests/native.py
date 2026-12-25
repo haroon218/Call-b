@@ -97,6 +97,33 @@ def t_page():
     other = api("admin@bluebird.test", "GET", "/r/queue_log", ok=False); assert other[0] != 200 or not other[1]["rows"], other
     for t in ("ast_queues", "ast_queue_members", "ast_queue_rules", "queue_log"): assert "rows" in api(SUPER, "GET", f"/platform/asterisk/{t}"), t
 
+def t_music():
+    "Hold music of the company: its own files, one list for a queue, one for everybody, and none after the files are gone"
+    for m in api("admin", "GET", "/r/hold_music")["rows"]: api("admin", "DELETE", f"/r/hold_music/{m['id']}")
+    a, b = (api("admin", "POST", "/audio/tts", {"name": n, "text": n + " music for people who wait. " * 6, "lang": "en"})["id"] for n in ("Piano", "Guitar"))
+    kept = Q1.get("music_id"); own = api("admin", "POST", "/r/hold_music", {"name": "Sales music", "files": [a, b]})["id"]; main = api("admin", "POST", "/r/hold_music", {"name": "House music", "files": [b], "main": True})["id"]
+    try:
+        assert api("admin@bluebird.test", "GET", "/r/hold_music")["rows"] == [] and api("admin@bluebird.test", "POST", "/r/hold_music", {"name": "Theirs", "files": [a]}, ok=False)[0] == 400, "files of another company"
+        def heard(what, cls, times=1): return wait(f"{what} to be list {cls}", lambda: open(ROOT + "/run/log/moh.test").read().count(f"class 'm{cls}'") >= times, 10)
+        pbx("core set verbose 3"); pbx("logger add channel moh.test verbose(3)"); conf(music_id=own); wait("the list of the queue", lambda: sql(f"SELECT musiconhold FROM ast_queues WHERE name='q{Q1['id']}'") == f"m{own}")
+        assert sql(f"SELECT count(*) FROM musiconhold_entry WHERE name='m{own}'") == "2"; state("bilal", "break", "Tea"); n = ring(); status(n, "queued"); heard("the music of the queue", own)
+        state("bilal", "available"); status(n, "talking"); act("bilal", n, "hold"); heard("the music on hold", own, 2); act("bilal", n, "resume"); finish(n, "bilal")
+        conf(music_id=None); state("bilal", "break", "Tea"); n = ring(); status(n, "queued"); heard("the music of the house", main); customer_hangs_up(); ended(n); assert sql(f"SELECT musiconhold FROM ast_queues WHERE name='q{Q1['id']}'") == f"m{main}"
+        api("admin", "DELETE", f"/r/audio_files/{b}"); assert api("admin", "GET", f"/r/hold_music/{own}")["files"] == [a]; assert sql(f"SELECT musiconhold FROM ast_queues WHERE name='q{Q1['id']}'") == "default", "an empty list is silence"
+    finally:
+        pbx("logger remove channel moh.test"); pbx("core set verbose 0"); os.path.exists(ROOT + "/run/log/moh.test") and os.remove(ROOT + "/run/log/moh.test"); conf(music_id=kept)
+        for m in (own, main): api("admin", "DELETE", f"/r/hold_music/{m}", ok=False)
+        api("admin", "DELETE", f"/r/audio_files/{a}", ok=False)
+    assert sql(f"SELECT count(*) FROM musiconhold WHERE name IN ('m{own}','m{main}')") == "0"
+
+def t_report():
+    "The queue report counts waiting, leaving and each agent, for all queues or one"
+    was = api("admin", "GET", f"/reports/queues?range=today&queue={Q1['id']}"); state("bilal", "available"); n = ring(); status(n, "talking"); time.sleep(2); finish(n, "bilal"); state("bilal", "break", "Tea"); x = ring(); status(x, "queued"); time.sleep(1); customer_hangs_up(); ended(x); logged(x, "ABANDON")
+    now = api("admin", "GET", f"/reports/queues?range=today&queue={Q1['id']}"); get = lambda r, l, k, f, d=0: next((y[f] for y in r[l] if y["name"] == k), d)
+    assert get(now, "left", "CONNECT", "n") == get(was, "left", "CONNECT", "n") + 1 and get(now, "left", "ABANDON", "n") == get(was, "left", "ABANDON", "n") + 1, now["left"]
+    assert get(now, "agents", "Bilal Ahmed", "answered") == get(was, "agents", "Bilal Ahmed", "answered") + 1, now["agents"]; assert sum(w["answered"] + w["lost"] for w in now["waits"]) == sum(w["answered"] + w["lost"] for w in was["waits"]) + 2, now["waits"]
+    other = next(q for q in api("admin", "GET", "/r/queues?size=50")["rows"] if q["id"] != Q1["id"]); r = api("admin", "GET", f"/reports/queues?range=today&queue={other['id']}"); assert get(r, "left", "CONNECT", "n") < get(now, "left", "CONNECT", "n") or not r["left"], r["left"]
+
 def t_restart():
     "Asterisk restarts: agents, their states and the queue are back by themselves"
     pbx("core stop now"); time.sleep(1); subprocess.run(["asterisk", "-C", ROOT + "/run/etc/asterisk.conf"], env={**os.environ, "ODBCINI": ROOT + "/run/etc/odbc.ini"}, check=True)

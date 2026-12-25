@@ -118,6 +118,7 @@ type IO interface {
 	Tag(ctx context.Context, tag string) error
 	Ticket(ctx context.Context, subject, body string, kind int64) error
 	WhatsApp(ctx context.Context, template int64, vars []string) error
+	SMS(ctx context.Context, to, text string) error // an empty number is the caller
 	Order(ctx context.Context, status string) error
 	LoadFlow(ctx context.Context, id int64) (*Graph, error)
 	Wait(ctx context.Context, d time.Duration) error
@@ -189,6 +190,7 @@ var Specs = []Spec{
 	{"tag", "Tag contact", "Data", "Add a tag to the caller's contact.", []string{"next"}, ""},
 	{"ticket", "Open ticket", "Data", "Create a support ticket.", []string{"next"}, "crm"},
 	{"whatsapp", "Send WhatsApp", "Data", "Send an approved template to the caller.", []string{"next", "error"}, "meta"},
+	{"sms", "Send SMS", "Data", "Send a text to the caller, for example a link or your address.", []string{"next", "error"}, "outreach"},
 	{"order", "Order result", "Data", "Confirm or cancel the order of this call.", []string{"next"}, "robocall"},
 	{"wait", "Wait", "End", "Pause for some seconds.", []string{"next"}, ""},
 	{"hangup", "Hang up", "End", "End the call.", []string{}, ""},
@@ -412,6 +414,10 @@ func (g *Graph) Check() []Problem {
 		case "whatsapp":
 			if d.Template == 0 {
 				add(n.ID, "Choose a template.")
+			}
+		case "sms":
+			if strings.TrimSpace(d.Text) == "" {
+				add(n.ID, "Write the text.")
 			}
 		case "goto":
 			if d.Flow == 0 {
@@ -661,6 +667,11 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 			vs[i] = Fill(v, vars)
 		}
 		if err := io.WhatsApp(ctx, d.Template, vs); err != nil {
+			return "error", err.Error(), nil
+		}
+		return "next", "", nil
+	case "sms":
+		if err := io.SMS(ctx, Fill(d.Number, vars), Fill(d.Text, vars)); err != nil {
 			return "error", err.Error(), nil
 		}
 		return "next", "", nil

@@ -100,7 +100,7 @@ type mailBox struct {
 const boxCols = "b.id,b.company_id,b.address,b.host,b.security,b.username,b.password_enc,b.folder,(SELECT c.name FROM companies c WHERE c.id=b.company_id),b.port,b.seen,b.ignore,b.validity,b.next_uid,b.tries,b.name"
 
 func (s *Server) boxTick(ctx context.Context) {
-	rows, err := s.DB.Sys.Query(ctx, `UPDATE ticket_boxes b SET next_at=now()+interval '10 minutes' WHERE b.id IN (SELECT x.id FROM ticket_boxes x JOIN companies c ON c.id=x.company_id AND c.status IN ('active','trial') AND 'crm'=ANY(c.modules) WHERE x.enabled AND x.how='imap' AND x.next_at<=now() ORDER BY x.next_at LIMIT 50 FOR UPDATE OF x SKIP LOCKED) RETURNING `+boxCols)
+	rows, err := s.DB.Sys.Query(ctx, `UPDATE ticket_boxes b SET next_at=now()+interval '10 minutes' WHERE b.id = ANY(ARRAY(SELECT x.id FROM ticket_boxes x JOIN companies c ON c.id=x.company_id AND c.status IN ('active','trial') AND 'crm'=ANY(c.modules) WHERE x.enabled AND x.how='imap' AND x.next_at<=now() ORDER BY x.next_at LIMIT 50 FOR UPDATE OF x SKIP LOCKED)) RETURNING `+boxCols)
 	if err != nil {
 		slog.Error("mailboxes", "err", err)
 		return

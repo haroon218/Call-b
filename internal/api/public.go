@@ -33,7 +33,7 @@ type apiKey struct {
 }
 
 // What each permission of a key needs. An empty module means that every company has it.
-var scopeModule = map[string]string{"orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm|meta", "messages": "meta", "posts": "meta", "payments": "meta|crm", "parcels": "meta|crm|robocall", "tickets": "crm", "knowledge": "ai", "data": "", "events": ""}
+var scopeModule = map[string]string{"orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm|meta|outreach", "messages": "meta", "posts": "meta", "payments": "meta|crm", "parcels": "meta|crm|robocall", "outreach": smsMod, "tickets": "crm", "knowledge": "ai", "data": "", "events": ""}
 
 // v1 adds an address of the public API. One of the permissions in "a|b" is enough; an empty scope takes every key.
 func (s *Server) v1(pattern, scope string, h func(r *http.Request, k *apiKey) (any, error)) {
@@ -372,49 +372,10 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 				vals[k] = r.PostForm.Get(k)
 			}
 		}
-		var form, company int64
-		var owner, camp *int64
-		var fields []string
-		var tag, next string
-		if err := s.DB.Sys.QueryRow(r.Context(), "SELECT f.id,f.company_id,f.owner_id,f.campaign_id,f.fields,f.tag,f.redirect_url FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", r.PathValue("public")).Scan(&form, &company, &owner, &camp, &fields, &tag, &next); err != nil {
-			return err
-		}
-		if vals["_website"] != "" { // a hidden field that only robots fill in
-			writeJSON(w, 200, M{"ok": true})
-			return nil
-		}
-		in := leadIn{Custom: map[string]any{}, Owner: owner, Campaign: camp}
-		for _, f := range fields {
-			v := vals[f]
-			if len(v) > 2000 {
-				return badField(f, "This is too long.")
-			}
-			switch f {
-			case "name":
-				in.Name = v
-			case "phone":
-				in.Phone = v
-			case "email":
-				in.Email = v
-			case "city":
-				in.City = v
-			case "organization":
-				in.Organization = v
-			default:
-				if v != "" {
-					in.Custom[f] = v
-				}
-			}
-		}
-		if tag != "" {
-			in.Tags = []string{tag}
-		}
-		who, _, err := s.lead(r.Context(), company, "api", in)
+		next, err := s.formEntry(r.Context(), r.PathValue("public"), vals, "api", nil)
 		if err != nil {
 			return err
 		}
-		s.Emit(company, "lead.received", M{"contact_id": who, "name": in.Name, "phone": in.Phone, "email": in.Email, "form_id": form})
-		s.DB.Sys.Exec(r.Context(), "UPDATE web_forms SET submissions=submissions+1 WHERE id=$1", form)
 		if next != "" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			http.Redirect(w, r, next, http.StatusSeeOther)
 			return nil
@@ -422,6 +383,59 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 		writeJSON(w, 200, M{"ok": true, "redirect_url": next})
 		return nil
 	}
+}
+
+// formEntry makes a contact from what somebody wrote into a form. more says where it came from.
+func (s *Server) formEntry(ctx context.Context, public string, vals map[string]string, source string, more M) (next string, err error) {
+	var form, company int64
+	var owner, camp *int64
+	var fields []string
+	var tag string
+	if err = s.DB.Sys.QueryRow(ctx, "SELECT f.id,f.company_id,f.owner_id,f.campaign_id,f.fields,f.tag,f.redirect_url FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", public).Scan(&form, &company, &owner, &camp, &fields, &tag, &next); err != nil {
+		return "", err
+	}
+	if vals["_website"] != "" { // a hidden field that only robots fill in
+		return "", nil
+	}
+	in := leadIn{Custom: map[string]any{}, Owner: owner, Campaign: camp}
+	for _, f := range fields {
+		v := vals[f]
+		if len(v) > 2000 {
+			return "", badField(f, "This is too long.")
+		}
+		switch f {
+		case "name":
+			in.Name = v
+		case "phone":
+			in.Phone = v
+		case "email":
+			in.Email = v
+		case "city":
+			in.City = v
+		case "organization":
+			in.Organization = v
+		default:
+			if v != "" {
+				in.Custom[f] = v
+			}
+		}
+	}
+	if tag != "" {
+		in.Tags = []string{tag}
+	}
+	who, _, err := s.lead(ctx, company, source, in)
+	if err != nil {
+		return "", err
+	}
+	said := M{"contact_id": who, "name": in.Name, "phone": in.Phone, "email": in.Email, "form_id": form}
+	for k, v := range more {
+		if v != "" {
+			said[k] = v
+		}
+	}
+	s.Emit(company, "lead.received", said)
+	s.DB.Sys.Exec(ctx, "UPDATE web_forms SET submissions=submissions+1 WHERE id=$1", form)
+	return next, nil
 }
 
 type leadIn struct {

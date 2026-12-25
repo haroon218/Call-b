@@ -478,6 +478,12 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 					return badField(f.Name, f.Label+": that item does not exist.")
 				}
 			}
+			if t := resources[f.Ref]; f.Kind == "ints" && t != nil {
+				// What was deleted, or belongs to another company, drops out of the list.
+				if err := tx.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x.v ORDER BY x.n),'[]')::text FROM jsonb_array_elements($1::text::jsonb) WITH ORDINALITY x(v,n) WHERE x.v::text::numeric IN (SELECT t.id FROM "+t.Table+" t WHERE "+first(t.Where, "true")+")", *c).Scan(c); err != nil {
+					return err
+				}
+			}
 			h.Vals[f.Name] = *c
 		}
 		if err := checkCustom(h, res.Name); err != nil {

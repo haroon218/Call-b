@@ -373,7 +373,7 @@ var OrderVars = []string{"order_number", "order_status", "order_total", "order_c
 // Quiet are the steps that need nobody on the line. Only they run after the caller has left.
 func Quiet(typ string) bool {
 	switch typ {
-	case "start", "hours", "condition", "switch", "split", "contact", "set", "http", "tag", "ticket", "whatsapp", "load", "callback", "find_order", "save_contact", "pay", "crm", "wait", "language", "repeat":
+	case "start", "hours", "condition", "switch", "split", "contact", "set", "http", "tag", "ticket", "whatsapp", "sms", "load", "callback", "find_order", "save_contact", "pay", "crm", "wait", "language", "repeat":
 		return true
 	}
 	return false

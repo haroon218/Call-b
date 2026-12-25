@@ -769,7 +769,7 @@ func (e *Engine) park(c *Call, by int64) error {
 	c.slot, c.user = slot, 0
 	c.mu.Unlock()
 	c.log(e, "parked", map[string]any{"slot": slot, "by": by})
-	e.moh(c.cust, "default", true)
+	e.moh(c.cust, e.holdMusic(c.Company), true)
 	c.setStatus(e, "parked")
 	e.Hub.ToUser(by, "notice", map[string]any{"text": fmt.Sprintf("Call parked on %d.", slot)})
 	back := time.After(3 * time.Minute)
@@ -819,6 +819,7 @@ type outbound struct {
 	contact         int64
 	vars            map[string]string
 	amd             bool
+	machine         *flow.Prompt // said to an answering machine
 	dest            Dest
 	prepare         func(*Call)
 	then            func(*Call) error // instead of dest
@@ -871,6 +872,10 @@ func (e *Engine) dialCustomer(o outbound) (*Call, error) {
 		if m := e.audio(c.Company, atoi(c.Vars["_machine_audio"])); m != "" && l.Alive() {
 			time.Sleep(1500 * time.Millisecond) // let the beep pass
 			e.play(l.ctx, l, []string{m}, "")
+			c.log(e, "voicemail_drop", nil)
+		} else if o.machine != nil && l.Alive() {
+			time.Sleep(1500 * time.Millisecond)
+			(&callIO{e: e, c: c}).Play(l.ctx, *o.machine, "")
 			c.log(e, "voicemail_drop", nil)
 		}
 		e.finish(c, "system")

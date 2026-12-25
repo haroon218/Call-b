@@ -219,7 +219,7 @@ func init() {
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
 			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "email", "api").D("manual").L(),
-			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
+			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("sms_off_at", "No texts since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
 		After: func(h *hook) error {
 			if h.New || h.Vals["phone"] != nil {
 				_, err := h.Tx.Exec(h.R.Context(), "UPDATE contacts SET phone_norm=$2, updated_at=now() WHERE id=$1", h.Row, NormPhone(h.str("phone"), h.S.country(h)))
@@ -484,6 +484,20 @@ func init() {
 	define(&Resource{Name: "audio_files", Label: "Audio", One: "audio file", Table: "audio_files", View: "", Edit: "telephony.edit", Search: []string{"name"}, Order: "t.name", NoCreate: true, Empty: "Upload a recording or type text to turn into speech.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Type", "text").RO().L(), f("tts_text", "Text", "long").RO(), f("tts_lang", "Language", "text").RO(), f("seconds", "Length", "num").RO().L(), f("created_at", "Added", "ts").RO().L()}})
 
+	define(&Resource{Name: "hold_music", Label: "Hold music", One: "hold music", Table: "hold_music", Module: "calls|telephony|dialer", View: "telephony.view|queues.view", Edit: "telephony.edit", Search: []string{"name"}, Order: "t.main DESC,t.name", Empty: "Callers hear standard music. Add your own from files on the page Audio.",
+		Extra:  "(SELECT count(*) FROM queues q WHERE q.music_id=t.id) AS queues",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("files", "Audio files", "ints").To("audio_files").R().L().H("Played one after the other, then from the beginning. A file with a spoken offer between two songs works well."), f("seconds", "Length", "num").X("(SELECT round(sum(a.seconds)) FROM audio_files a WHERE a.id=ANY(t.files))").L(), f("shuffle", "Start with another file for each caller", "bool").D(false), f("main", "Main hold music", "bool").D(false).L().H("For held calls, and for queues without their own.")},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["files"].(string); ok && (v == "[]" || v == "") {
+				return badField("files", "Choose at least one audio file.")
+			}
+			if h.str("main") == "true" {
+				_, err := h.Tx.Exec(h.R.Context(), "UPDATE hold_music SET main=false WHERE main AND id<>$1", h.Row)
+				return err
+			}
+			return nil
+		}})
+
 	// ── queues ──
 	define(&Resource{Name: "queues", Label: "Queues", One: "queue", Table: "queues", View: "queues.view", Edit: "queues.edit", Search: []string{"name"}, Order: "t.name", Empty: "Create a queue and add agents to it.",
 		Extra: "(SELECT count(*) FROM queue_members m WHERE m.queue_id=t.id) AS members,(SELECT count(*) FROM queue_members m WHERE m.queue_id=t.id AND m.signed_in) AS signed_in",
@@ -493,7 +507,7 @@ func init() {
 			f("ring_seconds", "Ring each agent for (seconds)", "int").D(20).B(5, 120), f("next_level_seconds", "Ask the next level after (seconds)", "int").D(0).B(0, 3600).H("0: at once, when everybody of a level is busy."), f("same_agent_seconds", "Wait for the agent they know (seconds)", "int").D(0).B(0, 600).H("The one who spoke to this customer last. 0: off."),
 			f("priority", "Priority", "int").D(0).B(-100, 100).H("Higher is served first when agents work in several queues."), f("open_join", "Agents may join by themselves", "bool").D(false),
 			// what callers hear
-			f("welcome_audio_id", "Welcome message", "ref").To("audio_files"), f("hear", "While waiting they hear", "enum").E("music", "ringing").D("music"), f("moh_class", "Music on hold", "text").D("default").When("hear=music"), f("announce_position", "Tell callers their position", "bool").D(true), f("announce_wait", "Tell callers how long it may take", "bool").D(false),
+			f("welcome_audio_id", "Welcome message", "ref").To("audio_files"), f("hear", "While waiting they hear", "enum").E("music", "ringing").D("music"), f("music_id", "Hold music", "ref").To("hold_music").When("hear=music").H("Empty: the main hold music of the company."), f("announce_position", "Tell callers their position", "bool").D(true), f("announce_wait", "Tell callers how long it may take", "bool").D(false),
 			f("announce_seconds", "Every (seconds)", "int").D(45).B(15, 600), f("message_audio_id", "Repeated message", "ref").To("audio_files").H("For example your website or your offers."), f("message_seconds", "Repeat it every (seconds)", "int").D(60).B(15, 1800), f("callback_enabled", "Offer a call back", "bool").D(false).H("Callers can press 1 to keep their place and be called back."),
 			// limits
 			f("max_wait_seconds", "Longest wait (seconds)", "int").D(300).B(5, 7200), f("max_waiting", "Most callers waiting", "int").D(50).B(1, 1000), f("when_empty", "When no agent is there", "enum").E("let_in", "nobody_here", "nobody_ready").D("let_in").H("Callers who are not let in go on as if nobody answered in time."), f("leave_empty", "The same for callers who already wait", "bool").D(false).When("when_empty=nobody_here|nobody_ready"),
@@ -506,9 +520,6 @@ func init() {
 		Before: func(h *hook) error {
 			if err := emailList(h, "notify_emails"); err != nil {
 				return err
-			}
-			if !regexp.MustCompile(`^[A-Za-z0-9_-]*$`).MatchString(h.str("moh_class")) {
-				return badField("moh_class", "Use letters, digits, - and _ only.")
 			}
 			if n := h.str("number"); n != "" {
 				if err := numberFree(h, "queues", n); err != nil {
@@ -530,7 +541,7 @@ func init() {
 		Before: callbackBefore})
 
 	// ── dialer: see dialer.go ──
-	define(&Resource{Name: "dnc", Label: "Do not call", One: "number", Table: "dnc", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"phone"}, Empty: "Numbers here are never dialed by campaigns or robo calls.",
+	define(&Resource{Name: "dnc", Label: "Do not call", One: "number", Table: "dnc", View: "campaigns.view|outreach.view", Edit: "campaigns.edit|outreach.edit", Search: []string{"phone"}, Empty: "Numbers here are never dialed by campaigns or robo calls.",
 		Fields: []Field{f("phone", "Phone", "phone").R().L(), f("reason", "Reason", "text").L(), f("created_at", "Added", "ts").RO().L()},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["phone"].(string); ok {
@@ -711,6 +722,9 @@ func init() {
 	aiCallResources()
 	payResources()
 	parcelResources()
+	smsResources()
+	outreachResources()
+	landingResources()
 	growthResources()
 	planResources()
 	boardResources()
@@ -734,11 +748,11 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "call.rated", "ai_call.ended", "call.written", "order.confirmed", "order.cancelled", "order.review", "order.changed", "order.paid", "order.redeliver", "order.refused", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "leave.asked", "leave.approved", "leave.denied", "leave.cancelled", "plan.published", "alert.started", "alert.ended", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "call.rated", "ai_call.ended", "call.written", "order.confirmed", "order.cancelled", "order.review", "order.changed", "order.paid", "order.redeliver", "order.refused", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "leave.asked", "leave.approved", "leave.denied", "leave.cancelled", "plan.published", "alert.started", "alert.ended", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "sms.received", "sms.delivered", "sms.failed", "robo_call.answered", "robo_call.ended", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}
 
-var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets"}
+var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "outreach"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

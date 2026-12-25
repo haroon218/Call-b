@@ -1,0 +1,1033 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/haroon218/call-b/internal/db"
+	"github.com/haroon218/call-b/internal/flow"
+	"github.com/haroon218/call-b/internal/mail"
+	"github.com/haroon218/call-b/internal/pbx"
+	"github.com/jackc/pgx/v5"
+)
+
+// Outreach: messages to many customers by email, SMS or robo call. A campaign goes to a group once or again and again, a reminder
+// follows a date of each customer, and one on demand waits for the API, an automation or a message series.
+
+type block struct {
+	Type string `json:"type"` // heading, text, image, button, line
+	Text string `json:"text,omitempty"`
+	URL  string `json:"url,omitempty"`
+}
+
+type outContent struct {
+	pbx.RoboScript
+	Subject  string  `json:"subject,omitempty"`
+	SubjectB string  `json:"subject_b,omitempty"`
+	Preview  string  `json:"preview,omitempty"`
+	Blocks   []block `json:"blocks,omitempty"`
+	TextB    string  `json:"text_b,omitempty"`
+	Service  int64   `json:"service_id,omitempty"`
+}
+
+const outStats = `(SELECT json_build_object('total',count(*),'pending',count(*) FILTER (WHERE status IN ('pending','working')),'sent',count(sent_at) FILTER (WHERE status NOT IN ('pending','failed','skipped')),'delivered',count(*) FILTER (WHERE status IN ('delivered','answered')),'opened',count(opened_at),'clicked',count(clicked_at),'replied',count(replied_at),
+	'stopped',count(stopped_at),'failed',count(*) FILTER (WHERE status='failed'),'skipped',count(*) FILTER (WHERE status='skipped'),'no_answer',count(*) FILTER (WHERE status='no_answer'),'yes',count(*) FILTER (WHERE choice='yes'),'no',count(*) FILTER (WHERE choice='no'),'agent',count(*) FILTER (WHERE choice='agent'),'machine',count(*) FILTER (WHERE choice='machine')) FROM outreach_people x WHERE x.outreach_id=t.id AND x.turn NOT LIKE 'test%') AS stats`
+
+var dateAbout = []string{"meeting", "booking", "payment", "quote", "deal", "joined"}
+var ownDate = regexp.MustCompile(`^field:[a-z0-9_]{1,60}$`)
+
+func outreachResources() {
+	define(&Resource{Name: "outreach", Module: smsMod, Label: "Campaigns", One: "campaign", Table: "outreach", View: "outreach.view", Edit: "outreach.edit", Search: []string{"name"}, Order: "t.id DESC", Empty: "Reach many customers at once.",
+		Extra: outStats + ",t.started_at,t.finished_at,t.test_until,t.winner",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("channel", "By", "enum").E("email", "sms", "call").R().O().L(), f("kind", "Kind", "enum").E("campaign", "reminder", "demand").D("campaign").O().L(), f("status", "Status", "enum").E("draft", "scheduled", "running", "paused", "finished").RO().L(),
+			f("segment_id", "Customer group", "ref").To("segments").L(), f("everyone", "All contacts", "bool").D(false), f("content", "Content", "json").D(map[string]any{}), f("send_at", "Starts", "ts").L(), f("repeat", "Again every", "enum").E("", "day", "week", "month").D(""),
+			f("from_hour", "From", "int").D(9).B(0, 23), f("to_hour", "Until", "int").D(20).B(0, 24), f("weekdays", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6, 7}), f("quiet_days", "Leave out people who got one in the last days", "int").D(0).B(0, 90), f("per_hour", "At most in an hour", "int").D(0).B(0, 100000),
+			f("test_share", "Test with (%)", "int").D(0).B(0, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("about", "Date", "text"), f("offset_n", "Distance", "int").D(1).B(0, 1000), f("offset_unit", "Unit", "enum").E("minutes", "hours", "days").D("days"), f("offset_side", "Side", "enum").E("before", "after").D("before"), f("at_hour", "At", "int").D(10).B(0, 23), f("yearly", "Every year", "bool").D(false), f("created_at", "Created", "ts").RO().L()},
+		Before: outreachBefore})
+	define(&Resource{Name: "outreach_people", Module: smsMod, Label: "People", One: "person", Table: "outreach_people", View: "outreach.view", Edit: "outreach.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "address"}, Order: "t.id DESC", Where: "t.turn NOT LIKE 'test%'", Empty: "Nobody is in this campaign yet.",
+		Extra: "t.tries,t.next_at,t.turn",
+		Fields: []Field{f("outreach_id", "Campaign", "ref").To("outreach").RO(), f("name", "Name", "text").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO(), f("address", "Address", "text").RO().L(), f("status", "Status", "enum").E("pending", "working", "sent", "delivered", "answered", "no_answer", "failed", "skipped").RO().L(), f("choice", "Choice", "enum").E("", "yes", "no", "agent", "sms", "stop", "machine").RO().L(), f("pressed", "Key", "text").RO().L(),
+			f("sent_at", "Sent", "ts").RO().L(), f("opened_at", "Opened", "ts").RO().L(), f("clicked_at", "Clicked", "ts").RO().L(), f("replied_at", "Answered", "ts").RO().L(), f("stopped_at", "Wants no more", "ts").RO(), f("call_id", "Call", "int").RO(), f("error", "Problem", "text").RO().L()}})
+	define(&Resource{Name: "outreach_links", Module: smsMod, Label: "Links", One: "link", Table: "outreach_links", View: "outreach.view", Edit: "outreach.edit", NoCreate: true, NoDelete: true, Order: "t.people DESC,t.n", Empty: "No link was used.",
+		Fields: []Field{f("outreach_id", "Campaign", "ref").To("outreach").RO(), f("url", "Address", "text").RO().L(), f("clicks", "Clicks", "int").RO().L(), f("people", "People", "int").RO().L()}})
+}
+
+func outreachBefore(h *hook) error {
+	ctx := h.R.Context()
+	channel, kind, status := h.str("channel"), h.str("kind"), "draft"
+	if !h.New {
+		if err := h.Tx.QueryRow(ctx, "SELECT channel,kind,status FROM outreach WHERE id=$1", h.Row).Scan(&channel, &kind, &status); err != nil {
+			return err
+		}
+	} else {
+		h.Vals["created_by"] = h.ID.User
+	}
+	if status == "running" && kind == "campaign" && (h.Vals["segment_id"] != nil || h.Vals["send_at"] != nil) {
+		return conflict("Pause the campaign first.")
+	}
+	if v, ok := h.Vals["content"].(string); ok {
+		var c outContent
+		if err := json.Unmarshal([]byte(v), &c); err != nil {
+			return badField("content", "The content is not valid.")
+		}
+		if err := c.sane(channel); err != nil {
+			return err
+		}
+		for q, id := range map[string]int64{"SELECT true FROM queues WHERE id=$1": c.Queue, "SELECT true FROM flows WHERE id=$1": c.Flow, "SELECT true FROM audio_files WHERE id=$1": c.Audio, "SELECT true FROM sms_services WHERE id=$1": c.Service} {
+			var ok bool
+			if id != 0 && h.Tx.QueryRow(ctx, q, id).Scan(&ok) != nil {
+				return badField("content", "Something that this campaign uses was deleted. Choose it again.")
+			}
+		}
+	}
+	if v, ok := h.Vals["about"].(string); ok && kind == "reminder" && !slices.Contains(dateAbout, v) && !ownDate.MatchString(v) {
+		return badField("about", "Choose the date that this reminder follows.")
+	}
+	return nil
+}
+
+// sane refuses what could never work. A draft may still be incomplete.
+func (c *outContent) sane(channel string) error {
+	if len(c.Blocks) > 60 || utf8.RuneCountInString(c.Text) > 5000 || len(c.Subject) > 500 || len(c.SubjectB) > 500 {
+		return badField("content", "This is too long.")
+	}
+	for _, b := range c.Blocks {
+		if !slices.Contains([]string{"heading", "text", "image", "button", "line"}, b.Type) || len(b.Text) > 20000 {
+			return badField("content", "One of the parts is not valid.")
+		}
+	}
+	seen := map[string]bool{}
+	for _, k := range c.Keys {
+		if len(k.Key) != 1 || !strings.Contains("0123456789*#", k.Key) || seen[k.Key] {
+			return badField("content", "Each key can do one thing.")
+		}
+		if !slices.Contains(pbx.RoboActions, k.Action) {
+			return badField("content", "Choose what each key does.")
+		}
+		seen[k.Key] = true
+	}
+	return nil
+}
+
+var boldText = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
+
+var okLink = regexp.MustCompile(`^(https?://[^\s<>"]+|\{\{\s*link\s*\}\})$`)
+
+// ready says what is missing before a campaign may start.
+func (s *Server) outReady(ctx context.Context, o *outreach) error {
+	c := &o.C
+	switch o.Channel {
+	case "email":
+		if strings.TrimSpace(c.Subject) == "" {
+			return badField("subject", "Write a subject.")
+		}
+		if !slices.ContainsFunc(c.Blocks, func(b block) bool { return b.Type != "line" && strings.TrimSpace(b.Text+b.URL) != "" }) {
+			return badField("blocks", "Write the email.")
+		}
+		for _, b := range c.Blocks {
+			if (b.Type == "button" || b.Type == "image" && b.URL != "") && !okLink.MatchString(strings.TrimSpace(b.URL)) {
+				return badField("blocks", "Each button and picture needs an address that starts with https://")
+			}
+		}
+		if o.Share > 0 && strings.TrimSpace(c.SubjectB) == "" {
+			return badField("subject_b", "Write the second subject, or switch the test off.")
+		}
+		if _, _, err := s.mailFrom(ctx, o.Company, false); err != nil {
+			return conflict("No mail server is set up yet. An administrator does that under Settings.")
+		}
+	case "sms":
+		if strings.TrimSpace(c.Text) == "" {
+			return badField("text", "Write the text.")
+		}
+		if o.Share > 0 && strings.TrimSpace(c.TextB) == "" {
+			return badField("text_b", "Write the second text, or switch the test off.")
+		}
+		if _, err := s.smsFrom(ctx, o.Company, c.Service); err != nil {
+			return conflict("No SMS service is set up yet. Connect one under SMS services.")
+		}
+	case "call":
+		if c.Flow == 0 && c.Audio == 0 && strings.TrimSpace(c.Text) == "" {
+			return badField("text", "Write what the call says, or choose a recording.")
+		}
+		for _, k := range c.Keys {
+			if k.Action == "agent" && c.Queue == 0 {
+				return badField("queue_id", "Choose the queue for people who want to talk to somebody.")
+			}
+			if k.Action == "sms" && strings.TrimSpace(k.Text) == "" {
+				return badField("keys", "Write the text that key "+k.Key+" sends.")
+			}
+		}
+		if o.From >= o.To {
+			return badField("from_hour", "Robo calls need calling hours, for example from 9 to 20.")
+		}
+	}
+	return nil
+}
+
+type outreach struct {
+	ID, Company           int64
+	Name, Channel, Kind   string
+	Status                string
+	Segment               *int64
+	Everyone              bool
+	C                     outContent
+	SendAt                *time.Time
+	Repeat                string
+	From, To              int
+	Days                  []int32
+	Quiet, PerHour, Share int
+	Hours                 int
+	Until                 *time.Time
+	Winner, About         string
+	N                     int
+	Unit, Side            string
+	AtHour                int
+	Yearly                bool
+	Started               *time.Time
+	Zone, CompanyName     string
+}
+
+func (s *Server) outreachBy(ctx context.Context, where string, args ...any) ([]*outreach, error) {
+	rows, err := s.DB.Sys.Query(ctx, `SELECT o.id,o.company_id,o.name,o.channel,o.kind,o.status,o.segment_id,o.everyone,o.content,o.send_at,o.repeat,o.from_hour,o.to_hour,o.weekdays,o.quiet_days,o.per_hour,o.test_share,o.test_hours,o.test_until,o.winner,o.about,o.offset_n,o.offset_unit,o.offset_side,o.at_hour,o.yearly,o.started_at,c.timezone,c.name
+		FROM outreach o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules) WHERE `+where+" ORDER BY o.id", args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (*outreach, error) {
+		o := &outreach{}
+		var b []byte
+		err := r.Scan(&o.ID, &o.Company, &o.Name, &o.Channel, &o.Kind, &o.Status, &o.Segment, &o.Everyone, &b, &o.SendAt, &o.Repeat, &o.From, &o.To, &o.Days, &o.Quiet, &o.PerHour, &o.Share, &o.Hours, &o.Until, &o.Winner, &o.About, &o.N, &o.Unit, &o.Side, &o.AtHour, &o.Yearly, &o.Started, &o.Zone, &o.CompanyName)
+		json.Unmarshal(b, &o.C)
+		return o, err
+	})
+}
+
+// addressOf is where the channel reaches a contact, and which contacts it may reach.
+func addressOf(channel string) (col, may string) {
+	switch channel {
+	case "email":
+		return "lower(trim(k.email))", "k.email LIKE '%_@_%' AND k.email_off_at IS NULL"
+	case "sms":
+		return "k.phone_norm", "length(k.phone_norm) BETWEEN 7 AND 15 AND k.sms_off_at IS NULL"
+	}
+	return "k.phone_norm", "length(k.phone_norm) BETWEEN 7 AND 15 AND NOT EXISTS (SELECT 1 FROM dnc d WHERE d.company_id=k.company_id AND d.phone=k.phone_norm)"
+}
+
+// quiet leaves out people who got something by the same channel lately.
+func (o *outreach) quiet() string {
+	if o.Quiet == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" AND NOT EXISTS (SELECT 1 FROM outreach_people y JOIN outreach z ON z.id=y.outreach_id AND z.channel='%s' WHERE y.contact_id=k.id AND y.outreach_id<>%d AND y.sent_at>now()-interval '%d days')", o.Channel, o.ID, o.Quiet)
+}
+
+// who is the condition on contacts k for the people of a campaign.
+func (o *outreach) who(ctx context.Context, tx pgx.Tx, from int) (string, []any, error) {
+	if o.Everyone {
+		return "true", nil, nil
+	}
+	if o.Segment == nil {
+		return "false", nil, nil
+	}
+	g, err := readSegment(ctx, tx, *o.Segment)
+	if err != nil {
+		return "", nil, err
+	}
+	return segmentWhere(g.Match, g.Rules, from)
+}
+
+func (s *Server) outFill(ctx context.Context, tx pgx.Tx, o *outreach, turn string) (int64, error) {
+	where, args, err := o.who(ctx, tx, 5)
+	if err != nil {
+		return 0, err
+	}
+	col, may := addressOf(o.Channel)
+	t, err := tx.Exec(ctx, `INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,variant) SELECT $1,$2,id,$3,address,name,CASE WHEN $4::int=0 THEN '' WHEN n*100<=$4*total THEN CASE WHEN n%2=1 THEN 'a' ELSE 'b' END ELSE '' END
+		FROM (SELECT x.*,row_number() OVER (ORDER BY md5(x.id::text||($2::bigint)::text)) AS n,count(*) OVER () AS total FROM (SELECT DISTINCT ON (`+col+`) k.id,k.name,`+col+` AS address FROM contacts k WHERE k.company_id=$1 AND `+may+" AND "+where+o.quiet()+` ORDER BY `+col+`,k.id) x) z ON CONFLICT DO NOTHING`, append([]any{o.Company, o.ID, turn, o.Share}, args...)...)
+	return t.RowsAffected(), err
+}
+
+// ── the work in the background ──
+
+func (s *Server) outreachTick(ctx context.Context) {
+	list, err := s.outreachBy(ctx, "o.status='scheduled' AND o.send_at<=now()")
+	if err != nil {
+		slog.Error("outreach", "err", err)
+		return
+	}
+	for _, o := range list {
+		if err := s.outStart(ctx, o); err != nil {
+			slog.Error("outreach start", "id", o.ID, "err", err)
+			s.DB.Sys.Exec(ctx, "UPDATE outreach SET status='paused' WHERE id=$1", o.ID)
+			s.Hub.ToPerm(o.Company, "outreach.edit", "notice", M{"text": "“" + o.Name + "” did not start: " + asText(err), "kind": "error"})
+		}
+	}
+	if list, err = s.outreachBy(ctx, "o.channel IN ('email','sms') AND (o.status='running' AND EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.next_at<=now()) OR EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.turn LIKE 'test%'))"); err != nil {
+		slog.Error("outreach", "err", err)
+		return
+	}
+	for _, o := range list {
+		s.outSend(ctx, o)
+	}
+	s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='failed',error='It took too long.' WHERE status='working' AND next_at<now()-interval '1 day'")
+	// A test is over, or everyone got it.
+	if list, err = s.outreachBy(ctx, "o.status='running' AND o.kind='campaign' AND NOT EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status IN ('pending','working') AND (p.variant<>'' OR o.test_share=0 OR o.winner<>''))"); err != nil {
+		slog.Error("outreach", "err", err)
+		return
+	}
+	for _, o := range list {
+		s.outNext(ctx, o)
+	}
+}
+
+func (s *Server) outStart(ctx context.Context, o *outreach) error {
+	if err := s.outReady(ctx, o); err != nil {
+		return err
+	}
+	turn := ""
+	if o.Repeat != "" {
+		turn = time.Now().UTC().Format("2006-01-02 15:04")
+	}
+	err := s.DB.Tenant(ctx, o.Company, func(tx pgx.Tx) error {
+		n, err := s.outFill(ctx, tx, o, turn)
+		if err != nil {
+			return err
+		}
+		if n == 0 && o.Repeat == "" && o.Kind == "campaign" {
+			var any bool
+			if tx.QueryRow(ctx, "SELECT exists(SELECT 1 FROM outreach_people WHERE outreach_id=$1 AND turn NOT LIKE 'test%')", o.ID).Scan(&any); !any {
+				return errors.New("nobody in this group can be reached this way")
+			}
+		}
+		_, err = tx.Exec(ctx, "UPDATE outreach SET status='running',started_at=coalesce(started_at,now()),finished_at=NULL,winner='',test_until=NULL WHERE id=$1", o.ID)
+		return err
+	})
+	if err == nil {
+		s.changed("outreach", o.Company)
+	}
+	return err
+}
+
+// outNext ends a campaign, plans its next round, or gives the winner of a test to the rest.
+func (s *Server) outNext(ctx context.Context, o *outreach) {
+	defer s.changed("outreach", o.Company)
+	if o.Share > 0 && o.Winner == "" {
+		if o.Until == nil {
+			s.DB.Sys.Exec(ctx, "UPDATE outreach SET test_until=now()+make_interval(hours=>test_hours) WHERE id=$1", o.ID)
+			return
+		}
+		if o.Until.After(time.Now()) {
+			return
+		}
+		what := map[string]string{"email": "opened_at", "sms": "coalesce(clicked_at,replied_at)"}[o.Channel]
+		win := "a"
+		s.DB.Sys.QueryRow(ctx, "SELECT variant FROM outreach_people WHERE outreach_id=$1 AND variant<>'' AND turn NOT LIKE 'test%' GROUP BY variant ORDER BY count("+what+")::float8/count(*) DESC,variant LIMIT 1", o.ID).Scan(&win)
+		s.DB.Sys.Exec(ctx, "UPDATE outreach SET winner=$2 WHERE id=$1", o.ID, win)
+		return
+	}
+	if o.Repeat != "" {
+		loc, err := time.LoadLocation(o.Zone)
+		if err != nil {
+			loc = time.UTC
+		}
+		at := time.Now()
+		if o.SendAt != nil {
+			at = *o.SendAt
+		}
+		for at = at.In(loc); !at.After(time.Now()); {
+			switch o.Repeat {
+			case "day":
+				at = at.AddDate(0, 0, 1)
+			case "week":
+				at = at.AddDate(0, 0, 7)
+			default:
+				at = at.AddDate(0, 1, 0)
+			}
+		}
+		s.DB.Sys.Exec(ctx, "UPDATE outreach SET status='scheduled',send_at=$2 WHERE id=$1 AND status='running'", o.ID, at)
+		return
+	}
+	s.DB.Sys.Exec(ctx, "UPDATE outreach SET status='finished',finished_at=now() WHERE id=$1 AND status='running'", o.ID)
+}
+
+type outPerson struct {
+	ID                                    int64
+	Contact                               *int64
+	Turn, Address, Name, Variant, Code    string
+	Vars                                  map[string]string
+	Email, Phone, City, Organization, Tel string
+	Custom                                map[string]any
+	Off                                   bool
+}
+
+func (o *outreach) open(now time.Time) bool {
+	h := func(n int) string { return fmt.Sprintf("%02d:00", n) }
+	return o.From == o.To || pbx.InWindow(now, o.Zone, h(o.From), h(o.To), o.Days)
+}
+
+func (s *Server) outSend(ctx context.Context, o *outreach) {
+	real, room := "true", 40
+	if o.Status != "running" || !o.open(time.Now()) {
+		real = "false"
+	} else if o.PerHour > 0 {
+		var used int // from the moment somebody is taken, not when the message has left: next_at is that moment
+		s.DB.Sys.QueryRow(ctx, "SELECT count(*) FROM outreach_people WHERE outreach_id=$1 AND status NOT IN ('pending','skipped') AND turn NOT LIKE 'test%' AND next_at>now()-interval '1 hour'", o.ID).Scan(&used)
+		room = min(room, o.PerHour-used)
+	}
+	if real == "false" || room <= 0 { // tests go out all the same
+		real, room = "false", 5
+	}
+	var alive bool // a test waits for its winner
+	s.DB.Sys.QueryRow(ctx, "SELECT test_share=0 OR winner<>'' FROM outreach WHERE id=$1", o.ID).Scan(&alive)
+	off := map[string]string{"email": "k.email_off_at IS NOT NULL", "sms": "k.sms_off_at IS NOT NULL"}[o.Channel]
+	rows, err := s.DB.Sys.Query(ctx, `WITH p AS (UPDATE outreach_people SET status='working',next_at=now(),variant=CASE WHEN variant='' THEN $4 ELSE variant END WHERE id = ANY(ARRAY(SELECT id FROM outreach_people WHERE outreach_id=$1 AND status='pending' AND next_at<=now() AND (turn LIKE 'test%' OR `+real+` AND ($3 OR variant<>'')) ORDER BY turn LIKE 'test%' DESC,id LIMIT $2 FOR UPDATE SKIP LOCKED)) RETURNING *)
+		SELECT p.id,p.contact_id,p.turn,p.address,p.name,p.variant,p.code,p.vars,coalesce(k.email,''),coalesce(k.phone_norm,''),coalesce(k.city,''),coalesce(k.organization,''),coalesce(k.phone,''),coalesce(k.custom,'{}'),coalesce(`+off+`,false) FROM p LEFT JOIN contacts k ON k.id=p.contact_id`, o.ID, room, alive, o.Winner)
+	if err != nil {
+		slog.Error("outreach", "id", o.ID, "err", err)
+		return
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[outPerson])
+	if err != nil {
+		slog.Error("outreach", "id", o.ID, "err", err)
+		return
+	}
+	links := newLinks(s, o)
+	for i, p := range list {
+		if p.Off && !strings.HasPrefix(p.Turn, "test") {
+			s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='skipped',error='Wants no more messages.' WHERE id=$1", p.ID)
+			continue
+		}
+		err := s.outOne(ctx, o, &p, links)
+		switch {
+		case err == nil:
+		case strings.Contains(err.Error(), "limit of emails"): // tomorrow, or over an own server
+			for _, q := range list[i:] {
+				s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='pending',next_at=now()+interval '30 minutes',error=$2 WHERE id=$1 AND status='working'", q.ID, asText(err))
+			}
+			s.changed("outreach", o.Company)
+			return
+		default:
+			s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='failed',error=$2 WHERE id=$1", p.ID, asText(err))
+		}
+	}
+	if len(list) > 0 {
+		s.changed("outreach", o.Company)
+	}
+}
+
+// vars are the values that a message can use for one person.
+func (p *outPerson) vars(o *outreach) map[string]string {
+	v := map[string]string{"name": p.Name, "first_name": firstName(p.Name), "email": p.Email, "phone": plus(p.Phone), "city": p.City, "organization": p.Organization, "company": o.CompanyName}
+	for k, x := range p.Custom {
+		if x != nil {
+			v[k] = fmt.Sprint(x)
+		}
+	}
+	for k, x := range p.Vars {
+		v[k] = x
+	}
+	return v
+}
+
+func (s *Server) outOne(ctx context.Context, o *outreach, p *outPerson, links *linkBook) error {
+	v, contact := p.vars(o), int64(0)
+	if p.Contact != nil {
+		contact = *p.Contact
+	}
+	if o.Channel == "sms" {
+		text := o.C.Text
+		if p.Variant == "b" {
+			text = o.C.TextB
+		}
+		text = flow.Fill(links.short(ctx, text, p.Code), v)
+		_, err := s.sendSMS(ctx, outSMS{Company: o.Company, Phone: p.Address, Text: text, Source: "campaign", Contact: contact, Person: p.ID, Service: o.C.Service})
+		return err
+	}
+	subject := o.C.Subject
+	if p.Variant == "b" {
+		subject = o.C.SubjectB
+	}
+	page, text := s.outHTML(ctx, o, v, contact, p.Code, links)
+	if page == "" {
+		return errors.New("the email is empty")
+	}
+	if err := s.mail(ctx, outMail{Company: o.Company, Kind: "outreach", To: p.Address, Subject: flow.Fill(subject, v), Text: text, HTML: page, Contact: contact, Person: p.ID}); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ── links that count ──
+
+type linkBook struct {
+	s    *Server
+	o    *outreach
+	have map[string]int
+}
+
+func newLinks(s *Server, o *outreach) *linkBook { return &linkBook{s: s, o: o} }
+
+func (l *linkBook) of(ctx context.Context, u, code string) string {
+	if l.have == nil {
+		l.have = map[string]int{}
+		rows, err := l.s.DB.Sys.Query(ctx, "SELECT n,url FROM outreach_links WHERE outreach_id=$1", l.o.ID)
+		if err != nil {
+			return u
+		}
+		var n int
+		var x string
+		pgx.ForEachRow(rows, []any{&n, &x}, func() error { l.have[x] = n; return nil })
+	}
+	n, ok := l.have[u]
+	if !ok {
+		if l.s.DB.Sys.QueryRow(ctx, "INSERT INTO outreach_links(company_id,outreach_id,n,url) SELECT $1,$2,coalesce(max(n),0)+1,$3 FROM outreach_links WHERE outreach_id=$2 RETURNING n", l.o.Company, l.o.ID, u).Scan(&n) != nil {
+			return u
+		}
+		l.have[u] = n
+	}
+	return l.s.site(l.o.Company) + "/e/" + code + "/" + strconv.Itoa(n)
+}
+
+// short swaps the web addresses in a text for short ones that count who opens them.
+func (l *linkBook) short(ctx context.Context, text, code string) string {
+	return webLink.ReplaceAllStringFunc(text, func(u string) string { return l.of(ctx, u, code) })
+}
+
+func (s *Server) outClick(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	var id, company, link int64
+	var contact *int64
+	var to, name, first string
+	var vars map[string]string
+	if s.DB.Sys.QueryRow(ctx, "SELECT p.id,p.company_id,l.id,l.url,p.contact_id,p.name,coalesce(p.clicked_at::text,''),p.vars FROM outreach_people p JOIN outreach_links l ON l.outreach_id=p.outreach_id AND l.n=$2 WHERE p.code=$1", r.PathValue("code"), atoi(r.PathValue("n"))).Scan(&id, &company, &link, &to, &contact, &name, &first, &vars) != nil {
+		http.Error(w, "This link does not exist.", 404)
+		return nil
+	}
+	to = strings.TrimSpace(flow.Fill(to, vars))
+	if !httpAddr.MatchString(to) {
+		http.Error(w, "This link does not exist.", 404)
+		return nil
+	}
+	if r.Method == http.MethodGet { // some programs only look
+		one := 0
+		if first == "" {
+			one = 1
+		}
+		s.DB.Sys.Exec(ctx, "UPDATE outreach_links SET clicks=clicks+1,people=people+$2 WHERE id=$1", link, one)
+		s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET clicked_at=coalesce(clicked_at,now()),opened_at=coalesce(opened_at,now()) WHERE id=$1", id)
+		if first == "" {
+			s.Emit(company, "link.clicked", M{"contact_id": contact, "name": name, "url": to})
+		}
+	}
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, to, http.StatusFound)
+	return nil
+}
+
+var httpAddr = regexp.MustCompile(`^https?://[^\s<>"]+$`)
+var dot = []byte("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x01D\x00;")
+
+// ── how an email looks ──
+
+// outHTML builds the email of a campaign, as a page and as text. Without a code nothing is counted: that is the preview.
+func (s *Server) outHTML(ctx context.Context, o *outreach, v map[string]string, contact int64, code string, links *linkBook) (page, text string) {
+	b := s.brand(ctx, o.Company)
+	accent, name := b.onLight(), first(b.Customer, o.CompanyName)
+	fill := func(t string) string { return html.EscapeString(flow.Fill(t, v)) }
+	rich := func(t string) string {
+		return strings.ReplaceAll(boldText.ReplaceAllString(html.EscapeString(flow.Fill(t, v)), "<b>$1</b>"), "\n", "<br>")
+	}
+	link := func(u string) string {
+		if u = strings.TrimSpace(u); code != "" && links != nil {
+			return links.of(ctx, u, code)
+		}
+		return flow.Fill(u, v)
+	}
+	var h, t strings.Builder
+	for _, x := range o.C.Blocks {
+		switch x.Type {
+		case "heading":
+			if x.Text != "" {
+				h.WriteString(`<h1 style="margin:18px 0 8px;font-size:23px;line-height:1.25;font-weight:650">` + fill(x.Text) + `</h1>`)
+				t.WriteString(flow.Fill(x.Text, v) + "\n\n")
+			}
+		case "text":
+			for _, p := range strings.Split(strings.ReplaceAll(x.Text, "\r\n", "\n"), "\n\n") {
+				if p = strings.TrimSpace(p); p == "" {
+					continue
+				}
+				at := 0
+				h.WriteString(`<p style="margin:12px 0">`)
+				for _, m := range webLink.FindAllStringIndex(p, -1) {
+					h.WriteString(rich(p[at:m[0]]) + `<a href="` + html.EscapeString(link(p[m[0]:m[1]])) + `" style="color:` + accent + `">` + fill(p[m[0]:m[1]]) + `</a>`)
+					at = m[1]
+				}
+				h.WriteString(rich(p[at:]) + `</p>`)
+				t.WriteString(boldText.ReplaceAllString(flow.Fill(p, v), "$1") + "\n\n")
+			}
+		case "image":
+			if x.URL != "" {
+				h.WriteString(`<p style="margin:16px 0"><img src="` + fill(x.URL) + `" alt="` + fill(x.Text) + `" width="504" style="display:block;width:100%;max-width:504px;height:auto;border-radius:6px"></p>`)
+			}
+		case "button":
+			l := link(x.URL)
+			h.WriteString(`<p style="margin:22px 0"><a href="` + html.EscapeString(l) + `" style="display:inline-block;background:` + accent + `;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:6px">` + fill(first(x.Text, "Open")) + `</a></p>`)
+			t.WriteString(flow.Fill(first(x.Text, "Open"), v) + ": " + l + "\n\n")
+		case "line":
+			h.WriteString(`<hr style="border:0;border-top:1px solid #dfe4ee;margin:22px 0">`)
+		}
+	}
+	if h.Len() == 0 {
+		return "", ""
+	}
+	head := html.EscapeString(name)
+	if b.Logo != "" {
+		head = `<img src="` + html.EscapeString(s.site(o.Company)+b.Logo) + `" alt="` + head + `" height="40" style="height:40px;max-width:220px;display:block">`
+	}
+	stop, eye := "#", ""
+	if contact != 0 {
+		stop = strings.Replace(s.stopLink("outreach", contact), s.Cfg.PublicURL, s.site(o.Company), 1)
+	}
+	if code != "" {
+		stop += "?c=" + code
+		eye = `<img src="` + html.EscapeString(s.site(o.Company)) + `/e/` + code + `/dot.gif" alt="" width="1" height="1" style="display:block">`
+	}
+	pre := ""
+	if o.C.Preview != "" {
+		pre = `<div style="display:none;max-height:0;overflow:hidden">` + fill(o.C.Preview) + `</div>`
+	}
+	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:28px 12px;background:#f3f5f9;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#16203a">` + pre + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe4ee;border-radius:8px"><tr><td style="padding:24px 28px 0;font-size:15px;font-weight:600">` + head + `</td></tr><tr><td style="padding:6px 28px 26px;font-size:15px;line-height:1.55">` + h.String() + `</td></tr></table><p style="margin:16px 0 0;font-size:12.5px;color:#5b6784">You get this email because you are a customer of ` + html.EscapeString(name) + `.<br><a href="` + html.EscapeString(stop) + `" style="color:#5b6784">No more emails like this</a></p>` + eye + `</td></tr></table></body></html>`, strings.TrimSpace(t.String())
+}
+
+// ── reminders ──
+
+// remindTick finds the customers whose date is near enough now.
+func (s *Server) remindTick(ctx context.Context) {
+	list, err := s.outreachBy(ctx, "o.status='running' AND o.kind='reminder'")
+	if err != nil {
+		slog.Error("reminders", "err", err)
+		return
+	}
+	for _, o := range list {
+		if n, err := s.remindDue(ctx, o); err != nil {
+			slog.Error("reminders", "id", o.ID, "err", err)
+		} else if n > 0 {
+			s.changed("outreach", o.Company)
+		}
+	}
+}
+
+// Each date gives: key, contact, the moment, the day, and values for the text.
+const (
+	timed = "to_char(%[1]s AT TIME ZONE c.timezone,'FMDD Mon YYYY') AS d,to_char(%[1]s AT TIME ZONE c.timezone,'HH24:MI') AS t"
+	dated = "to_char(%s,'FMDD Mon YYYY') AS d,'' AS t"
+)
+
+func (o *outreach) dates() string {
+	at := func(from, key, contact, when, more string) string {
+		return "SELECT " + key + " AS key," + contact + " AS contact," + when + " AS at,(" + when + " AT TIME ZONE c.timezone)::date AS day," + fmt.Sprintf(timed, when) + "," + more + " AS more FROM " + from
+	}
+	day := func(from, key, contact, when, more string) string {
+		return "SELECT " + key + " AS key," + contact + " AS contact,(" + when + ")::timestamp AT TIME ZONE c.timezone AS at," + when + " AS day," + fmt.Sprintf(dated, when) + "," + more + " AS more FROM " + from
+	}
+	switch o.About {
+	case "meeting":
+		return at("meetings x JOIN zone c ON true WHERE x.company_id=$1 AND x.status NOT IN ('cancelled','done','missed')", "x.id::text", "x.contact_id", "x.starts_at", "jsonb_build_object('title',x.title,'place',x.place)")
+	case "booking":
+		return at("chat_orders x JOIN zone c ON true WHERE x.company_id=$1 AND x.starts_at IS NOT NULL AND x.status<>'cancelled'", "x.id::text", "x.contact_id", "x.starts_at", "jsonb_build_object('title',coalesce(x.items->0->>'name',''))")
+	case "payment":
+		return at("payments x JOIN zone c ON true WHERE x.company_id=$1 AND x.status IN ('open','expired') AND x.expires_at IS NOT NULL", "x.id::text", "x.contact_id", "x.expires_at", "jsonb_build_object('title',x.about,'amount',x.amount::float8::text||' '||x.currency,'pay',x.code)")
+	case "quote":
+		return day("quotes x JOIN zone c ON true WHERE x.company_id=$1 AND x.status='sent' AND x.valid_until IS NOT NULL", "x.id::text", "x.contact_id", "x.valid_until", "jsonb_build_object('title',x.title,'amount',x.total::float8::text||' '||x.currency)")
+	case "deal":
+		return day("deals x JOIN zone c ON true JOIN stages g ON g.id=x.stage_id AND g.kind='open' WHERE x.company_id=$1 AND x.expected_close IS NOT NULL", "x.id::text", "x.contact_id", "x.expected_close", "jsonb_build_object('title',x.title,'amount',x.amount::float8::text||' '||x.currency)")
+	case "joined":
+		if !o.Yearly {
+			return at("contacts x JOIN zone c ON true WHERE x.company_id=$1", "x.id::text", "x.id", "x.created_at", "'{}'::jsonb")
+		}
+		return day("(SELECT x.id,x.company_id,"+o.thisYear("(x.created_at AT TIME ZONE z.timezone)::date")+" AS day,extract(year FROM x.created_at) AS y FROM contacts x JOIN zone z ON true WHERE x.company_id=$1) x JOIN zone c ON true WHERE extract(year FROM x.day)>x.y", "x.id::text", "x.id", "x.day", "'{}'::jsonb")
+	}
+	key := strings.TrimPrefix(o.About, "field:") // letters, digits and _ only
+	d := "(left(x.custom->>'" + key + "',10))::date"
+	if o.Yearly {
+		d = o.thisYear(d)
+	}
+	return day("(SELECT x.id,x.company_id,"+d+" AS day FROM contacts x JOIN zone z ON true WHERE x.company_id=$1 AND pg_input_is_valid(left(x.custom->>'"+key+"',10),'date')) x JOIN zone c ON true WHERE true", "x.id::text", "x.id", "x.day", "'{}'::jsonb")
+}
+
+// thisYear moves a date, such as a birthday, into the year in which its reminder is due.
+func (o *outreach) thisYear(d string) string {
+	sign := map[string]string{"before": "+", "after": "-"}[o.Side]
+	n := o.N
+	if o.Unit != "days" {
+		n = 0
+	}
+	return fmt.Sprintf("(%s+(extract(year FROM (now() AT TIME ZONE z.timezone)::date%s%d)-extract(year FROM %s))*interval '1 year')::date", d, sign, n, d)
+}
+
+func (s *Server) remindDue(ctx context.Context, o *outreach) (int64, error) {
+	if !slices.Contains(dateAbout, o.About) && !ownDate.MatchString(o.About) {
+		return 0, errors.New("unknown date")
+	}
+	sign := map[string]string{"before": "-", "after": "+"}[o.Side]
+	due := fmt.Sprintf("(day%s%d)+make_interval(hours=>%d)", sign, o.N, o.AtHour)
+	if o.Unit == "days" {
+		due = "(" + due + ") AT TIME ZONE z.timezone"
+	} else {
+		due = fmt.Sprintf("at%smake_interval(%s=>%d)", sign, map[string]string{"minutes": "mins", "hours": "hours"}[o.Unit], o.N)
+	}
+	late := "" // nobody wants to hear of a meeting that has begun already
+	if o.Unit != "days" && o.Side == "before" {
+		late = " AND q.at>now()"
+	}
+	col, may := addressOf(o.Channel)
+	var total int64
+	err := s.DB.Tenant(ctx, o.Company, func(tx pgx.Tx) error {
+		where, args := "true", []any(nil)
+		if o.Segment != nil {
+			var err error
+			if where, args, err = o.who(ctx, tx, 5); err != nil {
+				return err
+			}
+		}
+		t, err := tx.Exec(ctx, `WITH zone AS (SELECT $4::text AS timezone) INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,vars) SELECT $1,$2,k.id,q.key||'@'||q.day,`+col+`,k.name,
+			q.more-'pay'||jsonb_build_object('date',q.d,'time',q.t,'link',CASE WHEN q.more ? 'pay' THEN $3||'/pay/'||(q.more->>'pay') ELSE '' END)
+			FROM (SELECT y.*,`+due+` AS due FROM (`+o.dates()+`) y, zone z) q JOIN contacts k ON k.id=q.contact WHERE q.due<=now() AND q.due>now()-interval '6 hours' AND q.due>=(SELECT started_at FROM outreach WHERE id=$2)`+late+` AND `+may+" AND "+where+" ON CONFLICT DO NOTHING", append([]any{o.Company, o.ID, s.site(o.Company), o.Zone}, args...)...)
+		total = t.RowsAffected()
+		return err
+	})
+	return total, err
+}
+
+// ── on demand ──
+
+// outAdd puts one person into a campaign on demand.
+func (s *Server) outAdd(ctx context.Context, company, id, contact int64, address, name string, vars map[string]string) (person int64, err error) {
+	l, err := s.outreachBy(ctx, "o.id=$1 AND o.company_id=$2 AND o.kind='demand'", id, company)
+	if err != nil {
+		return 0, err
+	}
+	if len(l) == 0 {
+		return 0, errors.New("there is no such campaign on demand")
+	}
+	o := l[0]
+	if o.Status != "running" {
+		return 0, errors.New("“" + o.Name + "” is switched off")
+	}
+	if contact != 0 {
+		var mail, phone, n string
+		if s.DB.Sys.QueryRow(ctx, "SELECT email,phone_norm,name FROM contacts WHERE id=$1 AND company_id=$2", contact, company).Scan(&mail, &phone, &n) != nil {
+			return 0, errNoContact
+		}
+		name = first(name, n)
+		if address == "" {
+			address = map[bool]string{true: mail, false: phone}[o.Channel == "email"]
+		}
+	}
+	if o.Channel == "email" {
+		if address, err = mail.Address(address); err != nil {
+			return 0, badField("to", "This is not an email address.")
+		}
+	} else if address = NormPhone(address, s.countryOf(ctx, company)); len(address) < 7 || len(address) > 15 {
+		return 0, badField("to", "This is not a phone number.")
+	}
+	var no bool // somebody who wants no more messages gets none, whoever asks for it
+	off := map[string]string{"email": "SELECT 1 FROM contacts WHERE company_id=$1 AND lower(trim(email))=lower($2) AND email_off_at IS NOT NULL", "sms": "SELECT 1 FROM contacts WHERE company_id=$1 AND phone_norm=$2 AND sms_off_at IS NOT NULL", "call": "SELECT 1 FROM dnc WHERE company_id=$1 AND phone=$2"}[o.Channel]
+	if err = s.DB.Sys.QueryRow(ctx, "SELECT exists("+off+")", company, address).Scan(&no); err != nil {
+		return 0, err
+	} else if no {
+		return 0, errors.New(map[string]string{"email": "this person wants no more emails", "sms": "this person wants no more texts", "call": "this number is on the do-not-call list"}[o.Channel])
+	}
+	b, _ := json.Marshal(vars)
+	where := map[string]string{"email": "lower(email)=lower($4)"}[o.Channel]
+	err = s.DB.Sys.QueryRow(ctx, "INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,vars) VALUES($1,$2,coalesce(nullif($3::bigint,0),(SELECT id FROM contacts WHERE company_id=$1 AND "+first(where, "phone_norm=$4")+" ORDER BY id LIMIT 1)),gen_random_uuid()::text,$4,$5,$6) RETURNING id", company, id, contact, address, name, b).Scan(&person)
+	return
+}
+
+// ── the panel ──
+
+func (s *Server) outreachRoutes() {
+	h := s.handle
+	mine := func(r *http.Request, id *Ident) (*outreach, error) {
+		n, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		if !id.moduleOn(smsMod) {
+			return nil, forbidden()
+		}
+		l, err := s.outreachBy(r.Context(), "o.id=$1 AND o.company_id=$2", n, id.Company)
+		if err == nil && len(l) == 0 {
+			err = notFound()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return l[0], nil
+	}
+	// how many people a campaign would reach, also before it is saved
+	reach := func(r *http.Request, id *Ident, o *outreach) (any, error) {
+		out := M{}
+		return out, s.tenant(r, id, func(tx pgx.Tx) error {
+			where, args, err := o.who(r.Context(), tx, 1)
+			if err != nil {
+				return err
+			}
+			col, may := addressOf(o.Channel)
+			has := map[string]string{"email": "k.email LIKE '%_@_%'"}[o.Channel]
+			var people, able, none int
+			if err = tx.QueryRow(r.Context(), "SELECT count(*),count(DISTINCT "+col+") FILTER (WHERE "+may+o.quiet()+"),count(*) FILTER (WHERE NOT ("+first(has, "length(k.phone_norm) BETWEEN 7 AND 15")+")) FROM contacts k WHERE "+where, args...).Scan(&people, &able, &none); err != nil {
+				return err
+			}
+			out["people"], out["reach"], out["no_address"] = people, able, none
+			if o.Channel == "sms" {
+				out["parts"] = smsParts(o.C.Text)
+			}
+			return nil
+		})
+	}
+	h("GET /api/outreach/{id}/reach", "outreach.view", func(r *http.Request, id *Ident) (any, error) {
+		o, err := mine(r, id)
+		if err != nil {
+			return nil, err
+		}
+		return reach(r, id, o)
+	})
+	h("POST /api/outreach-reach", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+		var in struct {
+			ID       int64  `json:"id"`
+			Channel  string `json:"channel"`
+			Segment  *int64 `json:"segment_id"`
+			Everyone bool   `json:"everyone"`
+			Quiet    int    `json:"quiet_days"`
+		}
+		if err := body(r, &in); err != nil {
+			return nil, err
+		}
+		if !slices.Contains([]string{"email", "sms", "call"}, in.Channel) {
+			return nil, bad("Choose email, sms or call.")
+		}
+		return reach(r, id, &outreach{ID: in.ID, Channel: in.Channel, Segment: in.Segment, Everyone: in.Everyone, Quiet: min(max(in.Quiet, 0), 90)})
+	})
+	h("POST /api/outreach/{id}/act/{act}", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+		o, err := mine(r, id)
+		if err != nil {
+			return nil, err
+		}
+		ctx, act := r.Context(), r.PathValue("act")
+		set := func(sql string, from ...string) error {
+			if !slices.Contains(from, o.Status) {
+				return conflict("This does not work now: the campaign is " + map[string]string{"draft": "a draft", "scheduled": "planned", "running": "running", "paused": "paused", "finished": "finished"}[o.Status] + ".")
+			}
+			_, err := s.DB.Sys.Exec(ctx, "UPDATE outreach SET "+sql+" WHERE id=$1", o.ID)
+			return err
+		}
+		switch act {
+		case "start":
+			if err = s.outReady(ctx, o); err != nil {
+				return nil, err
+			}
+			switch {
+			case o.Status == "paused" && o.Started != nil && (o.Kind != "campaign" || o.Repeat == ""):
+				err = set("status='running'", "paused")
+			case o.Kind == "reminder" && o.About == "":
+				err = badField("about", "Choose the date that this reminder follows.")
+			case o.Kind != "campaign":
+				err = set("status='running',started_at=now()", "draft", "paused", "finished")
+			case o.Segment == nil && !o.Everyone:
+				err = badField("segment_id", "Choose who gets it.")
+			case o.SendAt != nil && o.SendAt.After(time.Now()):
+				err = set("status='scheduled'", "draft", "paused")
+			case !slices.Contains([]string{"draft", "paused"}, o.Status):
+				err = conflict("This campaign was sent already. Make a copy to send it again.")
+			default:
+				if e := s.outStart(ctx, o); e != nil {
+					var x *Err
+					if err = e; !errors.As(e, &x) {
+						err = conflict(asText(e))
+					}
+				} else if o.SendAt == nil {
+					_, err = s.DB.Sys.Exec(ctx, "UPDATE outreach SET send_at=now() WHERE id=$1", o.ID)
+				}
+			}
+		case "pause":
+			err = set("status='paused'", "running", "scheduled")
+		case "stop":
+			if err = set("status='finished',finished_at=now()", "running", "scheduled", "paused"); err == nil {
+				_, err = s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='skipped',error='Stopped by your team.' WHERE outreach_id=$1 AND status='pending'", o.ID)
+			}
+		default:
+			err = notFound()
+		}
+		if err == nil {
+			s.audit(r, id, act, "outreach", o.ID, M{"name": o.Name})
+			s.changed("outreach", id.Company)
+		}
+		return nil, err
+	})
+	h("POST /api/outreach/{id}/copy", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+		o, err := mine(r, id)
+		if err != nil {
+			return nil, err
+		}
+		var n int64
+		err = s.tenant(r, id, func(tx pgx.Tx) error {
+			return tx.QueryRow(r.Context(), `INSERT INTO outreach(company_id,name,channel,kind,segment_id,everyone,content,repeat,from_hour,to_hour,weekdays,quiet_days,per_hour,test_share,test_hours,about,offset_n,offset_unit,offset_side,at_hour,yearly,created_by)
+				SELECT company_id,left('Copy of '||name,200),channel,kind,segment_id,everyone,content,repeat,from_hour,to_hour,weekdays,quiet_days,per_hour,test_share,test_hours,about,offset_n,offset_unit,offset_side,at_hour,yearly,$2 FROM outreach WHERE id=$1 RETURNING id`, o.ID, id.User).Scan(&n)
+		})
+		return M{"id": n}, err
+	})
+	// A test goes to one address at once, also from a draft.
+	h("POST /api/outreach/{id}/test", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+		o, err := mine(r, id)
+		if err != nil {
+			return nil, err
+		}
+		var in struct {
+			To      string `json:"to"`
+			Variant string `json:"variant"`
+		}
+		if err = body(r, &in); err != nil {
+			return nil, err
+		}
+		if err = s.outReady(r.Context(), o); err != nil {
+			return nil, err
+		}
+		if o.Channel == "email" {
+			if in.To, err = mail.Address(in.To); err != nil {
+				return nil, badField("to", "This is not an email address.")
+			}
+		} else if in.To = NormPhone(in.To, s.countryOf(r.Context(), id.Company)); len(in.To) < 7 || len(in.To) > 15 {
+			return nil, badField("to", "Enter a phone number with the country code.")
+		}
+		if !s.limits.ok("outtest:"+itoa(id.User), 20, 10*time.Minute) {
+			return nil, &Err{429, "slow_down", "That were many tests. Wait some minutes.", ""}
+		}
+		if in.Variant != "b" {
+			in.Variant = "a"
+		}
+		vars, _ := json.Marshal(map[string]string{"title": "Example", "date": time.Now().AddDate(0, 0, 1).Format("2 Jan 2006"), "time": "10:00", "amount": "100", "link": s.site(id.Company)})
+		var n int64
+		err = s.DB.Sys.QueryRow(r.Context(), "INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,variant,vars) VALUES($1,$2,(SELECT id FROM contacts WHERE company_id=$1 AND (phone_norm=$4 OR lower(email)=lower($4)) LIMIT 1),'test '||gen_random_uuid(),$4,$3,$5,$6) RETURNING id", id.Company, o.ID, id.Name, in.To, in.Variant, vars).Scan(&n)
+		return M{"id": n}, err
+	})
+	h("GET /api/outreach-people/{id}", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+		n, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		return db1(r.Context(), s, "SELECT status,error,choice,pressed FROM outreach_people WHERE id=$1 AND company_id=$2", n, id.Company)
+	})
+	h("POST /api/outreach-preview", "outreach.view", func(r *http.Request, id *Ident) (any, error) {
+		var in struct {
+			Content outContent `json:"content"`
+			Channel string     `json:"channel"`
+		}
+		if err := body(r, &in); err != nil {
+			return nil, err
+		}
+		o := &outreach{Company: id.Company, C: in.Content}
+		s.DB.Sys.QueryRow(r.Context(), "SELECT name FROM companies WHERE id=$1", id.Company).Scan(&o.CompanyName)
+		p := outPerson{Name: "Ayesha Khan", City: "Lahore", Email: "ayesha@example.com", Phone: "923001234567", Organization: "Example Ltd", Vars: map[string]string{"title": "Example", "date": time.Now().AddDate(0, 0, 1).Format("2 Jan 2006"), "time": "10:00", "amount": "100", "link": s.site(id.Company)}}
+		v := p.vars(o)
+		if in.Channel == "sms" {
+			t := flow.Fill(in.Content.Text, v)
+			return M{"text": t, "parts": smsParts(t)}, nil
+		}
+		page, _ := s.outHTML(r.Context(), o, v, 0, "", nil)
+		return M{"html": page, "subject": flow.Fill(in.Content.Subject, v)}, nil
+	})
+	h("GET /api/outreach-dates", "outreach.view", func(r *http.Request, id *Ident) (any, error) {
+		var rows json.RawMessage
+		err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
+			rows, err = db.List(r.Context(), tx, "SELECT 'field:'||key AS key,name FROM custom_fields WHERE entity='contacts' AND kind='date' ORDER BY position,id")
+			return
+		})
+		return M{"fields": rows}, err
+	})
+	h("POST /api/outreach/{id}/people", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+		o, err := mine(r, id)
+		if err != nil {
+			return nil, err
+		}
+		var in outOne
+		if err = body(r, &in); err != nil {
+			return nil, err
+		}
+		n, err := s.outAdd(r.Context(), id.Company, o.ID, in.Contact, in.To, in.Name, in.Vars)
+		return M{"id": n}, outErr(err)
+	})
+	// Everybody who wants no more messages by email or SMS.
+	h("GET /api/unsubscribed", "outreach.view", func(r *http.Request, id *Ident) (any, error) {
+		out := M{}
+		return out, s.tenant(r, id, func(tx pgx.Tx) (err error) {
+			q := "%" + strings.TrimSpace(r.URL.Query().Get("q")) + "%"
+			if out["rows"], err = db.List(r.Context(), tx, "SELECT id,name,email,phone_norm AS phone,email_off_at,sms_off_at FROM contacts WHERE (email_off_at IS NOT NULL OR sms_off_at IS NOT NULL) AND (name ILIKE $1 OR email ILIKE $1 OR phone_norm ILIKE $1) ORDER BY greatest(email_off_at,sms_off_at) DESC LIMIT 500", q); err != nil {
+				return
+			}
+			out["totals"], err = db.One(r.Context(), tx, "SELECT count(email_off_at) AS email,count(sms_off_at) AS sms,(SELECT count(*) FROM dnc) AS calls FROM contacts")
+			return
+		})
+	})
+	s.public("GET /e/{code}/dot.gif", func(w http.ResponseWriter, r *http.Request) error {
+		s.DB.Sys.Exec(r.Context(), "UPDATE outreach_people SET opened_at=coalesce(opened_at,now()) WHERE code=$1", r.PathValue("code"))
+		w.Header().Set("Content-Type", "image/gif")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(dot)
+		return nil
+	})
+	s.public("GET /e/{code}/{n}", s.outClick)
+	// for other systems
+	s.v1("POST /v1/campaigns/{id}/people", "outreach", func(r *http.Request, k *apiKey) (any, error) {
+		var in outOne
+		if err := body(r, &in); err != nil {
+			return nil, err
+		}
+		n, err := s.outAdd(r.Context(), k.Company, atoi(r.PathValue("id")), in.Contact, in.To, in.Name, in.Vars)
+		return M{"id": n}, outErr(err)
+	})
+	s.v1("GET /v1/campaigns", "outreach", func(r *http.Request, k *apiKey) (any, error) {
+		return s.v1List(r, k, "campaigns", "SELECT t.id,t.name,t.channel,t.kind,t.status,"+outStats+" FROM outreach t ORDER BY t.id DESC LIMIT 200")
+	})
+	s.v1("GET /v1/campaign-people/{id}", "outreach", func(r *http.Request, k *apiKey) (any, error) {
+		return s.v1One(r, k, "person", "SELECT id,outreach_id AS campaign_id,name,address,status,choice,pressed AS key,error,sent_at,opened_at,clicked_at,replied_at FROM outreach_people WHERE id=$1", atoi(r.PathValue("id")))
+	})
+	s.v1("POST /v1/sms", "outreach", func(r *http.Request, k *apiKey) (any, error) {
+		var in struct{ To, Text string }
+		if err := body(r, &in); err != nil {
+			return nil, err
+		}
+		n, err := s.sendSMS(r.Context(), outSMS{Company: k.Company, Phone: in.To, Text: in.Text, Source: "api"})
+		return M{"id": n, "parts": smsParts(in.Text)}, outErr(err)
+	})
+	s.v1("GET /v1/sms/{id}", "outreach", func(r *http.Request, k *apiKey) (any, error) {
+		return s.v1One(r, k, "text", "SELECT id,direction,phone,text,status,error,created_at,sent_at,delivered_at FROM sms WHERE id=$1", atoi(r.PathValue("id")))
+	})
+}
+
+type outOne struct {
+	To      string            `json:"to"`
+	Contact int64             `json:"contact_id"`
+	Name    string            `json:"name"`
+	Vars    map[string]string `json:"values"`
+}
+
+func outErr(err error) error {
+	var e *Err
+	if err == nil || errors.As(err, &e) {
+		return err
+	}
+	return conflict(asText(err))
+}

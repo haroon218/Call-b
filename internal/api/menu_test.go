@@ -22,6 +22,7 @@ func TestMenuFor(t *testing.T) {
 		{"robocall", "trunks", "Orders/Lines"}, {"robocall", "numbers", "Orders/Lines"}, {"robocall", "extensions", ""}, {"robocall", "calls", "Orders/Calls"}, {"robocall", "r-lines", "Orders/Reports"},
 		{"crm", "trunks", ""}, {"crm", "hours", "Settings/Company"}, {"crm", "payments", "Orders/Payments"}, {"meta", "chat-orders", "Messages/Selling in chats"}, {"meta ai", "chat-orders", "AI/Selling in chats"},
 		{"meta calls telephony flows", "wa-calls", "Messages/WhatsApp calls"}, {"meta", "wa-calls", ""}, {"reports", "calls", "Call centre/Live"},
+		{"outreach", "robo-calls", "Marketing/Campaigns"}, {"outreach", "trunks", "Marketing/Lines"}, {"outreach", "contacts", "Marketing/People"}, {"outreach crm", "contacts", "Sales/"}, {"outreach", "segments", "Marketing/Broadcasts"}, {"outreach", "broadcasts", ""},
 	} {
 		mods := map[string]bool{}
 		for _, m := range strings.Fields(c.mods) {

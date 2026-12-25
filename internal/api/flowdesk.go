@@ -165,6 +165,12 @@ func (s *Server) PayLink(ctx context.Context, company, contact int64, phone, nam
 	return s.payURL(p), nil
 }
 
+// SendSMS is for call flows and robo calls.
+func (s *Server) SendSMS(ctx context.Context, company, contact int64, phone, text, source string) error {
+	_, err := s.sendSMS(ctx, outSMS{Company: company, Phone: phone, Text: text, Source: source, Contact: contact})
+	return err
+}
+
 func (s *Server) FlowAction(ctx context.Context, company, contact int64, raw json.RawMessage, vars map[string]string) error {
 	var a action
 	if json.Unmarshal(raw, &a) != nil || !slices.Contains(automationActions, a.Type) {

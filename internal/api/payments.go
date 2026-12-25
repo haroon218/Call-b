@@ -234,7 +234,7 @@ func (s *Server) tryLink(ctx context.Context, m *payMethod, p *payment) (string,
 
 // lookAt asks the services about open links. Only one process asks about a link at a time.
 func (s *Server) lookAt(ctx context.Context, where string, args ...any) {
-	rows, err := s.DB.Sys.Query(ctx, `UPDATE payment_tries t SET looks=looks+1,look_at=now()+least(make_interval(secs=>20*power(1.35,least(looks,25))),interval '30 minutes') WHERE id IN (SELECT id FROM payment_tries WHERE state='open' AND `+where+` ORDER BY look_at LIMIT 40 FOR UPDATE SKIP LOCKED) RETURNING t.id,t.payment_id,t.method_id,t.external_id,t.until<now()`, args...)
+	rows, err := s.DB.Sys.Query(ctx, `UPDATE payment_tries t SET looks=looks+1,look_at=now()+least(make_interval(secs=>20*power(1.35,least(looks,25))),interval '30 minutes') WHERE id = ANY(ARRAY(SELECT id FROM payment_tries WHERE state='open' AND `+where+` ORDER BY look_at LIMIT 40 FOR UPDATE SKIP LOCKED)) RETURNING t.id,t.payment_id,t.method_id,t.external_id,t.until<now()`, args...)
 	if err != nil {
 		slog.Error("payments", "err", err)
 		return

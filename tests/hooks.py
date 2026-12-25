@@ -35,7 +35,7 @@ def t_woo_and_custom():
 def t_flow_builder():
     f = api("admin", "GET", "/r/flows"); fid = next(x["id"] for x in f["rows"] if x["name"] == "Main line"); g = api("admin", "GET", f"/r/flows/{fid}")["draft"]
     for x in [x for x in f["rows"] if x["name"] in ("Main line", "Sale announcement")]: assert not api("admin", "POST", "/flows/check", api("admin", "GET", f"/r/flows/{x['id']}")["draft"])["problems"], x["name"]
-    r = api("admin", "POST", "/flows/simulate", {"graph": g, "inputs": ["1"], "setup": {"open": "open"}}); assert r["wait"]["ports"] == ["after", "timeout", "full"], r
+    r = api("admin", "POST", "/flows/simulate", {"graph": g, "inputs": ["1"], "setup": {"open": "open"}}); assert r["wait"]["ports"] == ["after", "timeout", "full", "empty"], r
     r2 = api("admin", "POST", "/flows/simulate", {"graph": g, "inputs": [], "setup": {"open": "closed"}}); assert json.dumps(r) != json.dumps(r2)
     bad = json.loads(json.dumps(g)); bad["edges"] = bad["edges"][1:]; api("admin", "PATCH", f"/r/flows/{fid}", {"draft": bad}); assert api("admin", "POST", f"/flows/{fid}/publish")["problems"], "a broken flow must not go live"
     api("admin", "PATCH", f"/r/flows/{fid}", {"draft": g}); api("admin", "POST", f"/flows/{fid}/publish"); assert api("admin", "GET", f"/flows/{fid}/versions")

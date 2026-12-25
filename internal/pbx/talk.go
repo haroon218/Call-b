@@ -32,7 +32,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		return err
 	}
 	if moh == "" {
-		moh = "default"
+		moh = e.holdMusic(c.Company)
 	}
 	begin := time.Now()
 	c.publish()

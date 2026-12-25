@@ -243,6 +243,10 @@ func (x *simIO) WhatsApp(_ context.Context, _ int64, vars []string) error {
 	x.add("note", "Would send the template by WhatsApp"+map[bool]string{true: ": " + strings.Join(vars, ", ") + ".", false: "."}[len(vars) > 0])
 	return nil
 }
+func (x *simIO) SMS(_ context.Context, to, text string) error {
+	x.add("note", "Would send the SMS"+map[bool]string{true: " to " + to}[to != ""]+": "+text)
+	return nil
+}
 func (x *simIO) Order(_ context.Context, st string) error {
 	if t := map[string]string{"wish": "The caller said yes. Questions follow.", "address": "The caller would say a new address after a tone.", "offer_said": "The offer would be noted.", "offer_taken": "The product of the offer would be added to the order.", "offer_declined": "The offer would be noted as declined.", "link": "The customer would get the link to the order page."}[st]; t != "" {
 		x.add("note", t)

@@ -17,6 +17,10 @@ func (s *Server) changed(resource string, company int64) {
 		s.Hub.ToPerm(company, "", "changed", M{"res": "plan"})
 		return
 	}
+	if resource == "outreach" && s.Hub != nil { // the same event as for robo calls
+		s.Hub.ToPerm(company, "outreach.view", "outreach", M{})
+		return
+	}
 	if watched[resource] && s.Hub != nil {
 		s.Hub.ToPerm(company, resources[resource].View, "changed", M{"res": resource})
 	}
@@ -246,6 +250,9 @@ func (s *Server) routes() {
 	s.serviceRoutes()
 	s.paymentRoutes()
 	s.parcelRoutes()
+	s.smsRoutes()
+	s.outreachRoutes()
+	s.landingRoutes()
 	s.setupRoutes()
 	s.growthRoutes()
 	s.dialerRoutes()

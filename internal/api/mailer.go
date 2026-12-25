@@ -109,7 +109,7 @@ type outMail struct {
 	At               time.Time // not before
 	ID, After        string    // the number of this email and of the one it answers
 	Refs             []string
-	Ticket           int64
+	Ticket, Person   int64
 	HTML             string     // a ready page in place of the words
 	Attach           []mailData // files that belong to this email alone
 }
@@ -175,8 +175,8 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if m.Refs == nil {
 		m.Refs = []string{}
 	}
-	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0)) ON CONFLICT DO NOTHING`,
-		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket)
+	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id,person_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0),nullif($26::bigint,0)) ON CONFLICT DO NOTHING`,
+		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket, m.Person)
 	if err == nil {
 		select {
 		case s.mailWake <- struct{}{}:
@@ -221,7 +221,7 @@ type waitingMail struct {
 
 func (s *Server) mailTick(ctx context.Context) {
 	for {
-		rows, err := s.DB.Sys.Query(ctx, `UPDATE emails e SET attempts=attempts+1,next_attempt_at=now()+interval '5 minutes' WHERE id IN (SELECT id FROM emails WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED)
+		rows, err := s.DB.Sys.Query(ctx, `UPDATE emails e SET attempts=attempts+1,next_attempt_at=now()+interval '5 minutes' WHERE id = ANY(ARRAY(SELECT id FROM emails WHERE status='pending' AND next_attempt_at<=now() ORDER BY id LIMIT 20 FOR UPDATE SKIP LOCKED))
 			RETURNING id,coalesce(company_id,0),coalesce(account_id,0),kind,to_email,subject,body,button,link_enc,message_id,coalesce((SELECT name FROM companies c WHERE c.id=e.company_id),''),files,attempts,cc,from_name,reply_to,coalesce(contact_id,0),in_reply_to,refs,html,attached`)
 		if err != nil {
 			slog.Error("emails", "err", err)
@@ -647,6 +647,14 @@ func emailList(h *hook, key string) error {
 
 // mailProblem says what an email step still needs.
 func (a action) mailProblem() error {
+	switch {
+	case a.Type == "robo_call" && a.Outreach == 0:
+		return errors.New("choose what is sent")
+	case a.Type == "send_sms" && (strings.TrimSpace(a.Text) == "" || len(a.Text) > 5000):
+		return errors.New("write the text of the SMS")
+	case a.Type == "send_sms" && a.To == "address" && strings.TrimSpace(a.Address) == "":
+		return errors.New("enter the number that gets the SMS")
+	}
 	if a.Type != "send_email" {
 		return nil
 	}

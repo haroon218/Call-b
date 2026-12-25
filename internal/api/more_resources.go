@@ -11,7 +11,7 @@ import (
 
 var sharedName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,40}$`)
 
-var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "start_sequence", "send_email"}
+var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "start_sequence", "send_email", "send_sms", "robo_call"}
 
 func moreResources() {
 	define(&Resource{Name: "flows", Label: "Call flows", One: "call flow", Table: "flows", View: "flows.view", Edit: "flows.edit", Search: []string{"name", "description"}, Order: "t.name", Empty: "Draw what happens when someone calls.",

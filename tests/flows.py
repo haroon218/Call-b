@@ -43,7 +43,7 @@ def t_sim():
         assert "Closed." in said(sim(m, "1", at="2026-01-05T17:30")) and "Closed." in said(sim(m, "1", at="2026-01-06T10:30")), "the real hours count"
         assert "Closed." in said(sim(m, "1", at="2026-01-05T10:30", open="closed")) and "Open at" in said(sim(m, "1", at="2026-01-06T03:00", open="open")), "unless one says otherwise"
     finally: sql(f"UPDATE schedules SET weekly='{wk}' WHERE id={hrs}")
-    r = sim(m, "2"); assert r["wait"]["ports"] == ["after", "timeout", "full"], r
+    r = sim(m, "2"); assert r["wait"]["ports"] == ["after", "timeout", "full", "empty"], r
     r = sim(m, "2", "port:timeout"); assert any("call 923001234567 back" in s["text"] for s in r["steps"]) and not r["wait"], r["steps"]
     r = sim(m, "9", "timeout"); assert said(r).endswith("Closed.") and r["path"][-1] == "c:next", r
     r = sim(m, "leave", phone="+92 300 5550001"); assert r["path"] == ["start:next", ":left", "cb:next"] and "923005550001 back" in json.dumps(r["steps"]), r
@@ -76,7 +76,7 @@ def t_kept():
     x = api("admin", "POST", T + "/run", a("A", "b")); assert x["failed"] == 1 and x["tests"][0]["result"]["why"] == "Before: “Say or play”. Now: “Say or play”." or "Say or play" in x["tests"][0]["result"]["why"], x
     api("admin", "PATCH", f"/r/flows/{f}", {"draft": a("A", "b")}); x = api("admin", "POST", f"/flows/{f}/publish", {}); assert x["failed"] == 1 and x["version"] == 0 and sql(f"SELECT version FROM flows WHERE id={f}") == "1", x
     assert api("admin", "POST", f"/flows/{f}/publish", {"anyway": True})["version"] == 2
-    assert api("ayesha", "POST", T, {"name": "x", "path": ["a"]}, ok=False)[0] == 403 and api("admin@bluebird.test", "GET", T, ok=False)[0] == 403 and api("admin@bluebird.test", "DELETE", f"/flow-tests/{t}", ok=False)[0] == 403, "that company has no call flows"
+    assert api("ayesha", "POST", T, {"name": "x", "path": ["a"]}, ok=False)[0] == 403 and api("admin@bluebird.test", "GET", T, ok=False) == (200, []) and api("admin@bluebird.test", "DELETE", f"/flow-tests/{t}", ok=False)[0] == 404, "another company sees nothing of it"
     # who uses it, and nothing in use can go
     o = flow("Other", G([n("x", "goto", flow_id=f)], "start next x")); assert api("admin", "GET", f"/flows/{f}/uses") == [{"kind": "Call flow", "name": "T Other", "link": f"/flows/{o}"}]
     c, e = api("admin", "DELETE", f"/r/flows/{f}", ok=False); assert c == 409 and "T Other" in json.dumps(e), e

@@ -63,7 +63,7 @@ func (e *Engine) loadQueue(id int64) *Queue {
 	var welcome *int64
 	var message int64
 	var said string
-	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds,coalesce(else_ai_id,0),hear,tell_agent,next_level_seconds,pause_after_missed,same_agent_seconds,coalesce(message_audio_id,0),native_say FROM queues WHERE id=$1`, id).
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),(SELECT musiconhold FROM ast_queues a WHERE a.name=native_queue(queues.id,queues.strategy)),welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds,coalesce(else_ai_id,0),hear,tell_agent,next_level_seconds,pause_after_missed,same_agent_seconds,coalesce(message_audio_id,0),native_say FROM queues WHERE id=$1`, id).
 		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled, &q.WarnWaiting, &q.WarnSecs, &q.ElseAI, &q.Hear, &q.Tell, &q.NextLevel, &q.PauseAfter, &q.SameAgent, &message, &said)
 	if err != nil {
 		return nil

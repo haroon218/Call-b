@@ -358,7 +358,7 @@ func parseConds(raw string) ([]cond, error) {
 }
 
 func init() {
-	define(&Resource{Name: "custom_fields", Label: "Own fields", One: "field", Table: "custom_fields", Module: "crm", View: "contacts.view", Edit: "settings.edit", Order: "t.entity,t.position,t.id", Empty: "Add what your company needs to know, for example the size of a flat or the date a contract ends.",
+	define(&Resource{Name: "custom_fields", Label: "Own fields", One: "field", Table: "custom_fields", Module: "crm|outreach", View: "contacts.view", Edit: "settings.edit", Order: "t.entity,t.position,t.id", Empty: "Add what your company needs to know, for example the size of a flat or the date a contract ends.",
 		Fields: []Field{f("entity", "Belongs to", "enum").E(customEntities...).R().O().L(), f("name", "Name", "text").R().L(), f("kind", "Kind", "enum").E(customKinds...).D("text").R().O().L(), f("options", "Options", "tags").D([]string{}).When("kind=choice|choices"),
 			f("required", "Must be filled in", "bool").D(false).L(), f("in_list", "Show as a column in the list", "bool").D(false).L(), f("help", "Hint under the field", "text"), f("position", "Position", "int").D(0).L(), f("key", "Name in the API", "text").RO()},
 		Before: func(h *hook) error {

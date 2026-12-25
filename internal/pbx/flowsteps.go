@@ -24,6 +24,7 @@ type Office interface {
 	ContactVars(ctx context.Context, company, contact int64) map[string]string
 	SaveContact(ctx context.Context, company, contact int64, fields []flow.Save) error
 	PayLink(ctx context.Context, company, contact int64, phone, name string, amount float64, currency, about string, minutes int) (string, error)
+	SendSMS(ctx context.Context, company, contact int64, phone, text, source string) error
 	FlowAction(ctx context.Context, company, contact int64, action json.RawMessage, vars map[string]string) error
 }
 

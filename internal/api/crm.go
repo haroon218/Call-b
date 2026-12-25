@@ -127,6 +127,7 @@ func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
 			UNION ALL SELECT 'note',t.id,t.created_at,'','',t.body,(SELECT name FROM users u WHERE u.id=t.user_id),0 FROM notes t WHERE t.contact_id=$1
 			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,`+ticketRef+`||' '||t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tickets t WHERE t.merged_into IS NULL AND t.contact_id=$1
 			UNION ALL SELECT 'email',e.id,coalesce(e.sent_at,CASE WHEN e.status='pending' AND e.attempts=0 THEN e.next_attempt_at END,e.created_at),CASE WHEN e.status='pending' AND e.attempts=0 AND e.next_attempt_at>now() THEN 'waiting' ELSE e.status END,e.subject,left(e.body,600),coalesce((SELECT name FROM users u WHERE u.id=e.by_user_id),''),0 FROM emails e WHERE e.contact_id=$1 AND e.kind IN ('personal','bulk','automation','meeting') AND (e.user_id IS NULL)
+			UNION ALL SELECT 'sms',m.id,m.created_at,m.direction,m.status,m.text,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM sms m WHERE m.contact_id=$1
 			UNION ALL SELECT 'meeting',m.id,m.starts_at,m.kind,m.status,m.title,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM meetings m WHERE m.contact_id=$1
 			UNION ALL SELECT 'deal',d.id,d.created_at,(SELECT name FROM stages s WHERE s.id=d.stage_id),d.currency,d.title,(SELECT name FROM users u WHERE u.id=d.owner_id),d.amount FROM deals d WHERE d.contact_id=$1
 			UNION ALL SELECT 'task',t.id,coalesce(t.done_at,t.due_at,t.created_at),t.kind,CASE WHEN t.done_at IS NULL THEN 'open' ELSE 'done' END,t.title,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tasks t WHERE t.contact_id=$1
@@ -170,13 +171,13 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if _, err := tx.Exec(ctx, "UPDATE sequence_people SET status='stopped',why='Two contacts were joined',ended_at=now() WHERE contact_id=$1 AND status='active'", in.Drop); err != nil {
 			return err
 		}
-		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients"} {
+		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE contacts k SET email=coalesce(nullif(k.email,''),d.email), phone=coalesce(nullif(k.phone,''),d.phone), phone_norm=coalesce(nullif(k.phone_norm,''),d.phone_norm), organization=coalesce(nullif(k.organization,''),d.organization), city=coalesce(nullif(k.city,''),d.city), address=coalesce(nullif(k.address,''),d.address),
-			alt_phone=coalesce(nullif(k.alt_phone,''),nullif(d.phone,k.phone),''), score=greatest(k.score,d.score), custom=d.custom||k.custom, tags=ARRAY(SELECT DISTINCT unnest(k.tags||d.tags)) FROM contacts d WHERE k.id=$1 AND d.id=$2`, in.Keep, in.Drop); err != nil {
+			alt_phone=coalesce(nullif(k.alt_phone,''),nullif(d.phone,k.phone),''), score=greatest(k.score,d.score), marketing_off_at=coalesce(k.marketing_off_at,d.marketing_off_at), email_off_at=coalesce(k.email_off_at,d.email_off_at), sms_off_at=coalesce(k.sms_off_at,d.sms_off_at), custom=d.custom||k.custom, tags=ARRAY(SELECT DISTINCT unnest(k.tags||d.tags)) FROM contacts d WHERE k.id=$1 AND d.id=$2`, in.Keep, in.Drop); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM contacts WHERE id=$1", in.Drop)
@@ -527,6 +528,16 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 		case "queues":
 			list("rows", `SELECT q.id,q.name,q.sla_seconds,count(c.id) AS offered,count(c.connected_at) AS answered,count(c.id) FILTER (WHERE c.result='abandoned') AS abandoned,count(c.id) FILTER (WHERE c.connected_at IS NOT NULL AND c.wait_seconds<=q.sla_seconds) AS in_sla,coalesce(avg(c.wait_seconds) FILTER (WHERE c.connected_at IS NOT NULL),0)::int AS avg_wait,coalesce(max(c.wait_seconds),0) AS max_wait,coalesce(avg(c.talk_seconds) FILTER (WHERE c.connected_at IS NOT NULL),0)::int AS avg_talk
 				FROM queues q LEFT JOIN calls c ON c.queue_id=q.id AND c.queued_at IS NOT NULL AND`+window+"GROUP BY q.id ORDER BY 4 DESC", sp.from, sp.to)
+			queue, _ := strconv.ParseInt(r.URL.Query().Get("queue"), 10, 64)
+			steps := "(VALUES (1,0,10),(2,10,20),(3,20,30),(4,30,60),(5,60,120),(6,120,300),(7,300,1000000)) s(n,a,b)"
+			list("waits", "SELECT s.a,s.b,count(c.id) FILTER (WHERE c.connected_at IS NOT NULL) AS answered,count(c.id) FILTER (WHERE c.result='abandoned') AS lost FROM "+steps+" LEFT JOIN calls c ON c.queued_at IS NOT NULL AND c.wait_seconds>=s.a AND c.wait_seconds<s.b AND ($3::bigint=0 OR c.queue_id=$3) AND"+window+"GROUP BY s.n,s.a,s.b ORDER BY s.n", sp.from, sp.to, queue)
+			// Asterisk's own log knows what the calls do not: whose phone rang in vain, and how people left the queue
+			log := " l.at>=$1 AND l.at<$2 AND ($3::bigint=0 OR l.queue_id=$3) "
+			list("left", `SELECT CASE WHEN l.event IN ('CONNECT','ABANDON','EXITEMPTY') THEN l.event WHEN l.data4 IN ('callback','transferred','one agent','taken','timeout') THEN l.data4 WHEN l.event='EXITWITHTIMEOUT' THEN 'timeout' ELSE 'other' END AS name,count(*) AS n
+				FROM queue_log l WHERE l.event IN ('CONNECT','ABANDON','EXITEMPTY','EXITWITHTIMEOUT','WITHDRAW') AND`+log+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to, queue)
+			list("agents", `SELECT u.id,u.name,count(*) FILTER (WHERE l.event='CONNECT') AS answered,count(*) FILTER (WHERE l.event='RINGNOANSWER') AS missed,coalesce(round(avg(nullif(l.data3,'')::numeric) FILTER (WHERE l.event='CONNECT' AND l.data3 ~ '^[0-9]+$'),1),0) AS rang,
+				coalesce(round(avg(l.data2::numeric) FILTER (WHERE l.event LIKE 'COMPLETE%' AND l.data2 ~ '^[0-9]+$')),0)::int AS talk,count(*) FILTER (WHERE l.event='COMPLETEAGENT') AS ended
+				FROM queue_log l JOIN users u ON u.id=l.user_id WHERE`+log+"GROUP BY u.id HAVING count(*) FILTER (WHERE l.event IN ('CONNECT','RINGNOANSWER'))>0 ORDER BY 3 DESC", sp.from, sp.to, queue)
 		case "agents":
 			list("rows", `SELECT u.id,u.name,count(c.id) AS calls,count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound,coalesce(sum(c.talk_seconds),0) AS talk,coalesce(avg(c.talk_seconds),0)::int AS avg_talk,coalesce(sum(c.hold_seconds),0) AS hold,count(d.id) FILTER (WHERE d.kind='success') AS wins,
 				(SELECT round(avg(score),1) FROM qa_reviews x WHERE x.agent_id=u.id AND x.created_at>=$1 AND x.created_at<$2) AS qa,

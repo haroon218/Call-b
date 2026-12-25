@@ -12,7 +12,7 @@
 | Trunk registrations | `ps_registrations` | After reload (automatic when a trunk is saved) |
 | Transports | `ps_transports` | After an Asterisk restart (a PJSIP limit) |
 | Dialplan, RTP, CDR, CEL, AMD, PJSIP global | `ast_config_static` | After "Reload" |
-| Music on hold | `musiconhold`, `musiconhold_entry` | After "Reload" |
+| Music on hold | `musiconhold`, `musiconhold_entry` | At once, for the next call |
 | Queues, their agents and level rules | `ast_queues`, `ast_queue_members`, `ast_queue_rules` (views of `queues` and `queue_members`) | With the next caller, or at once when the panel saves (AMI) |
 | CDR, CEL, queue log, registered devices | `cdr`, `cel`, `queue_log`, `ps_contacts` | Written by Asterisk |
 
@@ -58,6 +58,16 @@ The AMI login may only do `system,reporting,agent`: no `Originate`, no `Command`
 | `QueueChangePriorityCaller` in 20.6 keeps a reference to the queue each time | A few bytes until the next restart. Update Asterisk when you can |
 | `Originate` over AMI can write files ([CVE-2024-42365](https://nvd.nist.gov/vuln/detail/CVE-2024-42365), fixed in 18.24.2, 20.9.2, 21.4.2) | The AMI login has no right to originate, and is reachable on 127.0.0.1 only |
 | ARI cannot steer `Queue()` ([5](https://community.asterisk.org/t/79157)) | The stand-in above |
+
+## Hold music
+- Every list of music on the page Hold music is a class of its own in `musiconhold`, named `m<id>`, with its files in order in `musiconhold_entry`. One of them is the main one of the company.
+- A queue can have its own list, or let callers hear the ringing tone. The native queue gets the class through `queues.musicclass`; a caller on hold keeps the music of the queue.
+- `moh show classes` lists classes from the database only while somebody hears them. That is normal for realtime. The log at verbose 3 shows which class a call gets; `tests/native.py music` checks it with real calls in the queue and on hold.
+
+## Robo calls
+- Campaigns under Marketing are dialled over ARI like confirmation calls and leave a fifth of the lines, at least one, for people. The limit for one hour counts every call that was started.
+- A key can save an answer, add a tag, send a text, connect a queue, say the text again, or put the number on the do-not-call list. A call can also run through a call flow.
+- An answering machine is recognised with `AMD`; the call hangs up and tries again later, or leaves a message after the tone.
 
 ## Passwords
 - Extensions: only the digest hash is in `ps_auths`. Browser phones get a new password at every sign-in.

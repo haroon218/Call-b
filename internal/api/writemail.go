@@ -50,7 +50,7 @@ func (s *Server) stopKey(contact int64) string {
 
 // stopLink is where a contact ends the automatic emails.
 func (s *Server) stopLink(kind string, contact int64) string {
-	if contact == 0 || kind != "automation" && kind != "bulk" {
+	if contact == 0 || kind != "automation" && kind != "bulk" && kind != "outreach" {
 		return ""
 	}
 	return fmt.Sprintf("%s/stop-emails/%d-%s", s.Cfg.PublicURL, contact, s.stopKey(contact))
@@ -362,6 +362,7 @@ func (s *Server) writeRoutes() {
 				if _, err := s.DB.Sys.Exec(r.Context(), "UPDATE contacts SET email_off_at=coalesce(email_off_at,now()) WHERE id=$1", atoi(n)); err != nil {
 					return err
 				}
+				s.DB.Sys.Exec(r.Context(), "UPDATE outreach_people SET stopped_at=coalesce(stopped_at,now()) WHERE contact_id=$1 AND id=(SELECT id FROM outreach_people WHERE contact_id=$1 AND ($2='' OR code=$2) AND address LIKE '%@%' ORDER BY id DESC LIMIT 1)", atoi(n), r.URL.Query().Get("c"))
 			}
 			h := w.Header()
 			h.Set("Content-Type", "text/html; charset=utf-8")

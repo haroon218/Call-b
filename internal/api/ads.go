@@ -810,7 +810,7 @@ func (s *Server) audienceSend(r *http.Request, id *Ident) (any, error) {
 
 // audienceTick sends new audiences, and once a day the changes of the groups behind them.
 func (s *Server) audienceTick(ctx context.Context) {
-	rows, err := s.DB.Sys.Query(ctx, "UPDATE ad_audiences SET state='sending' WHERE id IN (SELECT id FROM ad_audiences WHERE state IN ('new','waiting') OR (kind='group' AND daily AND state IN ('ready','small','filling') AND sent_at<now()-interval '1 day') ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED) RETURNING id")
+	rows, err := s.DB.Sys.Query(ctx, "UPDATE ad_audiences SET state='sending' WHERE id = ANY(ARRAY(SELECT id FROM ad_audiences WHERE state IN ('new','waiting') OR (kind='group' AND daily AND state IN ('ready','small','filling') AND sent_at<now()-interval '1 day') ORDER BY id LIMIT 5 FOR UPDATE SKIP LOCKED)) RETURNING id")
 	if err != nil {
 		return
 	}

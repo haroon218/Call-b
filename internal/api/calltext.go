@@ -350,7 +350,7 @@ func (s *Server) textTick(ctx context.Context) {
 		return
 	}
 	rows, err := s.DB.Sys.Query(ctx, `UPDATE call_texts t SET state=CASE WHEN t.heard THEN 'reading' ELSE 'hearing' END,next_at=now()+interval '40 minutes',tries=t.tries+1 FROM calls c
-		WHERE c.id=t.call_id AND t.id IN (SELECT x.id FROM call_texts x JOIN calls k ON k.id=x.call_id AND k.ended_at IS NOT NULL WHERE x.state IN ('waiting','hearing','reading') AND x.next_at<=now() AND NOT EXISTS (SELECT 1 FROM ai_calls a WHERE a.call_id=x.call_id AND a.ended_at IS NULL) ORDER BY x.next_at LIMIT $1 FOR UPDATE OF x SKIP LOCKED)
+		WHERE c.id=t.call_id AND t.id = ANY(ARRAY(SELECT x.id FROM call_texts x JOIN calls k ON k.id=x.call_id AND k.ended_at IS NOT NULL WHERE x.state IN ('waiting','hearing','reading') AND x.next_at<=now() AND NOT EXISTS (SELECT 1 FROM ai_calls a WHERE a.call_id=x.call_id AND a.ended_at IS NULL) ORDER BY x.next_at LIMIT $1 FOR UPDATE OF x SKIP LOCKED))
 		RETURNING t.id,t.company_id,t.call_id,t.heard,t.tries,t.asked_by,c.direction,c.queue_id,c.contact_id,c.agent_id,c.started_at`, free)
 	if err != nil {
 		slog.Error("call texts", "err", err)

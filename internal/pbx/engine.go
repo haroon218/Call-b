@@ -129,6 +129,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	go e.queueDayLoop()
 	go e.dialerLoop()
 	go e.orderLoop()
+	go e.roboLoop()
 	go e.callbackLoop()
 	go e.pushLoop()
 	go e.billingLoop()
@@ -399,6 +400,9 @@ func (e *Engine) Changed(resource string, company int64) {
 	switch resource {
 	case "companies":
 		e.cos.Clear()
+	case "hold_music", "audio_files":
+		e.syncMusic(company)
+		e.reloadQueues(company)
 	case "queues", "queue_members", "users", "extensions":
 		e.reloadQueues(company)
 		e.reloadAgents(company)
@@ -414,6 +418,20 @@ func (e *Engine) Changed(resource string, company int64) {
 		}
 	}
 	e.touch(company)
+}
+
+// syncMusic writes the hold music of a company where Asterisk reads its playlists.
+func (e *Engine) syncMusic(company int64) {
+	if _, err := e.DB.Sys.Exec(e.ctx, "SELECT hold_music_sync(id,$2) FROM hold_music WHERE company_id=$1", company, e.Cfg.SoundsDir); err != nil {
+		slog.Warn("hold music", "company", company, "err", err)
+	}
+}
+
+// holdMusic is what people hear who wait or are on hold outside a queue.
+func (e *Engine) holdMusic(company int64) string {
+	s := "default"
+	e.DB.Sys.QueryRow(e.ctx, "SELECT hold_class($1,NULL)", company).Scan(&s)
+	return s
 }
 
 func (e *Engine) Kick() {

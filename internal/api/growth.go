@@ -25,7 +25,7 @@ const recipientStats = `(SELECT json_build_object('total',count(*),'pending',cou
 	'read',count(*) FILTER (WHERE status IN ('read','replied')),'clicked',count(clicked_at),'replied',count(*) FILTER (WHERE status='replied'),'failed',count(*) FILTER (WHERE status='failed'),'skipped',count(*) FILTER (WHERE status='skipped')) FROM wa_recipients x WHERE x.%s=t.id) AS stats`
 
 func growthResources() {
-	define(&Resource{Name: "segments", Module: "meta", Label: "Customer groups", One: "customer group", Table: "segments", View: "meta.edit", Edit: "meta.edit", Search: []string{"name"}, Order: "t.name", Empty: "Describe a group once, for example people who bought twice. It stays up to date by itself.",
+	define(&Resource{Name: "segments", Module: "meta|outreach", Label: "Customer groups", One: "customer group", Table: "segments", View: "meta.edit|outreach.view", Edit: "meta.edit|outreach.edit", Search: []string{"name"}, Order: "t.name", Empty: "Describe a group once, for example people who bought twice. It stays up to date by itself.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("about", "What it is for", "text").L(), f("match", "People match", "enum").E("all", "any").D("all"), f("rules", "Rules", "json").D([]any{}), f("created_at", "Created", "ts").RO()},
 		Before: func(h *hook) error {
 			v, ok := h.Vals["rules"].(string)
@@ -48,20 +48,20 @@ func growthResources() {
 		Before: broadcastRules})
 	define(&Resource{Name: "wa_recipients", Module: "meta", Label: "Recipients", One: "recipient", Table: "wa_recipients", View: "meta.edit", Edit: "meta.edit", NoCreate: true, Search: []string{"name", "phone"}, Order: "t.id", Empty: "Add recipients from your contacts.",
 		Fields: []Field{f("broadcast_id", "Broadcast", "ref").To("wa_broadcasts").RO(), f("sequence_id", "Series", "ref").To("sequences").RO(), f("name", "Name", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("status", "Status", "enum").E("pending", "sent", "delivered", "read", "replied", "failed", "skipped").RO().L(), f("clicked_at", "Opened the link", "ts").RO().L(), f("error", "Problem", "text").RO().L()}})
-	define(&Resource{Name: "sequences", Module: "meta", Label: "Message series", One: "message series", Table: "sequences", View: "meta.edit", Edit: "meta.edit", Search: []string{"name"}, Order: "t.name", Empty: "Messages that follow each other by themselves, for example after a first order.",
+	define(&Resource{Name: "sequences", Module: "meta|outreach", Label: "Message series", One: "message series", Table: "sequences", View: "meta.edit|outreach.edit", Edit: "meta.edit|outreach.edit", Search: []string{"name"}, Order: "t.name", Empty: "Messages that follow each other by themselves, for example after a first order.",
 		Extra: fmt.Sprintf(recipientStats, "sequence_id") + `,(SELECT json_build_object('active',count(*) FILTER (WHERE status='active'),'done',count(*) FILTER (WHERE status='done'),'stopped',count(*) FILTER (WHERE status='stopped')) FROM sequence_people p WHERE p.sequence_id=t.id) AS people`,
-		Fields: []Field{f("name", "Name", "text").R().L(), f("account_id", "WhatsApp number", "ref").To("meta_accounts").R().L(), f("enabled", "On", "bool").D(false).L(), f("start_on", "Starts", "enum").E("hand", "event", "group").D("hand").L(), f("event", "Event", "text"), f("conditions", "Only if", "json").D([]any{}), f("segment_id", "Customer group", "ref").To("segments"),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("account_id", "WhatsApp number", "ref").To("meta_accounts").L(), f("enabled", "On", "bool").D(false).L(), f("start_on", "Starts", "enum").E("hand", "event", "group").D("hand").L(), f("event", "Event", "text"), f("conditions", "Only if", "json").D([]any{}), f("segment_id", "Customer group", "ref").To("segments"),
 			f("stop_on_reply", "Stop when they answer", "bool").D(true), f("stop_on_order", "Stop when they order", "bool").D(true), f("again_days", "Same person again after days", "int").D(0).B(0, 3650), f("from_hour", "Send from", "int").D(9).B(0, 23), f("to_hour", "Send until", "int").D(21).B(0, 24), f("steps", "Steps", "json").D([]any{}), f("created_at", "Created", "ts").RO()},
 		Before: sequenceRules})
-	define(&Resource{Name: "sequence_people", Module: "meta", Label: "People in series", One: "person", Table: "sequence_people", View: "meta.edit", Edit: "meta.edit", NoCreate: true, NoDelete: true, Order: "t.id DESC", Empty: "Nobody is in this series yet.",
+	define(&Resource{Name: "sequence_people", Module: "meta|outreach", Label: "People in series", One: "person", Table: "sequence_people", View: "meta.edit|outreach.edit", Edit: "meta.edit|outreach.edit", NoCreate: true, NoDelete: true, Order: "t.id DESC", Empty: "Nobody is in this series yet.",
 		Fields: []Field{f("sequence_id", "Series", "ref").To("sequences").RO(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("status", "Status", "enum").E("active", "done", "stopped").RO().L(), f("step", "Next step", "int").RO(), f("next_at", "Next", "ts").RO().L(), f("why", "Why it ended", "text").RO().L(), f("started_at", "Started", "ts").RO().L()}})
 }
 
 func (s *Server) growthRoutes() {
 	h := s.handle
-	h("GET /api/meta/segments", "meta.edit", s.segmentList)
-	h("POST /api/meta/segments/preview", "meta.edit", s.segmentPreview)
-	h("POST /api/meta/segments/{id}/tag", "meta.edit", s.segmentTag)
+	h("GET /api/segments", "meta.edit|outreach.view", s.segmentList)
+	h("POST /api/segments/preview", "meta.edit|outreach.view", s.segmentPreview)
+	h("POST /api/segments/{id}/tag", "meta.edit|outreach.edit", s.segmentTag)
 	h("POST /api/meta/broadcasts/{id}/recipients", "meta.edit", s.broadcastFill)
 	h("GET /api/meta/broadcasts/{id}/estimate", "meta.edit", s.broadcastEstimate)
 	h("POST /api/meta/broadcasts/{id}/again", "meta.edit", s.broadcastAgain)
@@ -195,19 +195,31 @@ func readSegment(ctx context.Context, tx pgx.Tx, id int64) (g segment, err error
 // People who can get an offer on WhatsApp: a number, no "no" to offers, not on the do-not-call list.
 const reachable = "length(k.phone_norm) BETWEEN 7 AND 15 AND k.marketing_off_at IS NULL AND NOT EXISTS (SELECT 1 FROM dnc d WHERE d.phone=k.phone_norm)"
 
-func (s *Server) segmentCount(ctx context.Context, tx pgx.Tx, g segment) (people, reach int, err error) {
+// segReach counts the people of a group, and how many can be reached in each way.
+type segReach struct {
+	People int `json:"people"`
+	Reach  int `json:"reach"`
+	Email  int `json:"email"`
+	SMS    int `json:"sms"`
+	Call   int `json:"call"`
+}
+
+func (s *Server) segmentCount(ctx context.Context, tx pgx.Tx, g segment) (n segReach, err error) {
 	where, args, err := segmentWhere(g.Match, g.Rules, 1)
 	if err != nil {
-		return 0, 0, err
+		return n, err
 	}
-	err = tx.QueryRow(ctx, "SELECT count(*),count(DISTINCT k.phone_norm) FILTER (WHERE "+reachable+") FROM contacts k WHERE "+where, args...).Scan(&people, &reach)
+	_, mails := addressOf("email")
+	_, texts := addressOf("sms")
+	_, calls := addressOf("call")
+	err = tx.QueryRow(ctx, "SELECT count(*),count(DISTINCT k.phone_norm) FILTER (WHERE "+reachable+"),count(DISTINCT lower(trim(k.email))) FILTER (WHERE "+mails+"),count(DISTINCT k.phone_norm) FILTER (WHERE "+texts+"),count(DISTINCT k.phone_norm) FILTER (WHERE "+calls+") FROM contacts k WHERE "+where, args...).Scan(&n.People, &n.Reach, &n.Email, &n.SMS, &n.Call)
 	return
 }
 
 func (s *Server) segmentList(r *http.Request, id *Ident) (any, error) {
 	out := []M{}
 	err := s.tenant(r, id, func(tx pgx.Tx) error {
-		rows, err := tx.Query(r.Context(), "SELECT id,name,match,rules,about,(SELECT count(*) FROM wa_broadcasts b WHERE b.segment_id=t.id),(SELECT count(*) FROM sequences q WHERE q.segment_id=t.id) FROM segments t ORDER BY name LIMIT 200")
+		rows, err := tx.Query(r.Context(), "SELECT id,name,match,rules,about,(SELECT count(*) FROM wa_broadcasts b WHERE b.segment_id=t.id),(SELECT count(*) FROM sequences q WHERE q.segment_id=t.id),(SELECT count(*) FROM outreach o WHERE o.segment_id=t.id) FROM segments t ORDER BY name LIMIT 200")
 		if err != nil {
 			return err
 		}
@@ -215,20 +227,21 @@ func (s *Server) segmentList(r *http.Request, id *Ident) (any, error) {
 			segment
 			about            string
 			broadcasts, uses int
+			camps            int
 		}
 		list, err := pgx.CollectRows(rows, func(x pgx.CollectableRow) (g row, err error) {
-			err = x.Scan(&g.ID, &g.Name, &g.Match, &g.Rules, &g.about, &g.broadcasts, &g.uses)
+			err = x.Scan(&g.ID, &g.Name, &g.Match, &g.Rules, &g.about, &g.broadcasts, &g.uses, &g.camps)
 			return
 		})
 		if err != nil {
 			return err
 		}
 		for _, g := range list {
-			n, reach, err := s.segmentCount(r.Context(), tx, g.segment)
+			n, err := s.segmentCount(r.Context(), tx, g.segment)
 			if err != nil {
 				return err
 			}
-			out = append(out, M{"id": g.ID, "name": g.Name, "about": g.about, "match": g.Match, "rules": g.Rules, "people": n, "reach": reach, "broadcasts": g.broadcasts, "sequences": g.uses})
+			out = append(out, M{"id": g.ID, "name": g.Name, "about": g.about, "match": g.Match, "rules": g.Rules, "people": n.People, "reach": n.Reach, "email": n.Email, "sms": n.SMS, "call": n.Call, "campaigns": g.camps, "broadcasts": g.broadcasts, "sequences": g.uses})
 		}
 		return nil
 	})
@@ -245,13 +258,13 @@ func (s *Server) segmentPreview(r *http.Request, id *Ident) (any, error) {
 	}
 	out := M{}
 	return out, s.tenant(r, id, func(tx pgx.Tx) error {
-		n, reach, err := s.segmentCount(r.Context(), tx, in)
+		n, err := s.segmentCount(r.Context(), tx, in)
 		if err != nil {
 			return err
 		}
 		where, args, _ := segmentWhere(in.Match, in.Rules, 1)
 		rows, err := db.List(r.Context(), tx, "SELECT k.id,k.name,k.phone,k.city,"+reachable+" AS reachable FROM contacts k WHERE "+where+" ORDER BY k.id DESC LIMIT 100", args...)
-		out["people"], out["reach"], out["rows"] = n, reach, rows
+		out["people"], out["reach"], out["email"], out["sms"], out["call"], out["rows"] = n.People, n.Reach, n.Email, n.SMS, n.Call, rows
 		return err
 	})
 }
@@ -772,6 +785,10 @@ func sequenceRules(h *hook) error {
 				return no("wait at most one year.")
 			case !slices.Contains([]string{"", "read", "unread", "clicked", "unclicked"}, x.Only):
 				return no("unknown condition.")
+			case (x.Type == "send_template" || x.Type == "text") && !h.ID.moduleOn("meta"):
+				return no("WhatsApp is not part of your plan.")
+			case (x.Type == "send_sms" || x.Type == "robo_call") && !h.ID.moduleOn(smsMod):
+				return no("SMS and robo calls are not part of your plan.")
 			case x.Type == "send_template" && x.Template == 0:
 				return no("choose a template.")
 			case x.mailProblem() != nil:
@@ -810,7 +827,7 @@ type sequence struct {
 	Zone                 string
 }
 
-const seqCols = "SELECT q.id,q.company_id,q.account_id,q.steps,q.again_days,q.conditions,q.from_hour,q.to_hour,c.timezone FROM sequences q JOIN companies c ON c.id=q.company_id AND c.status<>'suspended' WHERE q.enabled"
+const seqCols = "SELECT q.id,q.company_id,coalesce(q.account_id,0),q.steps,q.again_days,q.conditions,q.from_hour,q.to_hour,c.timezone FROM sequences q JOIN companies c ON c.id=q.company_id AND c.status<>'suspended' WHERE q.enabled"
 
 func (s *Server) sequencesOf(ctx context.Context, where string, args ...any) []sequence {
 	rows, err := s.DB.Sys.Query(ctx, seqCols+where, args...)
@@ -825,7 +842,7 @@ func (s *Server) sequencesOf(ctx context.Context, where string, args ...any) []s
 }
 
 // Nobody is in the same series twice at a time, and again only after the days that were set.
-const enrollSQL = ` AND k.phone_norm<>'' AND k.marketing_off_at IS NULL AND NOT EXISTS (SELECT 1 FROM sequence_people x WHERE x.sequence_id=$1 AND x.contact_id=k.id AND (x.status='active' OR $4::int=0 OR x.started_at>now()-make_interval(days=>$4::int)))`
+const enrollSQL = ` AND (k.phone_norm<>'' OR k.email<>'') AND k.marketing_off_at IS NULL AND NOT EXISTS (SELECT 1 FROM sequence_people x WHERE x.sequence_id=$1 AND x.contact_id=k.id AND (x.status='active' OR $4::int=0 OR x.started_at>now()-make_interval(days=>$4::int)))`
 
 func (s *Server) join(ctx context.Context, q sequence, contact int64, vars map[string]string) (bool, error) {
 	if len(q.Steps) == 0 {
@@ -851,7 +868,7 @@ func (s *Server) sequenceEvent(ctx context.Context, company, contact int64, even
 		s.DB.Sys.Exec(ctx, "UPDATE sequence_people p SET status='stopped',why=$3,ended_at=now() FROM sequences q WHERE q.id=p.sequence_id AND p.company_id=$1 AND p.contact_id=$2 AND p.status='active'"+where, company, contact, why)
 	}
 	switch event {
-	case "message.received":
+	case "message.received", "sms.received", "robo_call.answered":
 		stop(" AND q.stop_on_reply", "They answered")
 	case "chat.order", "order.confirmed", "deal.won":
 		stop(" AND q.stop_on_order", "They ordered")
@@ -955,7 +972,7 @@ type seqPerson struct {
 
 func (s *Server) sequenceTick(ctx context.Context) {
 	// A claimed person comes back after 5 minutes when the program stops in between.
-	rows, err := s.DB.Sys.Query(ctx, "UPDATE sequence_people SET next_at=now()+interval '5 minutes' WHERE id IN (SELECT p.id FROM sequence_people p JOIN sequences q ON q.id=p.sequence_id AND q.enabled JOIN companies c ON c.id=p.company_id AND c.status<>'suspended' WHERE p.status='active' AND p.next_at<=now() ORDER BY p.next_at LIMIT 60 FOR UPDATE OF p SKIP LOCKED) RETURNING id,sequence_id,contact_id,step,vars")
+	rows, err := s.DB.Sys.Query(ctx, "UPDATE sequence_people SET next_at=now()+interval '5 minutes' WHERE id = ANY(ARRAY(SELECT p.id FROM sequence_people p JOIN sequences q ON q.id=p.sequence_id AND q.enabled JOIN companies c ON c.id=p.company_id AND c.status<>'suspended' WHERE p.status='active' AND p.next_at<=now() ORDER BY p.next_at LIMIT 60 FOR UPDATE OF p SKIP LOCKED)) RETURNING id,sequence_id,contact_id,step,vars")
 	if err != nil {
 		slog.Error("series", "err", err)
 		return
@@ -1001,7 +1018,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		return
 	}
 	x := q.Steps[p.Step]
-	writes := x.Type == "send_template" || x.Type == "text"
+	writes := slices.Contains([]string{"send_template", "text", "send_sms", "send_email"}, x.Type)
 	if zone, err := time.LoadLocation(q.Zone); writes && err == nil && !openHours(time.Now().In(zone), q.From, q.To) {
 		later(10 * time.Minute)
 		return
@@ -1099,6 +1116,7 @@ func (s *Server) sequenceText(ctx context.Context, q *sequence, contact int64, t
 // Each sale counts for the last message, link or ad that reached the person in the 7 days before it.
 const salesFrom = `sales AS (SELECT y.*,t.kind,t.ref FROM ` + salesSQL + ` y LEFT JOIN LATERAL (
 	SELECT kind,ref FROM (SELECT CASE WHEN broadcast_id IS NULL THEN 'series' ELSE 'broadcast' END AS kind,coalesce(broadcast_id,sequence_id)::text AS ref,sent_at AS at FROM wa_recipients r WHERE r.contact_id=y.contact_id AND sent_at<=y.at AND sent_at>y.at-interval '7 days'
+		UNION ALL SELECT 'campaign',outreach_id::text,sent_at FROM outreach_people r WHERE r.contact_id=y.contact_id AND status IN ('sent','delivered','answered') AND sent_at<=y.at AND sent_at>y.at-interval '7 days'
 		UNION ALL SELECT 'link',link_id::text,link_at FROM conversations v WHERE v.contact_id=y.contact_id AND link_id IS NOT NULL AND link_at<=y.at AND link_at>y.at-interval '7 days'
 		UNION ALL SELECT 'ad',coalesce(nullif(context->'ad'->>'source_id',''),'?'),ad_at FROM conversations v WHERE v.contact_id=y.contact_id AND ad_at<=y.at AND ad_at>y.at-interval '7 days') z ORDER BY at DESC LIMIT 1) t ON true WHERE y.at>=$1 AND y.at<$2)`
 
@@ -1115,9 +1133,10 @@ func marketingReport(sp span, one, list query, grid func(cols, table, at, where 
 	list("series", grid("count(x.id) AS sent,count(x.read_at) AS read,count(x.replied_at) AS replied", "wa_recipients", "sent_at", ""), sp.from, sp.to, sp.tz)
 	list("rows", "WITH "+salesFrom+`, sold AS (SELECT kind,ref,count(*) AS orders,`+money("true")+` AS amount FROM sales WHERE kind IS NOT NULL GROUP BY 1,2),
 		went AS (SELECT CASE WHEN broadcast_id IS NULL THEN 'series' ELSE 'broadcast' END AS kind,coalesce(broadcast_id,sequence_id)::text AS ref,`+sums+` FROM wa_recipients WHERE `+in+` GROUP BY 1,2
+			UNION ALL SELECT 'campaign',outreach_id::text,count(sent_at),count(*) FILTER (WHERE status IN ('delivered','answered')),count(opened_at),count(clicked_at),count(replied_at) FROM outreach_people WHERE sent_at>=$1 AND sent_at<$2 AND turn NOT LIKE 'test%' GROUP BY 2
 			UNION ALL SELECT 'link',link_id::text,count(*),count(*),count(*),count(*),count(*) FROM conversations WHERE link_id IS NOT NULL AND link_at>=$1 AND link_at<$2 GROUP BY 2
 			UNION ALL SELECT 'ad',coalesce(nullif(context->'ad'->>'source_id',''),'?'),count(*),count(*),count(*),count(*),count(*) FROM conversations WHERE ad_at>=$1 AND ad_at<$2 GROUP BY 2)
-		SELECT kind,ref,CASE kind WHEN 'broadcast' THEN (SELECT name FROM wa_broadcasts WHERE id::text=ref) WHEN 'series' THEN (SELECT name FROM sequences WHERE id::text=ref) WHEN 'link' THEN (SELECT name FROM short_links WHERE id::text=ref) ELSE coalesce((SELECT nullif(context->'ad'->>'headline','') FROM conversations v WHERE v.context->'ad'->>'source_id'=ref LIMIT 1),'Ad '||ref) END AS name,
+		SELECT kind,ref,CASE kind WHEN 'broadcast' THEN (SELECT name FROM wa_broadcasts WHERE id::text=ref) WHEN 'series' THEN (SELECT name FROM sequences WHERE id::text=ref) WHEN 'campaign' THEN (SELECT name FROM outreach WHERE id::text=ref) WHEN 'link' THEN (SELECT name FROM short_links WHERE id::text=ref) ELSE coalesce((SELECT nullif(context->'ad'->>'headline','') FROM conversations v WHERE v.context->'ad'->>'source_id'=ref LIMIT 1),'Ad '||ref) END AS name,
 		coalesce(sent,0) AS people,coalesce(delivered,0) AS delivered,coalesce(read,0) AS read,coalesce(clicked,0) AS clicked,coalesce(replied,0) AS replied,coalesce(orders,0) AS orders,coalesce(amount,0) AS amount FROM went FULL JOIN sold USING (kind,ref) ORDER BY amount DESC,people DESC LIMIT 100`, sp.from, sp.to, sp.cur)
 	list("hours", "SELECT extract(hour FROM sent_at AT TIME ZONE $3)::int AS hour,count(*) AS tries,count(read_at) FILTER (WHERE read_at<sent_at+interval '3 hours') AS people FROM wa_recipients WHERE "+in+" GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
 	list("problems", "SELECT error AS name,count(*) AS n FROM wa_recipients WHERE status IN ('failed','skipped') AND error<>'' AND updated_at>=$1 AND updated_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 8", sp.from, sp.to)

@@ -73,6 +73,8 @@ func (c *Call) module() string {
 	switch {
 	case c.Source == "order" || c.Source == "code":
 		return "orders"
+	case c.Source == "robo":
+		return "robo"
 	case c.Source == "campaign" || c.Campaign != 0:
 		return "dialer"
 	}
@@ -163,7 +165,7 @@ func (e *Engine) quote(company, client, trunk int64, mod, dir, number string) (*
 		deck = own
 	case mod == "orders" && orders != nil:
 		deck = orders
-	case mod == "dialer" && dialer != nil:
+	case (mod == "dialer" || mod == "robo") && dialer != nil:
 		deck = dialer
 	}
 	if deck != nil {

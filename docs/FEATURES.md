@@ -35,6 +35,9 @@ Added in the third round:
 | Click to call wherever a number is shown, only if the company and the person may call | HubSpot, Zoho | ✅ |
 | Each module works alone, for example a company that only wants the CRM | own idea | ✅ |
 
+### Hold music and queue report
+Lists of music with several files in order, one main list, an own list or the ringing tone for each queue. The queue report shows for each queue and hour who waited how long, who gave up at which place, answers within each time step, and transfers.
+
 ## Billing
 
 - A price list for each provider (cost) and for companies (price), by the first digits of the number, incoming and outgoing. CSV import.
@@ -140,6 +143,23 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Other systems | API for messages, contacts, posts, knowledge, AI answers and 13 lists; subscriptions to events; live addresses for Google Sheets, Excel and Power BI; Slack, Discord and Teams; guide and OpenAPI file | ✅ |
 | Alone | A plan with only messages, AI and CRM; no page about calls is shown | ✅ |
 | Social | Mentions and tags on Instagram, reviews on Facebook | not built |
+
+## Email, SMS and robo calls
+A module of its own, called `outreach`. It works without the CRM, without Meta and without the call centre; robo calls then use its own lines.
+
+| Part | Feature |
+|---|---|
+| Email campaigns | Editor with parts and live preview, values of the contact, test of two subjects, opened, clicked, unsubscribed, orders within 7 days, unsubscribe with one click |
+| SMS campaigns | Short links that count, parts and price before sending, reports of arrival, answers of customers in the contact, STOP and START |
+| Robo calls | A text, a recording or a call flow; keys for yes, no, agent, text, again and never again; answering machines; more tries; a queue for people who want to talk |
+| For all of them | Customer group or everybody, planned, every day, week or month, hours, days, at most so many in an hour, nobody twice within some days, a test to yourself, pause, change, copy |
+| Reminders | Before or after a meeting, booking, payment, quote, deal, or any own date of the contact, also every year; by email, SMS or call. Nothing goes out for a meeting that has begun |
+| On demand | An automation, a message series, a call flow or your own system starts a campaign for one person: `POST /v1/campaigns/{id}/people`; `POST /v1/sms` sends one text. Whoever said no is refused |
+| Landing pages | Big start, reasons, questions, pictures, customer voices and a website form; visits, entries and the campaign they came from |
+| SMS services | Twilio, Vonage, Plivo, Telnyx and MessageBird need only their keys; any other service is described in the panel. The platform can offer its own service and charge each part from the balance |
+| Reports | Email, SMS and robo calls, each with its own page, Excel, CSV and by email |
+
+SMS services were tried with a stand-in that answers like them, not with real accounts.
 
 ## Connections and platform
 | Feature | Status |

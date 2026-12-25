@@ -28,7 +28,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err := CreateSuper(ctx, d, "Platform Admin", "super@switchyard.test", password); err != nil {
 		return err
 	}
-	if _, err := d.Sys.Exec(ctx, "INSERT INTO plans(name,price_month,max_users,max_channels,modules) VALUES('Starter',49,5,5,'{crm,calls,telephony,reports}'),('Social and messages',99,15,5,'{crm,meta,ai}'),('Growth',199,25,30,'{crm,calls,telephony,flows,dialer,reports}'),('Everything',499,100,100,$1)", AllModules()); err != nil {
+	if _, err := d.Sys.Exec(ctx, "INSERT INTO plans(name,price_month,max_users,max_channels,modules) VALUES('Starter',49,5,5,'{crm,calls,telephony,reports}'),('Social and messages',99,15,5,'{crm,meta,outreach,ai}'),('Growth',199,25,30,'{crm,calls,telephony,flows,dialer,reports}'),('Everything',499,100,100,$1)", AllModules()); err != nil {
 		return err
 	}
 	var plan int64
@@ -256,6 +256,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 			run("INSERT INTO orders(company_id,store_id,external_id,number,customer_name,phone,amount,currency,items,status,attempts,contact_id,decided_at,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'PKR',$8,$9,1,$10,CASE WHEN $9 IN ('confirmed','cancelled') THEN now()-make_interval(hours=>$11) END,now()-make_interval(hours=>$11))", co, store, fmt.Sprint(880000+i), fmt.Sprint(1001+i), names[i], fmt.Sprintf("92300555%04d", 1000+i), 2500+rnd.IntN(40)*500, js([]M{{"name": what[i%len(what)], "qty": 1 + i%3}}), st, cs[i], i*9+2)
 		}
 		seedOrders(run, ins, co, store)
+		seedOutreach(run, ins, co, sales, users[0], box.Seal("Authorization: Bearer sms-key"), cfg.AllowPrivateHTTP)
 		if cfg.AllowPrivateHTTP { // the development stack has a stand-in for Meta, so the inbox can be tried
 			tok, sec := box.Seal("dev-token"), box.Seal("dev-app-secret")
 			wa := ins("INSERT INTO meta_accounts(company_id,channel,name,external_id,waba_id,token_enc,app_secret_enc) VALUES($1,'whatsapp','Northwind WhatsApp','1000001','2000001',$2,$3)", co, tok, sec)
