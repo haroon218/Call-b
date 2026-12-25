@@ -153,7 +153,7 @@ func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
 		if out["queues"], err = db.List(ctx, tx, "SELECT q.id,q.name,q.number,q.script,q.wrapup_seconds,m.id IS NOT NULL AS member,coalesce(m.signed_in,false) AS signed_in FROM queues q LEFT JOIN queue_members m ON m.queue_id=q.id AND m.user_id=$1 WHERE (m.id IS NOT NULL OR q.open_join) AND q.enabled ORDER BY q.name", id.User); err != nil {
 			return
 		}
-		if out["campaigns"], err = db.List(ctx, tx, "SELECT c.id,c.name,c.mode,c.script FROM campaigns c WHERE c.status='running' AND c.mode<>'broadcast' AND (c.queue_id IS NULL OR EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=c.queue_id AND m.user_id=$1)) ORDER BY c.name", id.User); err != nil {
+		if out["campaigns"], err = db.List(ctx, tx, "SELECT c.id,c.name,c.mode,c.script,(SELECT json_object_agg(l.id,l.script) FROM dial_lists l WHERE l.campaign_id=c.id AND l.script<>'') AS scripts FROM campaigns c WHERE c.status='running' AND c.mode<>'broadcast' AND (c.queue_id IS NULL OR EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=c.queue_id AND m.user_id=$1)) ORDER BY c.name", id.User); err != nil {
 			return
 		}
 		out["recent"], err = db.List(ctx, tx, `SELECT c.id,c.direction,c.from_number,c.to_number,c.result,c.started_at,c.talk_seconds,c.contact_id,coalesce(k.name,(SELECT nullif(v.peer_name,'') FROM conversations v WHERE v.id=c.conversation_id)) AS name,c.via,c.conversation_id,c.disposition_id FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.agent_id=$1 AND c.ended_at IS NOT NULL ORDER BY c.id DESC LIMIT 15`, id.User)
@@ -338,9 +338,9 @@ func (s *Server) wrapup(r *http.Request, id *Ident) (any, error) {
 		if (agent == nil || *agent != id.User) && !id.Can("floor.control") {
 			return &Err{403, "forbidden", "This is not your call.", ""}
 		}
-		kind := ""
+		kind, again := "", 0
 		if in.Disposition != nil {
-			if err := tx.QueryRow(ctx, "SELECT kind FROM dispositions WHERE id=$1", *in.Disposition).Scan(&kind); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT kind,again_minutes FROM dispositions WHERE id=$1", *in.Disposition).Scan(&kind, &again); err != nil {
 				return badField("disposition_id", "Choose an outcome from the list.")
 			}
 		}
@@ -354,7 +354,7 @@ func (s *Server) wrapup(r *http.Request, id *Ident) (any, error) {
 				if _, err := tx.Exec(ctx, "INSERT INTO dnc(company_id,phone,reason) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id.Company, phone, "Asked on call "+strconv.FormatInt(call, 10)); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, "UPDATE campaign_contacts SET status='dnc', result='do not call' WHERE phone=$1 AND status IN ('pending','dialing')", phone); err != nil {
+				if _, err := tx.Exec(ctx, "UPDATE campaign_contacts SET status='dnc', result='do not call' WHERE (phone=$1 OR $1=ANY(alts) OR last_call_id=$2) AND status IN ('pending','dialing','done')", phone, call); err != nil {
 					return err
 				}
 			}
@@ -367,9 +367,14 @@ func (s *Server) wrapup(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 			if campaign != nil {
-				if _, err = tx.Exec(ctx, "UPDATE campaign_contacts SET status='pending', next_attempt_at=$3, attempts=greatest(attempts-1,0), result='callback' WHERE campaign_id=$1 AND last_call_id=$2", *campaign, call, at); err != nil {
+				if _, err = tx.Exec(ctx, "UPDATE campaign_contacts SET status='pending', next_attempt_at=$3, attempts=greatest(attempts-1,0), result='callback', waits='' WHERE campaign_id=$1 AND last_call_id=$2", *campaign, call, at); err != nil {
 					return err
 				}
+			}
+		}
+		if campaign != nil && again > 0 && kind != "dnc" && kind != "callback" { // the same person once more, some day
+			if _, err := tx.Exec(ctx, "UPDATE campaign_contacts x SET status=CASE WHEN x.attempts>=c.max_attempts THEN 'failed' ELSE 'pending' END, next_attempt_at=now()+make_interval(mins=>$3), waits='' FROM campaigns c WHERE c.id=x.campaign_id AND x.campaign_id=$1 AND x.last_call_id=$2 AND x.status IN ('done','dialing')", *campaign, call, again); err != nil {
+				return err
 			}
 		}
 		if contact != nil && in.Notes != "" && in.Done {

@@ -287,9 +287,7 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 		return
 	}
 	c.Campaign, c.Order = atoi(hdr("X-Campaign")), atoi(hdr("X-Order"))
-	if entry := atoi(hdr("X-List-Entry")); entry != 0 {
-		e.attachPreview(c, entry, x.User)
-	}
+	e.attachPreview(c, x.User)
 	e.matchContact(c)
 	e.setBusy(x.User, c.ID, true)
 	c.setStatus(e, "dialing")
@@ -805,6 +803,7 @@ type outbound struct {
 	caller          string
 	ring            int
 	campaign, order int64
+	lead, list      int64
 	client          int64
 	contact         int64
 	vars            map[string]string
@@ -823,11 +822,14 @@ func (e *Engine) dialCustomer(o outbound) (*Call, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Campaign, c.Order, c.Client = o.campaign, o.order, o.client
+	c.Campaign, c.Order, c.Client, c.List = o.campaign, o.order, o.client, o.list
 	for k, v := range o.vars {
 		c.Vars[k] = v
 	}
-	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET campaign_id=nullif($2,0), order_id=nullif($3,0), contact_id=nullif($4,0) WHERE id=$1", c.ID, o.campaign, o.order, o.contact)
+	if o.lead != 0 {
+		c.facts = listed(o.vars)
+	}
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET campaign_id=nullif($2,0), order_id=nullif($3,0), contact_id=nullif($4,0), lead_id=nullif($5,0), list_id=nullif($6,0) WHERE id=$1", c.ID, o.campaign, o.order, o.contact, o.lead, o.list)
 	if o.contact != 0 {
 		c.contact, c.name = o.contact, o.vars["name"]
 	} else {

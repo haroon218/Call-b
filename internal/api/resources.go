@@ -316,7 +316,7 @@ func init() {
 			return err
 		}})
 	define(&Resource{Name: "dispositions", Label: "Call outcomes", One: "outcome", Table: "dispositions", View: "", Edit: "settings.edit", Order: "t.position,t.id", Empty: "Add the outcomes agents can choose after a call.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Meaning", "enum").E("success", "neutral", "failure", "callback", "dnc").D("neutral").L().H("“callback” schedules another call. “dnc” adds the number to the do-not-call list."), f("position", "Position", "int").D(0).L()}})
+		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Meaning", "enum").E("success", "neutral", "failure", "callback", "dnc").D("neutral").L().H("“callback” schedules another call. “dnc” adds the number to the do-not-call list."), f("again_minutes", "In a campaign, call again after (minutes)", "int").D(0).B(0, 525600).L().H("0: the person is finished. For example 10080 for one week later."), f("position", "Position", "int").D(0).L()}})
 	define(&Resource{Name: "break_reasons", Label: "Break reasons", One: "break reason", Table: "break_reasons", View: "", Edit: "settings.edit", Order: "t.id", Empty: "Add reasons agents can pick when they take a break.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("max_minutes", "Minutes allowed", "int").D(15).B(1, 480).L(), f("paid", "Paid", "bool").D(true).L()}})
 
@@ -511,30 +511,7 @@ func init() {
 		Fields: []Field{f("phone", "Phone", "phone").R().O().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("queue_id", "Queue", "ref").To("queues").L().H("The system calls as soon as an agent of this queue is free."), f("user_id", "Person", "ref").To("users").L().H("This person gets a reminder and calls."), f("due_at", "When", "ts").L(), f("note", "Note", "text").L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("done_at", "Called at", "ts").RO()},
 		Before: callbackBefore})
 
-	// ── dialer ──
-	define(&Resource{Name: "campaigns", Label: "Campaigns", One: "campaign", Table: "campaigns", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"name"}, Empty: "Create a campaign, load a list and start dialing.",
-		Extra: `(SELECT json_build_object('total',count(*),'pending',count(*) FILTER (WHERE x.status='pending'),'dialing',count(*) FILTER (WHERE x.status='dialing'),'done',count(*) FILTER (WHERE x.status='done'),'failed',count(*) FILTER (WHERE x.status IN ('failed','dnc'))) FROM campaign_contacts x WHERE x.campaign_id=t.id) AS stats`,
-		Fields: []Field{f("name", "Name", "text").R().L(), f("mode", "Dialing", "enum").E("preview", "progressive", "power", "predictive", "broadcast").D("progressive").L().H("preview: agent looks first, then dials. progressive: one call per free agent. power: fixed ratio. predictive: adjusts itself under the abandon limit. broadcast: plays a call flow, no agent."),
-			f("status", "Status", "enum").E("draft", "running", "paused", "finished").RO().L(), f("queue_id", "Agents from queue", "ref").To("queues").When("mode=preview|progressive|power|predictive"), f("flow_id", "Call flow", "ref").To("flows").When("mode=broadcast"),
-			f("caller_id", "Caller ID", "phone"), f("dial_ratio", "Calls per free agent", "num").D(1.5).B(1, 10).When("mode=power|predictive"), f("abandon_cap", "Abandon limit (%)", "num").D(3).B(0.1, 20).When("mode=predictive"), f("max_channels", "Most calls at once", "int").D(5).B(1, 500),
-			f("ring_seconds", "Ring for (seconds)", "int").D(25).B(10, 90), f("max_attempts", "Tries per number", "int").D(3).B(1, 20), f("retry_minutes", "Wait between tries (minutes)", "int").D(60).B(1, 20160), f("window_start", "Call from", "time").D("09:00"), f("window_end", "Call until", "time").D("20:00"),
-			f("days", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6}).H("1 is Monday, 7 is Sunday."), f("timezone", "Time zone", "text").D("UTC"), f("amd", "Hang up on answering machines", "bool").D(false), f("abandon_audio_id", "Message when no agent is free", "ref").To("audio_files"), f("script", "Agent script", "long")},
-		Before: func(h *hook) error {
-			if h.New {
-				if h.str("mode") == "broadcast" && h.str("flow_id") == "" {
-					return badField("flow_id", "A broadcast needs a call flow to play.")
-				}
-				if h.str("mode") != "broadcast" && h.str("queue_id") == "" {
-					return badField("queue_id", "Choose the queue whose agents take these calls.")
-				}
-			}
-			if !provision.ValidNumber(h.str("caller_id")) {
-				return badField("caller_id", "Enter digits only, with an optional +.")
-			}
-			return validTZ(h)
-		}})
-	define(&Resource{Name: "campaign_contacts", Label: "List", One: "entry", Table: "campaign_contacts", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"name", "phone"}, Order: "t.id", NoCreate: true, Empty: "Import a list to fill this campaign.",
-		Fields: []Field{f("campaign_id", "Campaign", "ref").To("campaigns").RO(), f("name", "Name", "text").L(), f("phone", "Phone", "phone").RO().L(), f("status", "Status", "enum").E("pending", "dialing", "done", "failed", "dnc").RO().L(), f("result", "Last result", "text").RO().L(), f("attempts", "Tries", "int").RO().L(), f("next_attempt_at", "Next try", "ts").RO().L(), f("data", "Extra fields", "json").RO()}})
+	// ── dialer: see dialer.go ──
 	define(&Resource{Name: "dnc", Label: "Do not call", One: "number", Table: "dnc", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"phone"}, Empty: "Numbers here are never dialed by campaigns or robo calls.",
 		Fields: []Field{f("phone", "Phone", "phone").R().L(), f("reason", "Reason", "text").L(), f("created_at", "Added", "ts").RO().L()},
 		Before: func(h *hook) error {
@@ -733,6 +710,7 @@ func init() {
 	adsResources()
 	openResources()
 	phoneResources()
+	dialerResources()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)

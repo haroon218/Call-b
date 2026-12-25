@@ -214,8 +214,6 @@ func moreResources() {
 	// Columns added after the first version of a table.
 	add := func(res string, fs ...Field) { resources[res].Fields = append(resources[res].Fields, fs...) }
 	add("contacts", f("score", "Score", "int").D(0).B(-1000, 1000).L())
-	add("campaigns", f("recycle", "Wait by result (minutes)", "json").D(map[string]any{}).H("For example busy after 10, no_answer after 120."), f("machine_audio_id", "Message for answering machines", "ref").To("audio_files").When("amd=true"), f("local_presence", "Use the caller ID closest to the customer's number", "bool").D(false),
-		f("agent_wait_seconds", "Wait for an agent (seconds)", "int").D(10).B(1, 60).When("mode=progressive|power|predictive").H("Then the person hears that nobody is free. The United States ask for 2 seconds: agents must answer at once."))
 	add("robocall_templates", f("wa_template_id", "WhatsApp when nobody answers", "ref").To("wa_templates"))
 	resources["deals"].Done = func(h *hook) error {
 		if h.Vals["stage_id"] == nil {

@@ -53,6 +53,8 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 		extra = "t.language||' · '||t.status"
 	case "campaigns":
 		extra = "t.mode"
+	case "dial_lists":
+		extra = "(SELECT c.name FROM campaigns c WHERE c.id=t.campaign_id)"
 	case "rate_decks":
 		extra = "t.kind||' · '||t.currency"
 	case "ring_groups":
@@ -307,14 +309,18 @@ func owner(id *Ident) any {
 
 func importBody(r *http.Request) (*importReq, error) {
 	in := &importReq{}
+	return in, bigBody(r, in)
+}
+
+func bigBody(r *http.Request, in any) error {
 	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 20<<20))
 	if err != nil {
-		return nil, badField("csv", "The file is too large. Use at most 20 MB.")
+		return badField("csv", "The file is too large. Use at most 20 MB.")
 	}
 	if json.Unmarshal(b, in) != nil {
-		return nil, bad("The request is not valid JSON.")
+		return bad("The request is not valid JSON.")
 	}
-	return in, nil
+	return nil
 }
 
 func csvSafe(v string) string { // stops spreadsheet programs from running cells as formulas
@@ -381,7 +387,7 @@ func (s *Server) campaignAct(r *http.Request, id *Ident) (any, error) {
 		switch act {
 		case "start":
 			var c int
-			tx.QueryRow(ctx, "SELECT count(*) FROM campaign_contacts WHERE campaign_id=$1 AND status IN ('pending','dialing')", n).Scan(&c)
+			tx.QueryRow(ctx, "SELECT (SELECT count(*) FROM campaign_contacts WHERE campaign_id=$1 AND status IN ('pending','dialing'))+(SELECT keep_open::int FROM campaigns WHERE id=$1)", n).Scan(&c)
 			if c == 0 {
 				return conflict("There is nobody left to call. Import a list or reset the results first.")
 			}
@@ -391,7 +397,7 @@ func (s *Server) campaignAct(r *http.Request, id *Ident) (any, error) {
 			_, err := tx.Exec(ctx, "UPDATE campaigns SET status='paused' WHERE id=$1 AND status='running'", n)
 			return err
 		case "reset":
-			_, err := tx.Exec(ctx, "UPDATE campaign_contacts SET status='pending', attempts=0, next_attempt_at=now(), locked_by=NULL WHERE campaign_id=$1 AND status IN ('failed','pending')", n)
+			_, err := tx.Exec(ctx, "UPDATE campaign_contacts SET "+leadAgain+" WHERE campaign_id=$1 AND status IN ('failed','pending')", n)
 			return err
 		}
 		return notFound()
@@ -401,89 +407,6 @@ func (s *Server) campaignAct(r *http.Request, id *Ident) (any, error) {
 		s.Hub.ToPerm(id.Company, "agent.use", "campaign", M{"id": n})
 	}
 	return nil, err
-}
-
-func (s *Server) campaignImport(r *http.Request, id *Ident) (any, error) {
-	n, err := pathID(r, "id")
-	if err != nil {
-		return nil, err
-	}
-	in, err := importBody(r)
-	if err != nil {
-		return nil, err
-	}
-	cc := s.countryOf(r.Context(), id.Company)
-	added, skipped := 0, 0
-	err = s.tenant(r, id, func(tx pgx.Tx) error {
-		ctx := r.Context()
-		var ok bool
-		if err := tx.QueryRow(ctx, "SELECT true FROM campaigns WHERE id=$1", n).Scan(&ok); err != nil {
-			return err
-		}
-		put := func(phone, name string, contact *int64, data []byte) error {
-			if len(phone) < 5 || len(phone) > 20 {
-				skipped++
-				return nil
-			}
-			tag, err := tx.Exec(ctx, "INSERT INTO campaign_contacts(company_id,campaign_id,contact_id,name,phone,data) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING", id.Company, n, contact, name, phone, data)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() == 0 {
-				skipped++
-			} else {
-				added++
-			}
-			return nil
-		}
-		if in.CSV == "" { // from the CRM, by tag and stage
-			rows, err := tx.Query(ctx, "SELECT id,name,phone_norm FROM contacts WHERE phone_norm<>'' AND ($1='' OR $1=ANY(tags)) AND ($2='' OR status=$2)", in.Tag, in.Map["status"])
-			if err != nil {
-				return err
-			}
-			type p struct {
-				ID          int64
-				Name, Phone string
-			}
-			ps, err := pgx.CollectRows(rows, pgx.RowToStructByPos[p])
-			if err != nil {
-				return err
-			}
-			for _, x := range ps {
-				if err := put(x.Phone, x.Name, &x.ID, []byte("{}")); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		if in.Map["phone"] == "" {
-			return badField("map", "Choose the column with the phone number.")
-		}
-		return readCSV(in.CSV, func(get func(string) string, rest map[string]string) error {
-			phone, name := NormPhone(get(in.Map["phone"]), cc), get(in.Map["name"])
-			data, _ := json.Marshal(rest)
-			var contact *int64
-			if phone != "" {
-				var c int64
-				if tx.QueryRow(ctx, "SELECT id FROM contacts WHERE phone_norm=$1 ORDER BY id LIMIT 1", phone).Scan(&c) == nil {
-					contact = &c
-				} else if in.Also {
-					if name == "" {
-						name = phone
-					}
-					if err := tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,source) VALUES($1,$2,$3,$3,'import') RETURNING id", id.Company, name, phone).Scan(&c); err != nil {
-						return err
-					}
-					contact = &c
-				}
-			}
-			return put(phone, name, contact, data)
-		})
-	})
-	if err == nil {
-		s.audit(r, id, "imported", "campaigns", n, M{"added": added})
-	}
-	return M{"added": added, "skipped": skipped}, err
 }
 
 func (s *Server) campaignStats(r *http.Request, id *Ident) (any, error) {
@@ -503,7 +426,7 @@ func (s *Server) campaignStats(r *http.Request, id *Ident) (any, error) {
 		if out["agents"], err = db.List(ctx, tx, "SELECT u.name,count(*) AS calls,coalesce(sum(c.talk_seconds),0) AS talk,count(*) FILTER (WHERE d.kind='success') AS wins FROM calls c JOIN users u ON u.id=c.agent_id LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id=$1 AND c.connected_at IS NOT NULL GROUP BY 1 ORDER BY 4 DESC,2 DESC", n); err != nil {
 			return
 		}
-		out["totals"], err = db.One(ctx, tx, `SELECT count(*) AS attempts,count(*) FILTER (WHERE result IN ('answered','abandoned')) AS people,count(*) FILTER (WHERE result='abandoned') AS abandoned,count(*) FILTER (WHERE ended_at IS NULL) AS live,coalesce(avg(talk_seconds) FILTER (WHERE connected_at IS NOT NULL),0)::int AS avg_talk FROM calls WHERE campaign_id=$1`, n)
+		out["totals"], err = db.One(ctx, tx, `SELECT count(*) AS attempts,count(*) FILTER (WHERE result IN ('answered','abandoned','ivr')) AS people,count(*) FILTER (WHERE result='abandoned') AS abandoned,count(*) FILTER (WHERE ended_at IS NULL) AS live,coalesce(avg(talk_seconds) FILTER (WHERE connected_at IS NOT NULL),0)::int AS avg_talk FROM calls WHERE campaign_id=$1`, n)
 		return
 	})
 	return out, err

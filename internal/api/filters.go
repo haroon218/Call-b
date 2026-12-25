@@ -216,6 +216,14 @@ func (res *Resource) column(name string, own []customField) (sql, kind string) {
 		}
 		return "(" + x + ")", "text"
 	}
+	if key, ok := strings.CutPrefix(name, "data."); ok && res.Name == "campaign_contacts" && !strings.ContainsAny(key, "\\\x00") { // a column of an imported file
+		x := "(t.data->>'" + strings.ReplaceAll(key, "'", "''") + "')"
+		return x, "text"
+	}
+	if key, ok := strings.CutPrefix(name, "number."); ok && res.Name == "campaign_contacts" && !strings.ContainsAny(key, "\\\x00") {
+		x := "(t.data->>'" + strings.ReplaceAll(key, "'", "''") + "')"
+		return "(CASE WHEN pg_input_is_valid(" + x + ",'numeric') THEN " + x + "::numeric END)", "num"
+	}
 	f := res.field(name)
 	if f == nil || slices.Contains([]string{"secret", "virtual", "json", "ints", "time"}, f.Kind) {
 		return "", ""

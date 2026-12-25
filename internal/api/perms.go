@@ -103,8 +103,13 @@ var Menu = []MenuItem{
 	{"r-agents", "Agent report", "chart", "/reports/agents", "Call centre", "calls", "reports.view"},
 
 	{"campaigns", "Campaigns", "broadcast", "/campaigns", "Auto dialer", "dialer", "campaigns.view"},
+	{"dial-lists", "Lead lists", "list", "/lead-lists", "Auto dialer", "dialer", "campaigns.view"},
+	{"leads-people", "People to call", "users", "/people-to-call", "Auto dialer", "dialer", "campaigns.view"},
+	{"dial-rules", "Calling rules", "clock", "/calling-rules", "Auto dialer", "dialer", "campaigns.view"},
 	{"dnc", "Do not call", "ban", "/do-not-call", "Auto dialer", "dialer", "campaigns.view"},
 	{"r-dialer", "Dialer report", "chart", "/reports/dialer", "Auto dialer", "dialer", "reports.view"},
+	{"r-lists", "Lead list report", "chart", "/reports/lists", "Auto dialer", "dialer", "reports.view"},
+	{"r-callers", "Caller ID report", "chart", "/reports/callers", "Auto dialer", "dialer", "reports.view"},
 
 	{"orders", "Orders", "bag", "/orders", "Order confirmation", "robocall", "orders.view"},
 	{"clients", "Customers", "building", "/customers", "Order confirmation", "robocall", "clients.edit"},

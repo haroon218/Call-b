@@ -155,30 +155,31 @@ type Dest struct {
 
 // Call is one conversation from first ring to the end.
 type Call struct {
-	ID, Company     int64
-	Dir, Source     string
-	From, To        string
-	Vars            map[string]string
-	Started         time.Time
-	Campaign, Order int64
-	Client          int64 // customer of the company, for order calls
-	FlowID          int64
-	co              *Company
-	cust            *Leg // the outside party, or the caller of an internal call
-	cmds            chan cmd
-	onConnect       func()
-	onEnd           func(c *Call)
-	priority        int
-	wa              *WACall       // the call runs over WhatsApp
-	keepSince       time.Time     // waiting time to carry into the next queue
-	left            bool          // the agent hung up while the caller stays, for a survey
-	starterExt      int64         // the extension that made this call
-	intercom        bool          // speak without ringing
-	starter         int64         // the colleague who made an internal call into a queue, group or room
-	forwards        int           // how often the call was forwarded
-	aiTimes         int           // how often an AI answered it
-	grab            chan *party   // a colleague takes the call while it rings
-	noAgentWithin   time.Duration // campaigns: play a message when no agent is free in time
+	ID, Company           int64
+	Dir, Source           string
+	From, To              string
+	Vars                  map[string]string
+	Started               time.Time
+	Campaign, Order, List int64
+	facts                 map[string]string // set once, before the call is shown
+	Client                int64             // customer of the company, for order calls
+	FlowID                int64
+	co                    *Company
+	cust                  *Leg // the outside party, or the caller of an internal call
+	cmds                  chan cmd
+	onConnect             func()
+	onEnd                 func(c *Call)
+	priority              int
+	wa                    *WACall       // the call runs over WhatsApp
+	keepSince             time.Time     // waiting time to carry into the next queue
+	left                  bool          // the agent hung up while the caller stays, for a survey
+	starterExt            int64         // the extension that made this call
+	intercom              bool          // speak without ringing
+	starter               int64         // the colleague who made an internal call into a queue, group or room
+	forwards              int           // how often the call was forwarded
+	aiTimes               int           // how often an AI answered it
+	grab                  chan *party   // a colleague takes the call while it rings
+	noAgentWithin         time.Duration // campaigns: play a message when no agent is free in time
 
 	mu         sync.Mutex // guards the fields below
 	status     string     // ringing ivr ai queued talking held parked ended
@@ -326,6 +327,8 @@ type View struct {
 	User      int64             `json:"user_id"`
 	UserName  string            `json:"user"`
 	Campaign  int64             `json:"campaign_id"`
+	List      int64             `json:"list_id"`
+	Facts     map[string]string `json:"facts,omitempty"` // what the lead list says about the person
 	Order     int64             `json:"order_id"`
 	Started   time.Time         `json:"started"`
 	Queued    *time.Time        `json:"queued,omitempty"`
@@ -357,7 +360,7 @@ func (e *Engine) view(c *Call) View {
 		un = a.Name
 	}
 	v := View{ID: c.ID, Dir: c.Dir, Source: c.Source, From: c.From, To: c.To, Phone: c.Outside(), Name: c.name, Contact: c.contact, Status: c.status, Queue: c.queue, QueueName: qn, User: c.user, UserName: un,
-		Campaign: c.Campaign, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub, Via: "phone", AI: c.ai, Note: c.note}
+		Campaign: c.Campaign, List: c.List, Facts: c.facts, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub, Via: "phone", AI: c.ai, Note: c.note}
 	if c.wa != nil {
 		v.Via, v.Chat = "whatsapp", c.wa.Conv
 	}

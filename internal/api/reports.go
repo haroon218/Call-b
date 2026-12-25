@@ -2,7 +2,7 @@ package api
 
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
-	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "orders": "robocall", "customers": "robocall",
+	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall",
 	"sales": "crm", "leads": "crm", "meetings": "crm", "tickets": "crm", "messages": "meta", "chat-sales": sellMod, "payments": "meta|crm", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": "telephony", "flows": "flows",
 }
 
@@ -17,15 +17,30 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 	}
 	switch kind {
 	case "dialer":
-		const sums = "count(*) AS attempts,count(*) FILTER (WHERE c.result IN ('answered','abandoned')) AS people,count(c.connected_at) AS connected,count(*) FILTER (WHERE c.result='abandoned') AS abandoned,count(*) FILTER (WHERE c.result='machine') AS machines,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk"
+		const sums = "count(*) AS attempts,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr')) AS people,count(c.connected_at) AS connected,count(*) FILTER (WHERE c.result='abandoned') AS abandoned,count(*) FILTER (WHERE c.result='machine') AS machines,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk"
 		const from = " FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id IS NOT NULL AND c.ended_at IS NOT NULL AND" + w
 		one("totals", "SELECT "+sums+from, sp.from, sp.to)
-		list("series", grid("count(x.id) FILTER (WHERE x.result IN ('answered','abandoned')) AS people,count(x.id) FILTER (WHERE x.result NOT IN ('answered','abandoned')) AS missed", "calls", "started_at", " AND x.campaign_id IS NOT NULL AND x.ended_at IS NOT NULL"), sp.from, sp.to, sp.tz)
+		list("series", grid("count(x.id) FILTER (WHERE x.result IN ('answered','abandoned','ivr')) AS people,count(x.id) FILTER (WHERE x.result NOT IN ('answered','abandoned','ivr')) AS missed", "calls", "started_at", " AND x.campaign_id IS NOT NULL AND x.ended_at IS NOT NULL"), sp.from, sp.to, sp.tz)
 		list("rows", "SELECT k.id,k.name,k.mode,k.status,y.*,(SELECT count(*) FROM campaign_contacts z WHERE z.campaign_id=k.id AND z.status='pending') AS left FROM campaigns k JOIN LATERAL (SELECT "+sums+from+" AND c.campaign_id=k.id) y ON y.attempts>0 ORDER BY y.attempts DESC", sp.from, sp.to)
 		list("results", "SELECT c.result,count(*) AS n"+from+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 		list("agents", "SELECT u.name,count(*) AS calls,coalesce(sum(c.talk_seconds),0) AS talk,count(*) FILTER (WHERE d.kind='success') AS wins FROM calls c JOIN users u ON u.id=c.agent_id LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id IS NOT NULL AND c.connected_at IS NOT NULL AND"+w+"GROUP BY 1 ORDER BY 4 DESC,2 DESC", sp.from, sp.to)
 		// The best hour to call: how many of the tries reach a person.
-		list("hours", "SELECT extract(hour FROM c.started_at AT TIME ZONE $3)::int AS hour,count(*) AS tries,count(*) FILTER (WHERE c.result IN ('answered','abandoned')) AS people"+from+"GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
+		list("hours", "SELECT extract(hour FROM c.started_at AT TIME ZONE $3)::int AS hour,count(*) AS tries,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr')) AS people"+from+"GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
+	case "lists":
+		const ran = "count(*) AS calls,count(DISTINCT c.lead_id) AS called,count(DISTINCT c.lead_id) FILTER (WHERE c.result IN ('answered','abandoned','ivr')) AS reached,count(c.connected_at) AS talks,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk,coalesce(sum((SELECT sum(g.price) FROM call_charges g WHERE g.call_id=c.id AND g.status='done')),0)::float8 AS cost"
+		const lists = " FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id IS NOT NULL AND c.ended_at IS NOT NULL AND" + w
+		one("totals", "SELECT "+ran+",(SELECT max(g.currency) FROM call_charges g WHERE g.status='done') AS currency"+lists, sp.from, sp.to)
+		list("series", grid("count(DISTINCT x.lead_id) FILTER (WHERE x.result IN ('answered','abandoned','ivr')) AS reached,count(DISTINCT x.lead_id) FILTER (WHERE x.result NOT IN ('answered','abandoned','ivr')) AS missed", "calls", "started_at", " AND x.campaign_id IS NOT NULL AND x.ended_at IS NOT NULL"), sp.from, sp.to, sp.tz)
+		list("rows", "SELECT l.id,l.name,l.active,(SELECT k.name FROM campaigns k WHERE k.id=l.campaign_id) AS campaign,y.*,(SELECT count(*) FROM campaign_contacts z WHERE z.list_id=l.id) AS people,(SELECT count(*) FROM campaign_contacts z WHERE z.list_id=l.id AND z.status='pending' AND z.campaign_id IS NOT NULL) AS left FROM dial_lists l JOIN LATERAL (SELECT "+ran+lists+"AND c.list_id=l.id) y ON y.calls>0 ORDER BY y.wins DESC,y.calls DESC LIMIT 200", sp.from, sp.to)
+		// How much one more try still brings.
+		list("tries", "SELECT least(n,8)::int AS try,count(*) AS calls,count(*) FILTER (WHERE result IN ('answered','abandoned','ivr')) AS people,count(*) FILTER (WHERE win) AS wins FROM (SELECT c.result,c.started_at,d.kind='success' AS win,row_number() OVER (PARTITION BY c.lead_id ORDER BY c.id) AS n FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.lead_id IS NOT NULL AND c.ended_at IS NOT NULL) x WHERE started_at>=$1 AND started_at<$2 GROUP BY 1 ORDER BY 1", sp.from, sp.to)
+	case "callers":
+		// Phone companies mark numbers that call much and are hung up on. The share of answered calls falls then.
+		const rang = "count(*) AS calls,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr')) AS people,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr') AND c.ended_at-c.answered_at<interval '6 seconds') AS short,count(*) FILTER (WHERE c.result='failed') AS failed"
+		const out = " FROM calls c WHERE c.direction='outbound' AND c.campaign_id IS NOT NULL AND c.ended_at IS NOT NULL AND c.from_number<>'' AND" + w
+		one("totals", "SELECT count(DISTINCT c.from_number) AS numbers,"+rang+out, sp.from, sp.to)
+		list("series", grid("count(x.id) FILTER (WHERE x.result IN ('answered','abandoned','ivr')) AS people,count(x.id) FILTER (WHERE x.result NOT IN ('answered','abandoned','ivr')) AS missed", "calls", "started_at", " AND x.campaign_id IS NOT NULL AND x.direction='outbound' AND x.ended_at IS NOT NULL"), sp.from, sp.to, sp.tz)
+		list("rows", "SELECT y.*,b.calls AS calls_before,b.people AS people_before,(y.days_used>0 AND y.calls/y.days_used>=150) AS much,(b.calls>=30 AND y.calls>=30 AND y.people::float8/y.calls<0.7*b.people::float8/b.calls) AS fell FROM (SELECT c.from_number AS number,count(DISTINCT (c.started_at AT TIME ZONE $3)::date) AS days_used,"+rang+out+"GROUP BY 1) y LEFT JOIN LATERAL (SELECT count(*) AS calls,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr')) AS people FROM calls c WHERE c.direction='outbound' AND c.campaign_id IS NOT NULL AND c.from_number=y.number AND c.started_at>=$1::timestamptz-($2::timestamptz-$1::timestamptz) AND c.started_at<$1) b ON true ORDER BY y.calls DESC LIMIT 300", sp.from, sp.to, sp.tz)
 	case "orders":
 		orderReport(out, sp, one, list, 0)
 		list("stores", "SELECT coalesce(s.name,'API and files') AS name,"+orderSums+" FROM orders o LEFT JOIN stores s ON s.id=o.store_id WHERE o.created_at>=$1 AND o.created_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 50", sp.from, sp.to)

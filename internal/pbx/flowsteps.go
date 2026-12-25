@@ -16,6 +16,8 @@ import (
 
 // Office is the part of a call flow that has nothing to do with the phone line: the AI, the CRM, orders and payments.
 type Office interface {
+	// LeadFilter turns the conditions of a campaign into SQL on campaign_contacts t. The first argument is number from.
+	LeadFilter(ctx context.Context, company int64, conds json.RawMessage, from int) (string, []any, error)
 	HearCaller(ctx context.Context, company, call int64, wav []byte) (string, error)
 	ChooseOption(ctx context.Context, company, call int64, question, said string, options []flow.Option) (int, error)
 	FindOrder(ctx context.Context, company int64, phone, number string, own bool) (map[string]string, error)

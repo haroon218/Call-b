@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/haroon218/call-b/internal/zones"
+	"github.com/jackc/pgx/v5"
 )
 
 // Pacing is what the dialer knows when it decides how many numbers to call now.
@@ -63,9 +67,19 @@ type campaign struct {
 	Recycle         map[string]int
 	Local           bool
 	Wait            int // seconds until the message that nobody is free
+	ByZone          bool
+	PerDay, Fresh   int // calls to one person a day; percent of the calls for people who are new
+	Order, Mix, Alt string
+	Filter          json.RawMessage
+	StartAt, StopAt *time.Time
+	Callers         []string
+	CallerMax       int
+	Tries           map[string]int // most calls with this result
+	KeepOpen        bool
+	Schedule        *int64
 }
 
-const campaignSQL = `SELECT id,company_id,name,mode,queue_id,flow_id,caller_id,dial_ratio::float8,abandon_cap::float8,max_channels,ring_seconds,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI'),days,timezone,amd,abandon_audio_id,machine_audio_id,recycle,local_presence,agent_wait_seconds FROM campaigns WHERE `
+const campaignSQL = `SELECT id,company_id,name,mode,queue_id,flow_id,caller_id,dial_ratio::float8,abandon_cap::float8,max_channels,ring_seconds,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI'),days,timezone,amd,abandon_audio_id,machine_audio_id,recycle,local_presence,agent_wait_seconds,by_zone,max_per_day,fresh_share,lead_order,mix,alt_mode,filter,start_at,stop_at,callers,caller_max,tries,keep_open,schedule_id FROM campaigns WHERE `
 
 func (e *Engine) campaigns(where string, args ...any) []*campaign {
 	rows, err := e.DB.Sys.Query(e.ctx, campaignSQL+where, args...)
@@ -76,7 +90,7 @@ func (e *Engine) campaigns(where string, args ...any) []*campaign {
 	out := []*campaign{}
 	for rows.Next() {
 		c := &campaign{}
-		if rows.Scan(&c.ID, &c.Company, &c.Name, &c.Mode, &c.Queue, &c.Flow, &c.Caller, &c.Ratio, &c.Cap, &c.Max, &c.Ring, &c.Attempts, &c.Retry, &c.From, &c.To, &c.Days, &c.TZ, &c.AMD, &c.AbandonAudio, &c.MachineAudio, &c.Recycle, &c.Local, &c.Wait) == nil {
+		if rows.Scan(&c.ID, &c.Company, &c.Name, &c.Mode, &c.Queue, &c.Flow, &c.Caller, &c.Ratio, &c.Cap, &c.Max, &c.Ring, &c.Attempts, &c.Retry, &c.From, &c.To, &c.Days, &c.TZ, &c.AMD, &c.AbandonAudio, &c.MachineAudio, &c.Recycle, &c.Local, &c.Wait, &c.ByZone, &c.PerDay, &c.Fresh, &c.Order, &c.Mix, &c.Alt, &c.Filter, &c.StartAt, &c.StopAt, &c.Callers, &c.CallerMax, &c.Tries, &c.KeepOpen, &c.Schedule) == nil {
 			out = append(out, c)
 		}
 	}
@@ -85,7 +99,7 @@ func (e *Engine) campaigns(where string, args ...any) []*campaign {
 
 // InWindow says whether calls are allowed now. days uses 1 for Monday to 7 for Sunday.
 func InWindow(now time.Time, tz, from, to string, days []int32) bool {
-	loc, err := time.LoadLocation(tz)
+	loc, err := zones.Place(tz)
 	if err != nil {
 		return false
 	}
@@ -111,10 +125,10 @@ func (e *Engine) dialerLoop() {
 }
 
 func (e *Engine) dialerTick() {
-	cs := e.campaigns("status='running' AND mode<>'preview' AND EXISTS (SELECT 1 FROM companies c WHERE c.id=company_id AND c.status<>'suspended' AND 'dialer'=ANY(c.modules)) ORDER BY id")
+	cs := e.campaigns("status='running' AND mode<>'preview' AND EXISTS (SELECT 1 FROM companies c WHERE c.id=company_id AND c.status<>'suspended' AND 'dialer'=ANY(c.modules)) ORDER BY priority DESC,id")
 	usedByQueue := map[int64]int{}
 	for _, c := range cs {
-		if !InWindow(time.Now(), c.TZ, c.From, c.To, c.Days) {
+		if !e.running(c) {
 			continue
 		}
 		p := Pacing{Mode: c.Mode, Max: c.Max, Ratio: c.Ratio, Cap: c.Cap}
@@ -162,20 +176,58 @@ func (e *Engine) dialerTick() {
 		if q != nil {
 			usedByQueue[q.ID] += p.Ringing + max(n, 0)
 		}
+		if len(c.Callers) > 0 && n > 0 {
+			if free, used := e.callers(c); c.CallerMax > 0 {
+				room := 0
+				for _, x := range free {
+					room += c.CallerMax - used[strings.TrimPrefix(x, "+")]
+				}
+				n = min(n, room)
+			}
+		}
 		n = e.affordable(c, n)
 		if n > 0 {
 			e.dialBatch(c, n)
 		}
-		if p.Live == 0 && n > 0 {
-			// Finished when nothing is left to try, now or later.
-			var left bool
-			e.DB.Sys.QueryRow(e.ctx, "SELECT exists(SELECT 1 FROM campaign_contacts WHERE campaign_id=$1 AND status IN ('pending','dialing'))", c.ID).Scan(&left)
-			if !left {
-				e.DB.Sys.Exec(e.ctx, "UPDATE campaigns SET status='finished' WHERE id=$1 AND status='running'", c.ID)
-				e.Hub.ToPerm(c.Company, "campaigns.view", "campaign", map[string]any{"id": c.ID, "status": "finished"})
-			}
+		if p.Live == 0 && n > 0 && !c.KeepOpen && !e.anyLeft(c) {
+			e.DB.Sys.Exec(e.ctx, "UPDATE campaigns SET status='finished' WHERE id=$1 AND status='running'", c.ID)
+			e.Hub.ToPerm(c.Company, "campaigns.view", "campaign", map[string]any{"id": c.ID, "status": "finished"})
 		}
 	}
+}
+
+// running says whether a campaign works at this moment. After its last day it ends.
+func (e *Engine) running(c *campaign) bool {
+	now := time.Now()
+	if c.StartAt != nil && now.Before(*c.StartAt) {
+		return false
+	}
+	if c.StopAt != nil && now.After(*c.StopAt) {
+		e.DB.Sys.Exec(e.ctx, "UPDATE campaigns SET status='finished' WHERE id=$1 AND status='running'", c.ID)
+		e.Hub.ToPerm(c.Company, "campaigns.view", "campaign", map[string]any{"id": c.ID, "status": "finished"})
+		return false
+	}
+	if c.Schedule != nil {
+		if open, known := e.openNow(c.Company, *c.Schedule); known && !open {
+			return false
+		}
+	}
+	return true
+}
+
+// anyLeft says whether there is somebody to try, now or later.
+func (e *Engine) anyLeft(c *campaign) bool {
+	s, err := e.scope(c, nil, time.Now())
+	if err != nil {
+		return true
+	}
+	filter := ""
+	if s.filter != "" {
+		filter = " AND " + s.filter
+	}
+	left := true
+	e.DB.Sys.QueryRow(e.ctx, "SELECT exists(SELECT 1"+leadsFrom+" AND (t.status='dialing' OR t.status='pending'"+listOn+filter+"))", s.args[:s.base]...).Scan(&left)
+	return left
 }
 
 // affordable keeps numbers in the list when the balance cannot pay for calling them.
@@ -202,80 +254,73 @@ func (e *Engine) affordable(c *campaign, n int) int {
 	return n
 }
 
-type target struct {
-	id, contact int64
-	name, phone string
-	vars        map[string]string
-}
-
-func (e *Engine) claim(c *campaign, n int, user int64) []target {
-	e.DB.Sys.Exec(e.ctx, `UPDATE campaign_contacts x SET status='dnc', result='do not call' FROM dnc d WHERE x.campaign_id=$1 AND x.status='pending' AND d.company_id=x.company_id AND d.phone=x.phone`, c.ID)
-	set := "status='dialing', attempts=attempts+1"
-	if user != 0 {
-		set = fmt.Sprintf("locked_by=%d, next_attempt_at=now()+interval '10 minutes'", user)
-	}
-	rows, err := e.DB.Sys.Query(e.ctx, `UPDATE campaign_contacts SET `+set+` WHERE id IN (SELECT id FROM campaign_contacts WHERE campaign_id=$1 AND status='pending' AND next_attempt_at<=now() ORDER BY attempts, next_attempt_at, id LIMIT $2 FOR UPDATE SKIP LOCKED)
-		RETURNING id,coalesce(contact_id,0),name,phone,data`, c.ID, n)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	out := []target{}
-	for rows.Next() {
-		var t target
-		var raw json.RawMessage
-		rows.Scan(&t.id, &t.contact, &t.name, &t.phone, &raw)
-		t.vars = map[string]string{}
-		var d map[string]any
-		json.Unmarshal(raw, &d)
-		for k, v := range d {
-			t.vars[k] = fmt.Sprint(v)
-		}
-		t.vars["name"], t.vars["phone"] = t.name, t.phone
-		out = append(out, t)
-	}
-	return out
-}
-
 func (e *Engine) dialBatch(c *campaign, n int) {
-	for _, t := range e.claim(c, n, 0) {
-		go e.guard(func() { e.dialTarget(c, t) })
+	ls, err := e.take(c, n, 0)
+	if err != nil {
+		slog.Error("dialer", "campaign", c.ID, "error", err)
+	}
+	free, used := []string{}, map[string]int{}
+	if len(ls) > 0 && len(c.Callers) > 0 {
+		free, used = e.callers(c)
+	}
+	for _, l := range ls {
+		caller := l.caller
+		switch {
+		case caller != "":
+		case len(c.Callers) > 0:
+			room := slices.DeleteFunc(slices.Clone(free), func(x string) bool { return c.CallerMax > 0 && used[strings.TrimPrefix(x, "+")] >= c.CallerMax })
+			if len(room) == 0 {
+				room = free
+			}
+			if c.Local {
+				caller = nearest(room, l.number())
+			}
+			if caller == "" && len(room) > 0 {
+				caller = slices.MinFunc(room, func(a, b string) int { return used[strings.TrimPrefix(a, "+")] - used[strings.TrimPrefix(b, "+")] })
+			}
+			used[strings.TrimPrefix(caller, "+")]++
+		case c.Local:
+			caller = e.localCaller(c.Company, l.number())
+		}
+		go e.guard(func() { e.dialTarget(c, l, first(caller, c.Caller)) })
 	}
 }
 
 // localCaller picks the company number that looks most like the number being called.
-func (e *Engine) localCaller(company int64, phone string) (best string) {
+func (e *Engine) localCaller(company int64, phone string) string {
 	rows, err := e.DB.Sys.Query(e.ctx, "SELECT number FROM numbers WHERE company_id=$1 ORDER BY id", company)
 	if err != nil {
-		return
+		return ""
 	}
-	defer rows.Close()
-	most := 0
-	for rows.Next() {
-		var n string
-		rows.Scan(&n)
-		i := 0
-		for i < len(n) && i < len(phone) && n[i] == phone[i] {
-			i++
-		}
-		if i > most {
-			best, most = n, i
-		}
-	}
-	return
+	list, _ := pgx.CollectRows(rows, pgx.RowTo[string])
+	return nearest(list, phone)
 }
 
-func (e *Engine) dialTarget(c *campaign, t target) {
-	caller := c.Caller
-	if c.Local {
-		if n := e.localCaller(c.Company, t.phone); n != "" {
-			caller = n
-		}
+// TestCampaign calls one number the way the campaign does. Nobody's list changes.
+func (e *Engine) TestCampaign(company, id int64, phone, name string) error {
+	cs := e.campaigns("id=$1 AND company_id=$2", id, company)
+	if len(cs) == 0 {
+		return errors.New("campaign not found")
 	}
-	o := outbound{company: c.Company, number: t.phone, source: "campaign", caller: caller, ring: c.Ring, campaign: c.ID, contact: t.contact, vars: t.vars, amd: c.AMD}
+	if !numberRe.MatchString(phone) {
+		return errors.New("bad number")
+	}
+	c := *cs[0]
+	c.AMD = false
+	go e.guard(func() {
+		e.dialTarget(&c, &lead{phone: phone, name: name, vars: map[string]string{"name": name, "phone": phone}}, c.Caller)
+	})
+	return nil
+}
+
+func (e *Engine) dialTarget(c *campaign, t *lead, caller string) {
+	o := outbound{company: c.Company, number: t.number(), source: "campaign", caller: caller, ring: c.Ring, campaign: c.ID, contact: t.contact, vars: t.vars, amd: c.AMD, lead: t.id, list: t.list}
+	if t.id == 0 {
+		o.campaign, o.source = 0, "test"
+	}
 	if c.Mode == "broadcast" {
 		if c.Flow == nil {
-			e.settleTarget(c, t.id, 0, "no call flow")
+			e.settleTarget(c, t, 0, "no call flow")
 			return
 		}
 		o.dest = Dest{Type: "flow", ID: *c.Flow}
@@ -298,43 +343,48 @@ func (e *Engine) dialTarget(c *campaign, t target) {
 			return err
 		}
 	}
-	if c.MachineAudio != nil {
-		o.prepare = func(k *Call) { k.Vars["_machine_audio"] = fmt.Sprint(*c.MachineAudio) }
+	o.prepare = func(k *Call) {
+		if c.MachineAudio != nil {
+			k.Vars["_machine_audio"] = fmt.Sprint(*c.MachineAudio)
+		}
+		e.DB.Sys.Exec(e.ctx, "UPDATE campaign_contacts SET last_call_id=$2 WHERE id=$1", t.id, k.ID) // an outcome that is chosen during the call finds its entry
 	}
 	k, err := e.dialCustomer(o)
 	if k == nil {
-		e.settleTarget(c, t.id, 0, fmt.Sprint(err))
+		e.settleTarget(c, t, 0, fmt.Sprint(err))
 		return
 	}
 	res := k.result
 	if c.Mode == "broadcast" && res == "ivr" {
 		res = "answered"
 	}
-	e.settleTarget(c, t.id, k.ID, res)
+	e.settleTarget(c, t, k.ID, res)
 }
 
 // settleTarget stores the result of an attempt and plans the next one.
-func (e *Engine) settleTarget(c *campaign, id, call int64, result string) {
-	status, wait := "pending", c.Retry
-	if m, ok := c.Recycle[result]; ok {
-		wait = m
+func (e *Engine) settleTarget(c *campaign, l *lead, call int64, result string) {
+	if l.id == 0 {
+		return
 	}
-	switch result {
-	case "answered", "callback":
-		status = "done"
-	case "bad_number", "no call flow", "bad number":
-		status = "failed"
-	case "abandoned":
-		wait = min(wait, 30)
-	case "no_balance": // not a try: the call never left
-		e.DB.Sys.Exec(e.ctx, "UPDATE campaign_contacts SET attempts=greatest(attempts-1,0) WHERE id=$1", id)
-		wait = 5
+	defer e.Hub.ToPerm(c.Company, "campaigns.view", "campaign", map[string]any{"id": c.ID})
+	tx, err := e.DB.Sys.Begin(e.ctx)
+	if err != nil {
+		return
 	}
-	// A disposition such as "call back later" may already have planned this entry: then keep that plan.
-	e.DB.Sys.Exec(e.ctx, `UPDATE campaign_contacts SET result=$3, last_call_id=nullif($4,0), locked_by=NULL,
-		status=CASE WHEN status='dnc' THEN 'dnc' WHEN $2='pending' AND attempts>=$5 THEN 'failed' ELSE $2 END,
-		next_attempt_at=now()+make_interval(mins=>$6) WHERE id=$1 AND (status='dialing' OR locked_by IS NOT NULL)`, id, status, result, call, c.Attempts, wait)
-	e.Hub.ToPerm(c.Company, "campaigns.view", "campaign", map[string]any{"id": c.ID})
+	defer tx.Rollback(e.ctx)
+	// An outcome such as "call back later" may already have planned this entry: then keep that plan.
+	if tx.QueryRow(e.ctx, "SELECT phone,alts,turn,attempts,calls,tally FROM campaign_contacts WHERE id=$1 AND status='dialing' FOR UPDATE", l.id).Scan(&l.phone, &l.alts, &l.turn, &l.attempts, &l.calls, &l.tally) != nil {
+		return
+	}
+	status, wait := l.after(c, result)
+	if err := e.keep(tx, l, status, wait, result); err != nil {
+		slog.Error("dialer", "entry", l.id, "error", err)
+		return
+	}
+	if call != 0 {
+		tx.Exec(e.ctx, "UPDATE campaign_contacts SET last_call_id=$2 WHERE id=$1", l.id, call)
+	}
+	tx.Commit(e.ctx)
 }
 
 // NextPreview reserves the next number of a preview campaign for an agent.
@@ -344,15 +394,25 @@ func (e *Engine) NextPreview(company, campaignID, user int64) (map[string]any, e
 		return nil, errors.New("this campaign is not running")
 	}
 	c := cs[0]
-	if !InWindow(time.Now(), c.TZ, c.From, c.To, c.Days) {
+	if !e.running(c) {
+		return nil, errors.New("this campaign does not call at this time")
+	}
+	s, err := e.scope(c, nil, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if s.shut {
 		return nil, errors.New("it is outside the calling hours of this campaign")
 	}
-	ts := e.claim(c, 1, user)
+	ts, err := e.take(c, 1, user)
+	if err != nil {
+		return nil, err
+	}
 	if len(ts) == 0 {
 		return nil, errors.New("there is nobody left to call right now")
 	}
 	t := ts[0]
-	return map[string]any{"id": t.id, "name": t.name, "phone": t.phone, "contact_id": t.contact, "vars": t.vars}, nil
+	return map[string]any{"id": t.id, "name": t.name, "phone": t.number(), "contact_id": t.contact, "vars": t.vars, "attempts": t.attempts, "list_id": t.list, "others": slices.DeleteFunc(append([]string{t.phone}, t.alts...), func(x string) bool { return x == t.number() })}, nil
 }
 
 // SkipPreview gives a reserved number back.
@@ -360,26 +420,44 @@ func (e *Engine) SkipPreview(company, entry, user int64) {
 	e.DB.Sys.Exec(e.ctx, "UPDATE campaign_contacts SET locked_by=NULL, next_attempt_at=now()+interval '1 hour', result='skipped' WHERE id=$1 AND company_id=$2 AND locked_by=$3 AND status='pending'", entry, company, user)
 }
 
+// listed are the columns of the imported file, without what the call itself knows.
+func listed(vars map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range vars {
+		if v != "" && k != "name" && k != "phone" && !strings.HasPrefix(k, "_") {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // attachPreview connects a manual call with the list entry the agent was looking at.
-func (e *Engine) attachPreview(c *Call, entry, user int64) {
-	var camp, contact int64
-	var name string
-	if e.DB.Sys.QueryRow(e.ctx, "UPDATE campaign_contacts SET status='dialing', attempts=attempts+1 WHERE id=$1 AND company_id=$2 AND locked_by=$3 AND status='pending' RETURNING campaign_id,coalesce(contact_id,0),name", entry, c.Company, user).Scan(&camp, &contact, &name) != nil {
+func (e *Engine) attachPreview(c *Call, user int64) {
+	l := &lead{}
+	var camp int64
+	var data map[string]any
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT id,campaign_id,coalesce(contact_id,0),list_id,name,data FROM campaign_contacts WHERE company_id=$1 AND locked_by=$2 AND status='pending' AND campaign_id IS NOT NULL AND (phone=$3 OR $3=ANY(alts)) ORDER BY next_attempt_at DESC LIMIT 1", c.Company, user, Norm(c.To, c.co.Country)).Scan(&l.id, &camp, &l.contact, &l.list, &l.name, &data) != nil {
 		return
 	}
 	cs := e.campaigns("id=$1", camp)
 	if len(cs) == 0 {
 		return
 	}
-	c.Campaign, c.Source = camp, "campaign"
+	e.DB.Sys.Exec(e.ctx, "UPDATE campaign_contacts SET status='dialing',attempts=attempts+CASE WHEN $2 AND turn>0 THEN 0 ELSE 1 END,calls=calls+1,last_at=now(),last_call_id=$3,waits='',turn=coalesce(array_position(alts,$4),0) WHERE id=$1", l.id, cs[0].Alt == "next", c.ID, Norm(c.To, c.co.Country))
+	c.Campaign, c.List, c.Source = camp, l.list, "campaign"
+	for k, v := range data {
+		c.Vars[k] = fmt.Sprint(v)
+	}
+	c.facts = listed(c.Vars)
+	c.Vars["name"], c.name = l.name, l.name
 	if cs[0].Queue != nil {
 		e.queue(*cs[0].Queue)
 		c.mu.Lock()
 		c.queue = *cs[0].Queue
 		c.mu.Unlock()
 	}
-	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET campaign_id=$2, source='campaign', contact_id=nullif($3,0) WHERE id=$1", c.ID, camp, contact)
-	c.onEnd = func(k *Call) { e.settleTarget(cs[0], entry, k.ID, k.result) }
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET campaign_id=$2, source='campaign', contact_id=nullif($3,0), lead_id=$4, list_id=$5 WHERE id=$1", c.ID, camp, l.contact, l.id, l.list)
+	c.onEnd = func(k *Call) { e.settleTarget(cs[0], l, k.ID, k.result) }
 }
 
 func csvJoin(items []string, n int) string {

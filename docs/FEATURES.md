@@ -52,6 +52,28 @@ Added in the third round:
 | Local presence (caller ID by area) | CloudTalk | ✅ |
 | Abandon limit and message when no agent is free (limit applies to predictive; the wait is a setting, 10 seconds at first. The US rule is 3% and 2 seconds) | FTC rule | ✅ |
 
+### Lead lists and calling rules
+
+| Feature | Where |
+|---|---|
+| A campaign has any number of lead lists; each list has a share of the calls, its own script, a last day and a switch | Campaign, Lead lists |
+| Add people from a file or from the contacts by any condition; people who are in the campaign, in any campaign or were called lately stay out | Add people |
+| Conditions with the columns of the file or the fields of the contact, with a count of who fits before saving | Campaign, Conditions |
+| Up to three numbers for a person; the next one is tried at once or the next time | Campaign settings |
+| The time where each person lives, found from the first digits of the number; a number that may be in several zones is called only when all of them allow it | Campaign settings |
+| Rules for all campaigns by country code: hours, days, most calls a day and in some days | Calling rules |
+| Most calls to one person a day, wait and most calls by result, a wait that an outcome sets | Campaign settings, Outcomes |
+| Who comes first, and a fixed part of the calls for people who were never called | Campaign settings |
+| A campaign that stays on and calls new people as they arrive, such as from a form | Campaign settings |
+| Call people with chosen results once more | Campaign, Lead list |
+| A test call to your own phone | Campaign |
+| The page says why nobody is called: hours, limits, conditions, lists that are off, no free agent | Campaign |
+| What the file says about the person, before and during the call; a button for each number | Agent desk |
+| A file into the do-not-call list | Do not call |
+| Success and cost of each list, whether one more try is worth it; answers for each caller ID and a warning when they fall | Lead list report, Caller ID report |
+
+Tests: `tests/dialer.py` with real calls, `internal/pbx/leads_test.go`, `internal/zones/zones_test.go`, and `tests/dialer.cjs` in the frontend. The laws about sales calls differ by country; the platform sets no rule by itself.
+
 ## Sales CRM
 | Feature | Seen in | Status |
 |---|---|---|
@@ -252,6 +274,8 @@ Tests: `tests/phones.py` and `tests/phones.cjs` in the frontend.
 Tests: `tests/flows.py` with real calls, `internal/flow/flow_test.go`, and `tests/builder.cjs` in the frontend.
 
 ## Sources
+Dialer: [Genesys attempt limits](https://help.genesys.cloud/articles/limit-contact-attempts/) and [their newer rules](https://help.genesys.cloud/announcements/genesys-cloud/attempt-control-enhancements/), [Google campaign management](https://docs.cloud.google.com/contact-center/ccai-platform/docs/campaign-management), [RingCX outbound](https://support.ringcentral.com/au/en/ringcx/admins/outbound-routing.html), [VICIdial lists](https://dev.to/gamlin/vicidial-list-management-best-practices-stop-burning-your-best-leads-4267), [Convoso list mix](https://help.convoso.com/hc/en-us/articles/27653861149851). Time zones by number come from [libphonenumber](https://github.com/google/libphonenumber) (Apache 2.0).
+
 Call flows: [Twilio Studio widgets](https://www.twilio.com/docs/studio/widget-library), [Twilio Studio guide](https://www.twilio.com/docs/studio/user-guide), [3CX Call Flow Designer](https://www.3cx.com/docs/manual/call-flow-designer/), [Talkdesk waiting time](https://studio.talkdesk.com/docs/estimated-waiting-time), [Talkdesk callback](https://studio.talkdesk.com/docs/callback), [Talkdesk same agent](https://studio.talkdesk.com/docs/assigning-a-call-to-the-same-agent), [NICE CXone simulation](https://help.nicecxone.com/Content/Studio/testdebug/simulateinteractions.htm), [Amazon Connect simulation](https://docs.aws.amazon.com/connect/latest/adminguide/simulation-example.md)
 
 Desk phones: [FusionPBX templates](https://github.com/fusionpbx/fusionpbx/tree/master/resources/templates/provision), [Yealink auto provisioning](https://www.manualslib.com/manual/1599211/), [Grandstream provisioning](https://documentation.grandstream.com/), [Yeastar guides for Fanvil and Yealink](https://help.yeastar.com/), [Snom function keys](https://service.snom.com/), [Asterisk hints](https://docs.asterisk.org/Configuration/Dialplan/Extension-State-and-Hints/), [3CX](https://www.3cx.com/docs/).

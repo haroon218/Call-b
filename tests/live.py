@@ -465,4 +465,5 @@ if __name__ == "__main__":
     quiet()
     for e in api("admin", "GET", "/r/extensions")["rows"]: # the browser softphone gets its extensions back
         if e["number"] in AG.values(): api("admin", "PATCH", f"/r/extensions/{e['id']}", {"kind": "webrtc"})
+    sql("DELETE FROM campaigns WHERE company_id=1 AND name LIKE 'live %'"); sql("DELETE FROM dial_lists WHERE company_id=1 AND name LIKE 'live % list'")
     sys.exit(bad > 0)

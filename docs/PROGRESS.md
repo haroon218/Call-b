@@ -103,7 +103,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 57 Planning: forecast of calls and people for each half hour, week plan with drafts and suggestions, shift types with breaks, leave with days per year, swaps and free shifts, own schedule, leaderboards with own points, alert rules with a live page and emails
 - [x] 58 Phone system: desk phones that set themselves up (five makers), keys with lamps, transfers from the phone, shared desks, intercom, paging, timed announcements, special days and closing by hand, own greetings, how long recordings stay
 - [x] 59 Call flows: 13 new steps, test calls that are kept and guard publishing, traffic on the canvas, report, shared values, 19 examples, files
-- [ ] 60 Dialer: lead lists and mix, filters, second numbers, time zone by number, daily limits
+- [x] 60 Dialer: lead lists with shares, conditions, up to three numbers, the time where each person lives, calling rules by country, daily limits, call again, test call, a page for each campaign and list, two reports
 - [ ] 61 Order confirmation: risk score, repeat refusers, address check, one-time code, extra offer
 - [ ] 62 Reports: report builder, reports by email
 - [ ] 63 Super admin: monthly invoices, sign-up and trial, branding, announcements
@@ -118,6 +118,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - Deepgram and ElevenLabs: the requests follow their official Python libraries (7.24 and 2.86), no real account was used. Press “Test” next to a model after the key is saved.
 - The AI ran only against stand-ins for the Claude API and for services in the format of OpenAI. How well a model hears Urdu or a dialect must be tried with real customers. Zapier, Make, n8n, Slack, Discord, Teams, Google Sheets, Excel and Power BI were not connected for real.
 - AI on the phone: how natural it sounds, how fast real services answer (the stand-ins answer at once) and how well they hear people on a bad line must be tried with real accounts and callers.
+- Time zones by number were compared with the list of libphonenumber, not with real numbers. A mobile number that moved to another country or state keeps the zone of its first digits.
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server. The settings files follow the public templates and guides of Yealink, Grandstream, Fanvil, Snom and Poly; the calls, lamps, keys and transfers were tried with a small SIP phone written for the test (`tests/deskphone.py`). Try one phone of each maker before you set up many.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).

@@ -56,7 +56,8 @@ type Engine struct {
 	SetGreeting func(company, ext int64, file string) error
 
 	lampsDue atomic.Bool
-	tries    map[string][]time.Time // wrong codes, guarded by mu
+	tries    map[string][]time.Time  // wrong codes, guarded by mu
+	mix      map[int64]map[int64]int // calls of a campaign by list, guarded by mu
 
 	ctx     context.Context
 	online  atomic.Bool
