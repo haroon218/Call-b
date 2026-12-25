@@ -70,7 +70,7 @@ def setup():
     if not all(agent(u)["registered"] for u in AG): subprocess.run([ROOT + "/tests/world/up.sh", PHONE_PW], check=True, stdout=subprocess.DEVNULL)
     wait("the desk phones to register", lambda: all(agent(u)["registered"] for u in AG), 30)
     pbx("pjsip qualify t1"); wait("the trunk to be reachable", lambda: any("t1/" in l and "Avail" in l for l in pbx("pjsip show contacts").splitlines()), 30)
-    sql("""UPDATE schedules SET weekly='{"1":[["00:00","24:00"]],"2":[["00:00","24:00"]],"3":[["00:00","24:00"]],"4":[["00:00","24:00"]],"5":[["00:00","24:00"]],"6":[["00:00","24:00"]],"7":[["00:00","24:00"]]}' WHERE company_id=1""")
+    sql("""UPDATE schedules SET weekly='{"1":[["00:00","24:00"]],"2":[["00:00","24:00"]],"3":[["00:00","24:00"]],"4":[["00:00","24:00"]],"5":[["00:00","24:00"]],"6":[["00:00","24:00"]],"7":[["00:00","24:00"]]}',holidays='[]' WHERE company_id=1""") # open on every date
     quiet()
 
 def t_direct():

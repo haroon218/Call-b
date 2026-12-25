@@ -62,7 +62,7 @@ var shared = map[string]string{
 	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
 	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
 	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
-	"reports.view": "reports|crm|calls|telephony|dialer|robocall|meta|ai",
+	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|ai",
 }
 
 // Menu is the sidebar: one entry for every page, grouped by module. Each module ends with its own reports.
@@ -212,6 +212,7 @@ var Menu = []MenuItem{
 	{"r-ads", "Ads report", "chart", "/reports/ads", "Ads", "meta", "reports.view"},
 
 	{"flows", "Call flows", "flow", "/flows", "Phone system", "flows", "flows.view"},
+	{"flow-values", "Shared values", "edit", "/shared-values", "Phone system", "flows", "flows.view"},
 	{"numbers", "Numbers", "keypad", "/numbers", "Phone system", "telephony|calls|flows", "telephony.view"},
 	{"extensions", "Extensions", "phone", "/extensions", "Phone system", "telephony|calls|dialer", "telephony.view"},
 	{"desk-phones", "Desk phones", "phone", "/desk-phones", "Phone system", "telephony|calls|dialer", "telephony.view"},
@@ -226,6 +227,7 @@ var Menu = []MenuItem{
 	{"hours", "Opening hours", "clock", "/opening-hours", "Company", "telephony|calls|flows|meta|crm", "telephony.view|settings.edit"},
 	{"audio", "Audio", "speaker", "/audio", "Phone system", "telephony|calls|dialer|flows", "telephony.view"},
 	{"health", "Phone health", "activity", "/phone-health", "Phone system", "telephony", "telephony.view"},
+	{"r-flows", "Call flow report", "chart", "/reports/flows", "Phone system", "flows", "reports.view"},
 	{"r-lines", "Line report", "chart", "/reports/lines", "Phone system", "telephony", "reports.view"},
 
 	{"people", "People", "users", "/people", "Team", Core, "users.view"},

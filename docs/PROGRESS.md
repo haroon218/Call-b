@@ -102,7 +102,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 56 Calls: recorded calls written down by speaker, summed up, searched, marked by words and scored by the AI; agents see their scores and can disagree; conversation report
 - [x] 57 Planning: forecast of calls and people for each half hour, week plan with drafts and suggestions, shift types with breaks, leave with days per year, swaps and free shifts, own schedule, leaderboards with own points, alert rules with a live page and emails
 - [x] 58 Phone system: desk phones that set themselves up (five makers), keys with lamps, transfers from the phone, shared desks, intercom, paging, timed announcements, special days and closing by hand, own greetings, how long recordings stay
-- [ ] 59 Call flows: missing steps, a test without a call, ready examples
+- [x] 59 Call flows: 13 new steps, test calls that are kept and guard publishing, traffic on the canvas, report, shared values, 19 examples, files
 - [ ] 60 Dialer: lead lists and mix, filters, second numbers, time zone by number, daily limits
 - [ ] 61 Order confirmation: risk score, repeat refusers, address check, one-time code, extra offer
 - [ ] 62 Reports: report builder, reports by email

@@ -16,6 +16,7 @@ type fake struct {
 	path  []string
 	plays int
 	flows map[int64]*Graph
+	load  Load
 }
 
 func (f *fake) Play(context.Context, Prompt, string) (string, error) { f.plays++; return "", nil }
@@ -50,6 +51,48 @@ func (f *fake) LoadFlow(_ context.Context, id int64) (*Graph, error)           {
 func (f *fake) Wait(context.Context, time.Duration) error                      { return nil }
 func (f *fake) Hangup(context.Context) error                                   { return errors.New("hangup") }
 func (f *fake) Trace(id, _, port, _ string)                                    { f.path = append(f.path, id+":"+port) }
+
+func (f *fake) Enter(*Node) {}
+func (f *fake) take() string {
+	if len(f.keys) == 0 {
+		return ""
+	}
+	k := f.keys[0]
+	f.keys = f.keys[1:]
+	return k
+}
+func (f *fake) Listen(context.Context, Prompt, time.Duration) (string, bool, error) {
+	k := f.take()
+	return k, len(k) == 1, nil
+}
+func (f *fake) Choose(_ context.Context, _, said string, os []Option) (int, error) {
+	f.path = append(f.path, "AI:"+said)
+	return len(os) - 1, nil
+}
+func (f *fake) Rate(_ context.Context, v, of int) error {
+	f.path = append(f.path, fmt.Sprint("rated ", v, "/", of))
+	return nil
+}
+func (f *fake) DialIn(_ context.Context, n string) (string, error) {
+	return map[bool]string{true: "after", false: "unknown"}[n == "101"], nil
+}
+func (f *fake) Owner(context.Context, string, int) (string, string, error) { return "nobody", "", nil }
+func (f *fake) Load(context.Context, int64) (Load, error)                  { return f.load, nil }
+func (f *fake) Callback(_ context.Context, b Callback) error {
+	f.path = append(f.path, "call "+b.Number)
+	return nil
+}
+func (f *fake) FindOrder(context.Context, string, bool) (map[string]string, error) { return nil, nil }
+func (f *fake) SaveContact(_ context.Context, l []Save) error {
+	f.path = append(f.path, fmt.Sprint("save ", l))
+	return nil
+}
+func (f *fake) PayLink(_ context.Context, a float64, c, _ string, _ int) (string, error) {
+	return fmt.Sprint("pay/", a, c), nil
+}
+func (f *fake) Do(context.Context, json.RawMessage, map[string]string) error {
+	return errors.New("no contact")
+}
 
 func graph(t *testing.T, s string) *Graph {
 	g := &Graph{}
@@ -118,5 +161,101 @@ func TestCompare(t *testing.T) {
 		if Compare(c.a, c.op, c.b) != c.want {
 			t.Errorf("%q %s %q", c.a, c.op, c.b)
 		}
+	}
+}
+
+// one runs a single step and says how it ended.
+func one(t *testing.T, f *fake, vars map[string]string, typ, data string) string {
+	t.Helper()
+	g := graph(t, `{"nodes":[{"id":"s","type":"start"},{"id":"x","type":"`+typ+`","data":`+data+`}],"edges":[{"from":"s","port":"next","to":"x"}]}`)
+	f.path = nil
+	if err := Run(context.Background(), g, f, vars); err != nil {
+		t.Fatalf("%s: %v", typ, err)
+	}
+	return f.path[len(f.path)-1]
+}
+
+func TestSteps(t *testing.T) {
+	v := map[string]string{"phone": "923001", "pin": "2468", "n": "4"}
+	ans := `{"text":"What do you need?","var":"need","tries":2,"options":[{"key":"1","label":"Sales","say":"buy, new order"},{"key":"2","label":"Support","say":"broken, repair"}]}`
+	for _, c := range []struct {
+		keys            []string
+		typ, data, want string
+	}{
+		{[]string{"I want to BUY a sofa."}, "listen", ans, "x:key:1"},
+		{[]string{"2"}, "listen", ans, "x:key:2"},
+		{[]string{"something else"}, "listen", ans, "x:key:2"}, // the AI chooses
+		{nil, "listen", ans, "x:none"},
+		{[]string{"9"}, "listen", ans, "x:other"},
+		{[]string{"Blue Street 5"}, "listen", `{"text":"Address?","var":"address"}`, "x:ok"},
+		{[]string{"1111", "2468"}, "code", `{"text":"PIN","value":"{{pin}}"}`, "x:ok"},
+		{[]string{"1", "2", "3", "2468"}, "code", `{"text":"PIN","value":"{{pin}}"}`, "x:wrong"},
+		{[]string{"2468"}, "code", `{"text":"PIN","value":"{{nothing}}"}`, "x:wrong"},
+		{[]string{"4"}, "rating", `{"text":"Rate"}`, "x:good"},
+		{[]string{"3"}, "rating", `{"text":"Rate"}`, "x:bad"},
+		{[]string{"9", "0"}, "rating", `{"text":"Rate"}`, "x:none"},
+		{[]string{"999", "101"}, "directory", `{"text":"Extension"}`, "x:after"},
+		{[]string{"999"}, "directory", `{"text":"Extension"}`, "x:none"},
+		{nil, "callback", `{"queue_id":1}`, "x:next"},
+		{nil, "callback", `{"queue_id":1,"number":"{{nothing}}"}`, "x:error"},
+		{nil, "find_order", `{}`, "x:none"},
+		{nil, "pay", `{"amount":"{{n}}","currency":"PKR"}`, "x:next"},
+		{nil, "crm", `{"action":{"type":"add_tag"}}`, "x:error"},
+		{nil, "condition", `{"var":"n","op":"gt","value":"3","more":[{"var":"pin","op":"eq","value":"1"}]}`, "x:no"},
+		{nil, "condition", `{"var":"n","op":"gt","value":"3","any":true,"more":[{"var":"pin","op":"eq","value":"1"}]}`, "x:yes"},
+	} {
+		if got := one(t, &fake{keys: c.keys}, v, c.typ, c.data); got != c.want {
+			t.Errorf("%s %v %s: %s, want %s", c.typ, c.keys, c.data, got, c.want)
+		}
+	}
+	if v["pay_link"] != "pay/4PKR" || v["address"] != "Blue Street 5" {
+		t.Errorf("values: %v", v)
+	}
+	for l, want := range map[Load]string{{}: "nobody", {In: 2, Free: 1}: "free", {In: 2, Waiting: 1, Seconds: 90}: "wait", {In: 2, Waiting: 9, Seconds: 301}: "long"} {
+		if got := one(t, &fake{load: l}, v, "load", `{"queue_id":1,"minutes":5}`); got != "x:"+want {
+			t.Errorf("%+v: %s, want %s", l, got, want)
+		}
+	}
+	for _, c := range [][3]string{{"add", "3", "7"}, {"multiply", "{{n}}", "49"}, {"digits", "+92 (300) 1", "923001"}, {"length", "سلام", "4"}, {"", "x", "x"}} {
+		if one(t, &fake{}, v, "set", `{"var":"n","op":"`+c[0]+`","value":"`+c[1]+`"}`); v["n"] != c[2] {
+			t.Errorf("%s %s: %q, want %q", c[0], c[1], v["n"], c[2])
+		}
+		if c[0] == "multiply" {
+			v["n"] = "4"
+		}
+		if c[0] == "add" {
+			v["n"] = "7"
+		}
+	}
+}
+
+func TestLeaving(t *testing.T) {
+	g := graph(t, `{"nodes":[{"id":"s","type":"start"},{"id":"q","type":"queue","data":{"queue_id":1}},{"id":"r","type":"repeat","data":{"tries":2}},{"id":"c","type":"callback","data":{"queue_id":1}},{"id":"y","type":"say","data":{"text":"never"}}],
+		"edges":[{"from":"s","port":"next","to":"r"},{"from":"r","port":"again","to":"q"},{"from":"q","port":"timeout","to":"r"},{"from":"s","port":"left","to":"c"},{"from":"c","port":"next","to":"y"}]}`)
+	f, v := &fake{}, map[string]string{"phone": "923001"}
+	if err := Run(context.Background(), g, f, v); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"s:next", "r:again", "q:timeout", "r:again", "q:timeout", "r:done"}; !slices.Equal(f.path, want) {
+		t.Errorf("rounds: %v", f.path)
+	}
+	f.path = nil
+	After(context.Background(), g, f, v)
+	if want := []string{"call 923001", "c:next"}; !slices.Equal(f.path, want) || f.plays != 0 {
+		t.Errorf("after the caller left: %v, %d plays", f.path, f.plays)
+	}
+}
+
+func TestSecretsAndForms(t *testing.T) {
+	v := map[string]string{"_lang": "ur", "total": "1250.00", "order": "1042", "day": "2026-01-05", "name": "Rabia Sheikh"}
+	one(t, &fake{keys: []string{"4417"}}, v, "input", `{"var":"card","secret":true}`)
+	if s := Shown(v); s["card"] != "" || s["_lang"] != "" || s["order"] != "1042" {
+		t.Errorf("shown: %v", s)
+	}
+	if got := masked("card = 4417", v); got != "card = ••••" {
+		t.Error(got)
+	}
+	if got, want := Fill("{{name|first}} {{ order | digits }} {{total|money}} {{day|date}} {{none}}", v), "Rabia 1 0 4 2 1250 Monday, 5 January "; got != want {
+		t.Errorf("%q, want %q", got, want)
 	}
 }

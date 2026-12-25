@@ -66,6 +66,9 @@ def think(b):
         if "summarise" in sysm: return say("• " + " / ".join(l.split(": ", 1)[1] for l in t.splitlines() if " Customer: " in l)[:200])
         if "knowledge base of a company" in sysm:
             l = [l.split(": ", 1)[1] for l in t.splitlines() if " Colleague: " in l]; return say(l[-1] if l else "NONE")
+        if "A caller answered a question" in sysm: # an option fits when one word of the caller is in it, with a few words that mean the same
+            said = t.split("The caller said: ")[1].lower().replace("sofa", "sales").replace("kharab", "support"); o = re.findall(r"(?m)^(\S+): (.*)$", t.split("Options:")[1].split("The caller said")[0])
+            return say(json.dumps({"option": next((k for k, x in o if words(said) & words(x)), "none")}))
         if "You check the quality of a phone call" in sysm: return say(json.dumps(review(sysm, t)))
         if "You read what was said in a phone call" in sysm: return say(json.dumps(note(b["output_config"]["format"]["schema"], t)))
         if (b.get("output_config") or {}).get("format"): return say(json.dumps(shape(b["output_config"]["format"]["schema"], t)))

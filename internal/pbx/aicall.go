@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/haroon218/call-b/internal/flow"
 	"github.com/haroon218/call-b/internal/voice"
 )
 
@@ -148,11 +150,7 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	if c.Dir == "outbound" {
 		x.Dialed = c.From
 	}
-	for k, v := range c.Vars {
-		if !strings.HasPrefix(k, "_") {
-			x.Vars[k] = v
-		}
-	}
+	maps.Copy(x.Vars, flow.Shown(c.Vars))
 	c.log(e, "ai", map[string]any{"agent_id": agent, "agent": name})
 	c.setStatus(e, "ai")
 	rec := ""

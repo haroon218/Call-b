@@ -2,11 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/haroon218/call-b/internal/flow"
 )
+
+var sharedName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,40}$`)
 
 var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "start_sequence", "send_email"}
 
@@ -33,7 +36,23 @@ func moreResources() {
 			if n > 0 {
 				return conflict("A phone number still leads to this call flow. Change the number first.")
 			}
+			var kind, name, link string
+			if h.Tx.QueryRow(h.R.Context(), flowUsers+" LIMIT 1", h.Row).Scan(&kind, &name, &link) == nil {
+				return conflict(kind + " “" + name + "” still uses this call flow. Change it first.")
+			}
 			return nil
+		}})
+	define(&Resource{Name: "flow_values", Label: "Shared values", One: "shared value", Table: "flow_values", View: "flows.view", Edit: "flows.edit", Search: []string{"name", "value", "note"}, Order: "t.name", Empty: "Write a text once and use it in all call flows, for example the delivery time.",
+		Fields: []Field{f("name", "Name", "text").R().L().H("Letters, digits and _. In a call flow you write {{shared.name}}."), f("value", "Value", "long").L(), f("note", "Note", "text").L().H("Only for your team."), f("updated_at", "Changed", "ts").RO().L()},
+		Before: func(h *hook) error {
+			if v, ok := h.Vals["name"].(string); ok && !sharedName.MatchString(v) {
+				return badField("name", "Use letters, digits and _, and begin with a letter.")
+			}
+			return nil
+		},
+		After: func(h *hook) error {
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE flow_values SET updated_at=now() WHERE id=$1", h.Row)
+			return err
 		}})
 	define(&Resource{Name: "products", Label: "Products", One: "product", Table: "products", View: "deals.view", Edit: "deals.edit", Search: []string{"name", "sku"}, Order: "t.name", Empty: "Add what you sell to use it in quotes.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})

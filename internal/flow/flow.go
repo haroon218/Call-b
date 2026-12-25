@@ -85,6 +85,17 @@ type Data struct {
 	Agent      int64    `json:"agent_id"`
 	Seconds    int      `json:"seconds"`
 	TicketKind int64    `json:"ticket_kind_id"`
+
+	More     []Cond          `json:"more"` // further comparisons of an If step
+	Any      bool            `json:"any"`  // one of them is enough
+	Secret   bool            `json:"secret"`
+	Who      string          `json:"who"` // owner, last or both
+	Days     int             `json:"days"`
+	Minutes  int             `json:"minutes"`
+	Anyone   bool            `json:"anyone"` // orders of other numbers may be found too
+	Amount   string          `json:"amount"`
+	Currency string          `json:"currency"`
+	Action   json.RawMessage `json:"action"`
 }
 
 // IO is what a flow can do to a call. The engine implements it for real calls, the simulator for tests.
@@ -112,6 +123,25 @@ type IO interface {
 	Wait(ctx context.Context, d time.Duration) error
 	Hangup(ctx context.Context) error
 	Trace(nodeID, nodeType, port, note string)
+
+	// Enter says that the call is now at this step.
+	Enter(n *Node)
+	// Listen asks a question and gives back what the caller said, or the key they pressed instead.
+	Listen(ctx context.Context, p Prompt, wait time.Duration) (said string, key bool, err error)
+	// Choose finds the option that somebody means, or -1.
+	Choose(ctx context.Context, question, said string, options []Option) (int, error)
+	Rate(ctx context.Context, value, of int) error
+	// DialIn rings the extension with this number: after, no_answer or unknown.
+	DialIn(ctx context.Context, number string) (port string, err error)
+	// Owner rings the person who looks after the caller: after, no_answer or nobody.
+	Owner(ctx context.Context, who string, days int) (port, name string, err error)
+	Load(ctx context.Context, queue int64) (Load, error)
+	Callback(ctx context.Context, b Callback) error
+	FindOrder(ctx context.Context, number string, own bool) (map[string]string, error)
+	SaveContact(ctx context.Context, fields []Save) error
+	PayLink(ctx context.Context, amount float64, currency, about string, minutes int) (string, error)
+	// Do carries out one action of the automations.
+	Do(ctx context.Context, action json.RawMessage, vars map[string]string) error
 }
 
 // Spec describes a node type for the canvas.
@@ -121,33 +151,47 @@ type Spec struct {
 	Group string   `json:"group"`
 	Hint  string   `json:"hint"`
 	Ports []string `json:"ports"` // "*" = made from the node's options
+	Needs string   `json:"needs"` // module
 }
 
 var Specs = []Spec{
-	{"start", "Call arrives", "Start", "Every call begins here.", []string{"next"}},
-	{"say", "Say or play", "Talk", "Speak text or play a recording.", []string{"next"}},
-	{"menu", "Key menu", "Talk", "Ask the caller to press a key.", []string{"*", "none"}},
-	{"input", "Ask for digits", "Talk", "Collect an order or account number.", []string{"ok", "none"}},
-	{"voicemail", "Voicemail", "Talk", "Record a message.", []string{"next"}},
-	{"queue", "Queue", "Connect", "Wait for the next free agent.", []string{"after", "timeout", "full"}},
-	{"extension", "Extension", "Connect", "Ring one person.", []string{"after", "no_answer"}},
-	{"group", "Ring group", "Connect", "Ring several people.", []string{"after", "no_answer"}},
-	{"ai", "AI agent", "Connect", "The AI talks with the caller, takes orders and answers questions.", []string{"person", "done", "fail"}},
-	{"dial", "Outside number", "Connect", "Forward the call to another number.", []string{"after", "no_answer"}},
-	{"hours", "Opening hours", "Decide", "Different paths when open or closed.", []string{"open", "closed"}},
-	{"condition", "If", "Decide", "Compare a value.", []string{"yes", "no"}},
-	{"switch", "Switch", "Decide", "One path for each value.", []string{"*", "other"}},
-	{"split", "Split", "Decide", "Send a share of calls each way.", []string{"a", "b"}},
-	{"goto", "Go to flow", "Decide", "Continue in another call flow.", []string{}},
-	{"contact", "Find contact", "Data", "Look up the caller in the CRM.", []string{"known", "new"}},
-	{"set", "Set value", "Data", "Store a value for later steps.", []string{"next"}},
-	{"http", "Web request", "Data", "Call an API and use its answer.", []string{"ok", "error"}},
-	{"tag", "Tag contact", "Data", "Add a tag to the caller's contact.", []string{"next"}},
-	{"ticket", "Open ticket", "Data", "Create a support ticket.", []string{"next"}},
-	{"whatsapp", "Send WhatsApp", "Data", "Send an approved template to the caller.", []string{"next", "error"}},
-	{"order", "Order result", "Data", "Confirm or cancel the order of this call.", []string{"next"}},
-	{"wait", "Wait", "End", "Pause for some seconds.", []string{"next"}},
-	{"hangup", "Hang up", "End", "End the call.", []string{}},
+	{"start", "Call arrives", "Start", "Every call begins here. The second path runs when the caller hangs up before talking to anybody.", []string{"next", "left"}, ""},
+	{"say", "Say or play", "Talk", "Speak text or play a recording.", []string{"next"}, ""},
+	{"menu", "Key menu", "Talk", "Ask the caller to press a key.", []string{"*", "none"}, ""},
+	{"listen", "Ask and listen", "Talk", "The caller answers by voice, and the AI understands it. Keys work too.", []string{"*", "none"}, "ai"},
+	{"input", "Ask for digits", "Talk", "Collect an order or account number.", []string{"ok", "none"}, ""},
+	{"code", "Check a code", "Talk", "Let only callers with the right PIN go on.", []string{"ok", "wrong"}, ""},
+	{"rating", "Ask for a rating", "Talk", "The caller rates the call with a key. You see it in the reports.", []string{"good", "bad", "none"}, ""},
+	{"language", "Language", "Talk", "The language of everything that is said from here on.", []string{"next"}, ""},
+	{"voicemail", "Voicemail", "Talk", "Record a message.", []string{"next"}, ""},
+	{"queue", "Queue", "Connect", "Wait for the next free agent.", []string{"after", "timeout", "full"}, ""},
+	{"extension", "Extension", "Connect", "Ring one person.", []string{"after", "no_answer"}, ""},
+	{"owner", "Person in charge", "Connect", "Ring who looks after this customer, or who spoke to them last.", []string{"after", "no_answer", "nobody"}, ""},
+	{"directory", "Dial an extension", "Connect", "The caller enters the extension of a person.", []string{"after", "no_answer", "none"}, ""},
+	{"group", "Ring group", "Connect", "Ring several people.", []string{"after", "no_answer"}, ""},
+	{"ai", "AI agent", "Connect", "The AI talks with the caller, takes orders and answers questions.", []string{"person", "done", "fail"}, "ai"},
+	{"dial", "Outside number", "Connect", "Forward the call to another number.", []string{"after", "no_answer"}, ""},
+	{"callback", "Call back", "Connect", "Note the number. Your team calls as soon as somebody is free.", []string{"next", "error"}, "calls|dialer"},
+	{"hours", "Opening hours", "Decide", "Different paths when open or closed.", []string{"open", "closed"}, ""},
+	{"load", "How busy is it", "Decide", "Look at a queue before the caller waits: who is free, and how long it takes.", []string{"free", "wait", "long", "nobody"}, "calls|dialer"},
+	{"condition", "If", "Decide", "Compare one or more values.", []string{"yes", "no"}, ""},
+	{"switch", "Switch", "Decide", "One path for each value.", []string{"*", "other"}, ""},
+	{"split", "Split", "Decide", "Send a share of calls each way.", []string{"a", "b"}, ""},
+	{"repeat", "Repeat", "Decide", "Go round a part of the flow a few times, then go on.", []string{"again", "done"}, ""},
+	{"goto", "Go to flow", "Decide", "Continue in another call flow.", []string{}, ""},
+	{"contact", "Find contact", "Data", "Look up the caller among your contacts.", []string{"known", "new"}, ""},
+	{"save_contact", "Change contact", "Data", "Write values into the contact of the caller.", []string{"next", "error"}, ""},
+	{"find_order", "Find order", "Data", "The last order of this caller, or the one with this number, and where the parcel is.", []string{"found", "none"}, "meta|crm|robocall"},
+	{"pay", "Payment link", "Data", "Make a link to pay. Send it with a WhatsApp or email step.", []string{"next", "error"}, "meta|crm"},
+	{"set", "Set value", "Data", "Store or calculate a value for later steps.", []string{"next"}, ""},
+	{"http", "Web request", "Data", "Call an API and use its answer.", []string{"ok", "error"}, ""},
+	{"crm", "Do in Switchyard", "Data", "Create a task or deal, change the stage, tell somebody, send an email and more.", []string{"next", "error"}, ""},
+	{"tag", "Tag contact", "Data", "Add a tag to the caller's contact.", []string{"next"}, ""},
+	{"ticket", "Open ticket", "Data", "Create a support ticket.", []string{"next"}, "crm"},
+	{"whatsapp", "Send WhatsApp", "Data", "Send an approved template to the caller.", []string{"next", "error"}, "meta"},
+	{"order", "Order result", "Data", "Confirm or cancel the order of this call.", []string{"next"}, "robocall"},
+	{"wait", "Wait", "End", "Pause for some seconds.", []string{"next"}, ""},
+	{"hangup", "Hang up", "End", "End the call.", []string{}, ""},
 }
 
 func SpecOf(t string) *Spec {
@@ -158,6 +202,9 @@ func SpecOf(t string) *Spec {
 	}
 	return nil
 }
+
+// Settings are the settings of this step.
+func (n *Node) Settings() Data { return n.data() }
 
 func (n *Node) data() (d Data) {
 	if len(n.Data) > 0 {
@@ -179,9 +226,12 @@ func (n *Node) Ports() []string {
 			out = append(out, p)
 			continue
 		}
-		if n.Type == "menu" {
+		if n.Type == "menu" || n.Type == "listen" {
 			for _, o := range d.Options {
 				out = append(out, "key:"+o.Key)
+			}
+			if n.Type == "listen" {
+				out = append(out, map[bool]string{true: "ok", false: "other"}[len(d.Options) == 0])
 			}
 		} else {
 			for _, c := range d.Cases {
@@ -197,6 +247,7 @@ type Problem struct {
 	Message string `json:"message"`
 }
 
+var curRe = regexp.MustCompile(`^[A-Z]{3}$`)
 var varRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,40}$`)
 
 // Check finds everything that would stop a flow from working.
@@ -250,6 +301,60 @@ func (g *Graph) Check() []Problem {
 		case "say":
 			if d.Empty() {
 				add(n.ID, "Write what to say or choose a recording.")
+			}
+		case "listen":
+			if d.Empty() {
+				add(n.ID, "Write what to ask or choose a recording.")
+			}
+			if len(d.Options) == 0 && !varRe.MatchString(d.Var) {
+				add(n.ID, "Add answers, or give the value a name with letters, digits and _.")
+			}
+			seen := map[string]bool{}
+			for _, o := range d.Options {
+				if len(o.Key) != 1 || !strings.Contains("0123456789*#", o.Key) || seen[o.Key] {
+					add(n.ID, "Use each key once: 0 to 9, * or #.")
+				}
+				seen[o.Key] = true
+				if strings.TrimSpace(o.Label) == "" {
+					add(n.ID, "Say what each answer means.")
+				}
+				if next[n.ID]["key:"+o.Key] == "" {
+					add(n.ID, "“"+o.Label+"” leads nowhere.")
+				}
+			}
+		case "code":
+			if strings.TrimSpace(d.Value) == "" {
+				add(n.ID, "Enter the code, or the value that holds it.")
+			}
+			if d.Empty() {
+				add(n.ID, "Write what to ask or choose a recording.")
+			}
+		case "rating", "directory":
+			if d.Empty() {
+				add(n.ID, "Write what to ask or choose a recording.")
+			}
+		case "language":
+			if d.Lang == "" {
+				add(n.ID, "Choose a language.")
+			}
+		case "load", "callback":
+			if d.Queue == 0 {
+				add(n.ID, "Choose a queue.")
+			}
+		case "save_contact":
+			if len(d.Save) == 0 {
+				add(n.ID, "Choose at least one field.")
+			}
+		case "pay":
+			if strings.TrimSpace(d.Amount) == "" {
+				add(n.ID, "Enter the amount, or the value that holds it.")
+			}
+			if !curRe.MatchString(d.Currency) {
+				add(n.ID, "Enter the currency with three letters, such as PKR.")
+			}
+		case "crm":
+			if !hasAction(d.Action) {
+				add(n.ID, "Choose what to do.")
 			}
 		case "menu":
 			if d.Empty() {
@@ -317,12 +422,8 @@ func (g *Graph) Check() []Problem {
 	return out
 }
 
-// Fill replaces {{name}} with values.
-func Fill(s string, vars map[string]string) string {
-	return fillRe.ReplaceAllStringFunc(s, func(m string) string { return vars[strings.TrimSpace(m[2:len(m)-2])] })
-}
-
-var fillRe = regexp.MustCompile(`\{\{\s*[A-Za-z0-9_.]+\s*\}\}`)
+// ErrStop ends a test that waits for somebody to say how a step ends.
+var ErrStop = errors.New("stop")
 
 var ErrLoop = errors.New("this flow runs in a loop without waiting for the caller")
 
@@ -335,13 +436,21 @@ func Run(ctx context.Context, g *Graph, io IO, vars map[string]string) error {
 }
 
 func run(ctx context.Context, g *Graph, io IO, vars map[string]string, steps *int) error {
+	return walk(ctx, g, "", io, vars, steps, false)
+}
+
+// walk goes from step to step, beginning at from or at the start. When the caller has left, it stops at the first step that needs them.
+func walk(ctx context.Context, g *Graph, from string, io IO, vars map[string]string, steps *int, left bool) error {
 	byID := map[string]*Node{}
 	var cur *Node
 	for i := range g.Nodes {
 		byID[g.Nodes[i].ID] = &g.Nodes[i]
-		if g.Nodes[i].Type == "start" {
+		if g.Nodes[i].Type == "start" && from == "" {
 			cur = &g.Nodes[i]
 		}
+	}
+	if from != "" {
+		cur = byID[from]
 	}
 	for cur != nil {
 		if err := ctx.Err(); err != nil {
@@ -350,6 +459,10 @@ func run(ctx context.Context, g *Graph, io IO, vars map[string]string, steps *in
 		if *steps++; *steps > maxSteps {
 			return ErrLoop
 		}
+		if left && !Quiet(cur.Type) {
+			return nil
+		}
+		io.Enter(cur)
 		if cur.Type == "goto" {
 			next, err := io.LoadFlow(ctx, cur.data().Flow)
 			io.Trace(cur.ID, cur.Type, "", "")
@@ -359,7 +472,7 @@ func run(ctx context.Context, g *Graph, io IO, vars map[string]string, steps *in
 			return run(ctx, next, io, vars, steps)
 		}
 		port, note, err := step(ctx, cur, io, vars)
-		io.Trace(cur.ID, cur.Type, port, note)
+		io.Trace(cur.ID, cur.Type, port, masked(note, vars))
 		if err != nil {
 			return err
 		}
@@ -388,6 +501,9 @@ func or(v, d int) int {
 func (d Data) prompt(vars map[string]string) Prompt {
 	p := d.Prompt
 	p.Text = Fill(p.Text, vars)
+	if p.Lang == "" {
+		p.Lang = vars["_lang"]
+	}
 	return p
 }
 
@@ -436,6 +552,9 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 			}
 			if v := first + rest; v != "" {
 				vars[d.Var] = v
+				if d.Secret {
+					hide(vars, d.Var)
+				}
 				return "ok", d.Var + " = " + v, nil
 			}
 		}
@@ -465,11 +584,8 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 		}
 		return "closed", "", err
 	case "condition":
-		v := vars[d.Var]
-		if Compare(v, d.Op, Fill(d.Value, vars)) {
-			return "yes", d.Var + " = " + v, nil
-		}
-		return "no", d.Var + " = " + v, nil
+		ok, note := d.holds(vars)
+		return map[bool]string{true: "yes", false: "no"}[ok], note, nil
 	case "switch":
 		for _, c := range d.Cases {
 			if vars[d.Var] == c {
@@ -478,6 +594,10 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 		}
 		return "other", d.Var + " = " + vars[d.Var], nil
 	case "split":
+		if x, ok := io.(interface{ Split(int) (string, error) }); ok { // in a test, one chooses
+			port, err = x.Split(d.Percent)
+			return port, "", err
+		}
 		if rand.IntN(100) < d.Percent {
 			return "a", "", nil
 		}
@@ -489,7 +609,10 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 		}
 		return "new", "", err
 	case "set":
-		vars[d.Var] = Fill(d.Value, vars)
+		vars[d.Var] = d.work(vars)
+		if d.Secret {
+			hide(vars, d.Var)
+		}
 		return "next", d.Var + " = " + vars[d.Var], nil
 	case "http":
 		hs := make([]Header, len(d.Headers))
@@ -503,6 +626,9 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 		code, reply, err := io.HTTP(ctx, m, Fill(d.URL, vars), hs, fillJSON(d.Body, vars))
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
+		}
+		if errors.Is(err, ErrStop) {
+			return "", "", err
 		}
 		vars["http_status"] = strconv.Itoa(code)
 		if err != nil || code < 200 || code > 299 {
@@ -539,7 +665,7 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 	case "hangup":
 		return "", "", io.Hangup(ctx)
 	}
-	return "", "", errors.New("unknown step " + n.Type)
+	return more(ctx, n, d, io, vars)
 }
 
 // fillJSON fills values into a JSON body so that quotes in a value cannot break it.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"runtime/debug"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/haroon218/call-b/internal/ari"
+	"github.com/haroon218/call-b/internal/flow"
 )
 
 // Leg is one channel.
@@ -293,11 +295,7 @@ func Norm(raw, country string) string {
 // publish makes the current values visible on the agent's screen. Only the call's own goroutine may use Vars directly.
 func (c *Call) publish() {
 	m := map[string]string{}
-	for k, v := range c.Vars {
-		if !strings.HasPrefix(k, "_") {
-			m[k] = v
-		}
-	}
+	maps.Copy(m, flow.Shown(c.Vars))
 	c.mu.Lock()
 	c.pub = m
 	c.mu.Unlock()
@@ -447,7 +445,7 @@ func (e *Engine) finish(c *Call, by string) {
 	if c.cust != nil {
 		cause = int(c.cust.cause.Load())
 	}
-	vars, _ := json.Marshal(c.Vars)
+	vars, _ := json.Marshal(flow.Shown(c.Vars))
 	res, hb, talk, hold := c.result, c.hangupBy, int(c.talk.Seconds()), int(c.hold.Seconds())
 	c.mu.Unlock()
 	time.AfterFunc(8*time.Second, func() { // the recordings are stored by then

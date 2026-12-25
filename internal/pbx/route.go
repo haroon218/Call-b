@@ -907,7 +907,10 @@ func (e *Engine) playFlow(c *Call, g *flow.Graph) error {
 		return err
 	}
 	c.setStatus(e, "ivr")
-	return flow.Run(c.cust.ctx, g, &callIO{e: e, c: c}, c.Vars)
+	e.FlowStart(e.ctx, c.Company, time.Now(), c.Vars)
+	err := flow.Run(c.cust.ctx, g, &callIO{e: e, c: c, flow: c.FlowID}, c.Vars)
+	e.afterLeaving(c, g)
+	return err
 }
 
 func (e *Engine) loadFlow(company, id int64) (*flow.Graph, error) {

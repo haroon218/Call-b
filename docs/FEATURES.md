@@ -227,7 +227,33 @@ A company with only the CRM has the plan, leave, swaps and leaderboards too, wit
 
 Tests: `tests/phones.py` and `tests/phones.cjs` in the frontend.
 
+## Call flows
+
+| Feature | Where |
+|---|---|
+| 36 kinds of steps, drawn with the mouse; steps of modules that are off are not offered | Call flows |
+| The caller answers by voice: known words at once, everything else through the AI, in any language; keys always work | Ask and listen |
+| A PIN or card digits that nobody sees and that are gone after the call | Ask for digits, Check a code |
+| Wait or call back: how busy a queue is, how long it takes, and a promise to call | How busy is it, Call back |
+| What happens when somebody hangs up before talking: a call back, a WhatsApp message, a task | Call arrives |
+| The person in charge of the customer, or who spoke to them last; dial an extension | Person in charge, Dial an extension |
+| The last order and its parcel, only for the phone number it belongs to; a link to pay | Find order, Payment link |
+| A rating after the agent hung up, in the call, the reports and the webhook `call.rated` | Ask for a rating |
+| Tasks, deals, tickets, stages, emails, series and campaigns; fields of the contact | Do in Switchyard, Change contact |
+| Several comparisons in one step, calculations, values said digit by digit, as an amount or a date | If, Set value |
+| Texts shared by all flows | Shared values |
+| A test call as any customer, at any date and time, that sends and changes nothing | Test |
+| Tests that are kept, run before publishing, and say which way changed | Test, Kept tests |
+| Hints for paths that end without a word | On the canvas |
+| How many callers took each path, and where they hung up | Traffic |
+| 19 examples that ask for the queue, hours or template they need; copy, save as a file, read a file | Call flows |
+| Choices, hang-ups, ratings and call backs of each flow | Call flow report |
+
+Tests: `tests/flows.py` with real calls, `internal/flow/flow_test.go`, and `tests/builder.cjs` in the frontend.
+
 ## Sources
+Call flows: [Twilio Studio widgets](https://www.twilio.com/docs/studio/widget-library), [Twilio Studio guide](https://www.twilio.com/docs/studio/user-guide), [3CX Call Flow Designer](https://www.3cx.com/docs/manual/call-flow-designer/), [Talkdesk waiting time](https://studio.talkdesk.com/docs/estimated-waiting-time), [Talkdesk callback](https://studio.talkdesk.com/docs/callback), [Talkdesk same agent](https://studio.talkdesk.com/docs/assigning-a-call-to-the-same-agent), [NICE CXone simulation](https://help.nicecxone.com/Content/Studio/testdebug/simulateinteractions.htm), [Amazon Connect simulation](https://docs.aws.amazon.com/connect/latest/adminguide/simulation-example.md)
+
 Desk phones: [FusionPBX templates](https://github.com/fusionpbx/fusionpbx/tree/master/resources/templates/provision), [Yealink auto provisioning](https://www.manualslib.com/manual/1599211/), [Grandstream provisioning](https://documentation.grandstream.com/), [Yeastar guides for Fanvil and Yealink](https://help.yeastar.com/), [Snom function keys](https://service.snom.com/), [Asterisk hints](https://docs.asterisk.org/Configuration/Dialplan/Extension-State-and-Hints/), [3CX](https://www.3cx.com/docs/).
 
 [Pipedrive pipelines](https://support.pipedrive.com/en/article/pipelines) · [Pipedrive rotting deals](https://support.pipedrive.com/en/article/the-rotting-feature) ·

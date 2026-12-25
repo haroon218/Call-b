@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,8 +15,10 @@ import (
 
 // callIO lets a call flow act on a real call.
 type callIO struct {
-	e *Engine
-	c *Call
+	e    *Engine
+	c    *Call
+	flow int64 // the flow that runs now
+	gone bool  // the caller has left
 }
 
 // audio returns the playable name of an uploaded recording.
@@ -99,13 +102,8 @@ func (x *callIO) Digits(ctx context.Context, max int, timeout time.Duration) (st
 }
 
 func (x *callIO) Open(ctx context.Context, id int64) (bool, error) {
-	var tz string
-	var weekly map[string][][2]string
-	var holidays []string
-	if err := x.e.DB.Sys.QueryRow(ctx, "SELECT timezone,weekly,special_days(schedules) FROM schedules WHERE id=$1 AND company_id=$2", id, x.c.Company).Scan(&tz, &weekly, &holidays); err != nil {
-		return true, nil // deleted hours must not lock callers out
-	}
-	return IsOpen(time.Now(), tz, weekly, holidays), nil
+	h := x.e.hoursOf(ctx, x.c.Company, id)
+	return h == nil || h.Open(time.Now()), nil // deleted hours must not lock callers out
 }
 
 // IsOpen checks opening hours. weekly maps "1" (Monday) to "7" to lists of [from, to].
@@ -176,13 +174,13 @@ func (e *Engine) voicemail(c *Call, x *Ext, p flow.Prompt) error {
 	}
 	if secs == 0 { // only a greeting, no messages
 		if !p.Empty() {
-			(&callIO{e, c}).Play(c.cust.ctx, p, "#")
+			(&callIO{e: e, c: c}).Play(c.cust.ctx, p, "#")
 		}
 		return nil
 	}
 	if p.Empty() {
 		e.say(c, "", "Please leave a message after the tone. Press hash when you are done.")
-	} else if _, err := (&callIO{e, c}).Play(c.cust.ctx, p, "#"); err != nil {
+	} else if _, err := (&callIO{e: e, c: c}).Play(c.cust.ctx, p, "#"); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -237,7 +235,14 @@ func (x *callIO) Contact(ctx context.Context, create bool, vars map[string]strin
 			name = phone
 		}
 		if x.e.DB.Sys.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,source) VALUES($1,$2,$3,$4,'call') RETURNING id", x.c.Company, name, phone, Norm(phone, x.c.co.Country)).Scan(&id) == nil {
-			x.e.matchContact(x.c)
+			if x.gone { // the values of the call are already being stored
+				x.c.mu.Lock()
+				x.c.contact, x.c.name = id, name
+				x.c.mu.Unlock()
+				x.e.DB.Sys.Exec(ctx, "UPDATE calls SET contact_id=$2 WHERE id=$1", x.c.ID, id)
+			} else {
+				x.e.matchContact(x.c)
+			}
 			x.e.Emit(x.c.Company, "contact.created", map[string]any{"id": id, "name": name, "phone": phone, "source": "call"})
 		}
 	}
@@ -246,6 +251,9 @@ func (x *callIO) Contact(ctx context.Context, create bool, vars map[string]strin
 		var tags []string
 		if x.e.DB.Sys.QueryRow(ctx, "SELECT email,organization,city,status,tags FROM contacts WHERE id=$1", id).Scan(&email, &org, &city, &status, &tags) == nil {
 			vars["email"], vars["organization"], vars["city"], vars["stage"], vars["tags"] = email, org, city, status, strings.Join(tags, ",")
+		}
+		if x.e.Office != nil {
+			maps.Copy(vars, x.e.Office.ContactVars(ctx, x.c.Company, id))
 		}
 	}
 	return known, nil
@@ -290,7 +298,11 @@ func (x *callIO) Order(ctx context.Context, status string) error {
 }
 
 func (x *callIO) LoadFlow(ctx context.Context, id int64) (*flow.Graph, error) {
-	return x.e.loadFlow(x.c.Company, id)
+	g, err := x.e.loadFlow(x.c.Company, id)
+	if err == nil {
+		x.flow = id
+	}
+	return g, err
 }
 
 func (x *callIO) Wait(ctx context.Context, d time.Duration) error {
@@ -303,12 +315,18 @@ func (x *callIO) Wait(ctx context.Context, d time.Duration) error {
 }
 
 func (x *callIO) Hangup(ctx context.Context) error {
+	if x.gone {
+		return nil
+	}
 	x.c.by("system")
 	x.e.hangup(x.c.cust)
 	return errHangup
 }
 
 func (x *callIO) Trace(id, typ, port, note string) {
-	x.c.log(x.e, "step", map[string]any{"node": id, "type": typ, "port": port, "note": note})
-	x.e.Hub.ToPerm(x.c.Company, "flows.view", "flow_step", map[string]any{"flow_id": x.c.FlowID, "call_id": x.c.ID, "node": id, "port": port})
+	d := map[string]any{"node": id, "type": typ, "port": port, "note": note, "flow": x.flow}
+	if x.gone {
+		d["after"] = true
+	}
+	x.c.log(x.e, "step", d)
 }

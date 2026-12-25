@@ -39,6 +39,9 @@ type Engine struct {
 	// OnOrder runs after an order got its result: write-back to the shop, webhooks, WhatsApp.
 	OnOrder func(order int64, by string)
 
+	// Office does the steps of a call flow that need the AI, the CRM, orders or payments.
+	Office Office
+
 	// WAArrived finds or makes the chat of a WhatsApp caller. WAEnded writes the call into that chat.
 	WAArrived func(w *WACall)
 	WAEnded   func(call int64, w *WACall, dir, result string, talk int, user int64)

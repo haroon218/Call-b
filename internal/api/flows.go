@@ -3,9 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,8 +32,49 @@ func refCheck(ctx context.Context, tx pgx.Tx, g *flow.Graph) []flow.Problem {
 				out = append(out, flow.Problem{Node: n.ID, Message: "The " + x.is + " you chose no longer exists."})
 			}
 		}
+		if n.Type == "crm" {
+			if m := actionProblem(ctx, tx, d.Action); m != "" {
+				out = append(out, flow.Problem{Node: n.ID, Message: m})
+			}
+		}
 	}
 	return out
+}
+
+// actionProblem says what is missing in one action.
+func actionProblem(ctx context.Context, tx pgx.Tx, raw json.RawMessage) string {
+	var a action
+	if json.Unmarshal(raw, &a) != nil || !slices.Contains(automationActions, a.Type) {
+		return "Choose what to do."
+	}
+	if err := a.mailProblem(); err != nil {
+		return err.Error()
+	}
+	text := strings.TrimSpace(a.Text) != ""
+	for _, x := range []struct {
+		typ, table, is string
+		id             int64
+	}{{"add_to_campaign", "campaigns", "campaign", a.Campaign}, {"send_template", "wa_templates", "template", a.Template}, {"start_sequence", "sequences", "message series", a.Sequence}} {
+		if a.Type != x.typ {
+			continue
+		}
+		var ok bool
+		if x.id != 0 {
+			tx.QueryRow(ctx, "SELECT true FROM "+x.table+" WHERE id=$1", x.id).Scan(&ok)
+		}
+		if !ok {
+			return "Choose a " + x.is + "."
+		}
+	}
+	switch {
+	case a.Type == "add_tag" && !text:
+		return "Write the tag."
+	case a.Type == "notify" && !text:
+		return "Write the message."
+	case a.Type == "set_stage" && !slices.Contains(resources["contacts"].field("status").Enum, a.Stage):
+		return "Choose a stage."
+	}
+	return ""
 }
 
 func (s *Server) flowCheck(r *http.Request, id *Ident) (any, error) {
@@ -43,13 +84,31 @@ func (s *Server) flowCheck(r *http.Request, id *Ident) (any, error) {
 	}
 	ps := g.Check()
 	err := s.tenant(r, id, func(tx pgx.Tx) error { ps = append(ps, refCheck(r.Context(), tx, &g)...); return nil })
-	return M{"problems": ps}, err
+	return M{"problems": ps, "hints": g.Hints()}, err
 }
 
 func (s *Server) flowPublish(r *http.Request, id *Ident) (any, error) {
 	n, err := pathID(r, "id")
 	if err != nil {
 		return nil, err
+	}
+	var in struct {
+		Anyway bool `json:"anyway"` // although kept tests go another way now
+	}
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	if !in.Anyway {
+		var g flow.Graph
+		s.DB.Sys.QueryRow(r.Context(), "SELECT draft FROM flows WHERE id=$1 AND company_id=$2", n, id.Company).Scan(&g)
+		if len(g.Check()) == 0 {
+			ctx, stop := context.WithTimeout(r.Context(), 40*time.Second)
+			l, bad, err := s.runTests(ctx, id, n, &g)
+			stop()
+			if err == nil && bad > 0 {
+				return M{"version": 0, "problems": []any{}, "tests": l, "failed": bad}, nil
+			}
+		}
 	}
 	var ver int
 	var ps []flow.Problem
@@ -89,133 +148,6 @@ func (s *Server) flowVersions(r *http.Request, id *Ident) (any, error) {
 		return
 	})
 	return out, err
-}
-
-// simIO plays a flow without a phone. Keys and answers come from the request.
-type simIO struct {
-	s      *Server
-	id     *Ident
-	keys   []string
-	open   bool
-	known  bool
-	port   string // result of queue, extension and dial steps
-	Steps  []M    `json:"steps"`
-	waited bool
-}
-
-var errSimEnd = errors.New("end")
-
-func (x *simIO) add(kind, text string) { x.Steps = append(x.Steps, M{"kind": kind, "text": text}) }
-func (x *simIO) Play(_ context.Context, p flow.Prompt, keys string) (string, error) {
-	t := p.Text
-	if p.Audio != 0 {
-		t = strings.TrimSpace("[recording] " + t)
-	}
-	x.add("say", t)
-	return "", nil
-}
-func (x *simIO) Digits(_ context.Context, max int, _ time.Duration) (string, error) {
-	if len(x.keys) == 0 {
-		x.waited = true
-		return "", errSimEnd // the screen asks for the next key and runs again
-	}
-	k := x.keys[0]
-	x.keys = x.keys[1:]
-	if k == "timeout" {
-		x.add("key", "nothing")
-		return "", nil
-	}
-	x.add("key", k)
-	if len(k) > max {
-		k = k[:max]
-	}
-	return k, nil
-}
-func (x *simIO) Open(context.Context, int64) (bool, error) { return x.open, nil }
-func (x *simIO) Queue(_ context.Context, q int64, _ int) (string, error) {
-	return x.result("timeout")
-}
-func (x *simIO) result(fail string) (string, error) {
-	if x.port == "fail" {
-		return fail, nil
-	}
-	return "after", nil
-}
-func (x *simIO) Extension(context.Context, int64) (string, error)     { return x.result("no_answer") }
-func (x *simIO) Group(context.Context, int64) (string, error)         { return x.result("no_answer") }
-func (x *simIO) Dial(context.Context, string, string) (string, error) { return x.result("no_answer") }
-func (x *simIO) AI(context.Context, int64) (string, error) {
-	x.add("ai", "The AI talks with the caller. Try it under Phone agents.")
-	if x.port == "fail" {
-		return "person", nil
-	}
-	return "done", nil
-}
-func (x *simIO) Person(context.Context, int64) error                 { return errSimEnd }
-func (x *simIO) Voicemail(context.Context, int64, flow.Prompt) error { return nil }
-func (x *simIO) HTTP(ctx context.Context, m, u string, h []flow.Header, b string) (int, []byte, error) {
-	if m != "GET" { // a test must not change anything in other systems
-		return 200, []byte("{}"), nil
-	}
-	ctx, stop := context.WithTimeout(ctx, 8*time.Second)
-	defer stop()
-	return x.s.Out.Do(ctx, m, u, h, b)
-}
-func (x *simIO) Contact(_ context.Context, _ bool, v map[string]string) (bool, error) {
-	if x.known {
-		v["name"], v["email"], v["stage"] = "Sample Customer", "sample@example.com", "customer"
-	}
-	return x.known, nil
-}
-func (x *simIO) Tag(context.Context, string) error                   { return nil }
-func (x *simIO) Ticket(context.Context, string, string, int64) error { return nil }
-func (x *simIO) WhatsApp(context.Context, int64, []string) error     { return nil }
-func (x *simIO) Order(context.Context, string) error                 { return nil }
-func (x *simIO) Wait(context.Context, time.Duration) error           { return nil }
-func (x *simIO) Hangup(context.Context) error                        { return errSimEnd }
-func (x *simIO) Trace(id, typ, port, note string) {
-	x.Steps = append(x.Steps, M{"kind": "step", "node": id, "type": typ, "port": port, "text": note})
-}
-func (x *simIO) LoadFlow(ctx context.Context, id int64) (*flow.Graph, error) {
-	var raw json.RawMessage
-	err := x.s.DB.Tenant(ctx, x.id.Company, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "SELECT coalesce(published,draft) FROM flows WHERE id=$1", id).Scan(&raw)
-	})
-	var g flow.Graph
-	if err == nil {
-		err = json.Unmarshal(raw, &g)
-	}
-	return &g, err
-}
-
-func (s *Server) flowSimulate(r *http.Request, id *Ident) (any, error) {
-	var in struct {
-		Graph  flow.Graph        `json:"graph"`
-		Keys   []string          `json:"keys"`
-		Open   bool              `json:"open"`
-		Known  bool              `json:"known"`
-		Result string            `json:"result"`
-		Vars   map[string]string `json:"vars"`
-	}
-	if err := body(r, &in); err != nil {
-		return nil, err
-	}
-	if ps := in.Graph.Check(); len(ps) > 0 {
-		return M{"problems": ps, "steps": []M{}}, nil
-	}
-	vars := map[string]string{"caller": "923001234567", "phone": "923001234567", "dialed": "922135550100", "call_id": "0"}
-	for k, v := range in.Vars {
-		vars[k] = v
-	}
-	io := &simIO{s: s, id: id, keys: in.Keys, open: in.Open, known: in.Known, port: in.Result, Steps: []M{}}
-	ctx, stop := context.WithTimeout(r.Context(), 25*time.Second)
-	defer stop()
-	err := flow.Run(ctx, &in.Graph, io, vars)
-	msg := ""
-	if err != nil && !errors.Is(err, errSimEnd) {
-		msg = err.Error()
-	}
-	return M{"steps": io.Steps, "vars": vars, "waiting": io.waited, "error": msg, "problems": []any{}}, nil
 }
 
 // CompanySettings

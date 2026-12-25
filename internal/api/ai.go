@@ -329,7 +329,7 @@ func (s *Server) aiOnce(ctx context.Context, j aiJob, q ai.Request, c *aiSetup, 
 			return err
 		}
 		if price > 0 {
-			_, err := pbx.Post(ctx, tx, pbx.Entry{Company: j.company, Kind: "ai", Amount: -price, Reference: "AI " + itoa(n), Note: map[string]string{"answer": "AI answer", "draft": "AI draft", "call_note": "AI note about a call", "call_score": "AI score of a call"}[j.purpose]})
+			_, err := pbx.Post(ctx, tx, pbx.Entry{Company: j.company, Kind: "ai", Amount: -price, Reference: "AI " + itoa(n), Note: map[string]string{"answer": "AI answer", "draft": "AI draft", "call_note": "AI note about a call", "call_score": "AI score of a call", "listen": "AI understood a caller"}[j.purpose]})
 			return err
 		}
 		return nil

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/haroon218/call-b/internal/flow"
 	"github.com/haroon218/call-b/internal/tts"
@@ -37,6 +38,21 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) error {
 }
 
 // schema describes every screen that is a list with a form.
+// stepNeeds are the lists that a step of a call flow points to. Without them, the step is not offered.
+var stepNeeds = map[string]string{"queue": "queues", "load": "queues", "callback": "queues", "extension": "extensions", "directory": "extensions", "group": "ring_groups", "hours": "schedules", "contact": "contacts", "save_contact": "contacts", "tag": "contacts", "ai": "phone_agents", "whatsapp": "wa_templates", "ticket": "tickets", "order": "orders"}
+
+func (id *Ident) stepOn(typ string) bool {
+	res := resources[stepNeeds[typ]]
+	if res == nil || res.View == "" {
+		return res == nil || id.hasRes(res)
+	}
+	on := false
+	for _, perm := range strings.Split(res.View, "|") { // one of them is enough
+		on = on || id.moduleOn(permModule[perm])
+	}
+	return on && id.hasRes(res)
+}
+
 func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 	out := M{}
 	for n, res := range resources {
@@ -55,13 +71,17 @@ func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 			scopes = append(scopes, x)
 		}
 	}
+	nodes := []M{}
+	for _, n := range flow.Specs {
+		nodes = append(nodes, M{"type": n.Type, "label": n.Label, "group": n.Group, "hint": n.Hint, "ports": n.Ports, "off": n.Needs != "" && !id.moduleOn(n.Needs) || !id.stepOn(n.Type)})
+	}
 	own := []customField{}
 	if id.Company != 0 && id.moduleOn("crm") {
 		if l, err := s.customFields(r.Context(), s.DB.Sys, id.Company); err == nil && l != nil {
 			own = l
 		}
 	}
-	return M{"own": own, "resources": out, "flow_nodes": flow.Specs, "events": events, "loud": loud, "scopes": scopes, "actions": automationActions}, nil
+	return M{"own": own, "resources": out, "flow_nodes": nodes, "flow_fields": FlowFields, "events": events, "loud": loud, "scopes": scopes, "actions": automationActions}, nil
 }
 
 func (s *Server) routes() {
@@ -169,6 +189,12 @@ func (s *Server) routes() {
 	h("POST /api/flows/simulate", "flows.view", s.flowSimulate)
 	h("POST /api/flows/{id}/publish", "flows.edit", s.flowPublish)
 	h("GET /api/flows/{id}/versions", "flows.view", s.flowVersions)
+	h("GET /api/flows/{id}/tests", "flows.view", s.flowTestList)
+	h("POST /api/flows/{id}/tests", "flows.edit", s.flowTestSave)
+	h("POST /api/flows/{id}/tests/run", "flows.view", s.flowTestRun)
+	h("DELETE /api/flow-tests/{id}", "flows.edit", s.flowTestDrop)
+	h("GET /api/flows/{id}/traffic", "flows.view", s.flowTraffic)
+	h("GET /api/flows/{id}/uses", "flows.view", s.flowUses)
 
 	// CRM and campaigns
 	h("GET /api/contacts/{id}/timeline", "contacts.view", s.timeline)
