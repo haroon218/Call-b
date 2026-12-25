@@ -38,7 +38,10 @@ def heard(n, node): wait(f"step {node} of call {n}", lambda: node in sql(f"SELEC
 
 def t_risk():
     "The history of the phone number, the address and double orders give the risk, and a person can see why"
-    path("wait", [], "review"); p = num("44"); a = order(p)
+    path("wait", [], "review"); night = sql("SELECT id FROM risk_signs WHERE company_id=1 AND name='Ordered at night'"); sql(f"UPDATE risk_signs SET active=true WHERE id={night}")
+    late = sql("SELECT extract(hour FROM now() AT TIME ZONE timezone)::int FROM companies WHERE id=1"); assert ("Ordered at night" in why(order(num("44"))["id"])) == (int(late) < 4), late
+    api("admin", "PATCH", f"/r/risk_signs/{night}", {"active": False}); made["night"] = night  # the points below are the same at any time of the day
+    p = num("44"); a = order(p)
     assert a["risk"] == 10 and why(a["id"]) == ["First order"] and row(a["id"])["status"] == "review", (a, why(a["id"]))
     b = order(p); assert "The same order twice" in why(b["id"]) and row(b["id"])["twin_id"] == a["id"], why(b["id"])
     # what became of the parcels
@@ -205,6 +208,7 @@ def t_reports():
     for who in ("ayesha",): code, _ = api(who, "GET", "/reports/risk", ok=False); assert code == 403, code
 
 def clean():
+    if n := made.pop("night", None): sql(f"UPDATE risk_signs SET active=true WHERE id={n}")
     for r in ("order_paths", "risk_signs", "order_offers", "blocked_buyers", "robocall_templates", "pay_methods", "clients", "wa_templates"): 
         for i in made.pop(r, []): api("admin", "DELETE", f"/r/{r}/{i}", ok=False)
 def finish():
