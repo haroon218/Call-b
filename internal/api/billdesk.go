@@ -84,7 +84,7 @@ func invoiceResources() {
 			}
 		}
 		if _, ok := h.Vals["status"]; ok { // a person decided, so the reason of the server does not count any more
-			_, err := h.Tx.Exec(ctx, "UPDATE companies SET lock_why='',locked_at=CASE WHEN status='suspended' THEN coalesce(locked_at,now()) END,ends_on=CASE WHEN status='active' AND ends_on<=current_date THEN NULL ELSE ends_on END WHERE id=$1", h.Row)
+			_, err := h.Tx.Exec(ctx, "UPDATE companies SET lock_why='',locked_at=CASE WHEN status='suspended' THEN coalesce(locked_at,now()) END,ends_on=CASE WHEN status='active' AND ends_on<=platform_day() THEN NULL ELSE ends_on END WHERE id=$1", h.Row)
 			return err
 		}
 		_, err := h.Tx.Exec(ctx, "UPDATE companies SET lock_why='',locked_at=NULL WHERE id=$1 AND status<>'suspended' AND lock_why<>''", h.Row)
@@ -105,8 +105,8 @@ func invoiceResources() {
 		return []Field{f("number", "Invoice", "text").RO().L(), f("kind", "For", "enum").E("plan", "change", "topup", "own").RO().L(), f("status", "State", "enum").E("draft", "open", "paid", "void", "returned").RO().L(), f("bill_name", "Company", "text").RO(), f("total", "Total", "num").RO().L(), f("currency", "Currency", "text").RO().L(),
 			f("issued_on", "Date", "date").RO().L(), f("due_on", "Due", "date").RO().L(), f("paid_at", "Paid", "ts").RO().L()}
 	}
-	const more = "t.code,t.plan,t.from_on,t.to_on,t.subtotal,t.tax,t.tax_name,t.tax_rate,t.tax_included,t.topup,t.note,t.paid_by,t.reference,t.lines,t.status='open' AND t.due_on<current_date AS late,(SELECT p.status FROM payments p WHERE p.invoice_id=t.id AND p.status='check' LIMIT 1) AS paying"
-	marks := map[string]string{"late": "t.status='open' AND t.due_on<current_date", "open": "t.status='open'"}
+	const more = "t.code,t.plan,t.from_on,t.to_on,t.subtotal,t.tax,t.tax_name,t.tax_rate,t.tax_included,t.topup,t.note,t.paid_by,t.reference,t.lines,t.status='open' AND t.due_on<platform_day() AS late,(SELECT p.status FROM payments p WHERE p.invoice_id=t.id AND p.status='check' LIMIT 1) AS paying"
+	marks := map[string]string{"late": "t.status='open' AND t.due_on<platform_day()", "open": "t.status='open'"}
 	flags := [][2]string{{"open", "Not paid yet"}, {"late", "Overdue"}}
 	define(&Resource{Name: "invoices", Label: "Invoices", One: "invoice", Table: "invoices", View: "invoices.view", Edit: "invoices.edit", NoCreate: true, NoDelete: true, Where: "t.status<>'draft'", Search: []string{"number"}, Order: "t.id DESC", Empty: "Invoices of your plan and of the balance appear here.", Extra: more, Fields: fields(), Marks: marks, Flags: flags})
 	pf := fields()
@@ -908,13 +908,13 @@ func (s *Server) platformPlan(r *http.Request, id *Ident) (any, error) {
 
 // monthly is what one company pays in a month, in US dollars, before tax.
 const monthly = `(CASE WHEN c.plan_id IS NULL OR c.next_invoice IS NULL OR c.status<>'active' THEN 0 ELSE (coalesce(c.own_price,CASE WHEN c.cycle='year' THEN coalesce(nullif(p.price_year,0),p.price_month*12) ELSE p.price_month END)/CASE WHEN c.cycle='year' THEN 12 ELSE 1 END
-	+greatest(0,c.max_users-p.max_users)*p.user_price+greatest(0,c.max_channels-p.max_channels)*p.channel_price)*(1-CASE WHEN c.discount_until IS NULL OR c.discount_until>=current_date THEN c.discount ELSE 0 END/100)/coalesce(cu.per_base,1) END)`
+	+greatest(0,c.max_users-p.max_users)*p.user_price+greatest(0,c.max_channels-p.max_channels)*p.channel_price)*(1-CASE WHEN c.discount_until IS NULL OR c.discount_until>=platform_day() THEN c.discount ELSE 0 END/100)/coalesce(cu.per_base,1) END)`
 
 const subFrom = " FROM companies c LEFT JOIN plans p ON p.id=c.plan_id LEFT JOIN currencies cu ON cu.code=p.currency "
 
 func (s *Server) subscriptions(r *http.Request, _ *Ident) (any, error) {
 	rows, err := db.List(r.Context(), s.DB.Sys, `SELECT c.id,c.name,c.status,c.lock_why,p.name AS plan,p.currency,c.cycle,c.next_invoice,c.ends_on,c.trial_ends_at,c.change_next IS NOT NULL AS changes,c.max_users,(SELECT count(*) FROM users u WHERE u.company_id=c.id AND u.status='active' AND u.client_id IS NULL) AS users,round(`+monthly+`,2)::float8 AS month_usd,
-		(SELECT json_agg(json_build_object('sum',x.sum,'currency',x.currency,'late',x.late)) FROM (SELECT currency,sum(total)::float8 AS sum,bool_or(due_on<current_date) AS late FROM invoices i WHERE i.company_id=c.id AND i.status='open' GROUP BY currency) x) AS owes`+subFrom+"ORDER BY c.name")
+		(SELECT json_agg(json_build_object('sum',x.sum,'currency',x.currency,'late',x.late)) FROM (SELECT currency,sum(total)::float8 AS sum,bool_or(due_on<platform_day()) AS late FROM invoices i WHERE i.company_id=c.id AND i.status='open' GROUP BY currency) x) AS owes`+subFrom+"ORDER BY c.name")
 	return M{"rows": rows}, err
 }
 
@@ -932,7 +932,7 @@ func (s *Server) revenue(r *http.Request, _ *Ident) (any, error) {
 		}
 	}
 	one("now", `SELECT coalesce(sum(`+monthly+`),0)::float8 AS mrr,count(*) FILTER (WHERE `+monthly+`>0) AS paying,count(*) FILTER (WHERE c.status='trial') AS trial,count(*) FILTER (WHERE c.lock_why='unpaid') AS closed,count(*) FILTER (WHERE c.ends_on IS NOT NULL AND c.status<>'suspended') AS leaving,
-		(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE status='open') AS open,(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE status='open' AND due_on<current_date) AS late,(SELECT count(*) FROM invoices WHERE status='open' AND due_on<current_date) AS late_count,
+		(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE status='open') AS open,(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE status='open' AND due_on<platform_day()) AS late,(SELECT count(*) FROM invoices WHERE status='open' AND due_on<platform_day()) AS late_count,
 		(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices WHERE status='paid' AND paid_at>=date_trunc('month',now())) AS paid_month`+subFrom)
 	list("months", `SELECT to_char(m,'YYYY-MM') AS t,(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.status IN ('open','paid') AND i.kind<>'topup' AND i.issued_on>=m AND i.issued_on<m+interval '1 month') AS billed,
 		(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.status='paid' AND i.kind<>'topup' AND i.paid_at>=m AND i.paid_at<m+interval '1 month') AS paid,(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.status='paid' AND i.kind='topup' AND i.paid_at>=m AND i.paid_at<m+interval '1 month') AS topup,
@@ -940,9 +940,9 @@ func (s *Server) revenue(r *http.Request, _ *Ident) (any, error) {
 		FROM generate_series(date_trunc('month',now())-interval '11 months',date_trunc('month',now()),interval '1 month') m`)
 	list("plans", "SELECT p.name,count(*) FILTER (WHERE c.status='active') AS companies,coalesce(sum("+monthly+"),0)::float8 AS month FROM plans p LEFT JOIN companies c ON c.plan_id=p.id LEFT JOIN currencies cu ON cu.code=p.currency GROUP BY p.id,p.name ORDER BY month DESC,p.name")
 	list("ages", `SELECT a.name,count(i.id) AS invoices,coalesce(sum(i.total/i.per_base),0)::float8 AS sum FROM (VALUES (1,'Not due yet',-100000,0),(2,'1 to 30 days late',1,30),(3,'31 to 60 days late',31,60),(4,'More than 60 days late',61,100000)) a(n,name,lo,hi)
-		LEFT JOIN invoices i ON i.status='open' AND current_date-i.due_on BETWEEN a.lo AND a.hi GROUP BY a.n,a.name ORDER BY a.n`)
+		LEFT JOIN invoices i ON i.status='open' AND platform_day()-i.due_on BETWEEN a.lo AND a.hi GROUP BY a.n,a.name ORDER BY a.n`)
 	one("signups", `SELECT count(*) AS all,count(*) FILTER (WHERE confirmed_at IS NOT NULL) AS confirmed,count(*) FILTER (WHERE status='open') AS open,count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.company_id=made_id AND i.status='paid')) AS paid FROM signups WHERE created_at>now()-interval '90 days'`)
-	list("owing", "SELECT i.company_id AS id,i.bill_name AS name,sum(i.total)::float8 AS sum,i.currency,max(current_date-i.due_on) AS days FROM invoices i WHERE i.status='open' AND i.due_on<current_date GROUP BY 1,2,4 ORDER BY max(i.total/i.per_base) DESC LIMIT 20")
+	list("owing", "SELECT i.company_id AS id,i.bill_name AS name,sum(i.total)::float8 AS sum,i.currency,max(platform_day()-i.due_on) AS days FROM invoices i WHERE i.status='open' AND i.due_on<platform_day() GROUP BY 1,2,4 ORDER BY max(i.total/i.per_base) DESC LIMIT 20")
 	list("reasons", "SELECT id,name,leave_why AS why,coalesce(ends_on,locked_at::date) AS on FROM companies WHERE leave_why<>'' OR lock_why='left' ORDER BY coalesce(ends_on,locked_at::date) DESC LIMIT 20")
 	return out, err
 }

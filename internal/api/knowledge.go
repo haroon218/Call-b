@@ -27,7 +27,7 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-const kbStale = "(t.enabled AND (t.review_at<=current_date OR t.kind<>'website' AND t.checked_at<now()-interval '180 days')) AS stale"
+const kbStale = "(t.enabled AND (t.review_at<=company_day(t.company_id) OR t.kind<>'website' AND t.checked_at<now()-interval '180 days')) AS stale"
 
 func init() {
 	define(&Resource{Name: "kb_sources", Label: "Knowledge", One: "source", Table: "kb_sources", Module: "ai", View: "ai.edit", Edit: "ai.edit", Search: []string{"title", "content", "url"}, Order: "t.updated_at DESC", Empty: "Add what the AI should know: articles, questions and answers, your website, or files.",

@@ -72,7 +72,7 @@ def t_signup():
     assert pub("POST", "/api/signup/look", {"token": tok})[1]["company"] == "Bright " + U and pub("POST", "/api/signup/look", {"token": tok[:-2] + "zz"})[0] == 404
     c, r = pub("POST", "/api/signup/confirm", {"token": tok, "password": "short"}); assert c == 400 and r["error"]["field"] == "password"
     c, r = pub("POST", "/api/signup/confirm", {"token": tok, "password": PW}); assert c == 200 and r == {"email": A}, r; assert pub("POST", "/api/signup/confirm", {"token": tok, "password": PW})[0] == 404
-    me["a"] = int(sql(f"SELECT company_id FROM users WHERE email='{A}'")); x = co(me["a"]); assert x["status"] == "trial" and x["signed_up"] and x["billing_on"] and x["price_deck_id"] and x["balance"] == 3 and x["max_users"] == 2 and x["slug"].startswith("bright") and x["country_code"] == "92" and x["modules"] == ["crm", "calls", "telephony", "reports"], x
+    me["a"] = int(sql(f"SELECT company_id FROM users WHERE email='{A}'")); x = co(me["a"]); assert x["status"] == "trial" and x["signed_up"] and x["billing_on"] and x["price_deck_id"] and x["balance"] == 3 and x["max_users"] == 2 and x["slug"].startswith("bright") and x["country_code"] == "92" and x["modules"] == ["crm", "calls", "telephony", "reports", "flows"], x
     m = api(A, "GET", "/me"); assert not m["must_change_password"] and not m["closed"] and {"your-plan", "invoices"} <= {i["key"] for i in m["menu"]}, m; got(f"desk{U}@switchyard.test", "signed up")
     s = api("super", "GET", "/r/signups?q=" + A)["rows"][0]; assert s["status"] == "open" and s["made_id"] == me["a"] and "password" not in json.dumps(s), s
 
@@ -121,7 +121,7 @@ def t_change():
 
 def t_period():
     "The next period is written before it starts, with the change that was chosen; numbers have no gaps; discount, own price and own tax count"
-    n = me["a"]; sql(f"UPDATE companies SET next_invoice=date '{day()}'+5 WHERE id={n}"); api("super", "PATCH", f"/r/companies/{n}", {"discount": 50, "own_tax_rate": 0}); tick(); wait("the invoice", lambda: last(n)["kind"] == "plan" and last(n)["from_on"] == day(5)); v = last(n); assert v["subtotal"] == 15 and v["tax"] == 0 and v["due_on"] == day(12) and co(n)["plan_id"] == plan["small"] and co(n)["max_users"] == 2 and co(n)["change_next"] is None and co(n)["modules"] == ["crm", "calls", "telephony", "reports"], (v, co(n))
+    n = me["a"]; sql(f"UPDATE companies SET next_invoice=date '{day()}'+5 WHERE id={n}"); api("super", "PATCH", f"/r/companies/{n}", {"discount": 50, "own_tax_rate": 0}); tick(); wait("the invoice", lambda: last(n)["kind"] == "plan" and last(n)["from_on"] == day(5)); v = last(n); assert v["subtotal"] == 15 and v["tax"] == 0 and v["due_on"] == day(12) and co(n)["plan_id"] == plan["small"] and co(n)["max_users"] == 2 and co(n)["change_next"] is None and co(n)["modules"] == ["crm", "calls", "telephony", "reports", "flows"], (v, co(n))
     tick(); tick(); assert sql(f"SELECT count(*) FROM invoices WHERE company_id={n} AND kind='plan' AND from_on='{day(5)}'") == "1"; l = sql("SELECT string_agg(split_part(number,'-',3)::int::text,' ' ORDER BY id) FROM invoices WHERE number LIKE 'INV-%' AND split_part(number,'-',3)::int>=1000").split(); assert [int(x) for x in l] == list(range(1000, 1000 + len(l))), l
     api("super", "PATCH", f"/r/companies/{n}", {"discount_until": day(-1), "own_price": 25, "own_tax_rate": None}); s = api(A, "GET", "/subscription"); assert s["next_sum"] == 25 and s["tax_rate"] == 10, s
 

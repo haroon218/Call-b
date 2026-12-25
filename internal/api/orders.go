@@ -674,7 +674,7 @@ func (s *Server) buyers(r *http.Request, id *Ident) (any, error) {
 	}
 	out := M{}
 	return out, s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		from := "(" + buyerSQL + " AND ($1='' OR o.phone LIKE '%'||regexp_replace(ltrim($1,'+0'),'[^0-9]','','g')||'%' AND $1~'[0-9]' OR o.customer_name ILIKE '%'||$1||'%') GROUP BY o.phone) y LEFT JOIN blocked_buyers b ON b.phone=y.phone AND (b.until IS NULL OR b.until>=current_date) WHERE " + show
+		from := "(" + buyerSQL + " AND ($1='' OR o.phone LIKE '%'||regexp_replace(ltrim($1,'+0'),'[^0-9]','','g')||'%' AND $1~'[0-9]' OR o.customer_name ILIKE '%'||$1||'%') GROUP BY o.phone) y LEFT JOIN blocked_buyers b ON b.phone=y.phone AND (b.until IS NULL OR b.until>=company_day(b.company_id)) WHERE " + show
 		text := strings.NewReplacer("%", "", "_", "").Replace(q.Get("q"))
 		if out["rows"], err = db.List(r.Context(), tx, "SELECT y.*,b.id AS blocked_id,b.reason,b.until FROM "+from+" ORDER BY "+order+",y.phone LIMIT $2 OFFSET $3", text, size, (page-1)*size); err != nil {
 			return
@@ -689,7 +689,7 @@ func (s *Server) buyers(r *http.Request, id *Ident) (any, error) {
 func (s *Server) buyer(r *http.Request, id *Ident) (any, error) {
 	out, phone := M{}, r.PathValue("phone")
 	return out, s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		if out["buyer"], err = db.One(r.Context(), tx, "SELECT y.*,b.id AS blocked_id,b.reason,b.until,b.by_rule,b.created_at AS blocked_at FROM ("+buyerSQL+" AND o.phone=$1 GROUP BY o.phone) y LEFT JOIN blocked_buyers b ON b.phone=y.phone AND (b.until IS NULL OR b.until>=current_date)", phone); err != nil {
+		if out["buyer"], err = db.One(r.Context(), tx, "SELECT y.*,b.id AS blocked_id,b.reason,b.until,b.by_rule,b.created_at AS blocked_at FROM ("+buyerSQL+" AND o.phone=$1 GROUP BY o.phone) y LEFT JOIN blocked_buyers b ON b.phone=y.phone AND (b.until IS NULL OR b.until>=company_day(b.company_id))", phone); err != nil {
 			return
 		}
 		out["orders"], err = db.List(r.Context(), tx, "SELECT id,number,amount::float8,currency,status,delivery,risk,address,created_at FROM orders WHERE phone=$1 AND kind='order' ORDER BY id DESC LIMIT 100", phone)

@@ -243,7 +243,7 @@ func (s *Server) codeRoutes() {
 			return nil, err
 		}
 		one, err := db.One(r.Context(), s.DB.Sys, `SELECT $2::text AS phone,count(*)::int AS orders,count(*) FILTER (WHERE status='confirmed')::int AS confirmed,count(*) FILTER (WHERE status='cancelled')::int AS cancelled,count(*) FILTER (WHERE delivery='delivered')::int AS delivered,count(*) FILTER (WHERE delivery='returned')::int AS returned,
-			EXISTS(SELECT 1 FROM blocked_buyers b WHERE b.company_id=$1 AND b.phone=$2 AND (b.until IS NULL OR b.until>=current_date)) AS blocked FROM orders WHERE company_id=$1 AND phone=$2 AND kind='order' AND external_id NOT LIKE 'test-%' AND ($3::bigint=0 OR $4 OR client_id=$3)`, k.Company, phone, k.Client, u.Across)
+			EXISTS(SELECT 1 FROM blocked_buyers b WHERE b.company_id=$1 AND b.phone=$2 AND (b.until IS NULL OR b.until>=company_day(b.company_id))) AS blocked FROM orders WHERE company_id=$1 AND phone=$2 AND kind='order' AND external_id NOT LIKE 'test-%' AND ($3::bigint=0 OR $4 OR client_id=$3)`, k.Company, phone, k.Client, u.Across)
 		return M{"buyer": one}, err
 	})
 }
