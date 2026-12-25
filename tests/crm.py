@@ -49,7 +49,7 @@ def t_fields():
         got = [i for i in ids((C + w[0], *w[1:])) if i in (a["id"], b["id"])]; assert got == [want["id"]], (w, got, a["id"], b["id"])
     assert [r["id"] for r in rows("contacts", [{"f": "phone", "o": "has", "v": U}], sort="-" + C + key)][:2] == [a["id"], b["id"]]
     api("admin", "POST", "/contacts/import", {"csv": f"n,p,Flat size {U},Color\nHina,{ph(6)},75,blue\n", "map": {"name": "n", "phone": "p"}}); x = rows("contacts", [{"f": "phone", "o": "is", "v": ph(6)}])[0]; assert x["custom"] == {key: 75, "Color": "blue"}, x
-    s = api("ayesha", "GET", "/schema"); assert any(f["key"] == key and f["in_list"] for f in s["own"]); own("contacts", "Flat size " + U + " ", "text"); assert len({f["key"] for f in api("admin", "GET", "/schema")["own"]}) == len(api("admin", "GET", "/schema")["own"])
+    s = api("ayesha", "GET", "/schema"); assert any(f["key"] == key and f["in_list"] for f in s["own"]); own("contacts", "Flat size " + U + " ", "text"); assert len({(f["entity"], f["key"]) for f in api("admin", "GET", "/schema")["own"]}) == len(api("admin", "GET", "/schema")["own"])
 
 def t_filters():
     me = api("ayesha", "GET", "/me")["id"]; a = api("ayesha", "POST", "/r/contacts", {"name": "50% _off_ " + U, "phone": ph(7), "tags": ["vip"], "status": "qualified", "owner_id": me}); f = lambda *w, who="ayesha": [r["id"] for r in rows("contacts", [{"f": x, "o": o, "v": v} for x, o, v in w] + [{"f": "phone", "o": "has", "v": U}], who)]
