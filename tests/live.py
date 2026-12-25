@@ -178,6 +178,7 @@ def t_callback():
     wait("the callback to be done", lambda: sql("SELECT status FROM callbacks ORDER BY id DESC LIMIT 1") == "done")
 
 def order(phone, k, i):
+    sql("UPDATE robocall_templates SET window_start='00:00',window_end='23:59' WHERE company_id=1")  # the tests run at any time of the day
     c, b = http_("POST", "/v1/orders", {"id": i, "number": i, "customer_name": "Test Person", "phone": phone, "amount": 4500, "currency": "PKR", "items": [{"name": "Lamp", "qty": 2}], "callback_url": "http://127.0.0.1:9109/cb"}, {"Authorization": "Bearer " + k}); assert c == 200, b
     return json.loads(b)
 
