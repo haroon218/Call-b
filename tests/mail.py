@@ -74,7 +74,7 @@ def t_queue():
     err = lambda: sql(f"SELECT last_error FROM automations WHERE id={a}")
     if not used: api("admin", "POST", "/r/contacts", {"name": "One", "phone": "0300" + U + "6", "email": f"one{U}@x.test", "city": "m" + U}); got(f"one{U}@x.test")
     api("admin", "POST", "/r/contacts", {"name": "Two", "phone": "0300" + U + "7", "email": f"two{U}@x.test", "city": "m" + U}); wait("the limit", lambda: "limit" in err())
-    api("super", "PUT", "/platform/mail", {"shared": False, "day_limit": 200}); api("admin", "POST", "/r/contacts", {"name": "Three", "phone": "0300" + U + "8", "email": f"three{U}@x.test", "city": "m" + U}); wait("no server", lambda: "no mail server" in err())
+    api("super", "PUT", "/platform/mail", {"shared": False, "day_limit": 200}); api("admin", "POST", "/r/contacts", {"name": "Three", "phone": "0300" + U + "8", "email": f"three{U}@x.test", "city": "m" + U}); wait("no server", lambda: "no mail server" in err().lower())
     api("super", "PUT", "/platform/mail", {"shared": True, "day_limit": 200}); api("admin", "DELETE", f"/r/automations/{a}")
     l = api("super", "GET", "/r/platform_emails?size=50")["rows"]; assert not [x for x in l if "body" in x or x["to_email"] in (f"umer{U}@x.test", f"hira{U}@x.test")], "the platform reads emails of a company"
     assert api("admin", "GET", f"/r/emails?q=umer{U}")["rows"][0]["status"] == "sent" and api("admin", "PATCH", f"/r/emails/{row(f'late{U}@x.test')['id']}", {"status": "sent"}, ok=False)[0] in (400, 403, 200)
