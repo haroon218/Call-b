@@ -227,7 +227,7 @@ func (s *Server) ticketSetup(ctx context.Context, q db.Querier, company int64) (
 	}
 	t, err = pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByPos[ticketSetup])
 	if err == nil {
-		t.URL = s.Cfg.PublicURL + "/support/" + t.Code
+		t.URL = s.site(company) + "/support/" + t.Code
 	}
 	return
 }
@@ -290,7 +290,7 @@ func (s *Server) ticketSetupSet(r *http.Request, id *Ident) (any, error) {
 	}
 	s.audit(r, id, "changed", "ticket_setup", id.Company, nil)
 	s.wakeTickets()
-	t.Code, t.URL = code, s.Cfg.PublicURL+"/support/"+code
+	t.Code, t.URL = code, s.site(id.Company)+"/support/"+code
 	return t, nil
 }
 

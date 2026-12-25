@@ -56,6 +56,7 @@ type Field struct {
 	Min     float64  `json:"min,omitempty"`
 	Max     float64  `json:"max,omitempty"`
 	Once    bool     `json:"once,omitempty"` // only on create
+	Null    bool     `json:"-"`              // a number that can be left empty
 	Expr    string   `json:"-"`              // worked out in SQL, may use t.
 	If      string   `json:"if,omitempty"`   // "field=value|value": show only then
 }
@@ -458,7 +459,7 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 				return err
 			}
 			if c == nil {
-				if f.Kind == "ref" || f.Kind == "ts" || f.Kind == "date" {
+				if f.Kind == "ref" || f.Kind == "ts" || f.Kind == "date" || f.Null {
 					h.Vals[f.Name] = nil
 				} // other empty values keep the column default
 				continue

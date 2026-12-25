@@ -30,6 +30,7 @@ func (x Field) To(r string) Field      { x.Ref = r; return x }
 func (x Field) E(v ...string) Field    { x.Enum = v; return x }
 func (x Field) B(lo, hi float64) Field { x.Min, x.Max = lo, hi; return x }
 func (x Field) O() Field               { x.Once = true; return x }
+func (x Field) N() Field               { x.Null = true; return x }
 func (x Field) When(c string) Field    { x.If = c; return x }
 
 var digitsOnly = regexp.MustCompile(`[^0-9]`)
@@ -698,6 +699,8 @@ func init() {
 	boardResources()
 	alertResources()
 	repResources()
+	invoiceResources()
+	newsResources()
 	adsResources()
 	openResources()
 	phoneResources()

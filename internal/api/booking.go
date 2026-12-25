@@ -250,11 +250,15 @@ var bookZones = []string{"Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka", "Asia/Dub
 func (s *Server) bookShow(w http.ResponseWriter, d M, code int) error {
 	nonce := secure.Token(16)
 	d["Nonce"] = nonce
+	if p, ok := d["P"].(*bookPage); ok {
+		b := s.brand(context.Background(), p.Company)
+		d["Look"], d["Company"] = b.page(), first(b.Customer, p.Co)
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; base-uri 'none'") // may be shown inside the website of the company
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'nonce-"+nonce+"'; base-uri 'none'") // may be shown inside the website of the company
 	if d["Meeting"] != nil {
 		h.Set("X-Robots-Tag", "noindex")
 	}
@@ -590,7 +594,7 @@ func (s *Server) bookingRoutes() {
 		for _, x := range l {
 			out = append(out, M{"at": x.At, "free": len(x.Free)})
 		}
-		return M{"times": out, "url": s.Cfg.PublicURL + "/book/" + p.Code}, nil
+		return M{"times": out, "url": s.site(id.Company) + "/book/" + p.Code}, nil
 	})
 	s.handle("POST /api/booking-pages/{id}/book", "contacts.edit", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")

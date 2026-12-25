@@ -88,6 +88,11 @@ func (h *Hub) ToPerm(company int64, perm, typ string, data any) {
 	h.send(func(c *Client) bool { return c.Company == company && c.Can(perm) }, Event{typ, data})
 }
 
+// ToAll sends to everybody who is signed in, in every company.
+func (h *Hub) ToAll(typ string, data any) {
+	h.send(func(*Client) bool { return true }, Event{typ, data})
+}
+
 // HasPerm says whether anyone online in the company would receive such an event.
 func (h *Hub) HasPerm(company int64, perm string) bool {
 	h.mu.RLock()

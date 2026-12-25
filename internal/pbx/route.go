@@ -403,6 +403,14 @@ func shape(dialed, full, format, land string) string {
 	return dialed
 }
 
+// ErrClosed is for a company that the platform has closed.
+var ErrClosed = errors.New("Calls are closed for your company at the moment. Ask an administrator of your company.")
+
+// Numbers that stay open for everybody, also when a company is closed.
+var emergencies = map[string]bool{"112": true, "911": true, "999": true, "000": true, "110": true, "15": true, "115": true, "1122": true, "16": true, "997": true, "998": true, "100": true, "101": true, "102": true, "108": true}
+
+func emergency(number string) bool { return emergencies[strings.TrimPrefix(number, "+")] }
+
 // ErrBarred is a destination that the platform has closed.
 var ErrBarred = errors.New("Calls to this destination are not allowed. Ask your provider to open it.")
 

@@ -452,7 +452,14 @@ func (s *Server) alertRoutes() {
 				CASE WHEN $3 THEN (SELECT count(*) FROM leaves WHERE state='asked')+(SELECT count(*) FROM shift_swaps x JOIN shifts t ON t.id=x.shift_id WHERE x.state='taken' AND t.starts_at>now()) ELSE 0 END,
 				(SELECT count(*) FROM shift_swaps x JOIN shifts t ON t.id=x.shift_id WHERE x.state='open' AND x.to_user=$4 AND t.starts_at>now())`, id.Can("floor.view"), id.Can("meta.edit"), id.Can("plan.edit"), id.User).Scan(&a, &l, &m)
 		})
-		return M{"alerts": a, "leave": l, "my-plan": m}, err
+		out := M{"alerts": a, "leave": l, "my-plan": m}
+		if err == nil && id.Can("invoices.view") {
+			out["account"], err = s.accountNote(r.Context(), id.Company)
+		}
+		return out, err
+	})
+	h("GET /api/platform/todo", "super", func(r *http.Request, _ *Ident) (any, error) {
+		return db1(r.Context(), s, `SELECT (SELECT count(*) FROM signups WHERE status='waiting') AS "p-signups",(SELECT count(*) FROM payments WHERE company_id IS NULL AND status='check') AS "p-paid"`)
 	})
 	h("GET /api/alerts", "floor.view|meta.edit", func(r *http.Request, id *Ident) (any, error) {
 		out := M{}

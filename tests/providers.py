@@ -52,7 +52,7 @@ def t_odd_answers():
 
 def t_backup():
     usual(gpt, opus); down = lambda t: aim("/_oai", {"status": 503, "times": t})
-    down(3); t = time.time(); a = ask(g, "How are lamps cleaned, zweiundvierzig?"); assert "dry cloth" in a["text"]; b, f = last(2); assert b["backup"] and "claude" in b["model"] and f["error"] and not f["price"], (b, f)
+    down(3); t = time.time(); a = ask(g, "What is done every zweiundvierzig days?"); assert "dry cloth" in a["text"]; b, f = last(2); assert b["backup"] and "claude" in b["model"] and f["error"] and not f["price"], (b, f)
     assert "problem" in next(x for x in api("super", "GET", P("providers"))["providers"] if x["id"] == p)["last_error"]
     n = int(sql("SELECT count(*) FROM ai_runs")); ask(g, "Hello"); b = last()[0]; assert b["backup"] and int(sql("SELECT count(*) FROM ai_runs")) == n + 1, "a service with a problem rests for a minute"
     api("super", "POST", P(f"models/{gpt}/check"), {}); ask(g, "Hello"); assert not last()[0]["backup"]

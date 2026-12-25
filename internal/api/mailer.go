@@ -257,7 +257,7 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 			return mail.Permanent{Err: errors.New("the mail server is switched off")}
 		}
 		if a.From.Name == "" || owner == 0 && m.CompanyName != "" { // over the server of the platform, but in the name of the company
-			a.From.Name = first(m.CompanyName, a.From.Name, "Switchyard")
+			a.From.Name = first(m.CompanyName, a.From.Name, s.brand(ctx, 0).Name)
 		}
 		if m.FromName != "" { // a person writes
 			a.From.Name = m.FromName
@@ -316,7 +316,15 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 			body += "\n\nNo more of these emails: " + off
 			msg.Headers["List-Unsubscribe"], msg.Headers["List-Unsubscribe-Post"] = "<"+off+">", "List-Unsubscribe=One-Click"
 		}
-		msg.Text, msg.HTML = mailText(body, m.Button, link), mailHTML(first(m.CompanyName, "Switchyard"), body, m.Button, link)
+		b := s.brand(ctx, m.Company)
+		if own := s.site(m.Company); own != s.Cfg.PublicURL { // links lead to the address of the company
+			body, link, m.HTML = strings.ReplaceAll(body, s.Cfg.PublicURL+"/", own+"/"), strings.ReplaceAll(link, s.Cfg.PublicURL+"/", own+"/"), strings.ReplaceAll(m.HTML, s.Cfg.PublicURL+"/", own+"/")
+		}
+		logo := ""
+		if b.Logo != "" {
+			logo = s.site(m.Company) + b.Logo
+		}
+		msg.Text, msg.HTML = mailText(body, m.Button, link), mailFrame(first(b.Customer, m.CompanyName), logo, b.onLight(), body, m.Button, link)
 		if m.HTML != "" {
 			msg.HTML = m.HTML
 		}
@@ -360,8 +368,17 @@ func mailText(body, button, link string) string {
 
 // mailHTML sets the same words in a quiet frame that every mail program shows.
 func mailHTML(from, body, button, link string) string {
+	return mailFrame(from, "", "#1d4ed8", body, button, link)
+}
+
+// mailFrame wears the logo and the colour of a brand.
+func mailFrame(from, logo, accent, body, button, link string) string {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html><body style="margin:0;padding:28px 12px;background:#f3f5f9;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#16203a"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe4ee;border-radius:8px"><tr><td style="padding:22px 28px 0;font-size:15px;font-weight:600">` + html.EscapeString(from) + `</td></tr><tr><td style="padding:10px 28px 26px;font-size:15px;line-height:1.55">`)
+	head := html.EscapeString(from)
+	if logo != "" {
+		head = `<img src="` + html.EscapeString(logo) + `" alt="` + head + `" height="40" style="height:40px;max-width:220px;display:block">`
+	}
+	b.WriteString(`<!doctype html><html><body style="margin:0;padding:28px 12px;background:#f3f5f9;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#16203a"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe4ee;border-radius:8px"><tr><td style="padding:22px 28px 0;font-size:15px;font-weight:600">` + head + `</td></tr><tr><td style="padding:10px 28px 26px;font-size:15px;line-height:1.55">`)
 	for _, p := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n\n") {
 		if p = strings.TrimSpace(p); p != "" {
 			b.WriteString(`<p style="margin:12px 0">` + strings.ReplaceAll(html.EscapeString(p), "\n", "<br>") + `</p>`)
@@ -369,7 +386,7 @@ func mailHTML(from, body, button, link string) string {
 	}
 	if link != "" {
 		l := html.EscapeString(link)
-		b.WriteString(`<p style="margin:22px 0 12px"><a href="` + l + `" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:600;padding:11px 20px;border-radius:6px">` + html.EscapeString(first(button, "Open")) + `</a></p><p style="margin:12px 0;font-size:12.5px;color:#5b6784;word-break:break-all">` + l + `</p>`)
+		b.WriteString(`<p style="margin:22px 0 12px"><a href="` + l + `" style="display:inline-block;background:` + accent + `;color:#ffffff;text-decoration:none;font-weight:600;padding:11px 20px;border-radius:6px">` + html.EscapeString(first(button, "Open")) + `</a></p><p style="margin:12px 0;font-size:12.5px;color:#5b6784;word-break:break-all">` + l + `</p>`)
 	}
 	b.WriteString(`</td></tr></table></td></tr></table></body></html>`)
 	return b.String()
@@ -388,8 +405,8 @@ func (s *Server) passwordLink(ctx context.Context, user int64, purpose string) e
 		return err
 	}
 	life, token := 7*24*time.Hour, secure.Token(32)
-	m := outMail{Company: co, Kind: purpose, To: email, User: user, Subject: "Your sign-in for " + first(company, "Switchyard"), Button: "Choose a password", Link: s.Cfg.PublicURL + "/set-password#" + token,
-		Text: "Hello " + name + ",\n\nyou can now work in the panel of " + first(company, "Switchyard") + ". Choose your own password first. You sign in with this email address.\n\nThe link works once, for 7 days."}
+	m := outMail{Company: co, Kind: purpose, To: email, User: user, Subject: "Your sign-in for " + first(company, s.brand(ctx, 0).Name), Button: "Choose a password", Link: s.Cfg.PublicURL + "/set-password#" + token,
+		Text: "Hello " + name + ",\n\nyou can now work in the panel of " + first(company, s.brand(ctx, 0).Name) + ". Choose your own password first. You sign in with this email address.\n\nThe link works once, for 7 days."}
 	if purpose == "reset" {
 		life = time.Hour
 		m.Subject, m.Text = "Choose a new password", "Hello "+name+",\n\nsomebody asked for a new password for this email address. The link works once, for one hour.\n\nIf it was not you, do nothing. Your password stays as it is."
@@ -710,7 +727,7 @@ func (s *Server) mailRoutes() {
 			if err != nil || own && company != id.Company || !own && company != 0 {
 				return nil, notFound()
 			}
-			who := "Switchyard"
+			who := s.brand(ctx, 0).Name
 			if own {
 				s.DB.Sys.QueryRow(ctx, "SELECT name FROM companies WHERE id=$1", id.Company).Scan(&who)
 			}

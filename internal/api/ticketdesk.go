@@ -627,7 +627,8 @@ func (s *Server) supportPages() {
 			return err
 		}
 		v := map[string]string{}
-		d := M{"S": set, "Company": name, "Kinds": kinds, "V": v}
+		look := s.brand(ctx, co)
+		d := M{"S": set, "Look": look.page(), "Company": first(look.Customer, name), "Kinds": kinds, "V": v}
 		if r.Method != http.MethodPost {
 			v["email"], v["name"] = cutRunes(r.URL.Query().Get("email"), 200), cutRunes(r.URL.Query().Get("name"), 150)
 			return s.ticketHTML(w, d, 200)
@@ -718,7 +719,8 @@ func (s *Server) supportPages() {
 			return err
 		}
 		open := t.Merged == nil && (t.Status != "resolved" || t.Resolved == nil || time.Since(*t.Resolved) < time.Duration(set.Reopen)*24*time.Hour)
-		d := M{"S": set, "Company": s.companyName(ctx, t.Company), "T": t, "Ref": t.ref(), "Open": open, "New": r.URL.Query().Get("new") != "", "Thanks": r.URL.Query().Get("thanks") != "", "Rate": t.Status == "resolved" && set.Rate && t.Rating == nil && t.Merged == nil, "V": map[string]string{}}
+		look := s.brand(ctx, t.Company)
+		d := M{"S": set, "Look": look.page(), "Company": first(look.Customer, s.companyName(ctx, t.Company)), "T": t, "Ref": t.ref(), "Open": open, "New": r.URL.Query().Get("new") != "", "Thanks": r.URL.Query().Get("thanks") != "", "Rate": t.Status == "resolved" && set.Rate && t.Rating == nil && t.Merged == nil, "V": map[string]string{}}
 		if r.Method == http.MethodPost {
 			err := form(w, r)
 			if r.MultipartForm != nil {

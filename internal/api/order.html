@@ -19,25 +19,26 @@ section p{margin:0 0 12px}
 .sum{font-weight:650;border-top:1px solid #e6eaf2;margin-top:8px;padding-top:10px}
 .sum span:first-child{color:inherit}
 form{margin:0}form+form{margin-top:10px}
-button{width:100%;min-height:50px;padding:10px 18px;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;line-height:1.3;cursor:pointer}
-button:hover{background:#1a44bd}
-button.second{background:#fff;color:#1d4ed8;border:1px solid #1d4ed8}
+button{width:100%;min-height:50px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;line-height:1.3;cursor:pointer}
+button:hover{background:var(--ah,#1a44bd)}
+button.second{background:#fff;color:var(--a,#1d4ed8);border:1px solid var(--a,#1d4ed8)}
 button.stop{background:#fff;color:#991b1b;border:1px solid #e2b4b4}
 button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
 label{display:block;font-weight:600;margin:0 0 6px;font-size:15px}
 textarea,input{width:100%;padding:12px 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit;margin-bottom:14px}
 textarea{min-height:88px;resize:vertical}
-summary{cursor:pointer;color:#1d4ed8;font-weight:600}
+summary{cursor:pointer;color:var(--a,#1d4ed8);font-weight:600}
 details[open] summary{margin-bottom:14px}
-.state{padding:18px 24px;border-left:5px solid #1d4ed8;background:#eaf0ff}
+.state{padding:18px 24px;border-left:5px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}
 .state.no{border-color:#b45309;background:#fff5e6}
 .bad{padding:16px 24px;background:#fdecec;color:#991b1b}
 .addr{white-space:pre-line;overflow-wrap:anywhere}
 footer{text-align:center;color:#475569;font-size:14px;margin-top:18px}
-</style>
+.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+</style>{{.Look.Head}}
 </head>
 <body><main><div class="card">
-<div class="top"><p>{{.Shop}}</p><h1>Order {{.O.Number}}</h1><p>{{.O.Name}}</p></div>
+<div class="top">{{.Look.Logo}}<p>{{.Shop}}</p><h1>Order {{.O.Number}}</h1><p>{{.O.Name}}</p></div>
 {{if .Bad}}<div class="bad" role="alert">{{.Bad}}</div>{{end}}
 {{if .Done}}<div class="state" role="status">{{.Done}}</div>
 {{else if eq .O.Status "confirmed"}}<div class="state">{{if .Again}}We bring the parcel once more.{{else}}Your order is confirmed.{{end}}</div>

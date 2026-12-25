@@ -82,7 +82,7 @@ type payMethod struct {
 }
 
 func (s *Server) payMethods(ctx context.Context, where string, args ...any) ([]payMethod, error) {
-	rows, err := s.DB.Sys.Query(ctx, "SELECT m.id,m.company_id,m.name,m.kind,m.hint,m.enabled,m.credentials_enc,m.currencies,m.details,m.recipe::text,m.hook,c.name FROM pay_methods m JOIN companies c ON c.id=m.company_id WHERE "+where+" ORDER BY m.position,m.id", args...)
+	rows, err := s.DB.Sys.Query(ctx, "SELECT m.id,coalesce(m.company_id,0),m.name,m.kind,m.hint,m.enabled,m.credentials_enc,m.currencies,m.details,m.recipe::text,m.hook,coalesce(c.name,'') FROM pay_methods m LEFT JOIN companies c ON c.id=m.company_id WHERE "+where+" ORDER BY m.position,m.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (e *webErr) Error() string { return e.text }
 func (s *Server) makeLink(ctx context.Context, m *payMethod, p *payment) (id, link string, err error) {
 	r := m.recipe()
 	vals := map[string]string{"amount": r.amount(p.Amount, p.Currency), "currency": p.Currency, "currency_small": strings.ToLower(p.Currency), "code": p.Code, "time": strconv.FormatInt(time.Now().UnixMilli()%1e10, 36), "about": first(p.About, "Payment to "+m.CompanyName), "name": p.Name, "phone": plus(p.Phone), "email": p.Email,
-		"return_url": s.payURL(p.Code) + "/back", "page_url": s.payURL(p.Code), "hook_url": s.Cfg.PublicURL + "/pay-hook/" + m.Hook}
+		"return_url": s.payURL(p) + "/back", "page_url": s.payURL(p), "hook_url": s.Cfg.PublicURL + "/pay-hook/" + m.Hook}
 	x, err := s.payCall(ctx, m, r.Method, r.URL, r.Body, vals)
 	if err == nil {
 		id, link = flow.Pick(x, r.ID), flow.Pick(x, r.Link)

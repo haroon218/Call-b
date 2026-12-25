@@ -143,7 +143,7 @@ func TestTenantsAreSeparate(t *testing.T) {
 	}
 	// Row-level security itself, for every table that belongs to a company.
 	ctx := context.Background()
-	rows, _ := e.d.Sys.Query(ctx, "SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='company_id' AND table_name<>'trunks'")
+	rows, _ := e.d.Sys.Query(ctx, "SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='company_id' AND table_name NOT IN ('trunks','brands')") // brands cannot be read by companies at all
 	tables, _ := pgx.CollectRows(rows, pgx.RowTo[string])
 	if len(tables) < 40 {
 		t.Fatalf("only %d tables found", len(tables))

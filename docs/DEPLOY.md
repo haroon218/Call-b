@@ -83,3 +83,7 @@ docker compose exec -T server tar -C /data -xf - < /backups/switchyard-…/media
 ## Watch it
 
 `https://your-domain/healthz` answers `{"ok":true,"asterisk":true}`. Logs: `docker compose logs -f server asterisk`.
+
+## Own address of a company
+
+With a plan that has it, a company enters its own address under Company, Your brand, for example `crm.example.com`, and adds a CNAME record that points to your domain. Caddy makes the certificate at the first visit. It asks the panel first, so nobody else can make it fetch certificates. If you put another proxy in front, let it pass every host name on and keep the `Host` header.

@@ -276,7 +276,7 @@ func (x *simIO) PayLink(_ context.Context, amount float64, cur, about string, _ 
 		return "", errors.New("the amount is not above 0")
 	}
 	x.add("note", fmt.Sprintf("Would make a link to pay %s %.2f.", cur, amount))
-	return x.s.payURL("test"), nil
+	return x.s.payURL(&payment{Code: "test"}), nil
 }
 func (x *simIO) Do(_ context.Context, raw json.RawMessage, vars map[string]string) error {
 	var a action

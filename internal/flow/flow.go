@@ -185,7 +185,7 @@ var Specs = []Spec{
 	{"pay", "Payment link", "Data", "Make a link to pay. Send it with a WhatsApp or email step.", []string{"next", "error"}, "meta|crm"},
 	{"set", "Set value", "Data", "Store or calculate a value for later steps.", []string{"next"}, ""},
 	{"http", "Web request", "Data", "Call an API and use its answer.", []string{"ok", "error"}, ""},
-	{"crm", "Do in Switchyard", "Data", "Create a task or deal, change the stage, tell somebody, send an email and more.", []string{"next", "error"}, ""},
+	{"crm", "Do in the panel", "Data", "Create a task or deal, change the stage, tell somebody, send an email and more.", []string{"next", "error"}, ""},
 	{"tag", "Tag contact", "Data", "Add a tag to the caller's contact.", []string{"next"}, ""},
 	{"ticket", "Open ticket", "Data", "Create a support ticket.", []string{"next"}, "crm"},
 	{"whatsapp", "Send WhatsApp", "Data", "Send an approved template to the caller.", []string{"next", "error"}, "meta"},

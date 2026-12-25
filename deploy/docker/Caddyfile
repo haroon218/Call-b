@@ -1,5 +1,21 @@
 # Certificates come from Let's Encrypt by themselves. Ports 80 and 443 must be reachable.
+{
+	# Companies with their own address (Your brand): a certificate is made at the first visit,
+	# but only for an address that a company has entered in the panel.
+	on_demand_tls {
+		ask http://127.0.0.1:{$HTTP_PORT}/brand-host
+	}
+}
+
 {$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:{$HTTP_PORT}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:{$HTTP_PORT}
 }

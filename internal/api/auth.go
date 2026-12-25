@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,14 @@ const (
 	cookieName = "sy_refresh"
 )
 
+// What stays open when a company is closed: the way to open it again.
+var openAnyway = map[string]bool{"self": true, "invoices.view": true, "invoices.edit": true}
+
+func closedErr(why string) *Err {
+	t := map[string]string{"trial": "The trial has ended. An administrator of your company can choose a plan.", "unpaid": "An invoice of your company is not paid. An administrator can pay it, then everything opens again.", "left": "This account has ended. An administrator of your company can open it again."}[why]
+	return &Err{401, "closed", first(t, "This account is closed."), ""}
+}
+
 // Ident is who is calling and what they may do.
 type Ident struct {
 	User, Company, Role int64
@@ -30,7 +39,8 @@ type Ident struct {
 	Perms               map[string]bool
 	Modules             map[string]bool
 	MustChange          bool
-	Dialer              bool // signed in through an embedded dialer
+	Dialer              bool   // signed in through an embedded dialer
+	Closed              string // why the company is closed: only its plan and its invoices are open
 	at                  time.Time
 	out                 int64 // milliseconds; tokens from before have ended
 }
@@ -38,6 +48,9 @@ type Ident struct {
 var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
 
 func (id *Ident) Can(perm string) bool {
+	if id.Closed != "" && perm != "invoices.view" && perm != "invoices.edit" {
+		return false
+	}
 	if id.Client != 0 {
 		return false
 	}
@@ -67,6 +80,9 @@ func (id *Ident) allow(perm string) error {
 	}
 	if id.Client != 0 && perm != "self" && perm != "client" {
 		return forbidden()
+	}
+	if id.Closed != "" && !openAnyway[perm] {
+		return &Err{403, "closed", "This is closed until your company has a paid plan.", ""}
 	}
 	switch perm {
 	case "client":
@@ -103,11 +119,11 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 	var company, role, client *int64
 	var perms, mods []string
 	var status string
-	var cstatus *string
+	var cstatus, why *string
 	var trialOver bool
-	err := s.DB.Sys.QueryRow(ctx, `SELECT u.name,u.email,u.is_super,u.company_id,u.role_id,u.status,u.must_change_password,coalesce(r.permissions,'{}'),coalesce(c.modules,'{}'),c.status,
+	err := s.DB.Sys.QueryRow(ctx, `SELECT u.name,u.email,u.is_super,u.company_id,u.role_id,u.status,u.must_change_password,coalesce(r.permissions,'{}'),coalesce(c.modules,'{}'),c.status,c.lock_why,
 		coalesce(c.status='trial' AND c.trial_ends_at<now(),false),u.client_id,coalesce(floor(extract(epoch FROM u.signed_out_at)*1000),0)::bigint FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
-		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &trialOver, &client, &id.out)
+		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &why, &trialOver, &client, &id.out)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errAuth
 	}
@@ -118,10 +134,14 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 		return nil, errAuth
 	}
 	if cstatus != nil && *cstatus == "suspended" {
-		return nil, &Err{401, "suspended", "This company account is suspended. Contact your provider.", ""}
+		if id.Closed = wordOf(why); id.Closed == "" {
+			return nil, &Err{401, "suspended", "This company account is suspended. Contact your provider.", ""}
+		}
+	} else if trialOver {
+		id.Closed = "trial"
 	}
-	if trialOver {
-		return nil, &Err{401, "trial_over", "The trial has ended. Contact your provider to continue.", ""}
+	if id.Closed != "" && (client != nil || !slices.Contains(perms, "invoices.view")) {
+		return nil, closedErr(id.Closed)
 	}
 	if company != nil {
 		id.Company = *company
@@ -159,6 +179,9 @@ func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, e
 	}
 	if !slices.Contains(claims.Audience, "dialer") && (claims.IssuedAt == nil || claims.IssuedAt.UnixMilli()+1 < id.out) {
 		return nil, errAuth
+	}
+	if id.Closed != "" && slices.Contains(claims.Audience, "dialer") {
+		return nil, closedErr(id.Closed)
 	}
 	if slices.Contains(claims.Audience, "dialer") { // a customer's website holds this token: desk rights only
 		var ok bool
@@ -347,7 +370,7 @@ func (s *Server) dropUser(ctx context.Context, user int64) {
 
 func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	ctx := r.Context()
-	out := M{"id": id.User, "name": id.Name, "email": id.Email, "super": id.Super, "must_change_password": id.MustChange, "perms": []string{}, "menu": []MenuItem{}, "company": nil}
+	out := M{"id": id.User, "name": id.Name, "email": id.Email, "super": id.Super, "must_change_password": id.MustChange, "perms": []string{}, "menu": []MenuItem{}, "company": nil, "closed": id.Closed}
 	var prefs json.RawMessage
 	var totp bool
 	if err := s.DB.Sys.QueryRow(ctx, "SELECT prefs,totp_enabled FROM users WHERE id=$1", id.User).Scan(&prefs, &totp); err != nil {
@@ -384,6 +407,10 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	var own bool
 	if s.DB.Sys.QueryRow(ctx, "SELECT ai_own FROM companies WHERE id=$1", id.Company).Scan(&own); !own {
 		hidden["ai-own"] = true // only with the permission of the platform owner
+	}
+	look := s.brand(ctx, id.Company)
+	if out["brand"] = look.shown(); !look.White {
+		out["brand"] = s.brand(ctx, 0).shown()
 	}
 	menu := []MenuItem{}
 	add := func(m MenuItem) {
@@ -445,7 +472,9 @@ func (s *Server) totpStart(r *http.Request, id *Ident) (any, error) {
 	if err == nil && tag.RowsAffected() == 0 {
 		err = conflict("Two-step sign-in is already on.")
 	}
-	return M{"secret": sec, "uri": "otpauth://totp/Switchyard:" + id.Email + "?secret=" + sec + "&issuer=Switchyard"}, err
+	who := url.QueryEscape(strings.ReplaceAll(s.brand(r.Context(), id.Company).Name, ":", " "))
+	who = strings.ReplaceAll(who, "+", "%20")
+	return M{"secret": sec, "uri": "otpauth://totp/" + who + ":" + id.Email + "?secret=" + sec + "&issuer=" + who}, err
 }
 
 func (s *Server) totpSet(r *http.Request, id *Ident) (any, error) {

@@ -242,12 +242,13 @@ func (s *Server) orderShow(w http.ResponseWriter, r *http.Request, o *orderShort
 	if o.Paid > 0 {
 		d["Paid"] = cash(o.Paid, o.Currency)
 	}
+	d["Look"] = s.brand(ctx, o.Company).page()
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if problem != "" {
 		w.WriteHeader(409)
 	}

@@ -249,7 +249,7 @@ func (s *Server) mailbox(r *http.Request, id *Ident) (any, error) {
 			return nil, err
 		}
 		a.From = netmail.Address{Name: first(a.From.Name, id.Name), Address: a.From.Address}
-		text := "This is a test. Your mailbox works in Switchyard."
+		text := "This is a test. Your mailbox works here."
 		problem := ""
 		if err = mail.Send(c, a, mail.Message{ID: mail.NewID(a.From.Address), To: []string{a.From.Address}, Subject: "Test of your mailbox", Text: text + "\n", HTML: plainHTML(text)}, time.Now()); err != nil {
 			problem = shortErr(err)

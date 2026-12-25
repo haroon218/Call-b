@@ -43,6 +43,10 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if _, _, err = CreateCompany(ctx, d, NewCompany{Name: "Bluebird Travel", Slug: "bluebird", Timezone: "Asia/Dubai", CountryCode: "971", AdminName: "Omar Aziz", AdminEmail: "admin@bluebird.test", AdminPassword: password, Modules: []string{"crm", "calls", "telephony", "reports"}, TrialDays: 14}); err != nil {
 		return err
 	}
+	if err = seedPlatform(ctx, d, co); err != nil {
+		return err
+	}
+
 	hash := secure.HashPassword(password)
 	var exts, trunks, desks []int64
 	err = d.Tenant(ctx, co, func(tx pgx.Tx) error {

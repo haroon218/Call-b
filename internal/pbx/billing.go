@@ -139,6 +139,9 @@ func (e *Engine) quote(company, client, trunk int64, mod, dir, number string) (*
 	}
 	b := &bill{company: company, client: client, trunk: trunk, module: mod, dir: dir, number: number}
 	n := Norm(number, co.Country)
+	if dir == "out" && co.Status == "suspended" && !emergency(number) {
+		return nil, ErrClosed
+	}
 	if dir == "out" && e.barred(company, n) {
 		return nil, ErrBarred
 	}

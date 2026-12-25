@@ -586,7 +586,7 @@ func (t *ticket) mailSubject() string {
 	return re + t.Subject + " [" + t.ref() + "]"
 }
 
-func (s *Server) ticketView(t *ticket) string { return s.Cfg.PublicURL + "/ticket/" + t.Code }
+func (s *Server) ticketView(t *ticket) string { return s.site(t.Company) + "/ticket/" + t.Code }
 
 // ticketAuto sends an email that nobody wrote by hand. It never answers a machine.
 func (s *Server) ticketAuto(ctx context.Context, t *ticket, text, what string) {

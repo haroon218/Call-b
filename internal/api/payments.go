@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"crypto/subtle"
 	"embed"
@@ -37,9 +36,10 @@ type payment struct {
 	Expires                                     *time.Time
 	Created                                     time.Time
 	Robo                                        *int64 // an order that is confirmed by phone
+	Invoice                                     *int64 // an invoice of the platform; such a payment has no company
 }
 
-const payCols = "SELECT p.id,p.company_id,p.code,p.order_id,p.conversation_id,p.contact_id,p.method_id,p.about,p.name,p.phone,p.email,p.currency,p.status,p.amount::float8,p.method_ids::bigint[],p.reference,p.expires_at,p.created_at,p.robo_id FROM payments p WHERE "
+const payCols = "SELECT p.id,coalesce(p.company_id,0),p.code,p.order_id,p.conversation_id,p.contact_id,p.method_id,p.about,p.name,p.phone,p.email,p.currency,p.status,p.amount::float8,p.method_ids::bigint[],p.reference,p.expires_at,p.created_at,p.robo_id,p.invoice_id FROM payments p WHERE "
 
 func (s *Server) paymentBy(ctx context.Context, where string, args ...any) (*payment, error) {
 	rows, err := s.DB.Sys.Query(ctx, payCols+where, args...)
@@ -50,14 +50,14 @@ func (s *Server) paymentBy(ctx context.Context, where string, args ...any) (*pay
 	return &p, err
 }
 
-func (s *Server) payURL(code string) string { return s.Cfg.PublicURL + "/pay/" + code }
+func (s *Server) payURL(p *payment) string { return s.site(p.Company) + "/pay/" + p.Code }
 
 func (p *payment) sum() string { return cash(p.Amount, p.Currency) }
 func (p *payment) no() string  { return "P" + itoa(p.ID) }
 
 // ways are the methods a customer can use for this payment.
 func (s *Server) ways(ctx context.Context, company int64, only []int64, cur string) ([]payMethod, error) {
-	return s.payMethods(ctx, "m.company_id=$1 AND m.enabled AND (cardinality($2::bigint[])=0 OR m.id=ANY($2)) AND (cardinality(m.currencies)=0 OR $3=ANY(m.currencies))", company, only, cur)
+	return s.payMethods(ctx, "m.company_id IS NOT DISTINCT FROM nullif($1::bigint,0) AND m.enabled AND (cardinality($2::bigint[])=0 OR m.id=ANY($2)) AND (cardinality(m.currencies)=0 OR $3=ANY(m.currencies))", company, only, cur)
 }
 
 type payAsk struct {
@@ -76,6 +76,7 @@ type payAsk struct {
 	Send     bool    `json:"send"` // write it into the chat
 	Text     string  `json:"text"`
 	Robo     int64   `json:"-"`
+	Invoice  int64   `json:"-"`
 }
 
 var curCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -102,14 +103,16 @@ func (s *Server) newPayment(ctx context.Context, company, user int64, in payAsk)
 	if err != nil {
 		return nil, err
 	}
-	if len(l) == 0 {
+	if len(l) == 0 && company == 0 {
+		return nil, &Err{409, "no_way", "There is no way to pay in " + in.Currency + " yet. Please ask your provider.", ""}
+	} else if len(l) == 0 {
 		return nil, &Err{409, "no_way", "There is no way to pay in " + in.Currency + ". Add one under Payments, Ways to pay.", ""}
 	}
 	code := shortCode() + shortCode()
 	var id int64
-	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO payments(company_id,code,order_id,conversation_id,contact_id,user_id,about,name,phone,email,amount,currency,method_ids,expires_at,remind_at,robo_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $14>0 THEN now()+make_interval(mins=>$14) END,CASE WHEN $15>0 THEN now()+make_interval(mins=>$15) END,$16) RETURNING id`,
-		company, code, null(in.Order), null(in.Conv), null(in.Contact), null(user), cutRunes(strings.TrimSpace(in.About), 200), cutRunes(in.Name, 120), cutRunes(in.Phone, 40), cutRunes(strings.TrimSpace(in.Email), 200), in.Amount, in.Currency, in.Methods, in.Minutes, in.Remind, null(in.Robo)).Scan(&id)
+	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO payments(company_id,code,order_id,conversation_id,contact_id,user_id,about,name,phone,email,amount,currency,method_ids,expires_at,remind_at,robo_id,invoice_id)
+		VALUES(nullif($1::bigint,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $14>0 THEN now()+make_interval(mins=>$14) END,CASE WHEN $15>0 THEN now()+make_interval(mins=>$15) END,$16,$17) RETURNING id`,
+		company, code, null(in.Order), null(in.Conv), null(in.Contact), null(user), cutRunes(strings.TrimSpace(in.About), 200), cutRunes(in.Name, 120), cutRunes(in.Phone, 40), cutRunes(strings.TrimSpace(in.Email), 200), in.Amount, in.Currency, in.Methods, in.Minutes, in.Remind, null(in.Robo), null(in.Invoice)).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +140,7 @@ func (s *Server) sendPay(ctx context.Context, p *payment, text string, user any)
 	if len(l) == 1 && l[0].Kind == "transfer" { // the number can be read without opening a page
 		text = strings.TrimSpace(text + "\n\n" + l[0].Details + "\n\nSend a picture of the receipt here when it is done.")
 	}
-	return s.post(ctx, a, c, content{Text: cutRunes(text, 1000), Link: [2]string{cutRunes("Pay "+p.sum(), 20), s.payURL(p.Code)}}, "", user)
+	return s.post(ctx, a, c, content{Text: cutRunes(text, 1000), Link: [2]string{cutRunes("Pay "+p.sum(), 20), s.payURL(p)}}, "", user)
 }
 
 // due is what the customer still has to pay for an order now, and what it is called.
@@ -207,7 +210,7 @@ func (s *Server) payFor(ctx context.Context, a *metaAccount, c *conv, svc *servi
 		return false
 	}
 	t := first(svc.PayText, map[bool]string{true: "Please pay {{pay_amount}} for {{number}} here. We start as soon as the money is there.", false: "You can pay {{pay_amount}} for {{number}} here."}[svc.PayFirst])
-	if err = s.sendPay(ctx, p, p.payFill(o, svc, t, s.payURL(p.Code)), null(user)); err != nil {
+	if err = s.sendPay(ctx, p, p.payFill(o, svc, t, s.payURL(p)), null(user)); err != nil {
 		slog.Warn("payment link", "order", o.ID, "err", err)
 	}
 	return true
@@ -225,7 +228,7 @@ func (s *Server) tryLink(ctx context.Context, m *payMethod, p *payment) (string,
 	if err != nil {
 		return "", err
 	}
-	_, err = s.DB.Sys.Exec(ctx, "INSERT INTO payment_tries(company_id,payment_id,method_id,external_id,url,until) VALUES($1,$2,$3,$4,$5,now()+make_interval(hours=>$6)) ON CONFLICT (method_id,external_id) DO UPDATE SET url=excluded.url,until=excluded.until,state='open' WHERE payment_tries.payment_id=excluded.payment_id", p.Company, p.ID, m.ID, id, link, m.recipe().Hours+1)
+	_, err = s.DB.Sys.Exec(ctx, "INSERT INTO payment_tries(company_id,payment_id,method_id,external_id,url,until) VALUES(nullif($1::bigint,0),$2,$3,$4,$5,now()+make_interval(hours=>$6)) ON CONFLICT (method_id,external_id) DO UPDATE SET url=excluded.url,until=excluded.until,state='open' WHERE payment_tries.payment_id=excluded.payment_id", p.Company, p.ID, m.ID, id, link, m.recipe().Hours+1)
 	return link, err
 }
 
@@ -282,11 +285,18 @@ func (s *Server) lookAt(ctx context.Context, where string, args ...any) {
 }
 
 func (s *Server) payNotice(ctx context.Context, p *payment, what string) {
+	if p.Invoice != nil {
+		s.platformPayment(ctx, p, what)
+		return
+	}
 	s.changed("payments", p.Company)
 	s.Hub.ToPerm(p.Company, "payments.view", "notice", M{"text": first(p.Name, p.Phone, "A customer") + " " + what, "conversation_id": p.Conv, "payment_id": p.ID})
 }
 
 func (s *Server) payEvent(p *payment, ev string) {
+	if p.Company == 0 {
+		return
+	}
 	s.Emit(p.Company, ev, M{"payment_id": p.ID, "status": p.Status, "amount": p.Amount, "currency": p.Currency, "about": p.About, "order_id": p.Order, "conversation_id": p.Conv, "contact_id": p.Contact, "name": p.Name, "phone": p.Phone, "reference": p.Reference})
 }
 
@@ -321,6 +331,9 @@ func (s *Server) paid(ctx context.Context, id, method int64, by, ref string, use
 	}
 	s.payEvent(p, "payment.paid")
 	s.payNotice(ctx, p, "paid "+p.sum()+map[bool]string{true: " for " + p.About}[p.About != ""]+".")
+	if p.Invoice != nil {
+		return s.invoicePaid(ctx, *p.Invoice, by, first(ref, p.Reference), nil)
+	}
 	if p.Robo != nil {
 		s.orderPaid(ctx, *p.Robo, p)
 		return nil
@@ -490,8 +503,22 @@ func (s *Server) payShow(w http.ResponseWriter, r *http.Request, p *payment, not
 	ctx := r.Context()
 	d := M{"P": p, "Sum": p.sum(), "No": p.no(), "Note": note, "Bad": bad, "Wait": false}
 	var company, zone string
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT name,timezone FROM companies WHERE id=$1 AND status<>'suspended'", p.Company).Scan(&company, &zone); err != nil {
+	if p.Invoice != nil {
+		in, err := s.invoiceBy(ctx, "i.id=$1", *p.Invoice)
+		if err != nil {
+			return notFound()
+		}
+		company, zone = in.Seller.Name, "UTC"
+		d["Invoice"], d["Items"], d["Total"] = in, in.rows(), cash(in.Total, in.Currency)
+		d["No"] = in.Number
+	} else if err := s.DB.Sys.QueryRow(ctx, "SELECT name,timezone FROM companies WHERE id=$1 AND status<>'suspended'", p.Company).Scan(&company, &zone); err != nil {
 		return notFound()
+	}
+	look := s.brand(ctx, p.Company)
+	if company = first(look.Customer, company); p.Invoice == nil {
+		d["Look"] = look.page()
+	} else {
+		d["Look"] = s.brand(ctx, 0).page()
 	}
 	if p.Expires != nil && p.Status == "open" {
 		loc, err := time.LoadLocation(zone)
@@ -528,7 +555,7 @@ func (s *Server) payShow(w http.ResponseWriter, r *http.Request, p *payment, not
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if strings.HasSuffix(r.URL.Path, "/back") && p.Status == "open" && bad == "" {
 		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
 		if d["Wait"] = n < 20; n < 20 {
@@ -657,30 +684,7 @@ func (s *Server) paymentRoutes() {
 		if err = body(r, &in); err != nil {
 			return nil, err
 		}
-		if in.Currency = strings.ToUpper(in.Currency); !curCode.MatchString(in.Currency) || in.Amount <= 0 {
-			return nil, bad("Enter an amount and a currency for the test.")
-		}
-		m, err := s.payMethods(r.Context(), "m.id=$1 AND m.company_id=$2", n, id.Company)
-		if err != nil || len(m) == 0 {
-			return nil, cmp.Or[error](err, notFound())
-		}
-		if m[0].Kind == "transfer" {
-			return nil, bad("A transfer has nothing to test.")
-		}
-		p := &payment{Company: id.Company, Code: "test" + shortCode(), Amount: in.Amount, Currency: in.Currency, About: "Test", Email: in.Email}
-		ext, link, err := s.makeLink(r.Context(), &m[0], p)
-		if err != nil {
-			return nil, &Err{502, "payment_service", asText(err), ""}
-		}
-		state, _, err := s.linkState(r.Context(), &m[0], ext, p.Code, p.Currency)
-		if err != nil {
-			s.payNote(r.Context(), &m[0], err)
-			return nil, &Err{502, "payment_service", "The link was made, but its state could not be read. " + asText(err), ""}
-		}
-		if state == "paid" {
-			return nil, &Err{502, "payment_service", "A new link counts as paid already. Check the words that mean paid.", ""}
-		}
-		return M{"link": link, "id": ext}, nil
+		return s.payMethodCheck(r, n, id.Company, in.Amount, in.Currency, in.Email)
 	})
 	h("POST /api/payments", "payments.view", func(r *http.Request, id *Ident) (any, error) {
 		var in payAsk
@@ -692,7 +696,7 @@ func (s *Server) paymentRoutes() {
 			return nil, err
 		}
 		s.audit(r, id, "asked for a payment", "payments", p.ID, M{"amount": p.Amount, "currency": p.Currency})
-		return M{"id": p.ID, "url": s.payURL(p.Code), "status": p.Status}, nil
+		return M{"id": p.ID, "url": s.payURL(p), "status": p.Status}, nil
 	})
 	h("GET /api/payments/{id}", "payments.view", func(r *http.Request, id *Ident) (any, error) {
 		p, err := s.ownPayment(r, id)
@@ -700,7 +704,7 @@ func (s *Server) paymentRoutes() {
 			return nil, err
 		}
 		tries, err := db.List(r.Context(), s.DB.Sys, "SELECT t.id,m.name,t.external_id,t.state,t.created_at FROM payment_tries t JOIN pay_methods m ON m.id=t.method_id WHERE t.payment_id=$1 ORDER BY t.id DESC", p.ID)
-		return M{"id": p.ID, "url": s.payURL(p.Code), "tries": tries}, err
+		return M{"id": p.ID, "url": s.payURL(p), "tries": tries}, err
 	})
 	h("POST /api/payments/{id}/{do}", "payments.view", func(r *http.Request, id *Ident) (any, error) {
 		p, err := s.ownPayment(r, id)
@@ -761,7 +765,7 @@ func (s *Server) paymentRoutes() {
 	})
 
 	v1 := func(p *payment) M {
-		return M{"id": p.ID, "url": s.payURL(p.Code), "status": p.Status, "amount": p.Amount, "currency": p.Currency, "about": p.About, "order_id": p.Order, "conversation_id": p.Conv, "contact_id": p.Contact, "reference": p.Reference, "created_at": p.Created}
+		return M{"id": p.ID, "url": s.payURL(p), "status": p.Status, "amount": p.Amount, "currency": p.Currency, "about": p.About, "order_id": p.Order, "conversation_id": p.Conv, "contact_id": p.Contact, "reference": p.Reference, "created_at": p.Created}
 	}
 	s.v1("POST /v1/payments", "payments", func(r *http.Request, k *apiKey) (any, error) {
 		var in payAsk

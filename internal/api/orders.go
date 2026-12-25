@@ -380,11 +380,11 @@ func (s *Server) shortOrder(ctx context.Context, id int64, o *orderShort) error 
 		Scan(&o.ID, &o.Company, &o.Client, &o.Ext, &o.Number, &o.Name, &o.Phone, &o.Currency, &o.Status, &o.Address, &o.City, &o.Link, &o.Email, &o.Kind, &o.Offer, &o.Amount, &o.Paid, &o.Path, &o.Contact, &o.Parent, &o.Items, &o.Created)
 }
 
-func (s *Server) orderURL(link string) string { return s.Cfg.PublicURL + "/o/" + link }
+func (s *Server) orderURL(company int64, link string) string { return s.site(company) + "/o/" + link }
 
 // orderVars fill {{1}} to {{4}} of a WhatsApp template: name, number, amount and the page of the order.
 func (s *Server) orderVars(o *orderShort) []string {
-	return []string{o.Name, o.Number, strings.TrimSpace(o.Currency + " " + strconv.FormatFloat(o.Amount, 'f', -1, 64)), s.orderURL(o.Link)}
+	return []string{o.Name, o.Number, strings.TrimSpace(o.Currency + " " + strconv.FormatFloat(o.Amount, 'f', -1, 64)), s.orderURL(o.Company, o.Link)}
 }
 
 // OrderNote keeps what a customer said in the call beside yes or no.
@@ -504,7 +504,7 @@ func (s *Server) orderMail(ctx context.Context, o *orderShort) error {
 	var shop string
 	s.DB.Sys.QueryRow(ctx, "SELECT coalesce(k.name,s.name,c.name) FROM orders o JOIN companies c ON c.id=o.company_id LEFT JOIN stores s ON s.id=o.store_id LEFT JOIN clients k ON k.id=o.client_id WHERE o.id=$1", o.ID).Scan(&shop)
 	return s.mail(ctx, outMail{Company: o.Company, Kind: "order", To: o.Email, Subject: "Please confirm your order " + o.Number, FromName: shop,
-		Text: "Hello " + o.Name + ",\n\nplease look at your order " + o.Number + " from " + shop + " and tell us if everything is right. We send it when you have confirmed.", Button: "Look at my order", Link: s.orderURL(o.Link), Once: fmt.Sprintf("order-%d-%s", o.ID, o.Status), Contact: deref(o.Contact)})
+		Text: "Hello " + o.Name + ",\n\nplease look at your order " + o.Number + " from " + shop + " and tell us if everything is right. We send it when you have confirmed.", Button: "Look at my order", Link: s.orderURL(o.Company, o.Link), Once: fmt.Sprintf("order-%d-%s", o.ID, o.Status), Contact: deref(o.Contact)})
 }
 
 // ── delivery ──

@@ -20,23 +20,24 @@ section{padding:20px 24px;border-top:1px solid #e6eaf2}
 .sum span:first-child{color:inherit}
 form{margin:0}
 .way+.way{margin-top:24px;padding-top:20px;border-top:1px solid #e6eaf2}
-button{width:100%;min-height:50px;padding:10px 18px;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;line-height:1.3;cursor:pointer}
-button:hover{background:#1a44bd}
-button.second{background:#fff;color:#1d4ed8;border:1px solid #1d4ed8}
+button{width:100%;min-height:50px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;line-height:1.3;cursor:pointer}
+button:hover{background:var(--ah,#1a44bd)}
+button.second{background:#fff;color:var(--a,#1d4ed8);border:1px solid var(--a,#1d4ed8)}
 button:focus-visible,input:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
 label{display:block;font-weight:600;margin:14px 0 6px;font-size:15px}
 input{width:100%;height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
 small{display:block;color:#475569;margin-top:6px;font-size:14px}
 pre{margin:0 0 4px;padding:14px;background:#f3f6fb;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;user-select:all}
-.state{padding:22px 24px;border-left:5px solid #1d4ed8;background:#eaf0ff}
+.state{padding:22px 24px;border-left:5px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}
 .state b{display:block;font-size:18px}
 .state.no{border-color:#b45309;background:#fff5e6}
 .bad{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:#fdecec;color:#991b1b}
 footer{text-align:center;color:#475569;font-size:14px;margin-top:18px}
-</style>
+.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+</style>{{.Look.Head}}
 </head>
 <body><main><div class="card">
-<div class="top"><p>{{.Company}}</p><h1>{{.Sum}}</h1><p>{{if .P.About}}{{.P.About}}{{else}}Payment {{.No}}{{end}}</p></div>
+<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.Sum}}</h1><p>{{if .P.About}}{{.P.About}}{{else}}Payment {{.No}}{{end}}</p></div>
 {{if .Items}}<section>{{range .Items}}<div class="line"><span>{{.Qty}} × {{.Name}}</span><span>{{.Sum}}</span></div>{{end}}{{if .Delivery}}<div class="line"><span>Delivery</span><span>{{.Delivery}}</span></div>{{end}}<div class="line sum"><span>Total</span><span>{{.Total}}</span></div>{{if .Part}}<div class="line"><span>To pay now</span><span>{{.Sum}}</span></div>{{end}}</section>{{end}}
 {{if eq .P.Status "paid"}}<div class="state" role="status"><b>Paid. Thank you!</b>You can close this page.{{if .P.Conv}} We also write to you in the chat.{{end}}</div>
 {{else if eq .P.Status "check"}}<div class="state" role="status"><b>We are checking your payment</b>You do not need to do anything. {{if .P.Conv}}We tell you when it is confirmed.{{else}}This page shows it when it is confirmed.{{end}}</div>

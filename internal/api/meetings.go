@@ -175,7 +175,7 @@ func (s *Server) meetingICS(m *meeting, forGuest bool) string {
 	link := s.Cfg.PublicURL + "/calendar"
 	if forGuest {
 		title = m.Co + ": " + m.Title
-		link = s.Cfg.PublicURL + "/booked/" + m.Code
+		link = s.site(m.Company) + "/booked/" + m.Code
 		if m.Page == nil {
 			link = ""
 		}
@@ -190,7 +190,7 @@ func (s *Server) meetingICS(m *meeting, forGuest bool) string {
 func (s *Server) meetingEvent(m *meeting, event string, more ...any) {
 	d := M{"id": m.ID, "title": m.Title, "kind": m.Kind, "starts_at": m.Starts, "ends_at": m.Ends, "when": when(m.Starts, first(m.Guest.Zone, m.Zone)), "place": m.where(), "user_id": m.User, "user": m.Host, "contact_id": m.Contact, "name": m.who(), "phone": first(m.Guest.Phone, m.KPhone), "email": m.guestMail(), "status": m.Status, "page_id": m.Page}
 	if m.Page != nil {
-		d["link"] = s.Cfg.PublicURL + "/booked/" + m.Code
+		d["link"] = s.site(m.Company) + "/booked/" + m.Code
 	}
 	for i := 0; i+1 < len(more); i += 2 {
 		d[more[i].(string)] = more[i+1]
@@ -235,7 +235,7 @@ func (s *Server) meetingTell(ctx context.Context, m *meeting, what string, by in
 		x.Text += "\nWhere: " + w
 	}
 	if m.Page != nil && what != "cancelled" {
-		x.Button, x.Link = "Change or cancel", s.Cfg.PublicURL+"/booked/"+m.Code
+		x.Button, x.Link = "Change or cancel", s.site(m.Company)+"/booked/"+m.Code
 	}
 	s.meetingMail(ctx, x)
 }
@@ -291,7 +291,7 @@ func (s *Server) meetingTick(ctx context.Context) {
 			x.Text += "\nWhere: " + w
 		}
 		if m.Page != nil {
-			x.Button, x.Link = "Change or cancel", s.Cfg.PublicURL+"/booked/"+m.Code
+			x.Button, x.Link = "Change or cancel", s.site(m.Company)+"/booked/"+m.Code
 		}
 		s.meetingMail(ctx, x)
 	}

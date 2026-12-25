@@ -8,9 +8,9 @@
 body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:640px;margin:0 auto;padding:28px 16px 40px}
 .card{background:#fff;border:1px solid #dbe1ec;border-radius:14px;overflow:hidden}
-.item{padding:14px 16px;border-radius:12px;background:#f3f5fa;margin:0 0 12px}.item.us{background:#eaf0ff;border-left:4px solid #1d4ed8}.item p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.item .who{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px;font-size:14px;color:#475569}.item .who b{color:#0f172a}.item ul{margin:10px 0 0;padding:0;list-style:none}.item li a{color:#1d4ed8;overflow-wrap:anywhere}
+.item{padding:14px 16px;border-radius:12px;background:#f3f5fa;margin:0 0 12px}.item.us{background:var(--as,#eaf0ff);border-left:4px solid var(--a,#1d4ed8)}.item p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.item .who{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px;font-size:14px;color:#475569}.item .who b{color:#0f172a}.item ul{margin:10px 0 0;padding:0;list-style:none}.item li a{color:var(--a,#1d4ed8);overflow-wrap:anywhere}
 .pill{display:inline-block;margin-top:10px;padding:4px 12px;border-radius:99px;background:#23375f;color:#fff;font-size:14px}
-.rate{display:flex;gap:8px;border:0;padding:0;margin:0 0 6px}.rate label{flex:1;margin:0;text-align:center;cursor:pointer}.rate input{position:absolute;opacity:0;width:1px;min-height:1px}.rate span{display:block;padding:12px 0;border:1px solid #94a3b8;border-radius:10px;font-weight:600}.rate input:checked+span{background:#1d4ed8;border-color:#1d4ed8;color:#fff}.rate input:focus-visible+span{outline:3px solid #93b4ff;outline-offset:2px}.ends{display:flex;justify-content:space-between;color:#475569;font-size:14px}
+.rate{display:flex;gap:8px;border:0;padding:0;margin:0 0 6px}.rate label{flex:1;margin:0;text-align:center;cursor:pointer}.rate input{position:absolute;opacity:0;width:1px;min-height:1px}.rate span{display:block;padding:12px 0;border:1px solid #94a3b8;border-radius:10px;font-weight:600}.rate input:checked+span{background:var(--a,#1d4ed8);border-color:var(--a,#1d4ed8);color:#fff}.rate input:focus-visible+span{outline:3px solid #93b4ff;outline-offset:2px}.ends{display:flex;justify-content:space-between;color:#475569;font-size:14px}
 input[type=file]{padding:10px 14px}
 .top{padding:24px;background:#101d38;color:#fff}
 .top p{margin:0;color:#b9c5de}.top .intro{margin-top:10px;color:#dbe3f3;white-space:pre-line}
@@ -21,26 +21,27 @@ label{display:block;font-weight:600;margin:14px 0 6px;font-size:15px}
 input,textarea,select{width:100%;min-height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
 textarea{padding:12px 14px;min-height:88px;resize:vertical}
 .hp{position:absolute;left:-9999px}
-button{width:100%;min-height:50px;margin-top:18px;padding:10px 18px;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;cursor:pointer}
-button:hover{background:#1a44bd}
-button.second{background:#fff;color:#1d4ed8;border:1px solid #1d4ed8}
+button{width:100%;min-height:50px;margin-top:18px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:var(--ah,#1a44bd)}
+button.second{background:#fff;color:var(--a,#1d4ed8);border:1px solid var(--a,#1d4ed8)}
 a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
 .bad{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:#fdecec;color:#991b1b}
 dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#475569}dd{margin:0;overflow-wrap:anywhere;font-weight:560}
-.state{padding:20px 24px;border-left:5px solid #1d4ed8;background:#eaf0ff}.state b{display:block;font-size:18px}.state.no{border-color:#b45309;background:#fff5e6}
-.both{display:grid;grid-template-columns:1fr 1fr;gap:10px}.both button{margin:0}.link{display:block;margin-bottom:14px;color:#1d4ed8}
-@media(max-width:520px){</style>
+.state{padding:20px 24px;border-left:5px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}.state b{display:block;font-size:18px}.state.no{border-color:#b45309;background:#fff5e6}
+.both{display:grid;grid-template-columns:1fr 1fr;gap:10px}.both button{margin:0}.link{display:block;margin-bottom:14px;color:var(--a,#1d4ed8)}
+@media(max-width:520px){.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+</style>{{.Look.Head}}
 </head>
 <body><main><div class="card">
 {{define "files"}}{{if .S.Files}}<label for="f">Files <span style="font-weight:400;color:#475569">(if you like, together up to 20 MB)</span></label><input id="f" name="files" type="file" multiple>{{end}}{{end}}
-{{if .T}}<div class="top"><p>{{.Company}}, request {{.Ref}}</p><h1>{{.T.Subject}}</h1><span class="pill">{{.Status}}</span></div>
+{{if .T}}<div class="top">{{.Look.Logo}}<p>{{.Company}}, request {{.Ref}}</p><h1>{{.T.Subject}}</h1><span class="pill">{{.Status}}</span></div>
 {{if .Bad}}<section><p class="bad" role="alert" style="margin:0">{{.Bad}}</p></section>{{end}}
 {{if .Thanks}}<div class="state" role="status"><b>Thank you</b>Your opinion helps us to get better.</div>{{else if and .New (not .Bad)}}<div class="state" role="status"><b>We have your message</b>{{if .S.Thanks}}{{.S.Thanks}}{{else}}We answer by email. You can also come back to this page.{{end}}</div>{{end}}
 {{if .Rate}}<section><form method="post"><h2 id="r">{{if .S.RateTxt}}{{.S.RateTxt}}{{else}}How did we do?{{end}}</h2><fieldset class="rate" aria-labelledby="r">{{range seq 1 5}}<label><input type="radio" name="rating" value="{{.}}" required><span>{{.}}</span></label>{{end}}</fieldset><div class="ends"><span>Bad</span><span>Very good</span></div>
 <label for="w">What should we know? <span style="font-weight:400;color:#475569">(if you like)</span></label><textarea id="w" name="text" maxlength="5000"></textarea><button>Send</button></form></section>{{end}}
 <section>{{range .Items}}<div class="item{{if .Us}} us{{end}}"><div class="who"><b>{{.Who}}</b><span>{{.At}}</span></div><p>{{.Body}}</p>{{if .Files}}<ul>{{range .Files}}<li><a href="/m/{{.Token}}/{{.Name}}" rel="noopener">{{.Name}}</a></li>{{end}}</ul>{{end}}</div>{{else}}<p style="margin:0">There is no message here yet.</p>{{end}}</section>
-{{if .Open}}<section><form method="post" enctype="multipart/form-data"><label for="t" style="margin-top:0">{{if eq .T.Status "resolved"}}Something is still open?{{else}}Add a message{{end}}</label><textarea id="t" name="text" maxlength="50000" required>{{index .V "text"}}</textarea>{{template "files" .}}<button class="{{if .Rate}}second{{end}}">Send message</button></form></section>{{else}}<section><p style="margin:0;color:#475569">This request is closed.{{if .S.Page}} <a href="/support/{{.S.Code}}" style="color:#1d4ed8">Write a new one</a>{{end}}</p></section>{{end}}
-{{else}}<div class="top"><p>{{.Company}}</p><h1>{{if .S.Title}}{{.S.Title}}{{else}}Contact our support{{end}}</h1>{{if and .S.Intro (not .Sent)}}<p class="intro">{{.S.Intro}}</p>{{end}}</div>
+{{if .Open}}<section><form method="post" enctype="multipart/form-data"><label for="t" style="margin-top:0">{{if eq .T.Status "resolved"}}Something is still open?{{else}}Add a message{{end}}</label><textarea id="t" name="text" maxlength="50000" required>{{index .V "text"}}</textarea>{{template "files" .}}<button class="{{if .Rate}}second{{end}}">Send message</button></form></section>{{else}}<section><p style="margin:0;color:#475569">This request is closed.{{if .S.Page}} <a href="/support/{{.S.Code}}" style="color:var(--a,#1d4ed8)">Write a new one</a>{{end}}</p></section>{{end}}
+{{else}}<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{if .S.Title}}{{.S.Title}}{{else}}Contact our support{{end}}</h1>{{if and .S.Intro (not .Sent)}}<p class="intro">{{.S.Intro}}</p>{{end}}</div>
 {{if .Sent}}<div class="state" role="status"><b>Thank you</b></div>{{else}}<section>{{if .Bad}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}<form method="post" enctype="multipart/form-data"><div class="hp" aria-hidden="true"><label>Website<input name="_website" tabindex="-1" autocomplete="off"></label></div>
 <label for="n" style="margin-top:0">Your name</label><input id="n" name="name" maxlength="150" required autocomplete="name" value="{{index .V "name"}}">
 <label for="e">Email address</label><input id="e" name="email" type="email" maxlength="200" required autocomplete="email" value="{{index .V "email"}}">

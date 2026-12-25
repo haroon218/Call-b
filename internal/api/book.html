@@ -19,29 +19,30 @@ section{padding:20px 24px;border-top:1px solid #e6eaf2}
 .days a{padding:9px 2px}.days small{display:block;color:#475569;font-size:13px;margin:0}
 .days b{font-weight:600;white-space:nowrap}
 .times{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
-.times a{padding:11px 4px;font-weight:600;color:#1d4ed8;border-color:#93aef0}
+.times a{padding:11px 4px;font-weight:600;color:var(--a,#1d4ed8);border-color:#93aef0}
 .who{display:flex;gap:8px;flex-wrap:wrap}.who a{padding:8px 14px}
-a:hover{border-color:#1d4ed8}a[aria-current]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}a[aria-current] small{color:#dbe6ff}
-.move{display:flex;justify-content:space-between;margin-top:12px}.move a{color:#1d4ed8;padding:6px 0}
+a:hover{border-color:var(--a,#1d4ed8)}a[aria-current]{background:var(--a,#1d4ed8);color:#fff;border-color:var(--a,#1d4ed8)}a[aria-current] small{color:#dbe6ff}
+.move{display:flex;justify-content:space-between;margin-top:12px}.move a{color:var(--a,#1d4ed8);padding:6px 0}
 label{display:block;font-weight:600;margin:14px 0 6px;font-size:15px}
 input,textarea,select{width:100%;min-height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
 textarea{padding:12px 14px;min-height:88px;resize:vertical}
 .hp{position:absolute;left:-9999px}
-button{width:100%;min-height:50px;margin-top:18px;padding:10px 18px;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;cursor:pointer}
-button:hover{background:#1a44bd}
-button.second{background:#fff;color:#1d4ed8;border:1px solid #1d4ed8}
+button{width:100%;min-height:50px;margin-top:18px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:var(--ah,#1a44bd)}
+button.second{background:#fff;color:var(--a,#1d4ed8);border:1px solid var(--a,#1d4ed8)}
 .zone{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.zone label{margin:0}.zone select{width:auto;min-height:42px;flex:1}.zone button{width:auto;margin:0;min-height:42px}
 a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
 .bad{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:#fdecec;color:#991b1b}
-.chosen{padding:14px 16px;border-radius:10px;background:#eaf0ff;border-left:5px solid #1d4ed8;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.chosen a{color:#1d4ed8}
+.chosen{padding:14px 16px;border-radius:10px;background:var(--as,#eaf0ff);border-left:5px solid var(--a,#1d4ed8);display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.chosen a{color:var(--a,#1d4ed8)}
 dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#475569}dd{margin:0;overflow-wrap:anywhere;font-weight:560}
-.state{padding:20px 24px;border-left:5px solid #1d4ed8;background:#eaf0ff}.state b{display:block;font-size:18px}.state.no{border-color:#b45309;background:#fff5e6}
-.both{display:grid;grid-template-columns:1fr 1fr;gap:10px}.both button{margin:0}.link{display:block;margin-bottom:14px;color:#1d4ed8}
+.state{padding:20px 24px;border-left:5px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}.state b{display:block;font-size:18px}.state.no{border-color:#b45309;background:#fff5e6}
+.both{display:grid;grid-template-columns:1fr 1fr;gap:10px}.both button{margin:0}.link{display:block;margin-bottom:14px;color:var(--a,#1d4ed8)}
 @media(max-width:520px){.days{grid-template-columns:repeat(4,1fr)}.both{grid-template-columns:1fr}}
-</style>
+.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+</style>{{.Look.Head}}
 </head>
 <body><main><div class="card">
-<div class="top"><p>{{.Company}}</p><h1>{{.P.Name}}</h1><p>{{.P.Minutes}} minutes, {{if eq .P.Place "phone"}}by phone{{else if eq .P.Place "whatsapp"}}on WhatsApp{{else if eq .P.Place "video"}}by video{{else}}in person{{end}}</p>{{if and .P.Intro (not .Meeting)}}<p class="intro">{{.P.Intro}}</p>{{end}}</div>
+<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.P.Name}}</h1><p>{{.P.Minutes}} minutes, {{if eq .P.Place "phone"}}by phone{{else if eq .P.Place "whatsapp"}}on WhatsApp{{else if eq .P.Place "video"}}by video{{else}}in person{{end}}</p>{{if and .P.Intro (not .Meeting)}}<p class="intro">{{.P.Intro}}</p>{{end}}</div>
 {{define "times"}}
 {{if .Bad}}<section><p class="bad" role="alert" style="margin:0">{{.Bad}}</p></section>{{end}}
 {{if .People}}<section><h2>With whom?</h2><div class="who">{{range .People}}<a href="{{.Link}}"{{if .On}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</div></section>{{end}}

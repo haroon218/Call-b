@@ -272,7 +272,7 @@ Tests: `tests/phones.py` and `tests/phones.cjs` in the frontend.
 | The person in charge of the customer, or who spoke to them last; dial an extension | Person in charge, Dial an extension |
 | The last order and its parcel, only for the phone number it belongs to; a link to pay | Find order, Payment link |
 | A rating after the agent hung up, in the call, the reports and the webhook `call.rated` | Ask for a rating |
-| Tasks, deals, tickets, stages, emails, series and campaigns; fields of the contact | Do in Switchyard, Change contact |
+| Tasks, deals, tickets, stages, emails, series and campaigns; fields of the contact | Do in the panel, Change contact |
 | Several comparisons in one step, calculations, values said digit by digit, as an amount or a date | If, Set value |
 | Texts shared by all flows | Shared values |
 | A test call as any customer, at any date and time, that sends and changes nothing | Test |
@@ -304,7 +304,37 @@ Every module keeps its own report. On top of them each company builds its own, w
 
 Tests: `tests/reports.py` compares the results with the database, checks rights, files and emails; `tests/reports.cjs` in the frontend does it as people do.
 
+## The business of the platform
+
+Everything is set in the panel of the platform owner. Nothing here needs a change of code or files.
+
+| What | Where |
+|---|---|
+| Plans with a price per month and per year, a setup fee, prices for more people and calls, free days, and what is offered to everyone | Companies, Plans |
+| Companies sign up by themselves: they confirm the email, choose a password, and the account is ready. Or you look at each one first | Companies, Sign-ups and Sign-up settings |
+| New companies pay calls from a balance, so nobody can call over your carriers for free. Emails from throwaway addresses can be refused | Sign-up settings |
+| Reminders before the free days end. After that only the plan and the invoices are open; the data stays | by itself |
+| Invoices each month or year with numbers without gaps, tax, a PDF and a page to pay; written by hand too, with drafts | Billing, Invoices and Invoice settings |
+| Own price, discount with an end, own tax rate for one company | Companies, one company, Change details |
+| Companies pay with Stripe, Razorpay, Paystack, any other payment service, or a bank transfer that you confirm | Billing, Ways to be paid and Payments received |
+| Reminders on days that you choose. After some days the panel closes, and opens by itself when the invoice is paid. Emergency numbers can always be called. A company can be excepted | Invoice settings |
+| Companies change their plan themselves. More counts at once and only the difference is paid; less counts from the next period. The price is shown before | Company, Your plan |
+| Money for calls is added with an invoice | Your plan |
+| End of the account at the end of the paid time, with the reason, and a way back until then | Your plan |
+| Monthly income, invoiced and paid, who owes, how old open invoices are, from sign-up to customer, why companies leave | Billing, Revenue report |
+| Name, logo, small picture, colour and sign-in page of the platform: in the panel, in emails, on invoices and pages for customers | Companies, Brand |
+| The same for one company, and its own web address with its own certificate, if its plan has it | Company, Your brand |
+| News, planned work and problems: for all or for some plans, companies, modules or only administrators; behind the bell, as a banner, or by email; who read it | Companies, Announcements |
+
+An own address: the company adds a CNAME record that points to the server, enters the address in the panel and presses Check. Caddy makes the certificate at the first visit, and only for addresses that are entered in the panel.
+
+Cards are not charged automatically. Every invoice has a link to pay.
+
+Tests: `tests/platform.py` goes from the sign-up to the end of an account with emails, payments and closing; `tests/billing.cjs` in the frontend does it in the browser; `internal/api/invoices_test.go` checks periods, tax and prices.
+
 ## Sources
+Billing, white label and announcements: [Stripe on unpaid invoices](https://stripe.com/resources/more/dunning-management-101-why-it-matters-and-key-tactics-for-businesses), [Chargebee on unpaid invoices](https://www.chargebee.com/blog/dunning-management-for-saas-business/), [SaaS billing practices](https://dodopayments.com/blogs/saas-billing-best-practices), [GoHighLevel SaaS mode](https://supplygem.com/gohighlevel-saas-mode/) and [its white label](https://revenuegeeks.com/guides/gohighlevel-white-label), [announcement patterns](https://www.saasui.design/blog/saas-banner-announcement-ux-patterns), [Appcues on banners](https://www.appcues.com/blog/in-product-banners), [Qlik announcement banner](https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/Admin/configure-announcement-banner.htm)
+
 Reports: [HubSpot report builder](https://knowledge.hubspot.com/reports/create-reports-with-the-custom-report-builder) and [how it works](https://knowledge.hubspot.com/reports/understand-the-custom-report-builder), [Zoho scheduled reports](https://help.zoho.com/portal/en/community/topic/enhancements-in-reports-schedule-static-reports-group-date-and-time-based-fields-using-more-criteria-and-more), [3CX scheduled reports](https://www.3cx.com/docs/scheduled-reports) and [call reports](https://www.3cx.com/docs/manual/call-reports/), [Yeastar scheduled reports](https://help.yeastar.com/en/p-series-cloud-edition/administrator-guide/schedule-call-reports.html), [RingCentral performance report](https://support.ringcentral.com/s/article/10752-Analytics-Portal-Create-Performance-Report-RingCentral), [RingCX scheduled reports](https://support.ringcentral.com/engagevoice/analytics/scheduling-reports-historical-reports.html), [RingCX analytics](https://assets.ringcentral.com/us/datasheet/ringcx-analytics.pdf)
 
 Dialer: [Genesys attempt limits](https://help.genesys.cloud/articles/limit-contact-attempts/) and [their newer rules](https://help.genesys.cloud/announcements/genesys-cloud/attempt-control-enhancements/), [Google campaign management](https://docs.cloud.google.com/contact-center/ccai-platform/docs/campaign-management), [RingCX outbound](https://support.ringcentral.com/au/en/ringcx/admins/outbound-routing.html), [VICIdial lists](https://dev.to/gamlin/vicidial-list-management-best-practices-stop-burning-your-best-leads-4267), [Convoso list mix](https://help.convoso.com/hc/en-us/articles/27653861149851). Time zones by number come from [libphonenumber](https://github.com/google/libphonenumber) (Apache 2.0).

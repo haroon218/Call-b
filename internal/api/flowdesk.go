@@ -162,7 +162,7 @@ func (s *Server) PayLink(ctx context.Context, company, contact int64, phone, nam
 	if err != nil {
 		return "", err
 	}
-	return s.payURL(p.Code), nil
+	return s.payURL(p), nil
 }
 
 func (s *Server) FlowAction(ctx context.Context, company, contact int64, raw json.RawMessage, vars map[string]string) error {
