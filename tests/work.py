@@ -87,7 +87,7 @@ def t_email():
 
 def t_meetings():
     mails(); c = contact(1, email=f"nida{U}@shop.test")["id"]; a = now().replace(microsecond=0) + dt.timedelta(days=2)
-    refused("ends_at", "ayesha", "POST", "/r/meetings", {"title": "x", "starts_at": iso(a), "ends_at": iso(a)}); refused("others", "ayesha", "POST", "/r/meetings", {"title": "x", "starts_at": iso(a), "ends_at": iso(a + dt.timedelta(hours=1)), "others": [999999]})
+    refused("ends_at", "ayesha", "POST", "/r/meetings", {"title": "x", "starts_at": iso(a), "ends_at": iso(a)}); other = int(sql("SELECT min(id) FROM users WHERE company_id=2")); x = api("ayesha", "POST", "/r/meetings", {"title": "x", "starts_at": iso(a), "ends_at": iso(a + dt.timedelta(hours=1)), "others": [999999, other]}); assert x["others"] == [], x; api("ayesha", "DELETE", f"/r/meetings/{x['id']}")  # people who are gone, or of another company, drop out
     m = api("ayesha", "POST", "/r/meetings", {"title": "Visit " + U, "kind": "visit", "place": "Showroom", "starts_at": iso(a), "ends_at": iso(a + dt.timedelta(hours=1)), "contact_id": c, "others": [H], "invite": True}); i = m["id"]; assert m["user_id"] == A and m["status"] == "planned" and "once" not in m, m
     x = got(f"nida{U}@shop.test", "Your meeting"); f = x["files"][0]; assert "Showroom" in x["text"] and "BEGIN:VEVENT" in json.dumps(f), x["files"]; got("hamza@northwind.test", "New meeting")
     api("ayesha", "PATCH", f"/r/meetings/{i}", {"starts_at": iso(a + dt.timedelta(hours=3)), "ends_at": iso(a + dt.timedelta(hours=4))}); got(f"nida{U}@shop.test", "New time"); n = len(box()); api("ayesha", "PATCH", f"/r/meetings/{i}", {"notes": "Bring samples"}); time.sleep(1); assert len(box()) == n, "a note tells nobody"
