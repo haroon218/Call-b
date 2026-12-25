@@ -29,6 +29,7 @@ type dataCol struct {
 	sql      string
 	kind     string // ts, date, num, money, secs, bool, or empty for words
 	Personal bool   `json:"personal"` // names, numbers and what people wrote
+	label    string
 }
 type dataSet struct {
 	Key    string    `json:"key"`

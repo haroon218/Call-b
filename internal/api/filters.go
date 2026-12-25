@@ -33,13 +33,15 @@ type customField struct {
 	Required bool     `json:"required"`
 	InList   bool     `json:"in_list"`
 	Help     string   `json:"help"`
+	Target   string   `json:"target,omitempty"`  // where a link to a record leads
+	Formula  string   `json:"formula,omitempty"` // how a sum is worked out
 }
 
-var customKinds = []string{"text", "long", "number", "date", "yes_no", "choice", "choices", "link"}
+var customKinds = []string{"text", "long", "number", "date", "yes_no", "choice", "choices", "link", "person", "record", "sum"}
 var customEntities = []string{"contacts", "organizations", "deals", "tickets"}
 
 func (s *Server) customFields(ctx context.Context, q db.Querier, company int64) ([]customField, error) {
-	rows, err := q.Query(ctx, "SELECT id,entity,key,name,kind,options,required,in_list,help FROM custom_fields WHERE company_id=$1 ORDER BY entity,position,id", company)
+	rows, err := q.Query(ctx, "SELECT id,entity,key,name,kind,options,required,in_list,help,target,formula FROM custom_fields WHERE company_id=$1 ORDER BY entity,position,id", company)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +61,14 @@ func (c *customField) value(v any) (any, error) {
 		return nil, nil
 	}
 	switch c.Kind {
+	case "sum": // worked out when it is read
+		return nil, nil
+	case "person", "record":
+		n, err := strconv.ParseInt(plain(v), 10, 64)
+		if err != nil || n <= 0 {
+			return no("must be chosen from the list.")
+		}
+		return n, nil
 	case "number":
 		n, ok := v.(float64)
 		if !ok {
@@ -140,7 +150,7 @@ func (c *customField) value(v any) (any, error) {
 // checkCustom looks at the own fields of a record before it is saved. Values without a field of their own stay as they are.
 func checkCustom(h *hook, table string) error {
 	raw, ok := h.Vals["custom"].(string)
-	if !ok || h.ID.Company == 0 || !slices.Contains(customEntities, table) {
+	if !ok || h.ID.Company == 0 || !slices.Contains(customEntities, table) && !isOwnType(table) {
 		return nil
 	}
 	m := map[string]any{}
@@ -163,11 +173,16 @@ func checkCustom(h *hook, table string) error {
 			return err
 		}
 		if v == nil {
-			if c.Required {
+			if c.Required && c.Kind != "sum" {
 				return badField("custom."+c.Key, c.Name+" is required.")
 			}
 			delete(m, c.Key)
 			continue
+		}
+		if c.Kind == "person" || c.Kind == "record" {
+			if err := c.checkLink(h.R.Context(), h.Tx, h.ID.Company, v); err != nil {
+				return err
+			}
 		}
 		m[c.Key] = v
 	}
@@ -203,6 +218,13 @@ func (res *Resource) column(name string, own []customField) (sql, kind string) {
 		}
 		x := "t.custom->>'" + key + "'"
 		switch own[i].Kind {
+		case "sum":
+			if sql, err := res.formula(own[i].Formula, own); err == nil {
+				return "(" + sql + ")", "num"
+			}
+			return "", ""
+		case "person", "record":
+			return ownNumber(key), "ref"
 		case "number":
 			return "(CASE WHEN jsonb_typeof(t.custom->'" + key + "')='number' THEN (" + x + ")::numeric END)", "num"
 		case "date":
@@ -360,9 +382,13 @@ func parseConds(raw string) ([]cond, error) {
 func init() {
 	define(&Resource{Name: "custom_fields", Label: "Own fields", One: "field", Table: "custom_fields", Module: "crm|outreach", View: "contacts.view", Edit: "settings.edit", Order: "t.entity,t.position,t.id", Empty: "Add what your company needs to know, for example the size of a flat or the date a contract ends.",
 		Fields: []Field{f("entity", "Belongs to", "enum").E(customEntities...).R().O().L(), f("name", "Name", "text").R().L(), f("kind", "Kind", "enum").E(customKinds...).D("text").R().O().L(), f("options", "Options", "tags").D([]string{}).When("kind=choice|choices"),
+			f("target", "Leads to", "enum").E(customEntities...).When("kind=record"), f("formula", "How it is worked out", "text").When("kind=sum").H("With fields in brackets, numbers and + - * / ( ). For example {price} * {months}, or {ends_on} - today for the days that are left."),
 			f("required", "Must be filled in", "bool").D(false).L(), f("in_list", "Show as a column in the list", "bool").D(false).L(), f("help", "Hint under the field", "text"), f("position", "Position", "int").D(0).L(), f("key", "Name in the API", "text").RO()},
 		Before: func(h *hook) error {
-			h.together("custom_fields", "kind", "options")
+			h.together("custom_fields", "kind", "options", "entity", "target", "formula")
+			if err := h.S.checkField(h); err != nil {
+				return err
+			}
 			if o, ok := h.Vals["options"].(string); ok && strings.HasPrefix(h.str("kind"), "choice") {
 				var l []string
 				if json.Unmarshal([]byte(o), &l) != nil { // together reads it as {a,b}
@@ -409,7 +435,7 @@ func init() {
 
 func (s *Server) viewRoutes() {
 	may := func(id *Ident, name string) error {
-		res := resources[name]
+		res := s.resOf(context.Background(), id, name)
 		if res == nil || res.Platform || !id.hasRes(res) {
 			return notFound()
 		}
@@ -455,7 +481,7 @@ func (s *Server) viewRoutes() {
 		}
 		b, _ := json.Marshal(in.Filters)
 		err := s.tenant(r, id, func(tx pgx.Tx) error {
-			if _, err := resources[name].filter(in.Filters, must(s.customFields(r.Context(), tx, id.Company)), id.User, "UTC", func(any) string { return "$1" }); err != nil {
+			if _, err := s.resOf(r.Context(), id, name).filter(in.Filters, must(s.customFields(r.Context(), tx, id.Company)), id.User, "UTC", func(any) string { return "$1" }); err != nil {
 				return err
 			}
 			if in.ID == 0 {

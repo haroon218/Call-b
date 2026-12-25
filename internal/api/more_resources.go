@@ -227,13 +227,13 @@ func moreResources() {
 			if reason != "" {
 				ev["reason"] = reason
 			}
-			h.S.Emit(h.ID.Company, "deal."+kind, ev)
+			h.emit("deal."+kind, ev)
 		}
 		return nil
 	}
 	resources["contacts"].Done = func(h *hook) error {
 		if h.New {
-			h.S.Emit(h.ID.Company, "contact.created", M{"id": h.Row, "contact_id": h.Row, "name": h.str("name"), "phone": h.str("phone"), "source": h.str("source")})
+			h.emit("contact.created", M{"id": h.Row, "contact_id": h.Row, "name": h.str("name"), "phone": h.str("phone"), "source": h.str("source")})
 		}
 		return nil
 	}

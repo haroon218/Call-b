@@ -41,6 +41,8 @@ type Ident struct {
 	MustChange          bool
 	Dialer              bool   // signed in through an embedded dialer
 	Closed              string // why the company is closed: only its plan and its invoices are open
+	system              bool   // automations and the API: every record of the company
+	hops                int    // how deep automations started each other
 	at                  time.Time
 	out                 int64 // milliseconds; tokens from before have ended
 }
@@ -412,7 +414,7 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	if out["brand"] = look.shown(); !look.White {
 		out["brand"] = s.brand(ctx, 0).shown()
 	}
-	out["menu"] = arrange(id.menuFor(), side.Order, func(m MenuItem) bool { return !hidden[m.Key] && id.Can(m.Perm) })
+	out["menu"] = arrange(s.ownMenu(ctx, id), side.Order, func(m MenuItem) bool { return !hidden[m.Key] && id.Can(m.Perm) })
 	out["perms"] = perms
 	var ext json.RawMessage
 	if s.DB.Sys.QueryRow(ctx, "SELECT json_build_object('number',number,'kind',kind) FROM extensions WHERE user_id=$1 AND enabled", id.User).Scan(&ext) == nil {

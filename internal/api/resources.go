@@ -738,6 +738,7 @@ func init() {
 	openResources()
 	phoneResources()
 	dialerResources()
+	automationResource()
 	// api_keys stores a hash; the key itself is only in the reply.
 	resources["api_keys"].After = func(h *hook) error {
 		k, ok := h.Vals["_key"].(string)
@@ -750,11 +751,11 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "call.rated", "ai_call.ended", "call.written", "order.confirmed", "order.cancelled", "order.review", "order.changed", "order.paid", "order.redeliver", "order.refused", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "leave.asked", "leave.approved", "leave.denied", "leave.cancelled", "plan.published", "alert.started", "alert.ended", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "sms.received", "sms.delivered", "sms.failed", "robo_call.answered", "robo_call.ended", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "call.rated", "ai_call.ended", "call.written", "order.confirmed", "order.cancelled", "order.review", "order.changed", "order.paid", "order.redeliver", "order.refused", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "leave.asked", "leave.approved", "leave.denied", "leave.cancelled", "plan.published", "alert.started", "alert.ended", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "sms.received", "sms.delivered", "sms.failed", "robo_call.answered", "robo_call.ended", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "record.created", "record.changed", "record.deleted", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}
 
-var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "outreach"}
+var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "outreach", "records"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

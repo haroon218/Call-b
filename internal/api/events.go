@@ -20,6 +20,11 @@ import (
 
 // Emit tells customer webhooks and automations that something happened. It never blocks a call.
 func (s *Server) Emit(company int64, event string, data any) {
+	hops := 0
+	if m, ok := data.(M); ok && m["_hops"] != nil {
+		hops, _ = m["_hops"].(int)
+		delete(m, "_hops")
+	}
 	b, err := json.Marshal(data)
 	if err != nil {
 		return
@@ -32,10 +37,7 @@ func (s *Server) Emit(company int64, event string, data any) {
 				slog.Error("event", "event", event, "err", p)
 			}
 		}()
-		if _, err := s.DB.Sys.Exec(ctx, "INSERT INTO webhook_deliveries(company_id,webhook_id,url,event,payload) SELECT company_id,id,url,$2::text,$3::jsonb FROM webhooks WHERE company_id=$1 AND enabled AND $2::text=ANY(events) AND (client_id IS NULL OR client_id::text=$3::jsonb->>'client_id')", company, event, b); err != nil {
-			slog.Error("webhook", "err", err)
-		}
-		s.wakeWorker()
+		s.tellRaw(ctx, company, event, b)
 		if event == "call.started" {
 			go s.crmCaller(context.WithoutCancel(ctx), company, b)
 		}
@@ -43,9 +45,23 @@ func (s *Server) Emit(company int64, event string, data any) {
 			s.mailCall(ctx, company, b)
 		}
 		if !slices.Contains(loud, event) {
-			s.automate(ctx, company, event, b)
+			s.automate(ctx, company, event, b, hops)
 		}
 	}()
+}
+
+// tell puts an event into the queue of every webhook that wants it.
+func (s *Server) tell(ctx context.Context, company int64, event string, data any) {
+	if b, err := json.Marshal(data); err == nil {
+		s.tellRaw(ctx, company, event, b)
+	}
+}
+
+func (s *Server) tellRaw(ctx context.Context, company int64, event string, b []byte) {
+	if _, err := s.DB.Sys.Exec(ctx, "INSERT INTO webhook_deliveries(company_id,webhook_id,url,event,payload) SELECT company_id,id,url,$2::text,$3::jsonb FROM webhooks WHERE company_id=$1 AND enabled AND $2::text=ANY(events) AND (client_id IS NULL OR client_id::text=$3::jsonb->>'client_id')", company, event, b); err != nil {
+		slog.Error("webhook", "err", err)
+	}
+	s.wakeWorker()
 }
 
 func (s *Server) wakeWorker() {
@@ -107,6 +123,10 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, s.billWake, s.billTick)
 	go s.loop(ctx, 20*time.Second, nil, s.newsTick)
 	go s.loop(ctx, 2*time.Second, s.crmWake, s.crmTick)
+	s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET status='ready' WHERE status='running'") // what the last stop interrupted
+	go s.loop(ctx, 2*time.Second, s.autoWake, s.autoTick)
+	go s.loop(ctx, time.Second, nil, s.feedTick)
+	go s.loop(ctx, 15*time.Second, nil, s.clockTick)
 	go s.loop(ctx, time.Hour, nil, s.cleanup)
 }
 
@@ -143,6 +163,8 @@ func (s *Server) cleanup(ctx context.Context) {
 		"DELETE FROM crm_log WHERE at<now()-interval '45 days'",
 		"DELETE FROM api_replies WHERE created_at<now()-interval '2 days'",
 		"DELETE FROM chat_drafts WHERE updated_at<now()-interval '60 days'",
+		"DELETE FROM automation_runs WHERE ended_at<now()-interval '60 days'",
+		"DELETE FROM automation_seen WHERE mark<>'' AND at<now()-interval '400 days'",
 		"DELETE FROM chat_rule_runs WHERE at<now()-interval '400 days'",
 	} {
 		if _, err := s.DB.Sys.Exec(ctx, q); err != nil {
@@ -292,42 +314,22 @@ type action struct {
 	Outreach int64    `json:"outreach_id"`
 }
 
-func (s *Server) automate(ctx context.Context, company int64, event string, data []byte) {
-	type rule struct {
-		ID      int64
-		Conds   []struct{ Field, Op, Value string }
-		Actions []action
-	}
-	rows, err := s.DB.Sys.Query(ctx, "SELECT id,conditions,actions FROM automations WHERE company_id=$1 AND event=$2 AND enabled ORDER BY id", company, event)
-	if err != nil {
+// flatten gives nested values a name with dots: customer.address.city.
+func flatten(prefix string, v any, vars map[string]string, deep int) {
+	m, ok := v.(map[string]any)
+	if !ok || deep > 5 || len(vars) > 400 {
 		return
 	}
-	rules, err := pgx.CollectRows(rows, pgx.RowToStructByPos[rule])
-	if err != nil {
-		slog.Error("automations", "err", err)
-		return
-	}
-	var series bool
-	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM sequences WHERE company_id=$1 AND enabled)", company).Scan(&series)
-	if len(rules) == 0 && !series {
-		return
-	}
-	vars, contact := s.eventVars(ctx, company, data)
-	if series && contact != 0 {
-		s.sequenceEvent(ctx, company, contact, event, vars)
-	}
-	for _, ru := range rules {
-		if slices.ContainsFunc(ru.Conds, func(c struct{ Field, Op, Value string }) bool { return !flow.Compare(vars[c.Field], c.Op, c.Value) }) {
-			continue
-		}
-		msg := ""
-		for i, a := range ru.Actions {
-			if err := s.runAction(ctx, company, contact, a, vars); err != nil {
-				msg = fmt.Sprintf("Step %d (%s): %s", i+1, strings.ReplaceAll(a.Type, "_", " "), err)
-				break
+	for k, x := range m {
+		if _, more := x.(map[string]any); more {
+			flatten(prefix+k+".", x, vars, deep+1)
+		} else if l, isL := x.([]any); isL && len(l) > 0 {
+			if f, ok := l[0].(map[string]any); ok { // the first one of a list
+				flatten(prefix+k+".0.", f, vars, deep+1)
 			}
+		} else if prefix != "" {
+			vars[prefix+k] = plain(x)
 		}
-		s.DB.Sys.Exec(ctx, "UPDATE automations SET runs=runs+1,last_run_at=now(),last_error=$2 WHERE id=$1", ru.ID, msg)
 	}
 }
 
@@ -339,6 +341,7 @@ func (s *Server) eventVars(ctx context.Context, company int64, data []byte) (map
 	for k := range m {
 		vars[k] = flow.Pick(m, k)
 	}
+	flatten("", m, vars, 0)
 	contact, _ := strconv.ParseInt(vars["contact_id"], 10, 64)
 	if contact == 0 && vars["direction"]+vars["from"] != "" { // call events
 		s.DB.Sys.QueryRow(ctx, "SELECT coalesce(contact_id,0) FROM calls WHERE id=$1::text::bigint AND company_id=$2", vars["id"], company).Scan(&contact)
@@ -444,6 +447,9 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		return s.SendTemplate(ctx, company, a.Template, phone, vs)
 	}
 	return s.DB.Tenant(ctx, company, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.hops',$1,true)", strconv.Itoa(hopsOf(ctx))); err != nil {
+			return err
+		}
 		if a.User != 0 {
 			var ok bool
 			if tx.QueryRow(ctx, "SELECT true FROM users WHERE id=$1", a.User).Scan(&ok); !ok {

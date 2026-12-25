@@ -112,11 +112,11 @@ func (d *dataSet) repFields(own []customField) []repField {
 	l := []repField{}
 	for i := range d.Cols {
 		if c := &d.Cols[i]; c.Name != "own_fields" && c.Name != "items" && c.Name != "answers" {
-			l = append(l, repField{Name: c.Name, Label: repName(d.Key, c.Name), Kind: d.fieldKind(c), Personal: c.Personal})
+			l = append(l, repField{Name: c.Name, Label: first(c.label, repName(d.Key, c.Name)), Kind: d.fieldKind(c), Personal: c.Personal})
 		}
 	}
 	for _, c := range own {
-		if c.Entity == d.Key {
+		if c.Entity == d.Key && c.Kind != "sum" && c.Kind != "person" && c.Kind != "record" {
 			k := map[string]string{"number": "num", "date": "date", "yes_no": "bool", "choice": "enum", "choices": "tags"}[c.Kind]
 			l = append(l, repField{Name: "custom." + c.Key, Label: c.Name, Kind: first(k, "text"), Enum: c.Options, Personal: c.Kind == "text" || c.Kind == "long" || c.Kind == "link"})
 		}
@@ -450,16 +450,21 @@ type repOut struct {
 const restKey = "\x01rest"
 
 func (s *Server) repQuery(ctx context.Context, tx pgx.Tx, id *Ident, d *repDef) (*repQuery, error) {
+	own, err := s.customFields(ctx, tx, id.Company)
+	if err != nil {
+		return nil, err
+	}
 	set := dataSetOf(d.Data)
+	if isOwnType(d.Data) {
+		if t := s.recordType(ctx, id.Company, d.Data); t != nil {
+			set = t.dataSet(id, own)
+		}
+	}
 	if set == nil {
 		return nil, badField("data", "Choose what the report is about.")
 	}
 	if !id.moduleOn(set.Module) {
 		return nil, repOff
-	}
-	own, err := s.customFields(ctx, tx, id.Company)
-	if err != nil {
-		return nil, err
 	}
 	q := &repQuery{d: d, set: set, own: own, user: id.User, zone: s.zone(ctx, id.Company)}
 	q.table, q.res = set.repTable()
@@ -468,7 +473,7 @@ func (s *Server) repQuery(ctx context.Context, tx pgx.Tx, id *Ident, d *repDef) 
 }
 
 // repSees says whether somebody may read the records and the names in them.
-func repSees(id *Ident, set string) bool { return id.Can(repSee[set]) }
+func repSees(id *Ident, set string) bool { return isOwnType(set) || id.Can(repSee[set]) }
 
 func (s *Server) repRun(ctx context.Context, id *Ident, def repDef, look *repLook, limit int) (*repOut, error) {
 	d := &def
@@ -981,12 +986,24 @@ func (s *Server) repSets(r *http.Request, id *Ident) (any, error) {
 		if err != nil {
 			return err
 		}
+		all := make([]*dataSet, 0, len(dataSets))
 		for i := range dataSets {
-			d := &dataSets[i]
+			all = append(all, &dataSets[i])
+		}
+		types, err := s.recordTypes(ctx, id.Company)
+		if err != nil {
+			return err
+		}
+		for i := range types {
+			if d := types[i].dataSet(id, own); d != nil {
+				all = append(all, d)
+			}
+		}
+		for _, d := range all {
 			if !id.moduleOn(d.Module) || one != "" && d.Key != one {
 				continue
 			}
-			x := set{Key: d.Key, Label: d.Label, About: d.About, Group: repGroup[d.Key], At: d.when(), See: repSees(id, d.Key)}
+			x := set{Key: d.Key, Label: d.Label, About: d.About, Group: first(repGroup[d.Key], "Your own records"), At: d.when(), See: repSees(id, d.Key)}
 			if one != "" {
 				x.Fields = d.repFields(own)
 				table, _ := d.repTable()

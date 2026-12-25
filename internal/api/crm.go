@@ -18,7 +18,7 @@ import (
 
 // lookup finds people and items for pickers.
 func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
-	res := resources[r.PathValue("res")]
+	res := s.resOf(r.Context(), id, r.PathValue("res"))
 	if id.Client != 0 {
 		return nil, forbidden()
 	}
@@ -30,7 +30,7 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 	}
 	col := "name"
 	switch res.Table {
-	case "deals":
+	case "deals", "records":
 		col = "title"
 	case "tickets":
 		col = "subject"
@@ -59,6 +59,11 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 		extra = "t.kind||' · '||t.currency"
 	case "ring_groups":
 		extra = "coalesce(t.number,'')"
+	}
+	if res.Table == "records" {
+		if extra = "coalesce((SELECT k.name FROM contacts k WHERE k.id=t.contact_id),'')"; res.field("ref") != nil {
+			extra = res.field("ref").sql() + "||coalesce(' · '||(SELECT k.name FROM contacts k WHERE k.id=t.contact_id),'')"
+		}
 	}
 	w := "true"
 	if res.Where != "" {
@@ -93,6 +98,17 @@ func (s *Server) search(r *http.Request, id *Ident) (any, error) {
 	}
 	if id.Can("orders.view") {
 		parts = append(parts, "(SELECT 'order',id,number||' '||customer_name,status FROM orders WHERE number ILIKE $1 OR customer_name ILIKE $1 OR phone ILIKE $1 LIMIT 5)")
+	}
+	types, _ := s.recordTypes(r.Context(), id.Company)
+	for i := range types {
+		if see, _ := types[i].may(id); see {
+			res := types[i].resource(id)
+			ref := "''"
+			if f := res.field("ref"); f != nil {
+				ref = f.sql()
+			}
+			parts = append(parts, "(SELECT "+sqlText(types[i].Key)+",t.id,t.title,"+sqlText(types[i].One)+"||' '||"+ref+" FROM records t WHERE "+res.Where+" AND (t.title ILIKE $1 OR "+ref+" ILIKE $1 OR t.custom::text ILIKE $1) ORDER BY t.id DESC LIMIT 5)")
+		}
 	}
 	if len(parts) == 0 {
 		return []any{}, nil
@@ -171,13 +187,18 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if _, err := tx.Exec(ctx, "UPDATE sequence_people SET status='stopped',why='Two contacts were joined',ended_at=now() WHERE contact_id=$1 AND status='active'", in.Drop); err != nil {
 			return err
 		}
-		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people"} {
+		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, "UPDATE crm_pairs p SET row_id=$1 WHERE p.entity='contacts' AND p.row_id=$2 AND NOT EXISTS (SELECT 1 FROM crm_pairs o WHERE o.link_id=p.link_id AND o.object=p.object AND o.row_id=$1)", in.Keep, in.Drop); err != nil {
 			return err
+		}
+		for _, t := range []string{"records", "organizations", "deals", "tickets"} { // links in own fields
+			if _, err := tx.Exec(ctx, "UPDATE "+t+" t SET custom=t.custom||jsonb_build_object(f.key,$1::bigint) FROM custom_fields f WHERE f.kind='record' AND f.target='contacts' AND t.custom->f.key=to_jsonb($2::bigint)", in.Keep, in.Drop); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE contacts k SET email=coalesce(nullif(k.email,''),d.email), phone=coalesce(nullif(k.phone,''),d.phone), phone_norm=coalesce(nullif(k.phone_norm,''),d.phone_norm), organization=coalesce(nullif(k.organization,''),d.organization), city=coalesce(nullif(k.city,''),d.city), address=coalesce(nullif(k.address,''),d.address),
 			alt_phone=coalesce(nullif(k.alt_phone,''),nullif(d.phone,k.phone),''), score=greatest(k.score,d.score), marketing_off_at=coalesce(k.marketing_off_at,d.marketing_off_at), email_off_at=coalesce(k.email_off_at,d.email_off_at), sms_off_at=coalesce(k.sms_off_at,d.sms_off_at), custom=d.custom||k.custom, tags=ARRAY(SELECT DISTINCT unnest(k.tags||d.tags)) FROM contacts d WHERE k.id=$1 AND d.id=$2`, in.Keep, in.Drop); err != nil {

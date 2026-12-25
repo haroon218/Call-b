@@ -21,6 +21,10 @@ func (s *Server) changed(resource string, company int64) {
 		s.Hub.ToPerm(company, "outreach.view", "outreach", M{})
 		return
 	}
+	if isOwnType(resource) && s.Hub != nil { // no more than its name
+		s.Hub.ToPerm(company, "", "changed", M{"res": resource})
+		return
+	}
 	if watched[resource] && s.Hub != nil {
 		s.Hub.ToPerm(company, resources[resource].View, "changed", M{"res": resource})
 	}
@@ -80,7 +84,16 @@ func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 		nodes = append(nodes, M{"type": n.Type, "label": n.Label, "group": n.Group, "hint": n.Hint, "ports": n.Ports, "off": n.Needs != "" && !id.moduleOn(n.Needs) || !id.stepOn(n.Type)})
 	}
 	own := []customField{}
-	if id.Company != 0 && id.moduleOn("crm") {
+	if id.Company != 0 {
+		types, _ := s.recordTypes(r.Context(), id.Company)
+		for i := range types {
+			if see, edit := types[i].may(id); see {
+				out[types[i].Key] = M{"def": types[i].resource(id), "can_edit": edit, "type": types[i]}
+			}
+		}
+		if res := s.withTypes(id, resources["custom_fields"], types); id.Can(res.View) && id.hasRes(res) {
+			out["custom_fields"] = M{"def": res, "can_edit": id.Can(res.Edit)}
+		}
 		if l, err := s.customFields(r.Context(), s.DB.Sys, id.Company); err == nil && l != nil {
 			own = l
 		}
@@ -111,6 +124,8 @@ func (s *Server) routes() {
 	s.boardRoutes()
 	s.alertRoutes()
 	s.viewRoutes()
+	s.recordRoutes()
+	s.autoRoutes()
 	h("GET /api/deals/{id}/moves", "deals.view", s.dealMoves)
 	h("GET /api/organizations/{id}/view", "contacts.view", s.organization)
 	s.public("GET /api/ws", s.ws)
@@ -125,10 +140,10 @@ func (s *Server) routes() {
 
 	// platform
 	h("GET /api/platform/stats", "super", s.platformStats)
-	h("GET /api/platform/catalog", "self", func(_ *http.Request, id *Ident) (any, error) {
+	h("GET /api/platform/catalog", "self", func(r *http.Request, id *Ident) (any, error) {
 		menu := Menu
 		if id.Company != 0 { // the pages this company has, for the sidebar of its roles
-			menu = id.menuFor()
+			menu = s.ownMenu(r.Context(), id)
 		}
 		return M{"modules": Catalog, "menu": menu, "brings": brings}, nil
 	})

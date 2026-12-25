@@ -33,6 +33,7 @@ type Resource struct {
 	NoDelete bool     `json:"no_delete,omitempty"`
 	Platform bool     `json:"-"` // super admin only, not tied to a company
 
+	Put   map[string]any    `json:"-"` // columns that every new row gets
 	Marks map[string]string `json:"-"` // conditions with a name, for filters
 	Flags [][2]string       `json:"flags,omitempty"`
 
@@ -59,6 +60,9 @@ type Field struct {
 	Null    bool     `json:"-"`              // a number that can be left empty
 	Expr    string   `json:"-"`              // worked out in SQL, may use t.
 	If      string   `json:"if,omitempty"`   // "field=value|value": show only then
+
+	Names  map[string]string `json:"names,omitempty"`  // what the options are called
+	Colors map[string]string `json:"colors,omitempty"` // and their colours
 }
 
 // sql is where the value of a field comes from.
@@ -254,7 +258,7 @@ func (s *Server) within(r *http.Request, id *Ident, res *Resource, fn func(pgx.T
 }
 
 func (s *Server) res(r *http.Request, id *Ident, write bool) (*Resource, error) {
-	res := resources[r.PathValue("res")]
+	res := s.resOf(r.Context(), id, r.PathValue("res"))
 	if res == nil {
 		return nil, notFound()
 	}
@@ -373,7 +377,7 @@ func (s *Server) list(r *http.Request, id *Ident) (any, error) {
 		if err := tx.QueryRow(r.Context(), "SELECT count(*) FROM "+res.Table+" t"+w, args...).Scan(&total); err != nil {
 			return err
 		}
-		rows, err = db.List(r.Context(), tx, res.selectSQL()+w+" ORDER BY "+order+fmt.Sprintf(" LIMIT %d OFFSET %d", size, (page-1)*size), args...)
+		rows, err = db.List(r.Context(), tx, res.selectWith(own)+w+" ORDER BY "+order+fmt.Sprintf(" LIMIT %d OFFSET %d", size, (page-1)*size), args...)
 		return err
 	})
 	return M{"rows": rows, "total": total}, err
@@ -394,7 +398,7 @@ func (s *Server) get(r *http.Request, id *Ident) (any, error) {
 		if res.Where != "" {
 			w += " AND " + res.Where
 		}
-		out, err = db.One(r.Context(), tx, res.selectSQL()+w, n)
+		out, err = db.One(r.Context(), tx, res.selectWith(s.ownOf(r.Context(), id, res))+w, n)
 		return err
 	})
 	return out, err
@@ -489,7 +493,7 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 		if err := checkCustom(h, res.Name); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true)", itoa(id.User)); err != nil {
+		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true),set_config('app.hops',$2,true)", itoa(id.User), strconv.Itoa(id.hops)); err != nil {
 			return err
 		}
 		if res.Before != nil {
@@ -515,6 +519,10 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 			if !res.Platform {
 				args = append(args, id.Company)
 				cols, vals = append(cols, "company_id"), append(vals, fmt.Sprintf("$%d", len(args)))
+			}
+			for k, v := range res.Put {
+				args = append(args, v)
+				cols, vals = append(cols, k), append(vals, fmt.Sprintf("$%d", len(args)))
 			}
 			if err := tx.QueryRow(r.Context(), "INSERT INTO "+res.Table+"("+strings.Join(cols, ",")+") VALUES("+strings.Join(vals, ",")+") RETURNING id", args...).Scan(&h.Row); err != nil {
 				return err
@@ -543,7 +551,7 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 			}
 		}
 		var err error
-		out, err = db.One(r.Context(), tx, res.selectSQL()+" WHERE t.id=$1", h.Row)
+		out, err = db.One(r.Context(), tx, res.selectWith(s.ownOf(r.Context(), id, res))+" WHERE t.id=$1", h.Row)
 		return err
 	})
 	if err != nil {
@@ -610,6 +618,9 @@ func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) e
 		return bad("This item cannot be deleted.")
 	}
 	err := s.within(r, id, res, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true)", itoa(id.User)); err != nil {
+			return err
+		}
 		if res.Remove != nil {
 			if err := res.Remove(&hook{S: s, R: r, ID: id, Tx: tx, Row: n}); err != nil {
 				return err
