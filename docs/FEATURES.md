@@ -393,7 +393,32 @@ Cards are not charged automatically. Every invoice has a link to pay.
 
 Tests: `tests/platform.py` goes from the sign-up to the end of an account with emails, payments and closing; `tests/billing.cjs` in the frontend does it in the browser; `internal/api/invoices_test.go` checks periods, tax and prices.
 
+## Compared with Salesforce, HubSpot and others
+What this platform does better, and where the others are still ahead. The others change their plans often: check their pages before you quote a price or a limit.
+
+| | This platform | Salesforce, HubSpot, Zoho, Pipedrive |
+|---|---|---|
+| Own phone system: lines, numbers, queues, call flows, desk phones, live monitoring | Built in, on your own Asterisk | A partner product or an extra licence for a full call centre |
+| Dialer with several modes, lead lists, calling rules by country | Built in | Mostly by partners |
+| Robo calls that confirm orders of a shop, with keys, address check and offers | Built in | Not a usual part |
+| AI that answers phone calls and chats, with any AI provider | Built in, your own key | Their own AI, usually paid by use |
+| WhatsApp, Messenger, Instagram and ads in one inbox, WhatsApp calls in the queues | Built in | Partly built in, partly by partners |
+| Own kinds of records | Every company, up to 60 | HubSpot: only in the Enterprise plans |
+| Automations with branches, waiting and "nothing happened in time" | Every company | HubSpot and Pipedrive: in the higher plans. A Pipedrive run ends when the awaited event does not come |
+| Resell it: companies, plans, invoices, own brand and address | Built in | Not possible |
+| Where the data is | On your server | On theirs |
+
+Where the others are ahead:
+- A market with thousands of ready apps, and many partners who know the product. Here there are a public API, webhooks, live data addresses, and ready connections to four CRMs.
+- Certificates such as SOC 2 and ISO 27001. This platform has none; big customers may ask for them.
+- Apps in the phone stores. Here the web app works on a phone, but there is no store app.
+- Very large installations. One server was tested with many callers at once, not with thousands of agents.
+- Page builders, blogs and search engine tools of a full marketing suite. Here there are landing pages, forms, campaigns and ads.
+- Programming inside the product (Salesforce Apex). Here a web request step or the API does that job in another system.
+
 ## Sources
+Comparison: [own objects at HubSpot](https://community.hubspot.com/t/custom-objects-for-professional-plans/45626), [Salesforce vs HubSpot](https://softwarefinder.com/resources/salesforce-vs-hubspot), [another comparison](https://dev.to/2gelbuy/hubspot-vs-salesforce-which-crm-is-right-for-you-in-2026-4900), [Pipedrive wait step](https://support.pipedrive.com/en/article/automation-wait-for-condition.md)
+
 Own records and automations: [HubSpot workflow actions](https://knowledge.hubspot.com/workflows/choose-your-workflow-actions), [Zoho workflow rules](https://help.zoho.com/portal/en/kb/crm/automate-business-processes/workflows/articles/configuring-workflow-rules), [Pipedrive automations](https://support.pipedrive.com/en/category/features/workflow-automation.md) and [their wait step](https://support.pipedrive.com/en/article/automation-wait-for-condition.md)
 
 Billing, white label and announcements: [Stripe on unpaid invoices](https://stripe.com/resources/more/dunning-management-101-why-it-matters-and-key-tactics-for-businesses), [Chargebee on unpaid invoices](https://www.chargebee.com/blog/dunning-management-for-saas-business/), [SaaS billing practices](https://dodopayments.com/blogs/saas-billing-best-practices), [GoHighLevel SaaS mode](https://supplygem.com/gohighlevel-saas-mode/) and [its white label](https://revenuegeeks.com/guides/gohighlevel-white-label), [announcement patterns](https://www.saasui.design/blog/saas-banner-announcement-ux-patterns), [Appcues on banners](https://www.appcues.com/blog/in-product-banners), [Qlik announcement banner](https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/Admin/configure-announcement-banner.htm)
