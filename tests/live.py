@@ -179,6 +179,7 @@ def t_callback():
 
 def order(phone, k, i):
     sql("UPDATE robocall_templates SET window_start='00:00',window_end='23:59' WHERE company_id=1")  # the tests run at any time of the day
+    sql(f"DELETE FROM orders WHERE company_id=1 AND customer_name IN ('Test Person','Shop Person') AND phone LIKE '%{phone.replace(' ', '')[-9:]}' AND external_id<>'{i}'")  # the orders of earlier runs would make the number a risk
     c, b = http_("POST", "/v1/orders", {"id": i, "number": i, "customer_name": "Test Person", "phone": phone, "amount": 4500, "currency": "PKR", "items": [{"name": "Lamp", "qty": 2}], "callback_url": "http://127.0.0.1:9109/cb"}, {"Authorization": "Bearer " + k}); assert c == 200, b
     return json.loads(b)
 
