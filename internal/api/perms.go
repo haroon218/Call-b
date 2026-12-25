@@ -96,6 +96,7 @@ var Menu = []MenuItem{
 	{"voicemail", "Voicemail", "voicemail", "/voicemail", "Call centre", "Live", "calls", "agent.use"},
 	{"queues", "Queues", "gear", "/queues", "Call centre", "Queues", "calls|dialer", "queues.view"},
 	{"queue_agents", "Queue agents", "users", "/queue-agents", "Call centre", "Queues", "calls|dialer", "queues.view"},
+	{"queue-log", "Queue log", "history", "/queue-log", "Call centre", "Queues", "calls|dialer", "floor.view"},
 	{"outcomes", "Call outcomes", "flag", "/outcomes", "Call centre", "Queues", "calls|dialer", "settings.edit"},
 	{"blocked", "Blocked callers", "ban", "/blocked", "Call centre", "Queues", "calls", "queues.view"},
 	{"flows", "Call flows", "flow", "/flows", "Call centre", "Call flows", "flows", "flows.view"},

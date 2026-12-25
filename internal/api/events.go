@@ -132,6 +132,7 @@ func (s *Server) cleanup(ctx context.Context) {
 		"DELETE FROM emails WHERE created_at<now()-interval '180 days'",
 		"DELETE FROM password_links WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
+		"DELETE FROM queue_log WHERE at<now()-interval '180 days'",
 		"DELETE FROM api_replies WHERE created_at<now()-interval '2 days'",
 		"DELETE FROM chat_drafts WHERE updated_at<now()-interval '60 days'",
 		"DELETE FROM chat_rule_runs WHERE at<now()-interval '400 days'",

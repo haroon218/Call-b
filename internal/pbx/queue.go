@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"math/rand/v2"
+	"github.com/haroon218/call-b/internal/ari"
+	"log/slog"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -23,11 +23,13 @@ type Queue struct {
 	AnnounceEvery          int
 	Announce, Callback     bool
 	Record, Enabled        bool
+	Hear, Tell             string         // music or ringing; what the agent is told before the caller comes on
+	NextLevel              int            // seconds until the next level may help, 0: at once
+	PauseAfter, SameAgent  int            // missed calls until a break; seconds to wait for the agent they know
 	members                map[int64]int  // user -> level
 	out                    map[int64]bool // members who are signed out of this queue
 	WarnWaiting, WarnSecs  int
 	waiting                []*entry
-	cursor                 int64 // last user served, for round robin
 }
 
 // entry is one caller waiting in a queue.
@@ -38,21 +40,39 @@ type entry struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	won      chan *party
-	offering bool
-	only     int64 // a supervisor chose this agent
+	done     bool          // somebody took the call
+	offering int           // phones that ring for this caller now
+	only     int64         // wait for this agent: a supervisor chose them, or they know each other
+	until    time.Time     // but not longer than this
+	poke     chan struct{} // only has changed
 	tried    map[int64]int
+	passed   int64
+	in       *native // the place in Asterisk's queue
+	joined   time.Time
+}
+
+func (n *entry) nudge() {
+	select {
+	case n.poke <- struct{}{}:
+	default:
+	}
 }
 
 func (e *Engine) loadQueue(id int64) *Queue {
 	q := &Queue{ID: id, members: map[int64]int{}, out: map[int64]bool{}}
 	var welcome *int64
-	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds,coalesce(else_ai_id,0) FROM queues WHERE id=$1`, id).
-		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled, &q.WarnWaiting, &q.WarnSecs, &q.ElseAI)
+	var message int64
+	var said string
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT company_id,name,number,strategy,ring_seconds,wrapup_seconds,max_wait_seconds,max_waiting,sla_seconds,priority,lower(required_skill),moh_class,welcome_audio_id,announce_seconds,announce_position,callback_enabled,record_calls,enabled,warn_waiting,warn_seconds,coalesce(else_ai_id,0),hear,tell_agent,next_level_seconds,pause_after_missed,same_agent_seconds,coalesce(message_audio_id,0),native_say FROM queues WHERE id=$1`, id).
+		Scan(&q.Company, &q.Name, &q.Number, &q.Strategy, &q.Ring, &q.Wrapup, &q.MaxWait, &q.MaxWaiting, &q.SLA, &q.Priority, &q.Skill, &q.MOH, &welcome, &q.AnnounceEvery, &q.Announce, &q.Callback, &q.Record, &q.Enabled, &q.WarnWaiting, &q.WarnSecs, &q.ElseAI, &q.Hear, &q.Tell, &q.NextLevel, &q.PauseAfter, &q.SameAgent, &message, &said)
 	if err != nil {
 		return nil
 	}
 	if welcome != nil {
 		q.Welcome = *welcome
+	}
+	if say := e.saysWhileWaiting(q, message); say != said {
+		e.DB.Sys.Exec(e.ctx, "UPDATE queues SET native_say=$2 WHERE id=$1", id, say)
 	}
 	rows, err := e.DB.Sys.Query(e.ctx, "SELECT user_id,level,signed_in FROM queue_members WHERE queue_id=$1", id)
 	if err != nil {
@@ -72,9 +92,9 @@ func (e *Engine) loadQueue(id int64) *Queue {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if old := e.queues[id]; old != nil { // keep the callers
-		w, cur := old.waiting, old.cursor
+		w := old.waiting
 		*old = *q
-		old.waiting, old.cursor = w, cur
+		old.waiting = w
 		return old
 	}
 	e.queues[id] = q
@@ -103,9 +123,19 @@ func (e *Engine) reloadQueues(company int64) {
 		live[id] = true
 	}
 	rows.Close()
+	names, rules := []string{}, false
 	for id := range live {
-		e.loadQueue(id)
+		if q := e.loadQueue(id); q != nil {
+			names, rules = append(names, nativeName(q)), rules || q.NextLevel > 0
+		}
 	}
+	go func() {
+		e.refresh(names, rules)
+		select { // new members do not have the state of the person yet
+		case e.mirrorAll <- struct{}{}:
+		default:
+		}
+	}()
 	e.mu.Lock()
 	for id, q := range e.queues {
 		if q.Company == company && !live[id] && len(q.waiting) == 0 {
@@ -123,49 +153,6 @@ type candidate struct {
 	Idle     time.Time
 	Handled  int
 	SkillLvl int
-}
-
-// order sorts agents into the sequence in which they should be tried. It is pure, so tests cover every strategy.
-func order(strategy string, cs []candidate, cursor int64) []candidate {
-	out := slices.Clone(cs)
-	if strategy == "random" {
-		rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
-	}
-	turn := func(u int64) int64 { // round robin: the next ID after the cursor comes first
-		if u > cursor {
-			return u - cursor
-		}
-		return u + 1<<40
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		if a.Tried != b.Tried {
-			return a.Tried < b.Tried
-		}
-		if a.Level != b.Level {
-			return a.Level < b.Level
-		}
-		switch strategy {
-		case "round_robin":
-			return turn(a.User) < turn(b.User)
-		case "fewest_calls":
-			if a.Handled != b.Handled {
-				return a.Handled < b.Handled
-			}
-			return a.Idle.Before(b.Idle)
-		case "skills":
-			if a.SkillLvl != b.SkillLvl {
-				return a.SkillLvl > b.SkillLvl
-			}
-			return a.Idle.Before(b.Idle)
-		case "linear":
-			return a.User < b.User
-		case "random":
-			return false
-		}
-		return a.Idle.Before(b.Idle) // longest_idle, ring_all
-	})
-	return out
 }
 
 func (e *Engine) candidates(q *Queue, tried map[int64]int) []candidate { // caller holds e.mu
@@ -186,7 +173,7 @@ func (e *Engine) candidates(q *Queue, tried map[int64]int) []candidate { // call
 	return out
 }
 
-// dispatchLoop matches waiting callers with free agents. One loop serves all queues, so priorities hold across queues.
+// dispatchLoop serves callers who wait for one certain agent. Everybody else is matched by Asterisk's queue, see native.go.
 func (e *Engine) dispatchLoop() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -204,129 +191,38 @@ func (e *Engine) dispatchLoop() {
 func (e *Engine) dispatch() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	type item struct {
-		q *Queue
-		n *entry
-	}
-	items := []item{}
 	for _, q := range e.queues {
-		if !q.Enabled {
-			continue
-		}
-		for _, n := range q.waiting {
-			if !n.offering && n.ctx.Err() == nil {
-				items = append(items, item{q, n})
+		for _, n := range rank(q.waiting) {
+			if n.only == 0 || n.offering > 0 || n.done || n.ctx.Err() != nil {
+				continue
 			}
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		a, b := items[i], items[j]
-		if pa, pb := a.q.Priority+a.n.priority, b.q.Priority+b.n.priority; pa != pb {
-			return pa > pb
-		}
-		return a.n.since.Before(b.n.since)
-	})
-	for _, it := range items {
-		var cs []candidate
-		if u := it.n.only; u != 0 { // a supervisor chose: also someone on a break or outside the queue
-			a := e.agents[u]
-			if a == nil || a.State == "offline" || a.Ext == nil || !a.Registered {
-				it.n.only = 0
-				e.dirty[it.q.Company] = true
+			a := e.agents[n.only] // also someone on a break or outside the queue
+			if a == nil || a.State == "offline" || a.Ext == nil || !a.Registered || !n.until.IsZero() && (time.Now().After(n.until) || a.State == "break") {
+				n.only = 0
+				e.dirty[q.Company] = true
+				n.nudge()
 				continue
 			}
 			if a.call != 0 || a.ringing != 0 || a.State == "wrapup" {
 				continue // wait for them
 			}
-			cs = []candidate{{User: u}}
-		} else {
-			cs = order(it.q.Strategy, e.candidates(it.q, it.n.tried), it.q.cursor)
-		}
-		if len(cs) == 0 {
-			continue
-		}
-		if it.q.Strategy == "ring_all" && it.n.only == 0 {
-			lvl, tried := cs[0].Level, cs[0].Tried
-			n := 0
-			for n < len(cs) && cs[n].Level == lvl && cs[n].Tried == tried && n < 30 {
-				n++
-			}
-			cs = cs[:n]
-		} else {
-			cs = cs[:1]
-		}
-		ps := []*party{}
-		for _, c := range cs {
-			a := e.agents[c.User]
-			a.ringing = it.n.c.ID
-			it.n.tried[c.User]++
-			it.q.cursor = c.User
+			a.ringing = n.c.ID
+			n.tried[a.User]++
+			n.offering++
 			e.settle(a)
-			ps = append(ps, &party{user: c.User, ext: a.Ext})
-		}
-		it.n.offering = true
-		q, n := it.q, it.n
-		go e.guard(func() { e.offer(q, n, ps) })
-	}
-}
-
-func (e *Engine) offer(q *Queue, n *entry, ps []*party) {
-	n.c.log(e, "offered", map[string]any{"users": users(ps), "queue": q.Name})
-	v := e.view(n.c)
-	v.Status = "ringing"
-	for _, p := range ps {
-		e.Hub.ToUser(p.user, "call", v)
-	}
-	win := e.ring(n.ctx, n.c, ps, q.Ring)
-	for _, p := range ps {
-		if win == nil || p.user != win.user {
-			e.Hub.ToUser(p.user, "call_end", map[string]any{"id": n.c.ID, "result": map[bool]string{true: "missed", false: "taken"}[win == nil && n.ctx.Err() == nil]})
+			p := &party{user: a.User, ext: a.Ext}
+			go e.guard(func() {
+				if win := e.offer(n.ctx, q, n, p, q.Ring); win != nil {
+					n.won <- win
+					return
+				}
+				e.mu.Lock()
+				n.only = 0 // not there: back to everyone
+				e.mu.Unlock()
+				n.nudge()
+			})
 		}
 	}
-	e.mu.Lock()
-	for _, p := range ps {
-		a := e.agents[p.user]
-		if a == nil {
-			continue
-		}
-		if a.ringing == n.c.ID {
-			a.ringing = 0
-		}
-		if win == nil && n.ctx.Err() == nil {
-			a.missed++
-			if a.missed >= 3 && a.State == "available" { // stop sending calls to an empty chair
-				a.State, a.Reason, a.missed = "break", "Missed 3 calls", 0
-			}
-		}
-		if win == nil || p.user != win.user {
-			e.settle(a)
-		}
-	}
-	n.offering = false
-	if win == nil {
-		n.only = 0 // not there: back to everyone
-	}
-	e.mu.Unlock()
-	if win == nil {
-		if n.ctx.Err() == nil {
-			n.c.log(e, "missed", map[string]any{"users": users(ps)})
-		}
-		e.Kick()
-		return
-	}
-	select {
-	case n.won <- win:
-	default:
-		e.hangup(win.leg)
-	}
-}
-
-func users(ps []*party) []int64 {
-	out := []int64{}
-	for _, p := range ps {
-		out = append(out, p.user)
-	}
-	return out
 }
 
 // ring calls several phones at once. The first to answer wins, the others stop ringing.
@@ -445,45 +341,89 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 	if !c.keepSince.IsZero() { // moved from another queue: the time already waited counts
 		now, c.keepSince = c.keepSince, time.Time{}
 	}
-	n := &entry{c: c, since: now, priority: priority, ctx: ctx, cancel: cancel, won: make(chan *party, 1), tried: map[int64]int{}}
+	n := &entry{c: c, since: now, priority: priority, ctx: ctx, cancel: cancel, won: make(chan *party, 1), poke: make(chan struct{}, 1), tried: map[int64]int{}}
+	if q.SameAgent > 0 {
+		if u := e.knownAgent(c, q); u != 0 {
+			n.only, n.until = u, time.Now().Add(time.Duration(q.SameAgent)*time.Second)
+			c.log(e, "waits_for", map[string]any{"user_id": u})
+		}
+	}
 	e.mu.Lock()
 	q.waiting = append(q.waiting, n)
 	e.dirty[c.Company] = true
 	e.mu.Unlock()
-	e.Kick()
-	e.moh(c.cust, q.MOH, true)
 	defer func() {
 		cancel()
 		e.mu.Lock()
 		q.waiting = slices.DeleteFunc(q.waiting, func(x *entry) bool { return x == n })
+		in := n.in
+		n.in = nil
 		e.dirty[c.Company] = true
 		e.mu.Unlock()
 		if p == nil { // an agent may have answered in the last moment
 			select {
 			case late := <-n.won:
 				e.hangup(late.leg)
+				if late.held != nil {
+					e.hangup(late.held)
+				}
 				e.setBusy(late.user, 0, false)
 			default:
 			}
+			e.leave(in)
 		}
 	}()
 	maxWait := time.Duration(q.MaxWait) * time.Second
 	if patience > 0 {
 		maxWait = patience
 	}
-	limit := time.After(maxWait)
-	every := time.Duration(max(q.AnnounceEvery, 15)) * time.Second
-	announce := time.NewTimer(5 * time.Second)
-	if (!q.Announce && !q.Callback) || patience > 0 {
-		announce.Stop()
+	end := time.Now().Add(maxWait)
+	spare := 5 * time.Second // Asterisk tells the end itself
+	if patience > 0 {
+		spare = 0
 	}
-	won := func(w *party) (*party, string, error) {
-		if !c.cust.Alive() {
-			e.hangup(w.leg)
-			e.setBusy(w.user, 0, false)
-			return nil, "", errHangup
+	limit := time.NewTimer(maxWait + spare)
+	defer limit.Stop()
+
+	// While the caller has no place in Asterisk's queue, they hear the music from us.
+	music := false
+	hold := func(on bool) {
+		if on == music {
+			return
 		}
-		return w, "", nil
+		music = on
+		if q.Hear != "ringing" {
+			e.moh(c.cust, q.MOH, on)
+		} else if on {
+			e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+		} else {
+			e.ARI.Delete(e.ctx, "/channels/"+c.cust.ID+"/ring", nil)
+		}
+	}
+	var in *native // same as n.in, which others read under the lock
+	place := func(x *native) {
+		in = x
+		e.mu.Lock()
+		n.in = x
+		e.mu.Unlock()
+	}
+	again := time.NewTimer(0) // join now
+	defer again.Stop()
+	fails := 0
+	e.mu.Lock()
+	if n.only != 0 {
+		again.Stop()
+	}
+	e.mu.Unlock()
+	e.Kick()
+	if n.only != 0 {
+		hold(true)
+	}
+	out := func(why string) { // leaves the queue without being counted as someone who gave up
+		x := in
+		place(nil)
+		e.withdraw(x, c, why)
+		hold(false)
 	}
 	// order handles what an agent or supervisor asks for while the caller waits.
 	order := func(m cmd) error {
@@ -492,29 +432,129 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 			return nil
 		}
 		m.reply <- nil
-		e.moh(c.cust, "", false)
+		out("transferred")
 		if m.dest.Type == "queue" {
 			c.keepSince = n.since
 		}
 		c.log(e, "transferred", map[string]any{"to": m.dest, "kind": "from_queue", "by": m.user})
 		return moved{m.dest}
 	}
+	timeout := func() (*party, string, error) {
+		c.log(e, "queue_timeout", nil)
+		return nil, "timeout", nil
+	}
 	for {
+		var left chan ari.Event
+		var gone <-chan struct{}
+		if in != nil {
+			left, gone = in.left, in.leg.Done()
+		}
 		select {
+		case <-again.C:
+			if in != nil {
+				continue
+			}
+			e.mu.Lock()
+			pos, only := slices.Index(rank(q.waiting), n)+1, n.only
+			n.joined = time.Now()
+			e.mu.Unlock()
+			if only != 0 {
+				continue
+			}
+			x, err := e.join(q, n, pos, int(time.Until(end).Round(time.Second).Seconds()))
+			if err == errHangup {
+				continue // Done tells
+			}
+			if err != nil {
+				if fails++; fails > 5 {
+					slog.Error("Asterisk's queue does not take callers", "queue", q.ID, "err", err)
+					hold(false)
+					return timeout()
+				}
+				hold(true)
+				again.Reset(time.Duration(fails) * time.Second)
+				continue
+			}
+			hold(false)
+			place(x)
+		case <-n.poke: // to one agent, or back to everybody
+			e.mu.Lock()
+			only := n.only
+			e.mu.Unlock()
+			if only != 0 && in != nil {
+				out("one agent")
+				hold(true)
+				e.Kick()
+			} else if only == 0 && in == nil {
+				again.Reset(0)
+			}
 		case w := <-n.won:
-			e.moh(c.cust, "", false)
-			return won(w)
+			x := in
+			place(nil)
+			if w.held != nil {
+				e.unwait(x, c)
+				w.in = x
+			} else {
+				e.withdraw(x, c, "taken")
+			}
+			hold(false)
+			p = w
+			if !c.cust.Alive() {
+				p = nil
+				e.hangup(w.leg)
+				e.endNative(w, false)
+				e.setBusy(w.user, 0, false)
+				c.by("customer")
+				return nil, "", errHangup
+			}
+			return p, "", nil
 		case <-c.cust.Done():
 			c.by("customer")
 			c.log(e, "abandoned", map[string]any{"waited": int(time.Since(now).Seconds())})
 			return nil, "", errHangup
-		case <-limit:
-			e.moh(c.cust, "", false)
-			c.log(e, "queue_timeout", nil)
-			return nil, "timeout", nil
+		case ev := <-left:
+			x := in
+			place(nil)
+			e.unwait(x, c)
+			e.leave(x)
+			why := ""
+			if len(ev.Args) > 1 {
+				why = ev.Args[1]
+			}
+			switch why {
+			case "TIMEOUT":
+				return timeout()
+			case "FULL":
+				return nil, "full", nil
+			case "JOINEMPTY", "LEAVEEMPTY", "JOINUNAVAIL", "LEAVEUNAVAIL":
+				c.log(e, "queue_empty", nil)
+				return nil, "empty", nil
+			}
+			hold(true)
+			again.Reset(300 * time.Millisecond)
+		case <-gone:
+			if len(left) > 0 {
+				continue
+			}
+			x := in
+			place(nil)
+			e.unwait(x, c)
+			e.leave(x)
+			hold(true)
+			again.Reset(time.Second)
+		case <-limit.C:
+			e.mu.Lock()
+			rings := n.offering > 0 && patience == 0
+			e.mu.Unlock()
+			if rings { // let it ring to the end
+				limit.Reset(time.Second)
+				continue
+			}
+			out("timeout")
+			return timeout()
 		case d := <-c.cust.digits:
 			if q.Callback && d == "1" {
-				e.moh(c.cust, "", false)
+				out("callback")
 				e.addCallback(c, q)
 				e.say(c, "", "We will call you back as soon as it is your turn. Goodbye.")
 				c.mu.Lock()
@@ -526,60 +566,47 @@ func (e *Engine) waitInQueue(c *Call, q *Queue, priority int, patience time.Dura
 			if to := order(m); to != nil {
 				return nil, "", to
 			}
-		case <-announce.C:
-			media := []string{}
-			if q.Announce {
-				pos := e.position(q, n)
-				if pos == 1 {
-					media = append(media, "sound:queue-youarenext")
-				} else {
-					media = append(media, "sound:queue-thereare", fmt.Sprintf("number:%d", pos), "sound:queue-callswaiting")
-				}
-				media = append(media, "sound:queue-thankyou")
-			}
-			if q.Callback {
-				if m, err := e.speech(c, "", "To keep your place and be called back, press 1."); err == nil {
-					media = append(media, m)
-				}
-			}
-			// Play without missing an agent who answers during the message.
-			pctx, stop := context.WithCancel(ctx)
-			key := make(chan string, 1)
-			go func() { k, _ := e.play(pctx, c.cust, media, "1"); key <- k }()
-			e.moh(c.cust, "", false)
-			select {
-			case k := <-key:
-				if k == "1" {
-					c.cust.digits <- "1"
-				}
-			case w := <-n.won:
-				stop()
-				<-key
-				return won(w)
-			case m := <-c.cmds:
-				if to := order(m); to != nil {
-					stop()
-					<-key
-					return nil, "", to
-				}
-			}
-			stop()
-			e.moh(c.cust, q.MOH, true)
-			announce.Reset(every)
 		}
 	}
 }
 
-func (e *Engine) position(q *Queue, n *entry) int {
+// endNative tells Asterisk's queue that the conversation is over, and who ended it.
+func (e *Engine) endNative(p *party, agent bool) {
+	if p.held != nil && agent {
+		e.hangup(p.held)
+	}
+	if p.in != nil {
+		if agent { // the queue notes the end before the stand-in goes
+			select {
+			case <-p.in.leg.Done():
+			case <-time.After(time.Second):
+			}
+		}
+		e.leave(p.in)
+	}
+	if p.held != nil {
+		e.hangup(p.held)
+	}
+}
+
+// knownAgent is who spoke to this customer last, when they belong to the queue and are here.
+func (e *Engine) knownAgent(c *Call, q *Queue) int64 {
+	c.mu.Lock()
+	contact, phone := c.contact, c.Outside()
+	c.mu.Unlock()
+	var u int64
+	e.DB.Sys.QueryRow(e.ctx, `SELECT agent_id FROM calls WHERE company_id=$1 AND id<>$2 AND agent_id IS NOT NULL AND connected_at IS NOT NULL AND started_at>now()-interval '90 days'
+		AND (contact_id=nullif($3::bigint,0) OR from_number=$4 AND direction='inbound' OR to_number=$4 AND direction='outbound') ORDER BY id DESC LIMIT 1`, c.Company, c.ID, contact, phone).Scan(&u)
+	if u == 0 {
+		return 0
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	pos := 1
-	for _, x := range q.waiting {
-		if x != n && ahead(x, n) {
-			pos++
-		}
+	a := e.agents[u]
+	if _, ok := q.members[u]; !ok || a == nil || q.out[u] || !a.Registered || a.State == "offline" || a.State == "break" {
+		return 0
 	}
-	return pos
+	return u
 }
 
 func (e *Engine) addCallback(c *Call, q *Queue) {

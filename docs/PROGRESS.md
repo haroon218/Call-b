@@ -111,7 +111,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 ## Round 8: lines in the call centre, native queues, connections, no code
 
 - [x] 64 Sidebar: 12 groups; lines, call flows, phones and queues belong to Call centre, in parts that fold; Call centre brings the phone system and call flows with it; a company with one module sees its lines inside that module; the sidebar of roles is its own page
-- [ ] 65 Native Asterisk queues (app_queue) from the database, controlled over AMI
+- [x] 65 Native Asterisk queues (app_queue) from the database, controlled over AMI
 - [ ] 66 Call centre: what the native queue and other solutions offer; live Asterisk queues for the platform owner
 - [ ] 67 Robo calls and marketing: gaps
 - [ ] 68 Ready connections to HubSpot, Salesforce, Zoho and Pipedrive with fields matched in the panel

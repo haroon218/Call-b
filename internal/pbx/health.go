@@ -143,6 +143,7 @@ func (e *Engine) RunHealth(ctx context.Context) *Health {
 	r.numbers(ctx)
 	r.whatsapp(ctx)
 	r.queues(ctx)
+	r.native(ctx)
 	r.calls(ctx, h)
 	r.money(ctx)
 	r.connections(ctx)
@@ -257,7 +258,7 @@ func (r *report) server(ctx context.Context, h *Health) bool {
 		h.Figures["channels"] = len(chans)
 		lost := []string{}
 		for _, c := range chans {
-			if e.leg(c.ID) == nil && ours.MatchString(c.Name) && !strings.HasPrefix(c.Name, "Snoop/") {
+			if e.leg(c.ID) == nil && ours.MatchString(c.Name) && !strings.HasPrefix(c.Name, "Snoop/") && !half(c.Name) {
 				lost = append(lost, c.ID)
 			}
 		}
@@ -1011,4 +1012,9 @@ func tlsPort(bind string) string {
 		return bind[i+1:]
 	}
 	return "5061"
+}
+
+// half says that a channel belongs to Asterisk's queue and never to us: its other half does.
+func half(name string) bool {
+	return strings.HasPrefix(name, "Local/q") && strings.HasSuffix(name, ";2") || strings.HasPrefix(name, "Local/a") && strings.HasSuffix(name, ";1")
 }

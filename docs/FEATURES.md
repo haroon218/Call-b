@@ -25,6 +25,8 @@ Added in the third round:
 | Feature | Seen in | Status |
 |---|---|---|
 | Queue control: who waits, serve next, move up and down, priority, give to one agent, move to another queue | Five9, own idea | ✅ |
+| Asterisk's own queues: eight ring orders, levels that open after a time, what happens when nobody is there, place and waiting time, repeated message, the agent they know first, break after missed calls, the agent hears the queue name | app_queue, FreePBX, QueueMetrics | ✅ |
+| Queue log of the company; live queues of Asterisk with differences to the server for the platform owner | QueueMetrics | ✅ |
 | Assign queues to agents with levels; agents sign in and out of each queue in the browser or with *45 and *46 | 3CX, VICIdial | ✅ |
 | Switchboard: every person and call on one screen, drag a call to a person, queue or room, take over, listen, whisper, join | 3CX, RingCentral | ✅ |
 | Conference rooms: number, code, invite, mute, lock, record, remove, end | 3CX, RingCentral | ✅ |

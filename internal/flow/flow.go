@@ -164,7 +164,7 @@ var Specs = []Spec{
 	{"rating", "Ask for a rating", "Talk", "The caller rates the call with a key. You see it in the reports.", []string{"good", "bad", "none"}, ""},
 	{"language", "Language", "Talk", "The language of everything that is said from here on.", []string{"next"}, ""},
 	{"voicemail", "Voicemail", "Talk", "Record a message.", []string{"next"}, ""},
-	{"queue", "Queue", "Connect", "Wait for the next free agent.", []string{"after", "timeout", "full"}, ""},
+	{"queue", "Queue", "Connect", "Wait for the next free agent.", []string{"after", "timeout", "full", "empty"}, ""},
 	{"extension", "Extension", "Connect", "Ring one person.", []string{"after", "no_answer"}, ""},
 	{"owner", "Person in charge", "Connect", "Ring who looks after this customer, or who spoke to them last.", []string{"after", "no_answer", "nobody"}, ""},
 	{"directory", "Dial an extension", "Connect", "The caller enters the extension of a person.", []string{"after", "no_answer", "none"}, ""},
@@ -476,12 +476,9 @@ func walk(ctx context.Context, g *Graph, from string, io IO, vars map[string]str
 		if err != nil {
 			return err
 		}
-		to := ""
-		for _, e := range g.Edges {
-			if e.From == cur.ID && e.Port == port {
-				to = e.To
-				break
-			}
+		to := g.after(cur.ID, port)
+		if to == "" && port == "empty" { // a queue without agents: a flow that does not say more treats it like a long wait
+			to = g.after(cur.ID, "timeout")
 		}
 		if to == "" && cur.Type == "ai" && port != "done" { // the caller is never left alone
 			return io.Person(ctx, cur.data().Agent)
@@ -489,6 +486,15 @@ func walk(ctx context.Context, g *Graph, from string, io IO, vars map[string]str
 		cur = byID[to]
 	}
 	return nil
+}
+
+func (g *Graph) after(from, port string) string {
+	for _, e := range g.Edges {
+		if e.From == from && e.Port == port {
+			return e.To
+		}
+	}
+	return ""
 }
 
 func or(v, d int) int {

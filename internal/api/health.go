@@ -119,3 +119,28 @@ func (s *Server) healthEndLines(r *http.Request, id *Ident) (any, error) {
 	s.audit(r, id, "end_lines", "asterisk", 0, M{"lines": n})
 	return M{"ended": n}, nil
 }
+
+// liveQueues shows Asterisk's own queues of all companies, and its last log entries.
+func (s *Server) liveQueues(r *http.Request, id *Ident) (any, error) {
+	qs, err := s.PBX.LiveQueues(r.Context(), 0)
+	if err != nil {
+		return nil, bad("Asterisk's queues do not answer: " + err.Error())
+	}
+	log, err := db.List(r.Context(), s.DB.Sys, "SELECT l.id,l.at,l.event,l.call_id,coalesce(q.name,'') AS queue,coalesce(c.name,'') AS company,coalesce(u.name,'') AS agent,concat_ws(' | ',nullif(l.data1,''),nullif(l.data2,''),nullif(l.data3,''),nullif(l.data4,'')) AS data FROM queue_log l LEFT JOIN queues q ON q.id=l.queue_id LEFT JOIN companies c ON c.id=l.company_id LEFT JOIN users u ON u.id=l.user_id ORDER BY l.id DESC LIMIT 60")
+	if err != nil {
+		return nil, err
+	}
+	return M{"queues": qs, "log": log}, nil
+}
+
+func (s *Server) queueAction(r *http.Request, id *Ident) (any, error) {
+	var in struct{ Op, Queue, Channel string }
+	if err := body(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.PBX.QueueAction(r.Context(), in.Op, in.Queue, in.Channel); err != nil {
+		return nil, bad(err.Error())
+	}
+	s.audit(r, id, "queue_"+in.Op, "asterisk", 0, M{"queue": in.Queue})
+	return M{"ok": true}, nil
+}

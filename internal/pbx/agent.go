@@ -125,6 +125,7 @@ func (e *Engine) settle(a *Agent) {
 			e.DB.Sys.Exec(e.ctx, "WITH x AS (UPDATE agent_state_log SET ended_at=$4 WHERE user_id=$2 AND ended_at IS NULL) INSERT INTO agent_state_log(company_id,user_id,state,started_at,reason) VALUES($1,$2,$3,$4,$5)", company, user, s, now, reason)
 		}()
 	}
+	e.reflect(a.User)
 	v := e.agentView(a)
 	e.dirty[a.Company] = true
 	e.Hub.ToUser(a.User, "agent", v) // never waits, and keeps the order of events
@@ -175,6 +176,7 @@ func (e *Engine) loadAgent(user int64) *Agent {
 	for k, v := range skills {
 		a.Skills[strings.ToLower(k)] = v
 	}
+	e.reflect(user)
 	return a
 }
 

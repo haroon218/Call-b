@@ -136,6 +136,8 @@ func (s *Server) routes() {
 	h("POST /api/platform/asterisk/{table}", "super", s.astSave)
 	h("DELETE /api/platform/asterisk/{table}", "super", s.astDelete)
 	h("POST /api/platform/asterisk/{table}/reload", "super", s.astReload)
+	h("GET /api/platform/live-queues", "super", s.liveQueues)
+	h("POST /api/platform/live-queues", "super", s.queueAction)
 	h("GET /api/platform/health", "super", s.phoneHealth)
 	h("POST /api/platform/health/route", "super", s.healthRoute)
 	h("POST /api/platform/health/call", "super", s.healthCall)

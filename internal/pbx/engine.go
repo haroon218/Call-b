@@ -61,23 +61,26 @@ type Engine struct {
 	tries    map[string][]time.Time  // wrong codes, guarded by mu
 	mix      map[int64]map[int64]int // calls of a campaign by list, guarded by mu
 
-	ctx     context.Context
-	online  atomic.Bool
-	mu      sync.Mutex // guards the maps and all agent fields
-	legs    map[string]*Leg
-	waits   map[string]chan ari.Event
-	calls   map[int64]*Call
-	agents  map[int64]*Agent
-	queues  map[int64]*Queue
-	parked  map[int64]map[int]*Call
-	dirty   map[int64]bool
-	roomMu  sync.Mutex
-	rooms   map[int64]*room
-	kick    chan struct{}
-	cos     sync.Map // company cache
-	version string
+	ctx                   context.Context
+	online                atomic.Bool
+	mu                    sync.Mutex // guards the maps and all agent fields
+	legs                  map[string]*Leg
+	waits                 map[string]chan ari.Event
+	calls                 map[int64]*Call
+	agents                map[int64]*Agent
+	queues                map[int64]*Queue
+	parked                map[int64]map[int]*Call
+	dirty                 map[int64]bool
+	roomMu                sync.Mutex
+	rooms                 map[int64]*room
+	kick                  chan struct{}
+	orderMu               sync.Mutex
+	unsent                map[int64]bool // agents whose state Asterisk's queues do not know yet, guarded by mu
+	mirrorKick, mirrorAll chan struct{}
+	cos                   sync.Map // company cache
+	version               string
 
-	AMI      *ari.Manager // status only
+	AMI      *ari.Manager // status, and what ARI cannot do: queues
 	health   atomic.Pointer[Health]
 	healthMu sync.Mutex
 	stray    map[string]bool // guarded by healthMu
@@ -86,7 +89,7 @@ type Engine struct {
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
 	return &Engine{ctx: context.Background(), AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
 		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{},
-		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1)}
+		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1), unsent: map[int64]bool{}, mirrorKick: make(chan struct{}, 1), mirrorAll: make(chan struct{}, 1)}
 }
 
 func (e *Engine) Start(ctx context.Context) error {
@@ -114,9 +117,16 @@ func (e *Engine) Start(ctx context.Context) error {
 			e.reconcile()
 		}
 		e.online.Store(true)
+		e.clearStates()
+		select {
+		case e.mirrorAll <- struct{}{}:
+		default:
+		}
 		slog.Info("Asterisk connected")
 	}, func(error) { e.online.Store(false) }, e.onEvent)
 	go e.dispatchLoop()
+	go e.mirrorLoop()
+	go e.queueDayLoop()
 	go e.dialerLoop()
 	go e.orderLoop()
 	go e.callbackLoop()
@@ -130,7 +140,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	return nil
 }
 
-var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+([xd][0-9]+)?-|Snoop/|UnicastRTP/|Local/_attended@)`)
+var ours = regexp.MustCompile(`^(PJSIP/[ct][0-9]+([xd][0-9]+)?-|Snoop/|UnicastRTP/|Local/_attended@|Local/[qa][0-9]+l?@sy-)`)
 
 // cleanAsterisk ends channels and bridges left behind by a previous process.
 func (e *Engine) cleanAsterisk() {
@@ -292,6 +302,15 @@ func (e *Engine) onStart(ev ari.Event) {
 			default:
 			}
 		}
+	case "left": // the queue let the caller go
+		e.wake("left:"+ev.Channel.ID, ev)
+		go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)
+	case "agent": // the queue chose somebody
+		call := int64(0)
+		if len(ev.Args) > 2 {
+			call = atoi(ev.Args[2])
+		}
+		go e.guard(func() { e.chosen(ev.Channel.ID, atoi(strings.TrimPrefix(arg, "a")), call) })
 	case "transfer":
 		if e.leg(ev.Channel.ID) == nil { // Asterisk's own link to a conversation of several. We move the caller ourselves, see transferred
 			go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)

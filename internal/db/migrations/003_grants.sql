@@ -24,7 +24,12 @@ GRANT SELECT ON trunk_companies, prefixes, health_events, call_quality TO sy_app
 -- Asterisk: telephony tables only.
 GRANT SELECT ON ps_endpoints, ps_auths, ps_aors, ps_domain_aliases, ps_endpoint_id_ips, ps_systems, ps_globals, ps_transports, ps_registrations, musiconhold, musiconhold_entry, ast_config TO sy_asterisk;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ps_contacts, ps_subscription_persistence TO sy_asterisk;
-GRANT INSERT, SELECT ON cdr, cel TO sy_asterisk;
+GRANT INSERT, SELECT ON cdr, cel, queue_log TO sy_asterisk;
+GRANT SELECT ON ast_queues, ast_queue_rules TO sy_asterisk;
+GRANT SELECT, UPDATE ON ast_queue_members TO sy_asterisk;
+REVOKE INSERT, UPDATE, DELETE ON queue_log FROM sy_app;
+DROP POLICY IF EXISTS asterisk ON queue_log;
+CREATE POLICY asterisk ON queue_log TO sy_asterisk USING (true) WITH CHECK (true);
 ALTER ROLE sy_asterisk SET timezone='UTC'; -- Asterisk writes UTC without saying so
 -- Money is written by the server only. A company never sees what the provider charges for its calls.
 REVOKE ALL ON ledger, call_charges FROM sy_app;

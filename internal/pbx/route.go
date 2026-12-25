@@ -647,6 +647,9 @@ func (e *Engine) toQueue(c *Call, id int64, priority int) (string, error) {
 		return port, nil
 	}
 	c.log(e, "agent_answered", map[string]any{"user_id": p.user, "waited": int(time.Since(begin).Seconds())})
+	if p.in != nil {
+		defer func() { e.endNative(p, c.cust.Alive()) }()
+	}
 	return "after", e.talk(c, *p, q.Record, q.MOH)
 }
 

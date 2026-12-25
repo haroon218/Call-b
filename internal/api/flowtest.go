@@ -159,7 +159,7 @@ func (x *simIO) Open(ctx context.Context, id int64) (bool, error) {
 	return hours.New(tz, weekly, days).Open(x.at), nil
 }
 func (x *simIO) Queue(context.Context, int64, int) (string, error) {
-	return x.port("after", "timeout", "full")
+	return x.port("after", "timeout", "full", "empty")
 }
 func (x *simIO) Extension(context.Context, int64) (string, error) {
 	return x.port("after", "no_answer")

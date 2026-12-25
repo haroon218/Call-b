@@ -434,7 +434,7 @@ func (g *Graph) Hints() []Problem {
 			visit(n.ID)
 		}
 	}
-	words := map[string]string{"none": "Without an answer", "no_answer": "When nobody answers", "timeout": "When nobody answers in time", "full": "When the queue is full", "closed": "When you are closed", "error": "When this fails", "wrong": "With a wrong code", "nobody": "When nobody is there", "long": "When the wait is long",
+	words := map[string]string{"none": "Without an answer", "no_answer": "When nobody answers", "timeout": "When nobody answers in time", "full": "When the queue is full", "empty": "When no agent is there", "closed": "When you are closed", "error": "When this fails", "wrong": "With a wrong code", "nobody": "When nobody is there", "long": "When the wait is long",
 		"other": "With anything else", "yes": "With “yes”", "no": "With “no”", "open": "When you are open", "known": "For known callers", "new": "For new callers", "found": "When the order was found", "free": "When somebody is free", "wait": "When the wait is short", "bad": "After a bad rating", "again": "For another round"}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
@@ -445,7 +445,7 @@ func (g *Graph) Hints() []Problem {
 			continue
 		}
 		for _, p := range n.Ports() {
-			if has[n.ID+"|"+p] || n.Type == "rating" || words[p] == "" && p != "next" && p != "ok" || p == "next" && (n.Type != "say" && n.Type != "set") {
+			if has[n.ID+"|"+p] || p == "empty" && has[n.ID+"|timeout"] || n.Type == "rating" || words[p] == "" && p != "next" && p != "ok" || p == "next" && (n.Type != "say" && n.Type != "set") {
 				continue
 			}
 			if p == "next" && n.Type == "say" { // the last words before the call ends are fine

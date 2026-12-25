@@ -19,6 +19,8 @@ type party struct {
 	ext  *Ext
 	out  *origin // an outside phone that has to press 1 to take the call
 	at   string  // the device that rings, when the person has several
+	held *Leg    // Asterisk's queue sees this channel as the agent
+	in   *native // and this as the caller
 }
 
 // talk connects the customer with an agent leg and handles everything that can happen during the conversation.

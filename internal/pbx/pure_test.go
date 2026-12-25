@@ -1,7 +1,6 @@
 package pbx
 
 import (
-	"slices"
 	"testing"
 	"time"
 )
@@ -27,34 +26,6 @@ func TestPace(t *testing.T) {
 		if got := Pace(c.p); got != c.want {
 			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
 		}
-	}
-}
-
-func TestOrder(t *testing.T) {
-	now := time.Now()
-	cs := []candidate{
-		{User: 1, Level: 1, Idle: now.Add(-time.Minute), Handled: 9, SkillLvl: 5},
-		{User: 2, Level: 1, Idle: now.Add(-3 * time.Minute), Handled: 4, SkillLvl: 1},
-		{User: 3, Level: 1, Idle: now.Add(-2 * time.Minute), Handled: 2, SkillLvl: 5},
-	}
-	ids := func(cs []candidate) (v []int64) {
-		for _, c := range cs {
-			v = append(v, c.User)
-		}
-		return
-	}
-	for s, want := range map[string][]int64{"longest_idle": {2, 3, 1}, "round_robin": {2, 3, 1}, "fewest_calls": {3, 2, 1}, "skills": {3, 1, 2}, "linear": {1, 2, 3}} {
-		if got := ids(order(s, cs, 1)); !slices.Equal(got, want) {
-			t.Errorf("%s: got %v, want %v", s, got, want)
-		}
-	}
-	cs[1].Tried = 1
-	if got := ids(order("longest_idle", cs, 0)); !slices.Equal(got, []int64{3, 1, 2}) {
-		t.Errorf("an agent who missed the call must come last: %v", got)
-	}
-	cs[2].Level = 2
-	if got := ids(order("longest_idle", cs, 0)); !slices.Equal(got, []int64{1, 3, 2}) {
-		t.Errorf("level 1 before level 2: %v", got)
 	}
 }
 

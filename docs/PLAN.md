@@ -14,8 +14,9 @@ Multi-tenant (SaaS) sales CRM + call centre + robo-call + auto-dialer + Meta mes
  Meta (WhatsApp, Messenger, Instagram, Lead Ads) ◀──Graph API / webhooks──▶ Go API
 ```
 
-**All call logic is in Go, through ARI.** The dialplan only hands channels to Stasis. app_queue is not
-used: queues live in our engine, so strategies, skills, priorities and live positions are ours to control.
+**All call logic is in Go, through ARI.** The dialplan only hands channels to Stasis. Queues are Asterisk's own
+(`app_queue`, read live from the database) and are steered over AMI; the conversation itself stays with ARI, so
+transfer, listening in, recording and parking are the same everywhere. How the two meet: [ASTERISK.md](ASTERISK.md#queues).
 
 **Asterisk is configured from the database.** Only what is needed to *reach* the database stays in files
 (`asterisk.conf`, `modules.conf`, `extconfig.conf`, `sorcery.conf`, `res_odbc.conf`, `logger.conf`).

@@ -202,7 +202,7 @@ type astTable struct {
 }
 
 var astTables = []astTable{
-	{Name: "ast_config_static", Label: "Config files", Hint: "Dialplan, RTP, CDR, CEL, answering-machine detection and global PJSIP settings, by file and section.", Key: "id", Reload: []string{"pbx_config.so", "res_rtp_asterisk.so", "cdr_adaptive_odbc.so", "cel_odbc.so", "app_amd.so", "res_musiconhold.so"}},
+	{Name: "ast_config_static", Label: "Config files", Hint: "Dialplan, RTP, CDR, CEL, answering-machine detection and global PJSIP settings, by file and section.", Key: "id", Reload: []string{"pbx_config.so", "res_rtp_asterisk.so", "cdr_adaptive_odbc.so", "cel_odbc.so", "app_amd.so", "res_musiconhold.so", "app_queue.so"}},
 	{Name: "ps_transports", Label: "Transports", Hint: "Addresses and ports Asterisk listens on. Changes need an Asterisk restart.", Key: "id"},
 	{Name: "ps_endpoints", Label: "Endpoints", Hint: "Phones and trunks. Read live at every call.", Key: "id", Managed: `^[ct][0-9]`},
 	{Name: "ps_auths", Label: "Auths", Hint: "Sign-in details for endpoints and trunks.", Key: "id", Managed: `^[ct][0-9]`},
@@ -213,6 +213,10 @@ var astTables = []astTable{
 	{Name: "ps_domain_aliases", Label: "Domain aliases", Hint: "Other SIP domains that mean the same server.", Key: "id"},
 	{Name: "musiconhold", Label: "Music on hold", Hint: "Music classes for queues and held calls.", Key: "name", Reload: []string{"res_musiconhold.so"}},
 	{Name: "musiconhold_entry", Label: "Music files", Hint: "Files in playlist classes.", Key: "name", Reload: []string{"res_musiconhold.so"}},
+	{Name: "ast_queues", Label: "Queues", Hint: "What app_queue reads for each queue. The page Queues of the company changes it.", Key: "name", ReadOnly: true},
+	{Name: "ast_queue_members", Label: "Queue agents", Hint: "Who answers which queue. The server tells Asterisk who is free (Stasis:agent-…).", Key: "uniqueid", ReadOnly: true},
+	{Name: "ast_queue_rules", Label: "Queue rules", Hint: "From which second the next level may answer.", Key: "rule_name", ReadOnly: true},
+	{Name: "queue_log", Label: "Queue log", Hint: "Asterisk's own log of queues: who waited, who was asked, who answered, who gave up.", Key: "id", ReadOnly: true},
 	{Name: "cel", Label: "Channel events (CEL)", Hint: "Every channel event that Asterisk logged.", Key: "id", ReadOnly: true},
 	{Name: "cdr", Label: "Call records (CDR)", Hint: "Raw call records from Asterisk.", Key: "id", ReadOnly: true},
 }
@@ -261,12 +265,16 @@ func (s *Server) astRows(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	order := "t." + t.Key
-	if t.Name == "cel" || t.Name == "cdr" {
+	row := "t.ctid::text"
+	if strings.HasPrefix(t.Name, "ast_queue") { // views have no places on disk
+		row = "t." + t.Key
+	}
+	if t.Name == "cel" || t.Name == "cdr" || t.Name == "queue_log" {
 		order += " DESC"
 	} else if t.Name == "ast_config_static" {
 		order = "filename,cat_metric DESC,var_metric"
 	}
-	rows, err := db.List(r.Context(), s.DB.Sys, "SELECT t.ctid::text AS _row, t.* FROM "+t.Name+" t WHERE $1='' OR to_jsonb(t)::text ILIKE '%'||$1||'%' ORDER BY "+order+" LIMIT 500", r.URL.Query().Get("q"))
+	rows, err := db.List(r.Context(), s.DB.Sys, "SELECT "+row+" AS _row, t.* FROM "+t.Name+" t WHERE $1='' OR to_jsonb(t)::text ILIKE '%'||$1||'%' ORDER BY "+order+" LIMIT 500", r.URL.Query().Get("q"))
 	if err != nil {
 		return nil, err
 	}

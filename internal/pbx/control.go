@@ -86,7 +86,7 @@ func (e *Engine) QueueCall(company, call, by int64, op string, priority int, use
 			e.mu.Unlock()
 			return errors.New("this person is offline")
 		}
-		n.only = user
+		n.only, n.until = user, time.Time{}
 		log["user_id"] = user
 	case "release":
 		n.only = 0
@@ -101,6 +101,11 @@ func (e *Engine) QueueCall(company, call, by int64, op string, priority int, use
 	e.dirty[company] = true
 	e.mu.Unlock()
 	n.c.log(e, "queue_"+op, log)
+	if op == "give" || op == "release" {
+		n.nudge()
+	} else if n.priority != was || op == "up" || op == "down" {
+		go e.reorder(q)
+	}
 	e.Kick()
 	return nil
 }
