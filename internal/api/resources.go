@@ -399,7 +399,7 @@ func init() {
 		return provision.Remove(h.R.Context(), h.S.DB.Sys, provision.TrunkEndpoint(h.Row))
 	}
 	trunkDone := func(h *hook) error { return provision.Trunk(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }
-	define(&Resource{Name: "trunks", Module: "telephony", Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Where: "t.kind='sip'", Empty: "Connect a SIP provider to make and receive outside calls.",
+	define(&Resource{Name: "trunks", Module: lineMods, Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Where: "t.kind='sip'", Empty: "Connect a SIP provider to make and receive outside calls.",
 		Extra: "(t.company_id IS NULL) AS shared, t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
 	define(&Resource{Name: "shared_trunks", Label: "Carriers", One: "carrier", Table: "trunks", Platform: true, Where: "t.company_id IS NULL AND t.kind='sip'", Search: []string{"name", "host"}, Order: "t.name", Empty: "Add the SIP provider that carries the calls of your companies.",
 		Extra: "t.endpoint_id,(SELECT count(*) FROM numbers n WHERE n.trunk_id=t.id) AS numbers,(SELECT count(*) FROM trunk_companies c WHERE c.trunk_id=t.id) AS companies", Fields: append(slices.Clone(trunkFields), f("everyone", "Every company may use it", "bool").D(true).L().H("Off: only the companies you choose on the page of this carrier.")), Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
@@ -469,7 +469,7 @@ func init() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "outbound_routes", Module: "telephony", Label: "Outbound routes", One: "route", Table: "outbound_routes", View: "telephony.view", Edit: "telephony.edit", Order: "t.priority,length(t.prefix) DESC", Empty: "Add a route to choose the trunk for outgoing calls.",
+	define(&Resource{Name: "outbound_routes", Module: lineMods, Label: "Outbound routes", One: "route", Table: "outbound_routes", View: "telephony.view", Edit: "telephony.edit", Order: "t.priority,length(t.prefix) DESC", Empty: "Add a route to choose the trunk for outgoing calls.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Number starts with", "text").L().H("Empty matches every number."), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("strip_digits", "Remove first digits", "int").D(0).B(0, 15), f("prepend", "Then add", "text"), f("caller_id", "Caller ID", "phone").L(), f("priority", "Priority", "int").D(10).L().H("Lower is tried first."), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			for _, k := range []string{"prefix", "prepend", "caller_id"} {

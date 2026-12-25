@@ -86,7 +86,7 @@ func shine(hex string) float64 {
 	l := 0.0
 	for i, w := range []float64{.2126, .7152, .0722} {
 		n, _ := strconv.ParseUint(hex[1+2*i:3+2*i], 16, 8)
-		l += w * pow24(float64(n) / 255)
+		l += w * pow24(float64(n)/255)
 	}
 	return l
 }

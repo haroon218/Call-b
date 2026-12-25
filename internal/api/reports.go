@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
-	"sales": "crm", "leads": "crm", "meetings": "crm", "tickets": "crm", "messages": "meta", "chat-sales": sellMod, "payments": "meta|crm|robocall", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": "telephony", "flows": "flows",
+	"sales": "crm", "leads": "crm", "meetings": "crm", "tickets": "crm", "messages": "meta", "chat-sales": sellMod, "payments": "meta|crm|robocall", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
 }
 
 type query func(key, sql string, args ...any)

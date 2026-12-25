@@ -206,9 +206,9 @@ func TestRoles(t *testing.T) {
 	e.deny(400, h, "PATCH", fmt.Sprintf("/api/r/roles/%.0f", hr), M{"permissions": AllPerms()})
 
 	// The sidebar follows the role.
-	e.must(adm, "PATCH", fmt.Sprintf("/api/r/roles/%.0f", roles["Agent"]), M{"sidebar": M{"order": []string{"contacts", "desk"}, "hidden": []string{"home"}}})
+	e.must(adm, "PATCH", fmt.Sprintf("/api/r/roles/%.0f", roles["Agent"]), M{"sidebar": M{"order": []string{"calendar", "tasks"}, "hidden": []string{"home"}}})
 	menu := e.must(agent, "GET", "/api/me", nil)["menu"].([]any)
-	if menu[0].(M)["key"] != "contacts" || menu[1].(M)["key"] != "desk" {
+	if menu[0].(M)["key"] != "calendar" || menu[1].(M)["key"] != "tasks" {
 		t.Errorf("menu order: %v", menu)
 	}
 	for _, m := range menu {

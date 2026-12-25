@@ -412,24 +412,8 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	if out["brand"] = look.shown(); !look.White {
 		out["brand"] = s.brand(ctx, 0).shown()
 	}
-	menu := []MenuItem{}
-	add := func(m MenuItem) {
-		if !hidden[m.Key] && id.moduleOn(m.Module) && id.Can(m.Perm) {
-			menu = append(menu, m)
-			hidden[m.Key] = true
-		}
-	}
-	for _, k := range side.Order {
-		for _, m := range Menu {
-			if m.Key == k {
-				add(m)
-			}
-		}
-	}
-	for _, m := range Menu {
-		add(m)
-	}
-	out["perms"], out["menu"] = perms, menu
+	out["menu"] = arrange(id.menuFor(), side.Order, func(m MenuItem) bool { return !hidden[m.Key] && id.Can(m.Perm) })
+	out["perms"] = perms
 	var ext json.RawMessage
 	if s.DB.Sys.QueryRow(ctx, "SELECT json_build_object('number',number,'kind',kind) FROM extensions WHERE user_id=$1 AND enabled", id.User).Scan(&ext) == nil {
 		out["extension"] = ext

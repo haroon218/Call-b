@@ -568,7 +568,7 @@ func (r *report) phones(ctx context.Context, h *Health) {
 	r.add(area, "phones", "ok", "Phones", fmt.Sprintf("%d of %d are connected now", on, all), "", "")
 	each(ctx, e, `SELECT c.id,c.name,string_agg(u.name,', ' ORDER BY u.name),count(*) FROM users u JOIN roles o ON o.id=u.role_id JOIN companies c ON c.id=u.company_id
 		WHERE u.status='active' AND 'agent.use'=ANY(o.permissions) AND o.name='Agent' AND 'calls'=ANY(c.modules) AND c.status<>'suspended' AND NOT EXISTS (SELECT 1 FROM extensions x WHERE x.user_id=u.id AND x.enabled) GROUP BY 1,2`, func(id int64, co, s string, n int) {
-		r.co(id, co, area, fmt.Sprintf("noext:%d", id), "warn", fmt.Sprintf("%d agents have no phone", n), cut(s), "Give each of them an extension under Phone system, Extensions.", "/extensions", "")
+		r.co(id, co, area, fmt.Sprintf("noext:%d", id), "warn", fmt.Sprintf("%d agents have no phone", n), cut(s), "Give each of them an extension under Extensions.", "/extensions", "")
 	})
 	each(ctx, e, `SELECT c.id,c.name,string_agg(d.name,', ' ORDER BY d.name),count(*) FROM desk_phones d JOIN companies c ON c.id=d.company_id WHERE d.enabled AND c.status<>'suspended' AND d.fetched_at IS NOT NULL AND NOT phone_online(d.endpoint_id) GROUP BY 1,2`, func(id int64, co, s string, n int) {
 		r.co(id, co, area, fmt.Sprintf("desk:%d", id), "warn", plural(n, "desk phone is", "desk phones are")+" not connected", cut(s)+".", "Check power and network at the desk, then restart the phone.", "/desk-phones?f.is=offline", "")

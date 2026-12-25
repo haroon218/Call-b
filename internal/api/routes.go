@@ -120,8 +120,12 @@ func (s *Server) routes() {
 
 	// platform
 	h("GET /api/platform/stats", "super", s.platformStats)
-	h("GET /api/platform/catalog", "self", func(*http.Request, *Ident) (any, error) {
-		return M{"modules": Catalog, "menu": Menu}, nil
+	h("GET /api/platform/catalog", "self", func(_ *http.Request, id *Ident) (any, error) {
+		menu := Menu
+		if id.Company != 0 { // the pages this company has, for the sidebar of its roles
+			menu = id.menuFor()
+		}
+		return M{"modules": Catalog, "menu": menu, "brings": brings}, nil
 	})
 	h("POST /api/platform/companies", "super", s.createCompany)
 	h("POST /api/platform/companies/{id}/open", "super", s.actAs)

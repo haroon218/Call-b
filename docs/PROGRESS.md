@@ -108,6 +108,16 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 62 Reports: a report builder over all lists of the system, 36 ready reports and 7 ready dashboards, sharing by role, the records behind each number, Excel and CSV for own reports and for the report of every module, more periods everywhere, reports and dashboards by email
 - [x] 63 Super admin: monthly invoices, sign-up and trial, branding, announcements
 
+## Round 8: lines in the call centre, native queues, connections, no code
+
+- [x] 64 Sidebar: 12 groups; lines, call flows, phones and queues belong to Call centre, in parts that fold; Call centre brings the phone system and call flows with it; a company with one module sees its lines inside that module; the sidebar of roles is its own page
+- [ ] 65 Native Asterisk queues (app_queue) from the database, controlled over AMI
+- [ ] 66 Call centre: what the native queue and other solutions offer; live Asterisk queues for the platform owner
+- [ ] 67 Robo calls and marketing: gaps
+- [ ] 68 Ready connections to HubSpot, Salesforce, Zoho and Pipedrive with fields matched in the panel
+- [ ] 69 Own record types and deeper automations without code
+- [ ] 70 Final check
+
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.

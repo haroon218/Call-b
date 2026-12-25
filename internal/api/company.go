@@ -16,7 +16,7 @@ func (s *Server) companyPage(r *http.Request, _ *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, out := r.Context(), M{"modules": Catalog[1:]}
+	ctx, out := r.Context(), M{"modules": Catalog[1:], "brings": brings}
 	if out["company"], err = db.One(ctx, s.DB.Sys, resources["companies"].selectSQL()+" WHERE t.id=$1", n); err != nil {
 		return nil, notFound()
 	}
