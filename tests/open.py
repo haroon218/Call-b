@@ -64,7 +64,7 @@ def t_knowledge():
     k = key("knowledge"); r = "doc-" + U; a = ok(k, "PUT", f"/knowledge/{r}", {"title": "Zebra lamps " + U, "text": f"The zebralamp{U} costs 7431 rupees.", "folder": "Api"}); assert a["created"]
     b = ok(k, "PUT", f"/knowledge/{r}", {"title": "Zebra lamps " + U, "text": f"The zebralamp{U} costs 8100 rupees.", "folder": "Api"}); assert b["id"] == a["id"] and not b["created"]
     h = ok(k, "POST", "/knowledge/search", {"q": "zebralamp" + U})["results"]; assert h and "8100" in h[0]["text"] and "7431" not in h[0]["text"], h; assert any(x["ref"] == r for x in ok(k, "GET", "/knowledge?folder=Api")["articles"])
-    if sql("SELECT count(*) FROM ai_agents WHERE company_id=1 AND enabled") == "0": api("admin", "POST", "/r/ai_agents", {"name": f"Desk {time.time()}", "enabled": True})
+    if sql("SELECT count(*) FROM ai_agents WHERE company_id=1 AND enabled AND kind='chat'") == "0": api("admin", "POST", "/r/ai_agents", {"name": f"Desk {time.time()}", "enabled": True})
     x = ok(k, "POST", "/ai/answer", {"messages": [{"me": True, "text": "How long does delivery take?"}]}); assert x["text"] and "sources" in x; assert v1(k, "POST", "/ai/answer", {"messages": []})[0] == 400 and v1(k, "POST", "/ai/answer", {"agent_id": 999999, "messages": [{"me": True, "text": "x"}]})[0] == 404
     ok(k, "DELETE", f"/knowledge/{r}"); assert v1(k, "DELETE", f"/knowledge/{r}")[0] == 404 and not ok(k, "POST", "/knowledge/search", {"q": "zebralamp" + U})["results"]; assert v1(k, "PUT", "/knowledge/x", {"title": "", "text": "x"})[0] == 400
 
