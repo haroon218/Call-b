@@ -131,6 +131,7 @@ def rule(what, most, **k): return api("admin", "POST", "/r/alert_rules", {"name"
 def alerts(n, open=True): return [x for x in json.loads(sql(f"SELECT coalesce(json_agg(a ORDER BY id),'[]') FROM alerts a WHERE rule_id={n}")) if (x["ended_at"] is None) == open]
 def t_alerts():
     wipe(); setup(); sql("UPDATE alert_rules SET active=false WHERE company_id=1"); clean(); platform()
+    busy = sql(f"UPDATE shifts SET user_id=NULL WHERE company_id=1 AND user_id={ID['ayesha']} AND starts_at<now()+interval '2 hours' AND ends_at>now()-interval '1 hour' RETURNING id").split("\n"); busy = [x for x in busy if x.isdigit()]
     try:
         refused("what", "admin", "POST", "/r/alert_rules", {"name": "T-x", "what": "moon"}); refused("most", "admin", "POST", "/r/alert_rules", {"name": "T-x", "what": "in_time", "most": 120}); no(403, "ayesha", "GET", "/alerts")
         for u in ("bilal", "ayesha", "hamza"): state(u, "offline")
@@ -147,16 +148,16 @@ def t_alerts():
         state("hamza", "break", "Lunch"); z = wait("the break", lambda: alerts(br), 75)[0]; assert z["text"].startswith("Hamza Tariq is away (Lunch) since"), z; api("admin", "PATCH", f"/r/alert_rules/{br}", {"most": 50}); assert not alerts(br); time.sleep(6); assert not alerts(br)
         # late for the shift
         aw = rule("away", 0); s = api("bilal", "POST", "/r/shifts", {"user_id": ID["ayesha"], "starts_at": (D.datetime.now(PK) - D.timedelta(minutes=10)).isoformat(), "ends_at": (D.datetime.now(PK) + D.timedelta(hours=1)).isoformat()}, ok=False)
-        assert "Ayesha Khan" in wait("late", lambda: alerts(aw), 12)[0]["text"]; assert any(r["user_id"] == ID["ayesha"] and r["state"] == "offline" and not r["came"] for r in api("bilal", "GET", "/planning/now")["rows"]) or s[0] == 409; state("ayesha", "available"); wait("she came", lambda: not any("Ayesha" in q["text"] for q in alerts(aw)), 12)
+        assert "Ayesha Khan" in wait("late", lambda: alerts(aw), 12)[0]["text"]; assert any(r["user_id"] == ID["ayesha"] and r["state"] == "offline" and not r["came"] for r in api("bilal", "GET", "/planning/now")["rows"]), s; state("ayesha", "available"); wait("she came", lambda: not any("Ayesha" in q["text"] for q in alerts(aw)), 12)
         # chats and the phone system
         ch = rule("chats", 1); ph = rule("phone", 0); sql("INSERT INTO health_events(company_id,key,area,level,title,detail) VALUES(1,'test-line','lines','bad','The line Karachi is down','')"); wait("chats", lambda: alerts(ch), 12); assert any(q["text"] == "The line Karachi is down" for q in wait("phone", lambda: alerts(ph), 12))
         r = api("admin", "GET", f"/r/alert_rules/{w}"); assert r["month"] == 1
     finally:
-        sql(f"DELETE FROM health_events WHERE key='test-line'; UPDATE alert_rules SET active=name NOT LIKE 'T-%' WHERE company_id=1; DELETE FROM alert_rules WHERE name LIKE 'T-%'; DELETE FROM schedules WHERE name='T-{U}'; DELETE FROM shifts WHERE company_id=1 AND user_id={ID['ayesha']} AND kind_id IS NULL"); quiet(); clean()
+        sql(f"DELETE FROM health_events WHERE key='test-line'; UPDATE alert_rules SET active=name NOT LIKE 'T-%' WHERE company_id=1; DELETE FROM alert_rules WHERE name LIKE 'T-%'; DELETE FROM schedules WHERE name='T-{U}'; DELETE FROM shifts WHERE company_id=1 AND user_id={ID['ayesha']} AND kind_id IS NULL"); [sql(f"UPDATE shifts SET user_id={ID['ayesha']} WHERE id={x}") for x in busy]; quiet(); clean()
 
 if __name__ == "__main__":
     if sql("SELECT count(*) FROM mail_accounts") == "0": platform()  # another suite may have removed the mail server
-    seen[0] = len(box()); sql("UPDATE roles SET permissions=array_append(permissions,'users.view') WHERE company_id=1 AND name='Agent' AND NOT 'users.view'=ANY(permissions)")
+    seen[0] = len(box()); sql("UPDATE roles SET permissions=array_append(permissions,'users.view') WHERE company_id=1 AND name='Agent' AND NOT 'users.view'=ANY(permissions)"); time.sleep(6)  # the server keeps what a person may do for a short time
     parts = sys.argv[1:] or [k[2:] for k in globals() if k.startswith("t_") and k != "t_alerts"] + ["alerts"]; bad = 0
     for p in parts:
         t = time.time()
