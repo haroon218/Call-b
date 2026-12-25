@@ -994,7 +994,7 @@ func (w *agentWork) tools(ctx context.Context) []ai.Tool {
 			if waPhone(w.a, w.c) == "" { // a number that someone only types is not proof
 				return text("Orders can only be shown when the phone number of the customer is known for sure. Offer a colleague."), nil
 			}
-			b, err := db.List(ctx, s.DB.Sys, "SELECT number,status,amount,currency,items,created_at::date AS date FROM orders WHERE company_id=$1 AND phone=$2 ORDER BY id DESC LIMIT 5", g.Company, w.c.peer)
+			b, err := db.List(ctx, s.DB.Sys, "SELECT number,status,amount,currency,items,created_at::date AS date FROM orders WHERE company_id=$1 AND kind='order' AND phone=$2 ORDER BY id DESC LIMIT 5", g.Company, w.c.peer)
 			if err != nil {
 				return nil, errors.New("orders cannot be read at the moment")
 			}

@@ -126,7 +126,11 @@ func CreateCompany(ctx context.Context, d *db.DB, in NewCompany) (id int64, pass
 			k AS (INSERT INTO robocall_templates(company_id,name,lang,greeting,keys,is_default) VALUES ($1,'Standard script','en','Hello {{customer_name}}. This is {{store}}. You ordered {{items}} for {{amount}} {{currency}}. Press 1 to confirm your order. Press 2 to cancel it. Press 9 to hear this again.','[{"key":"1","action":"confirm"},{"key":"2","action":"cancel"},{"key":"9","action":"repeat"}]',true))
 			,lk AS (INSERT INTO leave_kinds(company_id,name,days_year,ask,notice_days,paid,private) VALUES ($1,'Holiday',20,true,7,true,false),($1,'Sick',0,false,0,true,true),($1,'Unpaid leave',0,true,7,false,false)),
 			sk AS (INSERT INTO shift_kinds(company_id,name,starts,ends,parts) SELECT $1,x.a,x.b::time,x.c::time,'[{"name":"Break","after":120,"minutes":15},{"name":"Lunch","after":240,"minutes":30}]' FROM (VALUES ('Morning','08:00','16:00'),('Day','10:00','18:00'),('Evening','14:00','22:00')) x(a,b,c))
+			, os AS (INSERT INTO order_setup(company_id) VALUES ($1))
 			INSERT INTO break_reasons(company_id,name,max_minutes,paid) VALUES ($1,'Short break',15,true),($1,'Lunch',60,false),($1,'Meeting',60,true),($1,'Training',120,true)`, id)
+		if e == nil {
+			_, e = tx.Exec(ctx, "SELECT usual_signs($1)", id)
+		}
 		return e
 	})
 	return

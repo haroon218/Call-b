@@ -244,6 +244,10 @@ func (x *simIO) WhatsApp(_ context.Context, _ int64, vars []string) error {
 	return nil
 }
 func (x *simIO) Order(_ context.Context, st string) error {
+	if t := map[string]string{"wish": "The caller said yes. Questions follow.", "address": "The caller would say a new address after a tone.", "offer_said": "The offer would be noted.", "offer_taken": "The product of the offer would be added to the order.", "offer_declined": "The offer would be noted as declined.", "link": "The customer would get the link to the order page."}[st]; t != "" {
+		x.add("note", t)
+		return nil
+	}
 	x.add("note", "The order would be “"+strings.ReplaceAll(st, "_", " ")+"”.")
 	return nil
 }

@@ -290,11 +290,10 @@ func (x *callIO) WhatsApp(ctx context.Context, template int64, vars []string) er
 }
 
 func (x *callIO) Order(ctx context.Context, status string) error {
-	if x.c.Order != 0 {
-		x.e.DecideOrder(x.c.Order, status, "call")
-		x.c.log(x.e, "order", map[string]any{"status": status})
+	if x.c.Order == 0 {
+		return nil
 	}
-	return nil
+	return x.orderStep(ctx, status)
 }
 
 func (x *callIO) LoadFlow(ctx context.Context, id int64) (*flow.Graph, error) {

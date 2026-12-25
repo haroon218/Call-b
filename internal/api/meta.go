@@ -1566,7 +1566,7 @@ func (s *Server) waMessages(ctx context.Context, via *metaAccount, raw json.RawM
 			text = m.Button.Text
 			if p := orderPayload.FindStringSubmatch(m.Button.Payload); p != nil {
 				var ok bool // only the customer of that order may decide, and only while it is open
-				if s.DB.Sys.QueryRow(ctx, "SELECT true FROM orders WHERE id=$1::text::bigint AND company_id=$2 AND phone=$3 AND status IN ('pending','no_answer')", p[1], a.Company, m.From).Scan(&ok); ok && s.PBX != nil {
+				if s.DB.Sys.QueryRow(ctx, "SELECT true FROM orders WHERE id=$1::text::bigint AND company_id=$2 AND phone=$3 AND status IN ('pending','no_answer','review')", p[1], a.Company, m.From).Scan(&ok); ok && s.PBX != nil {
 					s.PBX.DecideOrder(atoi(p[1]), p[2], "whatsapp")
 				}
 			}

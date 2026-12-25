@@ -160,14 +160,14 @@ func (s *Server) clientView(r *http.Request, id *Ident, n int64) (any, error) {
 	return out, err
 }
 
-const orderSums = "count(*) AS orders,count(*) FILTER (WHERE status='confirmed') AS confirmed,count(*) FILTER (WHERE status='cancelled') AS cancelled,count(*) FILTER (WHERE status IN ('pending','calling')) AS open,count(*) FILTER (WHERE status='no_answer') AS no_answer,count(*) FILTER (WHERE status IN ('agent','change_requested')) AS people,count(*) FILTER (WHERE status='failed') AS failed,count(*) FILTER (WHERE status='pending' AND hold='balance') AS held,coalesce(sum(amount) FILTER (WHERE status='confirmed'),0)::float8 AS confirmed_amount,coalesce(sum(amount) FILTER (WHERE status='cancelled'),0)::float8 AS cancelled_amount,round(coalesce(avg(attempts) FILTER (WHERE status IN ('confirmed','cancelled')),0),1) AS tries"
+const orderSums = "count(*) AS orders,count(*) FILTER (WHERE status='confirmed') AS confirmed,count(*) FILTER (WHERE status='cancelled') AS cancelled,count(*) FILTER (WHERE status IN ('pending','calling')) AS open,count(*) FILTER (WHERE status='no_answer') AS no_answer,count(*) FILTER (WHERE status IN ('agent','change_requested')) AS people,count(*) FILTER (WHERE status='review') AS review,count(*) FILTER (WHERE status='failed') AS failed,count(*) FILTER (WHERE status='pending' AND hold='balance') AS held,coalesce(sum(amount) FILTER (WHERE status='confirmed'),0)::float8 AS confirmed_amount,coalesce(sum(amount) FILTER (WHERE status='cancelled'),0)::float8 AS cancelled_amount,round(coalesce(avg(attempts) FILTER (WHERE status IN ('confirmed','cancelled')),0),1) AS tries"
 
 // orderReport fills the numbers for all orders, or for one customer.
 func orderReport(out M, sp span, one, list func(key, sql string, a ...any), client int64) {
 	fm := map[string]string{"hour": "YYYY-MM-DD HH24:00", "day": "YYYY-MM-DD"}[sp.step]
 	const w = " AND ($3::bigint=0 OR client_id=$3) "
-	one("totals", "SELECT "+orderSums+" FROM orders WHERE created_at>=$1 AND created_at<$2"+w, sp.from, sp.to, client)
-	list("series", "SELECT to_char(g,'"+fm+"') AS t,count(o.id) FILTER (WHERE status='confirmed') AS confirmed,count(o.id) FILTER (WHERE status='cancelled') AS cancelled,count(o.id) FILTER (WHERE status NOT IN ('confirmed','cancelled')) AS other FROM generate_series($1::timestamptz AT TIME ZONE $4,($2::timestamptz AT TIME ZONE $4)-interval '1 minute',interval '1 "+sp.step+"') g LEFT JOIN orders o ON o.created_at>=(g AT TIME ZONE $4) AND o.created_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $4)"+w+"GROUP BY g ORDER BY g", sp.from, sp.to, client, sp.tz)
+	one("totals", "SELECT "+orderSums+" FROM orders WHERE kind='order' AND created_at>=$1 AND created_at<$2"+w, sp.from, sp.to, client)
+	list("series", "SELECT to_char(g,'"+fm+"') AS t,count(o.id) FILTER (WHERE status='confirmed') AS confirmed,count(o.id) FILTER (WHERE status='cancelled') AS cancelled,count(o.id) FILTER (WHERE status NOT IN ('confirmed','cancelled')) AS other FROM generate_series($1::timestamptz AT TIME ZONE $4,($2::timestamptz AT TIME ZONE $4)-interval '1 minute',interval '1 "+sp.step+"') g LEFT JOIN orders o ON o.kind='order' AND o.created_at>=(g AT TIME ZONE $4) AND o.created_at<((g+interval '1 "+sp.step+"') AT TIME ZONE $4)"+w+"GROUP BY g ORDER BY g", sp.from, sp.to, client, sp.tz)
 }
 
 func (s *Server) portal(r *http.Request, id *Ident) (any, error) {
@@ -181,7 +181,7 @@ func (s *Server) portalOrders(r *http.Request, id *Ident) (any, error) {
 	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
 		var rows json.RawMessage
 		var total int
-		const w = " FROM orders WHERE client_id=$1 AND ($2='' OR status=$2) AND ($3='' OR number ILIKE '%'||$3||'%' OR customer_name ILIKE '%'||$3||'%' OR phone LIKE '%'||$3||'%') "
+		const w = " FROM orders WHERE client_id=$1 AND kind='order' AND ($2='' OR status=$2) AND ($3='' OR number ILIKE '%'||$3||'%' OR customer_name ILIKE '%'||$3||'%' OR phone LIKE '%'||$3||'%') "
 		a := []any{id.Client, q.Get("status"), strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q.Get("q"))}
 		if err = tx.QueryRow(r.Context(), "SELECT count(*)"+w, a...).Scan(&total); err != nil {
 			return
@@ -387,7 +387,7 @@ func (s *Server) clientRoutes() {
 			return nil, err
 		}
 		return nil, s.tenant(r, id, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(r.Context(), "UPDATE orders SET status='cancelled',decided_at=now() WHERE id=$1 AND client_id=$2 AND status IN ('pending','no_answer','failed')", n, id.Client)
+			tag, err := tx.Exec(r.Context(), "UPDATE orders SET status='cancelled',decided_at=now() WHERE id=$1 AND client_id=$2 AND status IN ('pending','no_answer','failed','review')", n, id.Client)
 			if err == nil && tag.RowsAffected() == 0 {
 				err = conflict("This order can no longer be stopped.")
 			}

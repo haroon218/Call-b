@@ -140,6 +140,7 @@ type OrderIn struct {
 	Currency    string         `json:"currency"`
 	Items       []OrderItem    `json:"items"`
 	Address     string         `json:"address"`
+	City        string         `json:"city"`
 	CallbackURL string         `json:"callback_url"`
 	Template    int64          `json:"script_id"`
 	Variables   map[string]any `json:"variables"`
@@ -151,14 +152,14 @@ type OrderItem struct {
 	Price float64 `json:"price,omitempty"`
 }
 
-const orderCols = "SELECT id,external_id,number,customer_name,phone,amount,currency,status,attempts,decided_at,created_at FROM orders"
+const orderCols = "SELECT id,external_id,number,customer_name,phone,amount,currency,status,attempts,decided_at,created_at,risk,address,address_ok,address_lacks,delivery,link FROM orders"
 
 // intake stores an order once. Sending the same ID again changes nothing.
 func (s *Server) intake(ctx context.Context, company, store, client int64, o OrderIn) (id int64, fresh bool, err error) {
 	if o.ID == "" {
 		return 0, false, badField("id", "Send the order ID of your shop as “id”.")
 	}
-	if len(o.ID) > 200 || len(o.Items) > 200 || len(o.Address) > 2000 {
+	if len(o.ID) > 200 || len(o.Items) > 200 || len(o.Address) > 2000 || len(o.City) > 200 || len(o.Email) > 300 {
 		return 0, false, bad("The order is too large.")
 	}
 	if o.CallbackURL != "" {
@@ -185,6 +186,7 @@ func (s *Server) intake(ctx context.Context, company, store, client int64, o Ord
 		vars = []byte("{}")
 	}
 	var st, tp, cl any
+	var v *verdict
 	if client != 0 {
 		cl = client
 	}
@@ -210,24 +212,27 @@ func (s *Server) intake(ctx context.Context, company, store, client int64, o Ord
 				return err
 			}
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,template_id,external_id,number,customer_name,phone,amount,currency,items,address,callback_url,variables,contact_id,client_id,next_attempt_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now()+make_interval(mins=>coalesce((SELECT delay_minutes FROM robocall_templates t WHERE t.id=order_script($1,$3,$2,$15)),0)))
-			ON CONFLICT DO NOTHING RETURNING id`, company, st, tp, o.ID, o.Number, o.Customer, phone, o.Amount, o.Currency, items, o.Address, o.CallbackURL, vars, contact, cl).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,template_id,external_id,number,customer_name,phone,amount,currency,items,address,callback_url,variables,contact_id,client_id,city,email,link,next_attempt_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now()+make_interval(mins=>coalesce((SELECT delay_minutes FROM robocall_templates t WHERE t.id=order_script($1,$3,$2,$15)),0)))
+			ON CONFLICT DO NOTHING RETURNING id`, company, st, tp, o.ID, o.Number, o.Customer, phone, o.Amount, o.Currency, items, o.Address, o.CallbackURL, vars, contact, cl, o.City, o.Email, shortCode()+shortCode()).Scan(&id)
 		if db.NotFound(err) { // the same order arrived twice at the same moment
 			return tx.QueryRow(ctx, "SELECT id FROM orders WHERE store_id IS NOT DISTINCT FROM $1 AND external_id=$2 AND client_id IS NOT DISTINCT FROM $3::bigint", st, o.ID, cl).Scan(&id)
 		}
-		fresh = err == nil
+		if fresh = err == nil; fresh {
+			v, err = s.judge(ctx, tx, company, id)
+		}
 		return err
 	})
-	if fresh {
+	if fresh && err == nil {
 		s.Hub.ToPerm(company, "orders.view", "order", M{"id": id})
+		go s.judged(company, id, v)
 	}
 	return
 }
 
 // stopOrder ends calling for an order that was cancelled in the shop.
 func (s *Server) stopOrder(ctx context.Context, company int64, store any, client int64, external string) (bool, error) {
-	tag, err := s.DB.Sys.Exec(ctx, "UPDATE orders SET status='cancelled', decided_at=now() WHERE company_id=$1 AND store_id IS NOT DISTINCT FROM $2::bigint AND external_id=$3 AND ($4::bigint=0 OR client_id=$4) AND status IN ('pending','no_answer','failed')", company, store, external, client)
+	tag, err := s.DB.Sys.Exec(ctx, "UPDATE orders SET status='cancelled', decided_at=now(), decided_by='shop' WHERE company_id=$1 AND store_id IS NOT DISTINCT FROM $2::bigint AND external_id=$3 AND ($4::bigint=0 OR client_id=$4) AND status IN ('pending','no_answer','failed','review')", company, store, external, client)
 	return err == nil && tag.RowsAffected() > 0, err
 }
 
@@ -609,7 +614,7 @@ func shopifyOrder(b []byte) (o OrderIn, cod bool, err error) {
 		return o, false, bad("This is not a Shopify order.")
 	}
 	o = OrderIn{ID: in.ID.String(), Number: strings.TrimPrefix(in.Name, "#"), Email: in.Email, Amount: num(in.Total), Currency: in.Currency,
-		Phone: first(in.Ship.Phone, in.Phone, in.Customer.Phone, in.Bill.Phone), Customer: first(in.Ship.Name, in.Customer.First+" "+in.Customer.Last, in.Bill.Name),
+		Phone: first(in.Ship.Phone, in.Phone, in.Customer.Phone, in.Bill.Phone), City: in.Ship.City, Customer: first(in.Ship.Name, in.Customer.First+" "+in.Customer.Last, in.Bill.Name),
 		Address: strings.Join(slices.DeleteFunc([]string{in.Ship.Address1, in.Ship.Address2, in.Ship.City, in.Ship.Country}, func(v string) bool { return v == "" }), ", ")}
 	for _, l := range in.Lines {
 		o.Items = append(o.Items, OrderItem{l.Title, l.Qty, num(l.Price)})
@@ -648,7 +653,7 @@ func wooOrder(b []byte) (o OrderIn, cod, stop bool, err error) {
 	if a.Address_1 == "" {
 		a = in.Bill
 	}
-	o = OrderIn{ID: in.ID.String(), Number: in.Number, Email: in.Bill.Email, Amount: num(in.Total), Currency: in.Currency, Phone: first(in.Bill.Phone, in.Ship.Phone), Customer: first(in.Bill.First_name + " " + in.Bill.Last_name),
+	o = OrderIn{ID: in.ID.String(), Number: in.Number, Email: in.Bill.Email, Amount: num(in.Total), Currency: in.Currency, City: a.City, Phone: first(in.Bill.Phone, in.Ship.Phone), Customer: first(in.Bill.First_name + " " + in.Bill.Last_name),
 		Address: strings.Join(slices.DeleteFunc([]string{a.Address_1, a.Address_2, a.City, a.Country}, func(v string) bool { return v == "" }), ", ")}
 	for _, l := range in.Lines {
 		o.Items = append(o.Items, OrderItem{l.Name, l.Qty, num(l.Total) / float64(max(l.Qty, 1))})
@@ -664,11 +669,12 @@ func (s *Server) orderDone(order int64, by string) {
 		company, store, contact, tpl, client                                        int64
 		ext, number, name, phone, currency, status, callback, platform, base, creds string
 		amount                                                                      float64
-		back                                                                        bool
+		back, asked                                                                 bool
+		kind                                                                        string
 	}
 	err := s.DB.Sys.QueryRow(ctx, `SELECT o.company_id,coalesce(o.store_id,0),coalesce(o.contact_id,0),coalesce((SELECT wa_template_id FROM robocall_templates t WHERE t.id=order_script(o.company_id,o.template_id,o.store_id,o.client_id)),0),coalesce(o.client_id,0),
-		o.external_id,o.number,o.customer_name,o.phone,o.currency,o.status,o.callback_url,coalesce(s.platform,''),coalesce(s.base_url,''),coalesce(s.credentials_enc,''),o.amount::float8,coalesce(s.write_back,false) FROM orders o LEFT JOIN stores s ON s.id=o.store_id WHERE o.id=$1`, order).
-		Scan(&o.company, &o.store, &o.contact, &o.tpl, &o.client, &o.ext, &o.number, &o.name, &o.phone, &o.currency, &o.status, &o.callback, &o.platform, &o.base, &o.creds, &o.amount, &o.back)
+		o.external_id,o.number,o.customer_name,o.phone,o.currency,o.status,o.callback_url,coalesce(s.platform,''),coalesce(s.base_url,''),coalesce(s.credentials_enc,''),o.amount::float8,coalesce(s.write_back,false),o.asked_at IS NOT NULL,o.kind FROM orders o LEFT JOIN stores s ON s.id=o.store_id WHERE o.id=$1`, order).
+		Scan(&o.company, &o.store, &o.contact, &o.tpl, &o.client, &o.ext, &o.number, &o.name, &o.phone, &o.currency, &o.status, &o.callback, &o.platform, &o.base, &o.creds, &o.amount, &o.back, &o.asked, &o.kind)
 	if err != nil {
 		slog.Error("order result", "err", err)
 		return
@@ -679,6 +685,14 @@ func (s *Server) orderDone(order int64, by string) {
 	}
 	if o.status == "pending" || o.status == "calling" {
 		return
+	}
+	s.DB.Sys.Exec(ctx, "UPDATE orders SET decided_by=$2 WHERE id=$1 AND decided_by=''", order, by)
+	if o.kind == "undelivered" {
+		s.againDone(ctx, order, by)
+		return
+	}
+	if o.status == "review" {
+		s.Hub.ToPerm(o.company, "orders.edit", "notice", M{"text": "Order " + o.number + " of " + o.name + " waits for your decision.", "link": "/orders?open=" + itoa(order)})
 	}
 	data := M{"id": o.ext, "order_id": order, "number": o.number, "customer_name": o.name, "phone": o.phone, "amount": o.amount, "currency": o.currency, "status": o.status, "by": by, "contact_id": o.contact, "client_id": o.client}
 	s.Emit(o.company, "order."+o.status, data)
@@ -702,10 +716,49 @@ func (s *Server) orderDone(order int64, by string) {
 			s.Hub.ToPerm(o.company, "orders.edit", "notice", M{"text": "Order " + o.number + " could not be updated in the shop: " + err.Error(), "kind": "error"})
 		}
 	}
-	if o.status == "no_answer" && o.tpl != 0 {
-		if err := s.sendOrderTemplate(ctx, o.company, o.tpl, order, o.phone, []string{o.name, o.number, strings.TrimSpace(o.currency + " " + strconv.FormatFloat(o.amount, 'f', -1, 64))}); err != nil {
-			slog.Warn("WhatsApp after no answer", "order", order, "err", err)
+	if o.status == "no_answer" {
+		var x orderShort
+		if s.shortOrder(ctx, order, &x) != nil {
+			return
 		}
+		if o.tpl != 0 && !o.asked {
+			if err := s.sendOrderTemplate(ctx, o.company, o.tpl, order, o.phone, s.orderVars(&x)); err != nil {
+				slog.Warn("WhatsApp after no answer", "order", order, "err", err)
+			}
+		}
+		if u, err := s.orderSetup(ctx, o.company); err == nil && u.Page && u.PageEmail && x.Email != "" {
+			if err = s.orderMail(ctx, &x); err != nil {
+				slog.Info("email after no answer", "order", order, "err", err)
+			}
+		}
+	}
+}
+
+// againDone reports what a buyer said about a parcel that could not be handed over.
+func (s *Server) againDone(ctx context.Context, order int64, by string) {
+	var o orderShort
+	if s.shortOrder(ctx, order, &o) != nil || o.Parent == nil {
+		return
+	}
+	word := map[string]string{"confirmed": "wants the parcel again", "cancelled": "does not want the parcel", "no_answer": "did not answer the call about the parcel", "change_requested": "wants something changed before the parcel comes again", "agent": "wants to talk to somebody about the parcel", "review": "could not get the parcel. Decide what happens", "failed": "could not be called about the parcel"}[o.Status]
+	if word == "" {
+		return
+	}
+	var ext, callback string
+	if s.DB.Sys.QueryRow(ctx, "UPDATE orders SET note=trim(both E'\n' from note||E'\n'||$2),address=CASE WHEN $3<>'' THEN $3 ELSE address END WHERE id=$1 RETURNING external_id,callback_url", *o.Parent, "The buyer "+word+".", o.Address).Scan(&ext, &callback) != nil {
+		return
+	}
+	event := map[string]string{"confirmed": "order.redeliver", "cancelled": "order.refused"}[o.Status]
+	s.Hub.ToPerm(o.Company, "orders.edit", "notice", M{"text": o.Name + " " + word + " (order " + o.Number + ")."})
+	if event == "" {
+		return
+	}
+	data := M{"id": ext, "order_id": *o.Parent, "number": o.Number, "customer_name": o.Name, "phone": o.Phone, "address": o.Address, "city": o.City, "status": o.Status, "by": by, "client_id": o.Client, "contact_id": deref(o.Contact)}
+	s.Emit(o.Company, event, data)
+	if callback != "" {
+		b, _ := json.Marshal(data)
+		s.DB.Sys.Exec(ctx, "INSERT INTO webhook_deliveries(company_id,url,event,payload) VALUES($1,$2,$3,$4)", o.Company, callback, event, b)
+		s.wakeWorker()
 	}
 }
 
@@ -720,28 +773,8 @@ func (s *Server) shopifyBack(ctx context.Context, base, token, ext, status strin
 		return err
 	}
 	call := func(q string, vars M) error {
-		b, _ := json.Marshal(M{"query": q, "variables": vars})
-		code, reply, err := s.Out.Do(ctx, "POST", strings.TrimRight(base, "/")+"/admin/api/"+shopifyVersion+"/graphql.json", []flow.Header{{Name: "X-Shopify-Access-Token", Value: token}}, string(b))
-		if err != nil {
-			return err
-		}
-		var out struct {
-			Errors any `json:"errors"`
-			Data   map[string]struct {
-				UserErrors  []struct{ Message string } `json:"userErrors"`
-				CancelError []struct{ Message string } `json:"orderCancelUserErrors"`
-			} `json:"data"`
-		}
-		json.Unmarshal(reply, &out)
-		if code != 200 || out.Errors != nil {
-			return fmt.Errorf("Shopify answered %d", code)
-		}
-		for _, d := range out.Data {
-			for _, e := range append(d.UserErrors, d.CancelError...) {
-				return errors.New(e.Message)
-			}
-		}
-		return nil
+		_, err := s.shopifyAsk(ctx, base, token, q, vars)
+		return err
 	}
 	gid := "gid://shopify/Order/" + ext
 	if err := call("mutation($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message}}}", M{"id": gid, "tags": []string{"call-" + strings.ReplaceAll(status, "_", "-")}}); err != nil {
@@ -751,6 +784,47 @@ func (s *Server) shopifyBack(ctx context.Context, base, token, ext, status strin
 		return call(`mutation($id:ID!){orderCancel(orderId:$id,reason:CUSTOMER,restock:true,notifyCustomer:false,staffNote:"Cancelled by the customer on the confirmation call"){orderCancelUserErrors{message}}}`, M{"id": gid})
 	}
 	return nil
+}
+
+// shopifyAsk sends one request to the API of Shopify. What Shopify calls a user error is an error here.
+func (s *Server) shopifyAsk(ctx context.Context, base, token, q string, vars M) (map[string]any, error) {
+	b, _ := json.Marshal(M{"query": q, "variables": vars})
+	code, reply, err := s.Out.Do(ctx, "POST", strings.TrimRight(base, "/")+"/admin/api/"+shopifyVersion+"/graphql.json", []flow.Header{{Name: "X-Shopify-Access-Token", Value: token}}, string(b))
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Errors any            `json:"errors"`
+		Data   map[string]any `json:"data"`
+	}
+	json.Unmarshal(reply, &out)
+	if l, ok := out.Errors.([]any); ok && len(l) > 0 {
+		if m, ok := dig(l[0], "message").(string); ok {
+			return nil, errors.New("Shopify: " + cutRunes(m, 200))
+		}
+	}
+	if code != 200 || out.Errors != nil {
+		return nil, fmt.Errorf("Shopify answered %d", code)
+	}
+	for _, d := range out.Data {
+		for _, k := range []string{"userErrors", "orderCancelUserErrors"} {
+			if l, ok := dig(d, k).([]any); ok && len(l) > 0 {
+				m, _ := dig(l[0], "message").(string)
+				return nil, errors.New(first(m, "Shopify refused the change"))
+			}
+		}
+	}
+	return out.Data, nil
+}
+
+// wooPut changes an order of WooCommerce.
+func (s *Server) wooPut(ctx context.Context, base, cred, ext string, v M) error {
+	b, _ := json.Marshal(v)
+	code, _, err := s.Out.Do(ctx, "PUT", strings.TrimRight(base, "/")+"/wp-json/wc/v3/orders/"+url.PathEscape(ext), []flow.Header{{Name: "Authorization", Value: "Basic " + base64.StdEncoding.EncodeToString([]byte(cred))}}, string(b))
+	if err == nil && code/100 != 2 {
+		err = fmt.Errorf("WooCommerce answered %d", code)
+	}
+	return err
 }
 
 func (s *Server) wooBack(ctx context.Context, base, cred, ext, status string) error {
@@ -798,7 +872,7 @@ func (s *Server) orderRetry(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	return nil, s.tenant(r, id, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(r.Context(), "UPDATE orders SET status='pending', attempts=0, next_attempt_at=now(), decided_at=NULL WHERE id=$1 AND status<>'calling'", n)
+		tag, err := tx.Exec(r.Context(), "UPDATE orders SET status='pending', attempts=0, next_attempt_at=now(), decided_at=NULL, decided_by='', hold='' WHERE id=$1 AND status<>'calling'", n)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = conflict("This order is being called right now.")
 		}

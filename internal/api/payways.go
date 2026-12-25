@@ -304,7 +304,7 @@ func (s *Server) linkState(ctx context.Context, m *payMethod, ext, code, cur str
 }
 
 func payResources() {
-	define(&Resource{Name: "pay_methods", Module: "meta|crm", Label: "Ways to pay", One: "way to pay", Table: "pay_methods", View: "payments.view", Edit: "payments.edit", Order: "t.position,t.name", Empty: "Connect a payment service, or enter your bank account, and customers can pay from a link.",
+	define(&Resource{Name: "pay_methods", Module: "meta|crm|robocall", Label: "Ways to pay", One: "way to pay", Table: "pay_methods", View: "payments.view", Edit: "payments.edit", Order: "t.position,t.name", Empty: "Connect a payment service, or enter your bank account, and customers can pay from a link.",
 		Extra: "t.last_error,t.last_at,t.hook,(t.credentials_enc<>'') AS ready,(SELECT count(*) FROM payments p WHERE p.method_id=t.id AND p.status='paid' AND p.paid_at>now()-interval '30 days') AS paid_30d",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Kind", "text").R().O().L(), f("enabled", "On", "bool").D(true).L(), f("hint", "Words for the customer", "text"), f("credentials", "Key", "secret"), f("currencies", "Currencies", "tags").D([]string{}), f("details", "Account details", "long"),
 			f("recipe", "Requests", "json").D(map[string]any{}), f("position", "Order", "int").D(0)},
@@ -352,7 +352,7 @@ func payResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "payments", Module: "meta|crm", Label: "Payments", One: "payment", Table: "payments", View: "payments.view", Edit: "payments.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "phone", "about", "reference", "code"}, Order: "t.id DESC", Empty: "Payments that you ask customers for appear here.",
+	define(&Resource{Name: "payments", Module: "meta|crm|robocall", Label: "Payments", One: "payment", Table: "payments", View: "payments.view", Edit: "payments.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "phone", "about", "reference", "code"}, Order: "t.id DESC", Empty: "Payments that you ask customers for appear here.",
 		Extra:  "t.code,t.order_id,t.reference,t.problem,t.paid_by,t.opened_at,t.expires_at,(SELECT coalesce(nullif(o.external_number,''),'C'||o.id) FROM chat_orders o WHERE o.id=t.order_id) AS number,(SELECT m.name FROM pay_methods m WHERE m.id=t.method_id) AS method,(SELECT u.name FROM users u WHERE u.id=t.user_id) AS by,(SELECT coalesce(g.media->>'file','') FROM messages g WHERE g.id=t.proof_id) AS proof_file,t.proof_id",
 		Fields: []Field{f("name", "Customer", "text").RO().L(), f("phone", "Phone", "text").RO().L(), f("about", "For", "text").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO().L(), f("status", "State", "enum").E("open", "check", "paid", "expired", "cancelled", "returned").RO().L(), f("created_at", "Asked", "ts").RO().L(), f("paid_at", "Paid", "ts").RO().L(), f("conversation_id", "Chat", "int").RO(), f("contact_id", "Contact", "int").RO()}})
 	r := resources["chat_services"]

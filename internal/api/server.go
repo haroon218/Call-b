@@ -293,7 +293,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/book/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || p == "/sip-ws" || p == "/healthz" {
+		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || p == "/sip-ws" || p == "/healthz" {
 			s.mux.ServeHTTP(w, r)
 			return
 		}

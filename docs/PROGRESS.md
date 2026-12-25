@@ -104,7 +104,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 58 Phone system: desk phones that set themselves up (five makers), keys with lamps, transfers from the phone, shared desks, intercom, paging, timed announcements, special days and closing by hand, own greetings, how long recordings stay
 - [x] 59 Call flows: 13 new steps, test calls that are kept and guard publishing, traffic on the canvas, report, shared values, 19 examples, files
 - [x] 60 Dialer: lead lists with shares, conditions, up to three numbers, the time where each person lives, calling rules by country, daily limits, call again, test call, a page for each campaign and list, two reports
-- [ ] 61 Order confirmation: risk score, repeat refusers, address check, one-time code, extra offer
+- [x] 61 Order confirmation: risk signs with points, order paths that decide what happens, buyers with their history and blocking, address check and correction in the call, offers after the confirmation, one-time codes, a page for each order with payment before delivery, parcels that could not be handed over, two reports
 - [ ] 62 Reports: report builder, reports by email
 - [ ] 63 Super admin: monthly invoices, sign-up and trial, branding, announcements
 

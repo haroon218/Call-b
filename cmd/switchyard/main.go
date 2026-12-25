@@ -76,7 +76,7 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 	srv.PBX = eng
 	eng.SetGreeting = srv.SetGreeting
 	eng.OnDesk = func(c int64) { h.ToPerm(c, "", "changed", map[string]any{"res": "desk_phones"}) }
-	eng.Emit, eng.SendTemplate, eng.HTTP, eng.OnOrder = srv.Emit, srv.SendTemplate, srv.Out.Do, func(o int64, by string) { srv.OrderDecided(o, by) }
+	eng.Emit, eng.SendTemplate, eng.HTTP, eng.OrderNote, eng.OnOrder = srv.Emit, srv.SendTemplate, srv.Out.Do, srv.OrderNote, func(o int64, by string) { srv.OrderDecided(o, by) }
 	h.OnUser, eng.WAArrived, eng.WAEnded = eng.OnlineChanged, srv.WAArrived, srv.WAEnded
 	eng.Office = srv
 	eng.AIReady, eng.AI = srv.AIReady, srv.AICall

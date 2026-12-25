@@ -38,6 +38,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == "/_state": return self.out(S)
         if u.path == "/_reset": reset(); return self.out({})
         if u.path == "/_next": S["next"].append(b); return self.out({})
+        if u.path == "/_order":  # an order that a buyer made in the shop
+            o = {"id": b["id"], "number": b["id"], "ref": "", "status": "new", "tracking": "", "lines": [], "info": {}, "added": [], "tags": [], "notes": [], "address": b.get("address", {})}; S[b["shop"]]["orders"][b["id"]] = o; return self.out(o)
         if u.path == "/_set":
             for k in ("shopify", "woo", "plain"):
                 if b.get("shop") not in (None, k): continue
@@ -102,6 +104,8 @@ class H(http.server.BaseHTTPRequestHandler):
         o = S["woo"]["orders"].get(p[1])
         if not o: return 404, {"message": "Invalid ID."}
         if self.command == "PUT" and "set_paid" in b: o["paid"] = b["set_paid"]
+        elif self.command == "PUT" and "fee_lines" in b: o.setdefault("added", []).extend(b["fee_lines"])
+        elif self.command == "PUT" and "shipping" in b: o.setdefault("address", {}).update(b["shipping"])
         elif self.command == "PUT": o["status"] = {"cancelled": "cancelled"}[b["status"]]
         return 200, order(o)
     # ── Shopify
@@ -127,6 +131,21 @@ class H(http.server.BaseHTTPRequestHandler):
             try: return d(orderCreate={"order": order(make("shopify", ref, [(None, l["variantId"].split("/")[-1], l["quantity"]) for l in o["lineItems"]], o)), "userErrors": []})
             except Stop as e: return d(orderCreate={"order": None, "userErrors": [{"field": ["order", "lineItems"], "message": str(e)}]})
         if "orderMarkAsPaid(" in t: S["shopify"]["orders"][v["input"]["id"].split("/")[-1]]["paid"] = True; return d(orderMarkAsPaid={"userErrors": []})
+        if "orderEditBegin(" in t:
+            o = S["shopify"]["orders"].get(v["id"].split("/")[-1])
+            if not o or o["status"] == "cancelled": return d(orderEditBegin={"calculatedOrder": None, "userErrors": [{"message": "The order cannot be edited."}]})
+            o["edit"] = []; return d(orderEditBegin={"calculatedOrder": {"id": gid("CalculatedOrder", o["id"])}, "userErrors": []})
+        if "orderEditAddCustomItem(" in t:
+            if v["price"]["currencyCode"] != "PKR": return d(orderEditAddCustomItem={"userErrors": [{"message": "The currency is wrong."}]})
+            S["shopify"]["orders"][v["id"].split("/")[-1]]["edit"].append({"name": v["title"], "total": v["price"]["amount"]}); return d(orderEditAddCustomItem={"userErrors": []})
+        if "orderEditCommit(" in t: o = S["shopify"]["orders"][v["id"].split("/")[-1]]; o.setdefault("added", []).extend(o.pop("edit")); return d(orderEditCommit={"userErrors": []})
+        if "orderUpdate(" in t:
+            a = v["input"]["shippingAddress"]; bad = set(a) - {"firstName", "lastName", "company", "phone", "address1", "address2", "city", "provinceCode", "zip", "countryCode"}
+            if bad: return 200, {"errors": [{"message": f"Field is not defined on MailingAddressInput: {bad}"}]}
+            S["shopify"]["orders"][v["input"]["id"].split("/")[-1]]["address"] = a; return d(orderUpdate={"userErrors": []})  # all of it is replaced
+        if "shippingAddress{" in t:
+            a = S["shopify"]["orders"][v["id"].split("/")[-1]].get("address") or {}; return d(order={"shippingAddress": {"firstName": a.get("firstName"), "lastName": a.get("lastName"), "company": None, "phone": a.get("phone"), "city": a.get("city"), "provinceCode": None, "zip": a.get("zip"), "countryCodeV2": a.get("countryCode")}})
+        if "tagsAdd(" in t: S["shopify"]["orders"].get(v["id"].split("/")[-1], {}).setdefault("tags", []).extend(v["tags"]); return d(tagsAdd={"userErrors": []})
         if "orderCancel(" in t: S["shopify"]["orders"][v["id"].split("/")[-1]]["status"] = "cancelled"; return d(orderCancel={"orderCancelUserErrors": []})
         if "orders(" in t: r = v["q"].split("'")[1]; return d(orders={"nodes": [order(o) for o in S["shopify"]["orders"].values() if o["ref"] == r]})
         if "order(id" in t: o = S["shopify"]["orders"].get(v["id"].split("/")[-1]); return d(order=order(o) if o else None)

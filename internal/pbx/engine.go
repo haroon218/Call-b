@@ -38,6 +38,8 @@ type Engine struct {
 
 	// OnOrder runs after an order got its result: write-back to the shop, webhooks, WhatsApp.
 	OnOrder func(order int64, by string)
+	// OrderNote keeps what else a customer said about an order: a new address, an offer.
+	OrderNote func(ctx context.Context, order int64, what, value string) error
 
 	// Office does the steps of a call flow that need the AI, the CRM, orders or payments.
 	Office Office

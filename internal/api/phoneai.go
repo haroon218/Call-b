@@ -279,13 +279,24 @@ func (t *phoneTalk) open(ctx context.Context) error {
 		}
 	}
 	if x.Order != 0 {
-		o, err := dbRow(ctx, s, "SELECT o.number,o.customer_name,o.amount::float8,o.currency,o.items,o.address,st.name AS shop,o.status FROM orders o LEFT JOIN stores st ON st.id=o.store_id WHERE o.id=$1 AND o.company_id=$2", x.Order, x.Company)
+		o, err := dbRow(ctx, s, "SELECT o.number,o.customer_name,o.amount::float8,o.currency,o.items,o.address,o.city,o.address_ok,o.address_lacks,o.kind,o.delivery_note,coalesce(k.name,st.name) AS shop,o.status,CASE WHEN o.offer_state='' AND o.kind='order' THEN f.item END AS offer,f.price::float8 AS offer_price FROM orders o LEFT JOIN stores st ON st.id=o.store_id LEFT JOIN clients k ON k.id=o.client_id LEFT JOIN order_offers f ON f.id=o.offer_id AND f.active WHERE o.id=$1 AND o.company_id=$2", x.Order, x.Company)
 		if err != nil {
 			return err
 		}
 		t.task = "Order " + txt(o["number"])
 		j, _ := json.Marshal(o)
-		fmt.Fprintf(b, " The reason of the call: the customer has to confirm this order: %s. Say who you are, say the order in short words, and ask if it is right. When the customer decided, call order_decision, thank them and end the call.", j)
+		if txt(o["kind"]) == "undelivered" {
+			fmt.Fprintf(b, " The reason of the call: the courier could not hand over the parcel of this order: %s. Say who you are, ask if the parcel should come again and if the address is right. Call order_decision with confirmed when it should come again, and with cancelled when they do not want it. Then thank them and end the call.", j)
+		} else {
+			fmt.Fprintf(b, " The reason of the call: the customer has to confirm this order: %s. Say who you are, say the order in short words, and ask if it is right.", j)
+			if ok, _ := o["address_ok"].(bool); !ok {
+				b.WriteString(" The address is not complete, so ask for the full address, repeat it, and save it with order_address.")
+			}
+			if txt(o["offer"]) != "" {
+				b.WriteString(" After the customer confirmed, offer the product in offer for offer_price once, and save the answer with order_offer.")
+			}
+			b.WriteString(" When the customer decided, call order_decision, thank them and end the call.")
+		}
 	}
 	if x.Campaign != 0 {
 		s.DB.Sys.QueryRow(ctx, "SELECT name FROM campaigns WHERE id=$1", x.Campaign).Scan(&t.task)
@@ -986,6 +997,28 @@ func (w *agentWork) phoneTools(l []ai.Tool) []ai.Tool {
 				s.DB.Sys.Exec(ctx, "UPDATE calls SET notes=concat_ws(E'\n',nullif(notes,''),$2::text) WHERE id=$1", t.x.ID, q.Note)
 			}
 			return text(map[string]string{"confirmed": "Saved. Thank the customer.", "cancelled": "Saved. The order is cancelled.", "change_requested": "Saved. The team looks at the change and calls back if needed."}[q.Decision]), nil
+		}}, ai.Tool{Name: "order_address", About: "Saves a new delivery address for the order of this call. Repeat the address first, and use this only when the customer said that it is right.", Props: M{"address": str("the full address with house, street and area"), "city": str("the city")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
+			var q struct{ Address, City string }
+			json.Unmarshal(in, &q)
+			q.Address, q.City = cutRunes(strings.Join(strings.Fields(q.Address), " "), 500), cutRunes(strings.TrimSpace(q.City), 100)
+			u, err := s.orderSetup(ctx, t.x.Company)
+			if err != nil {
+				return nil, err
+			}
+			if l := u.lacks(q.Address, q.City); len(l) > 0 {
+				return text("Not saved. This is still missing: " + strings.Join(l, ", ") + ". Ask for it."), nil
+			}
+			if err = s.newAddress(ctx, t.x.Order, q.Address, q.City); err != nil {
+				return nil, err
+			}
+			return text("The address is saved."), nil
+		}}, ai.Tool{Name: "order_offer", About: "Saves if the customer takes the offer for the order of this call.", Props: M{"taken": M{"type": "boolean"}}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
+			var q struct{ Taken bool }
+			json.Unmarshal(in, &q)
+			if err := s.OrderNote(ctx, t.x.Order, map[bool]string{true: "offer_taken", false: "offer_declined"}[q.Taken], ""); err != nil {
+				return nil, err
+			}
+			return text(map[bool]string{true: "Saved. It is added to the order.", false: "Saved."}[q.Taken]), nil
 		}})
 	}
 	if t.g.Check == "ask" && slices.ContainsFunc(l, func(x ai.Tool) bool { return slices.Contains(guarded, x.Name) || x.Name == "track_parcel" }) {
@@ -1042,7 +1075,7 @@ func (t *phoneTalk) verify(ctx context.Context, in json.RawMessage) ([]ai.Part, 
 		return text("The number of the caller is hidden, so this cannot be checked. Offer a colleague."), nil
 	}
 	var ok bool
-	t.s.DB.Sys.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orders WHERE company_id=$1 AND phone=$2 AND upper(regexp_replace(number,'[^A-Za-z0-9]','','g'))=$3)
+	t.s.DB.Sys.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM orders WHERE company_id=$1 AND kind='order' AND phone=$2 AND upper(regexp_replace(number,'[^A-Za-z0-9]','','g'))=$3)
 		OR EXISTS(SELECT 1 FROM chat_orders WHERE company_id=$1 AND (phone=$2 OR conversation_id=$4) AND (upper(regexp_replace(external_number,'[^A-Za-z0-9]','','g'))=$3 OR $3 IN ('C'||id,id::text)))
 		OR EXISTS(SELECT 1 FROM parcels WHERE company_id=$1 AND (phone=$2 OR conversation_id=$4) AND (number_key=$3 OR upper(regexp_replace(order_number,'[^A-Za-z0-9]','','g'))=$3))`, t.x.Company, phone, key, t.c.id).Scan(&ok)
 	if !ok {

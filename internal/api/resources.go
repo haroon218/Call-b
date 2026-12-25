@@ -527,7 +527,7 @@ func init() {
 	// ── order confirmation ──
 	define(&Resource{Name: "robocall_templates", Label: "Call scripts", One: "script", Table: "robocall_templates", View: "orders.view", Edit: "orders.edit", Order: "t.name", Empty: "Write what customers hear and what each key does.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("lang", "Language", "text").D("en").L(), f("greeting", "Message", "long").R().H("Use {{customer_name}}, {{order_number}}, {{amount}}, {{currency}}, {{items}}, {{store}}."), f("keys", "Keys", "json").D([]any{}), f("queue_id", "Talk to agents in", "ref").To("queues").L(), f("flow_id", "Use a call flow instead", "ref").To("flows"), f("ai_agent_id", "Let an AI agent call instead", "ref").To("phone_agents").H("It talks with the customer about the order. The keys below still work when the AI is not available."),
-			f("repeat_times", "Repeat the message", "int").D(2).B(1, 5), f("caller_id", "Caller ID", "phone"), f("max_attempts", "Tries", "int").D(3).B(1, 10).L(), f("retry_minutes", "Wait between tries (minutes)", "int").D(30).B(1, 1440), f("delay_minutes", "Wait after the order (minutes)", "int").D(0).B(0, 1440), f("window_start", "Call from", "time").D("09:00"), f("window_end", "Call until", "time").D("21:00"), f("is_default", "Default script", "bool").D(false).L()},
+			f("repeat_times", "Repeat the message", "int").D(2).B(1, 5), f("caller_id", "Caller ID", "phone"), f("max_attempts", "Tries", "int").D(3).B(1, 10).L(), f("retry_minutes", "Wait between tries (minutes)", "int").D(30).B(1, 1440), f("delay_minutes", "Wait after the order (minutes)", "int").D(0).B(0, 1440), f("wa_first_minutes", "Ask on WhatsApp first, call after (minutes)", "int").D(0).B(0, 1440).H("0: call at once. Needs a WhatsApp template with buttons for yes and no."), f("address_text", "Question about the address", "long").H("Empty: “We will send it to {{address}}. Press 1 if this address is complete, or 2 to say it again.”"), f("address_ask", "Before the customer says the address", "text").H("Empty: “Please say your full address after the tone. Then press the hash key.”"), f("address_done", "After the address", "text").H("Empty: “Thank you, we have written it down.”"), f("window_start", "Call from", "time").D("09:00"), f("window_end", "Call until", "time").D("21:00"), f("is_default", "Default script", "bool").D(false).L()},
 		Before: func(h *hook) error {
 			v, ok := h.Vals["keys"].(string)
 			if !ok {
@@ -543,7 +543,7 @@ func init() {
 					return badField("keys", "Use each key from 0 to 9 once.")
 				}
 				seen[k.Key] = true
-				if !slices.Contains([]string{"confirm", "cancel", "change", "agent", "repeat"}, k.Action) {
+				if !slices.Contains([]string{"confirm", "cancel", "change", "agent", "repeat", "pay"}, k.Action) {
 					return badField("keys", "Choose what key "+k.Key+" does.")
 				}
 			}
@@ -567,17 +567,6 @@ func init() {
 			}
 			return httpURL("base_url", h.str("base_url"))
 		}})
-	define(&Resource{Name: "orders", Label: "Orders", One: "order", Table: "orders", View: "orders.view", Edit: "orders.edit", NoCreate: true, Search: []string{"number", "customer_name", "phone", "external_id"}, Empty: "Orders appear here when a connected shop or the API sends them.",
-		Extra: "t.items, t.address, t.last_call_id, t.variables",
-		Fields: []Field{f("number", "Order", "text").RO().L(), f("customer_name", "Buyer", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("store_id", "Store", "ref").To("stores").RO().L(),
-			f("status", "Status", "enum").E("pending", "calling", "confirmed", "cancelled", "change_requested", "agent", "no_answer", "failed").L(), f("attempts", "Tries", "int").RO().L(), f("next_attempt_at", "Next try", "ts").RO(), f("decided_at", "Decided", "ts").RO(), f("created_at", "Received", "ts").RO().L()},
-		Done: func(h *hook) error {
-			if h.str("status") != "" && h.S.OrderDecided != nil {
-				h.S.OrderDecided(h.Row, "agent")
-			}
-			return nil
-		}})
-
 	define(&Resource{Name: "api_keys", Label: "API keys", One: "API key", Table: "api_keys", View: "api.edit", Edit: "api.edit", Empty: "Create a key to send orders, start calls or embed the dialer.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Starts with", "text").RO().L(), f("scopes", "Can", "tags").R().L().H("messages: read and send messages. contacts: read and write contacts. posts: plan posts. knowledge: fill and ask the knowledge base. data: read lists and reports. events: subscribe to events. orders: send orders. calls: start calls. dialer: sign agents in to the embedded dialer."), f("allowed_origins", "Allowed websites", "tags").D([]string{}).H("Sites that may embed the dialer, for example https://crm.example.com"), f("last_used_at", "Last used", "ts").RO().L(), f("revoked_at", "Revoked", "ts")},
 		Before: func(h *hook) error {
@@ -689,6 +678,7 @@ func init() {
 		},
 		Done: func(h *hook) error { h.S.idents.Clear(); return nil }})
 
+	orderResources()
 	metaResources()
 	chatResources()
 	moreResources()
@@ -723,7 +713,7 @@ func init() {
 }
 
 // WebhookEvents a customer can subscribe to.
-var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "call.rated", "ai_call.ended", "call.written", "order.confirmed", "order.cancelled", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "leave.asked", "leave.approved", "leave.denied", "leave.cancelled", "plan.published", "alert.started", "alert.ended", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
+var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "call.rated", "ai_call.ended", "call.written", "order.confirmed", "order.cancelled", "order.review", "order.changed", "order.paid", "order.redeliver", "order.refused", "order.change_requested", "order.agent", "order.no_answer", "order.failed", "balance.low", "balance.empty", "contact.created", "lead.assigned", "lead.late", "ticket.created", "ticket.replied", "ticket.answered", "ticket.late", "ticket.resolved", "ticket.rated", "meeting.booked", "meeting.moved", "meeting.cancelled", "meeting.soon", "meeting.held", "leave.asked", "leave.approved", "leave.denied", "leave.cancelled", "plan.published", "alert.started", "alert.ended", "meeting.missed", "deal.stuck", "message.received", "message.heard", "conversation.handed_over", "conversation.closed", "conversation.rated", "form.answered", "link.clicked", "chat.order", "chat.order_changed", "chat.order_failed", "chat.request", "payment.paid", "payment.check", "payment.expired", "parcel.moved", "contact.opted_out", "contact.opted_in", "whatsapp.number_changed", "whatsapp.call_permission", "lead.received", "ads.rule", "post.published", "post.failed", "deal.won", "deal.lost", "message.sent", "message.status"}
 
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}

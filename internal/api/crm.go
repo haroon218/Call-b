@@ -130,7 +130,7 @@ func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
 			UNION ALL SELECT 'meeting',m.id,m.starts_at,m.kind,m.status,m.title,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM meetings m WHERE m.contact_id=$1
 			UNION ALL SELECT 'deal',d.id,d.created_at,(SELECT name FROM stages s WHERE s.id=d.stage_id),d.currency,d.title,(SELECT name FROM users u WHERE u.id=d.owner_id),d.amount FROM deals d WHERE d.contact_id=$1
 			UNION ALL SELECT 'task',t.id,coalesce(t.done_at,t.due_at,t.created_at),t.kind,CASE WHEN t.done_at IS NULL THEN 'open' ELSE 'done' END,t.title,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tasks t WHERE t.contact_id=$1
-			UNION ALL SELECT 'order',o.id,o.created_at,o.status,o.currency,'Order '||o.number,'',o.amount FROM orders o WHERE o.contact_id=$1
+			UNION ALL SELECT 'order',o.id,o.created_at,o.status,o.currency,'Order '||o.number,'',o.amount FROM orders o WHERE o.kind='order' AND o.contact_id=$1
 			UNION ALL SELECT 'message',m.id,m.created_at,m.direction,(SELECT channel FROM meta_accounts a WHERE a.id=v.account_id),m.body,'',v.id FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE v.contact_id=$1 AND m.direction<>'note' AND `+inbox+`
 		) x ORDER BY at DESC LIMIT 200`, n)
 		return
@@ -565,7 +565,7 @@ func (s *Server) home(r *http.Request, id *Ident) (any, error) {
 			}
 		}
 		if id.Can("orders.view") {
-			if out["orders"], err = db.One(ctx, tx, "SELECT count(*) AS today,count(*) FILTER (WHERE status='confirmed') AS confirmed,count(*) FILTER (WHERE status='cancelled') AS cancelled,count(*) FILTER (WHERE status IN ('agent','change_requested')) AS waiting FROM orders WHERE created_at>=$1", day); err != nil {
+			if out["orders"], err = db.One(ctx, tx, "SELECT count(*) AS today,count(*) FILTER (WHERE status='confirmed') AS confirmed,count(*) FILTER (WHERE status='cancelled') AS cancelled,count(*) FILTER (WHERE status IN ('agent','change_requested','review')) AS waiting FROM orders WHERE kind='order' AND created_at>=$1", day); err != nil {
 				return
 			}
 		}
@@ -620,7 +620,7 @@ func (s *Server) targets(r *http.Request, tx pgx.Tx, id *Ident, day time.Time) (
 			"won_deals":        "SELECT count(*)::float8 FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' WHERE closed_at>=$1 AND ($2::bigint IS NULL OR owner_id=$2)",
 			"calls":            "SELECT count(*)::float8 FROM calls WHERE connected_at IS NOT NULL AND started_at>=$1 AND ($2::bigint IS NULL OR agent_id=$2)",
 			"talk_minutes":     "SELECT (coalesce(sum(talk_seconds),0)/60)::float8 FROM calls WHERE started_at>=$1 AND ($2::bigint IS NULL OR agent_id=$2)",
-			"orders_confirmed": "SELECT count(*)::float8 FROM orders WHERE status='confirmed' AND decided_at>=$1 AND ($2::bigint IS NULL OR true)",
+			"orders_confirmed": "SELECT count(*)::float8 FROM orders WHERE kind='order' AND status='confirmed' AND decided_at>=$1 AND ($2::bigint IS NULL OR true)",
 		}[t.Metric]
 		var v float64
 		if err := tx.QueryRow(r.Context(), sql, from, t.User).Scan(&v); err != nil {

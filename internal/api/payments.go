@@ -36,9 +36,10 @@ type payment struct {
 	Reference                                   string
 	Expires                                     *time.Time
 	Created                                     time.Time
+	Robo                                        *int64 // an order that is confirmed by phone
 }
 
-const payCols = "SELECT p.id,p.company_id,p.code,p.order_id,p.conversation_id,p.contact_id,p.method_id,p.about,p.name,p.phone,p.email,p.currency,p.status,p.amount::float8,p.method_ids::bigint[],p.reference,p.expires_at,p.created_at FROM payments p WHERE "
+const payCols = "SELECT p.id,p.company_id,p.code,p.order_id,p.conversation_id,p.contact_id,p.method_id,p.about,p.name,p.phone,p.email,p.currency,p.status,p.amount::float8,p.method_ids::bigint[],p.reference,p.expires_at,p.created_at,p.robo_id FROM payments p WHERE "
 
 func (s *Server) paymentBy(ctx context.Context, where string, args ...any) (*payment, error) {
 	rows, err := s.DB.Sys.Query(ctx, payCols+where, args...)
@@ -74,6 +75,7 @@ type payAsk struct {
 	Remind   int     `json:"-"`
 	Send     bool    `json:"send"` // write it into the chat
 	Text     string  `json:"text"`
+	Robo     int64   `json:"-"`
 }
 
 var curCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -105,9 +107,9 @@ func (s *Server) newPayment(ctx context.Context, company, user int64, in payAsk)
 	}
 	code := shortCode() + shortCode()
 	var id int64
-	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO payments(company_id,code,order_id,conversation_id,contact_id,user_id,about,name,phone,email,amount,currency,method_ids,expires_at,remind_at)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $14>0 THEN now()+make_interval(mins=>$14) END,CASE WHEN $15>0 THEN now()+make_interval(mins=>$15) END) RETURNING id`,
-		company, code, null(in.Order), null(in.Conv), null(in.Contact), null(user), cutRunes(strings.TrimSpace(in.About), 200), cutRunes(in.Name, 120), cutRunes(in.Phone, 40), cutRunes(strings.TrimSpace(in.Email), 200), in.Amount, in.Currency, in.Methods, in.Minutes, in.Remind).Scan(&id)
+	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO payments(company_id,code,order_id,conversation_id,contact_id,user_id,about,name,phone,email,amount,currency,method_ids,expires_at,remind_at,robo_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $14>0 THEN now()+make_interval(mins=>$14) END,CASE WHEN $15>0 THEN now()+make_interval(mins=>$15) END,$16) RETURNING id`,
+		company, code, null(in.Order), null(in.Conv), null(in.Contact), null(user), cutRunes(strings.TrimSpace(in.About), 200), cutRunes(in.Name, 120), cutRunes(in.Phone, 40), cutRunes(strings.TrimSpace(in.Email), 200), in.Amount, in.Currency, in.Methods, in.Minutes, in.Remind, null(in.Robo)).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -319,6 +321,10 @@ func (s *Server) paid(ctx context.Context, id, method int64, by, ref string, use
 	}
 	s.payEvent(p, "payment.paid")
 	s.payNotice(ctx, p, "paid "+p.sum()+map[bool]string{true: " for " + p.About}[p.About != ""]+".")
+	if p.Robo != nil {
+		s.orderPaid(ctx, *p.Robo, p)
+		return nil
+	}
 	var o *madeOrder
 	var svc *service
 	if p.Order != nil {
@@ -786,7 +792,7 @@ func (s *Server) ownPayment(r *http.Request, id *Ident) (*payment, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !id.moduleOn("meta|crm") {
+	if !id.moduleOn("meta|crm|robocall") {
 		return nil, forbidden()
 	}
 	return s.paymentBy(r.Context(), "p.id=$1 AND p.company_id=$2", n, id.Company)

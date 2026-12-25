@@ -95,6 +95,17 @@ Tests: `tests/dialer.py` with real calls, `internal/pbx/leads_test.go`, `interna
 | Tag or status written back to the shop | IVRSolutions, Cashify, Confirmify | ✅ |
 | WhatsApp message with buttons when nobody answers | CODPilot, Konfirm | ✅ |
 | Talk to an agent, change request | not found in the listings: our difference | ✅ |
+| Risk of each order from signs with points, with the reasons | [TrueCOD](https://apps.shopify.com/truecod-cod-fraud-protection), [COD Shield](https://apps.shopify.com/cod-shield-1), [CodShield](https://apps.shopify.com/codshield-1) | ✅ |
+| Buyers with what they bought and what came back, blocking by hand or after parcels came back | TrueCOD, COD Shield | ✅ |
+| Paths: call, confirm at once, let a person decide or cancel, by any detail of the order; try-out without an order | [Shiprocket](https://shiprocket.in/blog/strategies-for-reducing-return-to-origin-in-cod-orders) | ✅ |
+| Address check, and the customer says the right address in the call or writes it on the order page; the shop gets it | Shiprocket | ✅ |
+| One-time code by phone call or WhatsApp, for any checkout through the API | [COD Verifier](https://apps.shopify.com/cod-verifier-1), [COD Verify](https://apps.shopify.com/cod-verify), [KwikCheckout](https://apps.shopify.com/kwikcheckout) | ✅ |
+| One more product offered after the confirmation, added to the order in the shop | [Releasit](https://apps.shopify.com/releasit-cod-order-form), [COD form upsells](https://apps.shopify.com/cod-form-upsells) | ✅ |
+| Pay before the delivery with a discount, on the page of the order | [Razorpay](https://razorpay.com/docs/payments/magic-checkout/order-settings/prepay-cod), [DelightChat](https://www.delightchat.io/help-center/automatically-convert-cod-orders-to-prepaid), [Zoko](https://www.zoko.io/learning-article/convert-cod-orders-to-prepaid-flow) | ✅ |
+| A call when a parcel could not be handed over; results from couriers, a file or the API | Shiprocket | ✅ |
+| Returns report (is the risk right?) and offer report | our difference | ✅ |
+
+Changes to orders in Shopify follow the public documentation of [orderEditBegin](https://shopify.dev/docs/api/admin-graphql/latest/mutations/orderEditBegin), [orderEditAddCustomItem](https://shopify.dev/docs/api/admin-graphql/latest/mutations/orderEditAddCustomItem), [orderEditCommit](https://shopify.dev/docs/api/admin-graphql/latest/mutations/orderEditCommit) and [orderUpdate](https://shopify.dev/docs/api/admin-graphql/latest/mutations/orderUpdate).
 
 Companies can confirm orders for customers of their own. Each customer has shops, API keys, result addresses, a call script, a price, a balance, a report and sign-ins to a small portal.
 

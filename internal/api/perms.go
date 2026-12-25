@@ -58,7 +58,7 @@ var Catalog = []Module{
 var shared = map[string]string{
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": "meta|" + phoneMod, "inbox.reply": "meta|" + phoneMod, "meta.edit": "meta|" + phoneMod, // an AI on the phone sells with the same services and shops
-	"payments.view": "meta|crm", "payments.check": "meta|crm", "payments.edit": "meta|crm",
+	"payments.view": "meta|crm|robocall", "payments.check": "meta|crm|robocall", "payments.edit": "meta|crm|robocall",
 	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
 	"telephony.view": "telephony|calls|dialer|flows", "telephony.edit": "telephony|calls|dialer|flows",
 	"calls.view": "reports|calls|dialer|robocall", "recordings.listen": "reports|calls|dialer|robocall", "recordings.delete": "reports|calls|dialer|robocall",
@@ -112,10 +112,18 @@ var Menu = []MenuItem{
 	{"r-callers", "Caller ID report", "chart", "/reports/callers", "Auto dialer", "dialer", "reports.view"},
 
 	{"orders", "Orders", "bag", "/orders", "Order confirmation", "robocall", "orders.view"},
+	{"buyers", "Buyers", "users", "/buyers", "Order confirmation", "robocall", "orders.view"},
 	{"clients", "Customers", "building", "/customers", "Order confirmation", "robocall", "clients.edit"},
 	{"scripts", "Call scripts", "speaker", "/call-scripts", "Order confirmation", "robocall", "orders.edit"},
+	{"order-paths", "Order paths", "route", "/order-paths", "Order confirmation", "robocall", "orders.view"},
+	{"risk-signs", "Risk signs", "alert", "/risk-signs", "Order confirmation", "robocall", "orders.view"},
+	{"order-offers", "Offers", "tag", "/order-offers", "Order confirmation", "robocall", "orders.view"},
+	{"order-codes", "One-time codes", "key", "/order-codes", "Order confirmation", "robocall", "orders.view"},
 	{"stores", "Online shops", "store", "/shops", "Order confirmation", "robocall", "orders.edit"},
+	{"order-settings", "Order settings", "gear", "/order-settings", "Order confirmation", "robocall", "orders.edit"},
 	{"r-orders", "Order report", "chart", "/reports/orders", "Order confirmation", "robocall", "reports.view"},
+	{"r-risk", "Returns report", "chart", "/reports/risk", "Order confirmation", "robocall", "reports.view"},
+	{"r-offers", "Offer report", "chart", "/reports/offers", "Order confirmation", "robocall", "reports.view"},
 	{"r-clients", "Customer report", "chart", "/reports/customers", "Order confirmation", "robocall", "reports.view"},
 
 	{"contacts", "Contacts", "users", "/contacts", "Sales", "crm", "contacts.view"},
@@ -176,9 +184,9 @@ var Menu = []MenuItem{
 	{"chat-drafts", "Unfinished", "clock", "/unfinished", "AI and chat sales", sellMod, "inbox.view"},
 	{"r-chat-sales", "Sales report", "chart", "/reports/chat-sales", "AI and chat sales", sellMod, "reports.view"},
 
-	{"payments", "Payments", "card", "/payments", "Payments", "meta|crm", "payments.view"},
-	{"pay-methods", "Ways to pay", "gear", "/ways-to-pay", "Payments", "meta|crm", "payments.edit"},
-	{"r-payments", "Payment report", "chart", "/reports/payments", "Payments", "meta|crm", "reports.view"},
+	{"payments", "Payments", "card", "/payments", "Payments", "meta|crm|robocall", "payments.view"},
+	{"pay-methods", "Ways to pay", "gear", "/ways-to-pay", "Payments", "meta|crm|robocall", "payments.edit"},
+	{"r-payments", "Payment report", "chart", "/reports/payments", "Payments", "meta|crm|robocall", "reports.view"},
 
 	{"parcels", "Parcels", "truck", "/parcels", "Parcels", "meta|crm|robocall", "parcels.view"},
 	{"couriers", "Couriers", "gear", "/couriers", "Parcels", "meta|crm|robocall", "parcels.edit"},

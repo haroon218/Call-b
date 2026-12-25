@@ -71,7 +71,7 @@ func (b *bill) running(r Rate, ahead time.Duration) float64 {
 // module says which part of the product a call belongs to. Preview calls are started by hand but belong to the dialer.
 func (c *Call) module() string {
 	switch {
-	case c.Source == "order":
+	case c.Source == "order" || c.Source == "code":
 		return "orders"
 	case c.Source == "campaign" || c.Campaign != 0:
 		return "dialer"

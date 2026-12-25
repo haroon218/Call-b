@@ -55,7 +55,7 @@ func (s *Server) FindOrder(ctx context.Context, company int64, phone, number str
 	var no, st, total, cur, items, date string
 	const key = "upper(regexp_replace(%s,'[ #-]','','g'))"
 	err := s.DB.Sys.QueryRow(ctx, `SELECT no,status,total,currency,coalesce(items,''),to_char(at,'YYYY-MM-DD') FROM (
-		SELECT number AS no,status,amount::text AS total,currency,(SELECT string_agg(coalesce(i->>'name',i->>'title',''),', ') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(items)='array' THEN items ELSE '[]' END) i) AS items,created_at AS at,phone FROM orders WHERE company_id=$1 AND ($3='' OR `+fmt.Sprintf(key, "number")+`=$3)
+		SELECT number AS no,status,amount::text AS total,currency,(SELECT string_agg(coalesce(i->>'name',i->>'title',''),', ') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(items)='array' THEN items ELSE '[]' END) i) AS items,created_at AS at,phone FROM orders WHERE company_id=$1 AND kind='order' AND ($3='' OR `+fmt.Sprintf(key, "number")+`=$3)
 		UNION ALL SELECT coalesce(nullif(external_number,''),'C'||id),status,amount::text,currency,(SELECT string_agg(coalesce(i->>'name',i->>'title',''),', ') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(items)='array' THEN items ELSE '[]' END) i),created_at,phone FROM chat_orders WHERE company_id=$1 AND kind='order' AND ($3='' OR `+fmt.Sprintf(key, "coalesce(nullif(external_number,''),'C'||id)")+`=$3)) o
 		WHERE NOT $4 OR regexp_replace(phone,'[^0-9]','','g')=$2 ORDER BY at DESC LIMIT 1`, company, phone, number, own).Scan(&no, &st, &total, &cur, &items, &date)
 	if err != nil && !db.NotFound(err) {
