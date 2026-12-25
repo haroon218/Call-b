@@ -115,7 +115,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 66 Call centre: hold music lists for the company and each queue, checked with real calls; a deeper queue report; live Asterisk queues for the platform owner
 - [x] 67 Marketing: email, SMS and robo call campaigns, reminders, campaigns on demand, landing pages, SMS services for companies and the platform, three reports; a module that works alone
 - [x] 68 Connections to other CRMs: HubSpot, Salesforce, Zoho CRM, Pipedrive and any system described in the panel; fields both ways, history, unknown callers, sync log
-- [ ] 69 Own record types and deeper automations without code
+- [x] 69 Own record types (fields, steps, board, rights, links, sums, reports, API) and automations with branches, waiting, dates, schedules, buttons and web addresses, a test without changes and a log
 - [ ] 70 Final check
 
 ## Not tested, because no accounts were available

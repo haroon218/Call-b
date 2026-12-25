@@ -89,7 +89,7 @@ Tests: `tests/dialer.py` with real calls, `internal/pbx/leads_test.go`, `interna
 | Products and quotes | HubSpot, Zoho | ✅ |
 | Sales targets | Pipedrive | ✅ |
 | Web forms that create leads and can start a call | HubSpot, Pipedrive | ✅ |
-| Automations (when X happens, do Y) | HubSpot, Pipedrive | ✅ |
+| Automations with branches, waiting, dates, buttons and web addresses | HubSpot, Pipedrive, Zoho | ✅ |
 | Tasks, tickets, notes | all | ✅ |
 
 ## Order confirmation
@@ -183,6 +183,31 @@ A company that stays with its CRM can use only the parts it needs here. Settings
 - Busy or missing systems are tried again later, one wrong record does not stop the others, and the Sync log says what happened to each record and why. Records deleted on one side stay on the other and do not come back.
 
 The requests follow the public documentation and were tested against `tests/crmmock.py`, a stand-in that checks them the same way. No real account was used: try a new connection with a test account of that system first.
+
+## Your own records and automations
+What a company needs beside contacts and deals is made in the panel. Settings → Build your own. It works in every company, with every module, and costs nothing extra.
+
+| Record types | |
+|---|---|
+| A kind of your own (properties, cars, contracts, repairs, policies, applicants, anything) with name, icon and a place in the sidebar; six ready examples | ✅ |
+| Fields: text, number, date, yes or no, choice, several choices, web address, a person of the team, a link to any other record, and numbers that are worked out from other fields (`{price} * {months}`) | ✅ |
+| Steps with colours, a board to drag cards (or with the keyboard), a list with filters, saved views, own columns, bulk changes, import and export | ✅ |
+| A page for each record with notes, the full history of changes, and everything that belongs to it. Contacts, companies, deals and tickets show their own records too | ✅ |
+| Who sees and who changes each kind, or people see only their own ones | ✅ |
+| In the search, in the report builder and dashboards, in webhooks, and in the API: `/v1/record-types`, `/v1/records/{type}` | ✅ |
+
+| Automations | |
+|---|---|
+| Start: something happens (67 events), a record is added, changed or deleted, a field gets a certain value, days before or after a date, every hour, day, week or month, a button on the record, or a call from another system to an own address | ✅ |
+| Conditions on the record, its contact, what the start brought and what earlier steps found out | ✅ |
+| Branches inside branches; wait for a time or until a date; wait until something happens, and do something else if it does not happen in time | ✅ |
+| Steps: change fields, create any record, give it to somebody in turns or by the least work, notes, tasks, notify, email, SMS, WhatsApp, message series, robo call, dialer campaign, ask the AI, send to another system and use its answer, start another automation | ✅ |
+| Test with a real record: every step says what it would do, and nothing is changed or sent | ✅ |
+| Log of every run with each step; stop it, go on at once, or try a failed step again | ✅ |
+
+Runs are kept in the database, so waiting goes on after a restart. An automation that would start itself again and again is stopped, web requests cannot reach the inner network, and a mistake in one step is written down where it happened.
+
+Tests: `tests/nocode.py` (engine, rights, API, reports, safety) and `tests/nocode.cjs` in the frontend, which builds a record type and an automation as a person does.
 
 ## Email
 | Feature | Status |
@@ -369,6 +394,8 @@ Cards are not charged automatically. Every invoice has a link to pay.
 Tests: `tests/platform.py` goes from the sign-up to the end of an account with emails, payments and closing; `tests/billing.cjs` in the frontend does it in the browser; `internal/api/invoices_test.go` checks periods, tax and prices.
 
 ## Sources
+Own records and automations: [HubSpot workflow actions](https://knowledge.hubspot.com/workflows/choose-your-workflow-actions), [Zoho workflow rules](https://help.zoho.com/portal/en/kb/crm/automate-business-processes/workflows/articles/configuring-workflow-rules), [Pipedrive automations](https://support.pipedrive.com/en/category/features/workflow-automation.md) and [their wait step](https://support.pipedrive.com/en/article/automation-wait-for-condition.md)
+
 Billing, white label and announcements: [Stripe on unpaid invoices](https://stripe.com/resources/more/dunning-management-101-why-it-matters-and-key-tactics-for-businesses), [Chargebee on unpaid invoices](https://www.chargebee.com/blog/dunning-management-for-saas-business/), [SaaS billing practices](https://dodopayments.com/blogs/saas-billing-best-practices), [GoHighLevel SaaS mode](https://supplygem.com/gohighlevel-saas-mode/) and [its white label](https://revenuegeeks.com/guides/gohighlevel-white-label), [announcement patterns](https://www.saasui.design/blog/saas-banner-announcement-ux-patterns), [Appcues on banners](https://www.appcues.com/blog/in-product-banners), [Qlik announcement banner](https://help.qlik.com/en-US/cloud-services/Subsystems/Hub/Content/Sense_Hub/Admin/configure-announcement-banner.htm)
 
 Reports: [HubSpot report builder](https://knowledge.hubspot.com/reports/create-reports-with-the-custom-report-builder) and [how it works](https://knowledge.hubspot.com/reports/understand-the-custom-report-builder), [Zoho scheduled reports](https://help.zoho.com/portal/en/community/topic/enhancements-in-reports-schedule-static-reports-group-date-and-time-based-fields-using-more-criteria-and-more), [3CX scheduled reports](https://www.3cx.com/docs/scheduled-reports) and [call reports](https://www.3cx.com/docs/manual/call-reports/), [Yeastar scheduled reports](https://help.yeastar.com/en/p-series-cloud-edition/administrator-guide/schedule-call-reports.html), [RingCentral performance report](https://support.ringcentral.com/s/article/10752-Analytics-Portal-Create-Performance-Report-RingCentral), [RingCX scheduled reports](https://support.ringcentral.com/engagevoice/analytics/scheduling-reports-historical-reports.html), [RingCX analytics](https://assets.ringcentral.com/us/datasheet/ringcx-analytics.pdf)

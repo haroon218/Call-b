@@ -155,6 +155,24 @@ def t_report():
     r = run({"show": "number", "sums": [{"op": "count"}]}, "bilal"); assert r["total"]["s0"] == 0, "a supervisor sees only their own ones here"
     o = kind("Hidden", see_roles=[1]); assert o["key"] not in [x["key"] for x in api("bilal", "GET", "/report-data")["sets"]]; refused("data", "bilal", "POST", "/report-run", {"def": {"data": o["key"], "period": "7d", "at": "created_at", "show": "number", "sums": [{"op": "count"}]}})
 
+def t_alone():
+    """A company with one module, or with none for calls: its own records and automations work without the others."""
+    from kinds import gone; from live import tokens; pw = "My-Own-Pass-77"
+    def one_(mod):
+        m = f"solo{mod}{U}"; r = api("super", "POST", "/platform/companies", {"name": f"Solo {mod} {U}", "slug": m, "timezone": "Asia/Karachi", "country_code": "92", "max_users": 5, "modules": [mod], "admin_name": "Owner", "admin_email": f"o@{m}.test"}); me = f"o@{m}.test"
+        try:
+            c, b = http_("POST", "/api/auth/login", {"email": me, "password": r["admin_password"]}); http_("POST", "/api/me/password", {"current": r["admin_password"], "next": pw}, {"Authorization": "Bearer " + json.loads(b)["access"]}); c, b = http_("POST", "/api/auth/login", {"email": me, "password": pw}); tokens[me] = (json.loads(b)["access"], time.time())
+            t = api(me, "POST", "/record-types", {"name": "Cars", "one": "car", "with_contact": True, "with_org": True, "with_owner": True, "steps": [{"name": "New"}, {"name": "Done", "done": True}], "fields": [{"name": "Price", "kind": "number"}]}); k = t["key"]
+            menu = [x["key"] for x in api(me, "GET", "/me")["menu"]]; assert k in menu and "automations" in menu and "record-types" in menu, menu
+            kit = api(me, "GET", "/automations/kit"); kinds = {x["key"] for x in kit["kinds"]}; assert k in kinds and ("deals" in kinds) == (mod == "crm") and ("orders" in kinds) == (mod == "robocall"), (mod, kinds); assert any(e["name"].startswith("deal.") for e in kit["events"]) == (mod == "crm"), mod
+            fields = [f["name"] for f in next(x for x in kit["kinds"] if x["key"] == k)["def"]["fields"]]; assert ("contact_id" in fields) == (mod in ("crm", "outreach")), (mod, fields)
+            a = api(me, "POST", "/r/automations", {"name": "Done", "event": "record.changed", "entity": k, "trigger": {"field": "step", "to": "done"}, "actions": [{"type": "set_field", "target": "record", "field": "custom.price", "how": "add", "value": "5"}, {"type": "notify", "text": "{{record.title}} is ready"}]})["id"]
+            i = api(me, "POST", f"/r/{k}", {"title": "One", "custom": {"price": 10}})["id"]; api(me, "PATCH", f"/r/{k}/{i}", {"step": "done"}); wait(mod + ": the automation changes the price", lambda: api(me, "GET", f"/r/{k}/{i}")["custom"]["price"] == 15, 12)
+            wait(mod + ": it is done", lambda: [x["status"] for x in api(me, "GET", f"/automation-runs?automation={a}")["rows"]] == ["done"], 12); assert api(me, "GET", f"/records/{k}/{i}/view")["log"]; return mod, len(kit["events"]), len(kit["steps"])
+        finally: gone(r["id"])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(3) as x: print("  modules, events, steps:", list(x.map(one_, ["crm", "calls", "dialer", "robocall", "meta", "outreach"])))
+
 def t_safe():
     t = kind("Loops"); k = t["key"]; field(k, "Count", "number"); a = auto("Loop", "record.changed", [{"type": "set_field", "target": "record", "field": "custom.count", "how": "add", "value": "1"}], entity=k); r = rec(k, "L"); api("admin", "PATCH", f"/r/{k}/{r['id']}", {"custom": {"count": 1}})
     wait("the end of the loop", lambda: "again and again" in sql(f"SELECT last_error FROM automations WHERE id={a}"), 40); n = one(k, r["id"])["custom"]["count"]; assert n < 12, n; time.sleep(2); assert one(k, r["id"])["custom"]["count"] == n

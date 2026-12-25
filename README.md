@@ -35,6 +35,7 @@ scripts/restart.sh           # builds and starts the server on http://localhost:
 | `tests/mailmock.py &`, `tests/mail.py` | Mail servers, invitations, forgotten passwords, voicemail and reminders by email, against a small mail server |
 | `tests/crmmock.py &`, `tests/crmlinks.py` | Connections to HubSpot, Salesforce, Zoho, Pipedrive and an own system, against a stand-in |
 | `tests/smsmock.py &`, `tests/outreach.py` | Email, SMS and robo call campaigns, reminders, landing pages, with real calls |
+| `tests/nocode.py` | Own record types and automations. Needs `tests/aimock.py` |
 | `tests/native.py` | The native queues, their actions and the hold music |
 | `tests/load.py` | Many callers while the panel is in use |
 | `call-f/tests/*.cjs` | The web app and the dialer SDK in Chromium, with real calls |
