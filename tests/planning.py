@@ -147,6 +147,7 @@ def t_alerts():
         # a break: the limit is one minute. A rule that changes starts anew.
         state("hamza", "break", "Lunch"); z = wait("the break", lambda: alerts(br), 75)[0]; assert z["text"].startswith("Hamza Tariq is away (Lunch) since"), z; api("admin", "PATCH", f"/r/alert_rules/{br}", {"most": 50}); assert not alerts(br); time.sleep(6); assert not alerts(br)
         # late for the shift
+        sql(f"DELETE FROM agent_state_log WHERE user_id={ID['ayesha']} AND state<>'offline' AND ended_at>now()-interval '15 minutes'")  # another suite may have signed her in just before
         aw = rule("away", 0); s = api("bilal", "POST", "/r/shifts", {"user_id": ID["ayesha"], "starts_at": (D.datetime.now(PK) - D.timedelta(minutes=10)).isoformat(), "ends_at": (D.datetime.now(PK) + D.timedelta(hours=1)).isoformat()}, ok=False)
         assert "Ayesha Khan" in wait("late", lambda: alerts(aw), 12)[0]["text"]; assert any(r["user_id"] == ID["ayesha"] and r["state"] == "offline" and not r["came"] for r in api("bilal", "GET", "/planning/now")["rows"]), s; state("ayesha", "available"); wait("she came", lambda: not any("Ayesha" in q["text"] for q in alerts(aw)), 12)
         # chats and the phone system

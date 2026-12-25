@@ -26,7 +26,9 @@ def hush():
 
 def setup():
     sql("DELETE FROM desk_phones WHERE name LIKE 'T %'"); sql("DELETE FROM page_groups WHERE name LIKE 'T %'")
-    for e in api("admin", "GET", "/r/extensions")["rows"]: X[e["number"]] = e
+    for e in api("admin", "GET", "/r/extensions")["rows"]:
+        X[e["number"]] = e
+        if e["number"] in ("101", "102", "103") and e["kind"] == "sip": api("admin", "PATCH", f"/r/extensions/{e['id']}", {"kind": "webrtc"})  # tests/live.py uses them for phones that answer by themselves
     sql("UPDATE extensions SET dnd=false,fwd_always='',fwd_busy='',fwd_no_answer='',fwd_offline='',also_ring='',intercom=true,pin_enc='',greeting_text='',greeting_audio_id=NULL,message_seconds=180 WHERE company_id=1")
     for k, (n, _) in PEOPLE.items(): phone(k, add(k, extension_id=X[n]["id"]))
     phone("S", add("shared", shared=True)); phone("H", add("hall"))

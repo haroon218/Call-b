@@ -83,6 +83,7 @@ def t_data():
         api("admin", "DELETE", f"/r/data_feeds/{f}"); assert http_("GET", path)[0] == 404
     assert api("ayesha", "GET", "/r/data_feeds", ok=False)[0] == 403 and api("admin", "POST", "/r/data_feeds", {"name": "x", "data": "users"}, ok=False)[0] == 400
     i = sql(f"INSERT INTO contacts(company_id,name,phone,phone_norm) VALUES(1,'=cmd()','1','1') RETURNING id").split()[0]; f = api("admin", "POST", "/r/data_feeds", {"name": U, "data": "contacts", "personal": True})["id"]; assert ",'=cmd()," in http_("GET", "/v1/" + api("admin", "GET", f"/feeds/{f}/address")["csv"].split("/v1/")[1])[1].decode(); sql(f"DELETE FROM contacts WHERE id={i}"); api("admin", "DELETE", f"/r/data_feeds/{f}")
+    tried[0] = time.time()
 
 def t_events():
     k, m = key("events"), key("messages"); ev = ok(k, "GET", "/events")["events"]; assert all(x["sample"] for x in ev) and len(ev) > 25
@@ -96,10 +97,13 @@ def t_events():
         w = api("admin", "POST", "/r/webhooks", {"name": fm + U, "url": "http://127.0.0.1:9111/" + fm, "events": ["lead.received"], "format": fm})["id"]; api("admin", "POST", f"/webhooks/{w}/test", {"event": "lead.received"}); b = wait(fm, lambda: [b for q, _, b in got if q == "/" + fm], 10)[0]; assert word in json.loads(b) and b"Rabia Sheikh" in b, b; api("admin", "DELETE", f"/r/webhooks/{w}")
     assert "message.sent" not in json.dumps([f for f in api("admin", "GET", "/schema")["resources"]["automations"]["def"]["fields"] if f["name"] == "event"]), "no endless loops"
 
+tried = [0]
 def t_rights():
     k = key("messages")
     for m, p in (("GET", "/contacts"), ("POST", "/posts"), ("GET", "/knowledge"), ("GET", "/data/messages"), ("GET", "/hooks"), ("POST", "/ai/answer")): c, b = v1(k, m, p); assert (c, b["code"]) == (403, "scope"), (p, c, b)
-    for m, p in (("GET", "/me"), ("GET", "/conversations"), ("POST", "/messages")): assert v1("", m, p)[0] == 401 and v1("sk_wrong", m, p)[0] == 401
+    time.sleep(max(0, tried[0] + 61 - time.time()))  # one address may try 30 wrong keys in a minute, and t_data did
+    for m, p in (("GET", "/me"), ("GET", "/conversations"), ("POST", "/messages")):
+        for wrong in ("", "sk_wrong"): c, b = v1(wrong, m, p); assert c == 401, (wrong, m, p, c, b)
     # another company sees nothing of this one
     if not sql("SELECT 1 FROM api_keys WHERE name='Open other'"): sql("INSERT INTO api_keys(company_id,name,prefix,key_hash,scopes) VALUES(2,'Open other','sk_other_',sha256('sk_other_open_test'),ARRAY['messages','contacts','posts','knowledge','data','events'])")
     o, had = "sk_other_open_test", sql("SELECT array_to_json(modules) FROM companies WHERE id=2"); sql("UPDATE companies SET modules=ARRAY['meta'] WHERE id=2")
