@@ -178,6 +178,18 @@ def t_whatsapp():
     r = v1("POST", "/codes", {"phone": p}); assert r["way"] == "whatsapp"; m = next(x for x in reversed(mock("/_log")) if x["path"].endswith("/messages") and p in json.dumps(x["body"])); code = m["body"]["template"]["components"][0]["parameters"][0]["text"]; assert len(code) == 4 and v1("POST", f"/codes/{r['id']}/check", {"code": code})["ok"]
     assert sql(f"SELECT count(*) FROM messages WHERE body LIKE '%{code}%' AND created_at>now()-interval '20 seconds'") == "0", "nobody reads the code"; setting(code_template_id=None, code_first="call")
 
+def t_hours():
+    "Outside the hours of the script an order waits and says why, and many that wait do not keep others from their call"
+    import datetime; now = datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=5); at = lambda h: (now + datetime.timedelta(hours=h)).strftime("%H:00")
+    shut = make("robocall_templates", name="T shut", greeting="Hello. Press 1.", window_start=at(3), window_end=at(5) if at(5) > at(3) else "23:59"); p = path("shut", [is_("amount", 7171)], "call", script_id=shut, offers=False); o = order(num("43"), 7171)
+    wait("the reason", lambda: row(o["id"])["hold"] == "quiet", 10); assert row(o["id"])["attempts"] == 0 and sql(f"SELECT next_attempt_at>now()+interval '30 seconds' FROM orders WHERE id={o['id']}") == "t"
+    sql(f"INSERT INTO orders(company_id,external_id,number,customer_name,phone,amount,currency,template_id,next_attempt_at) SELECT 1,'W{X}-'||n,'W'||n,'Waiting','923015550141',1,'PKR',{shut},now()-interval '1 hour' FROM generate_series(1,130) n")
+    try:
+        api("admin", "DELETE", f"/r/order_paths/{p}"); made["order_paths"].remove(p); path("open", [], "call", offers=False, script_id=make("robocall_templates", name="T open", greeting="Hello. Press 1.", window_start="00:00", window_end="23:59")); t = time.time(); n = order(num("43")); wait("the call of another order", lambda: row(n["id"])["status"] == "confirmed", 60); print("  the other order was confirmed after", round(time.time() - t), "s")
+        assert sql(f"SELECT count(*) FROM orders WHERE external_id LIKE 'W{X}-%' AND (hold<>'quiet' OR attempts>0)") == "0"; api("admin", "PATCH", f"/r/robocall_templates/{shut}", {"window_start": "00:00", "window_end": "23:59"}); sql(f"UPDATE orders SET next_attempt_at=now() WHERE id={o['id']}; DELETE FROM orders WHERE external_id LIKE 'W{X}-%'")
+        wait("its call when the hours open", lambda: row(o["id"])["status"] == "confirmed" and row(o["id"])["hold"] == "", 60)
+    finally: sql(f"DELETE FROM orders WHERE external_id LIKE 'W{X}-%'")
+
 def t_clients():
     "Customers of the company: their key sees only their orders, history can stay apart, new companies start with settings and signs"
     path("wait", [], "review"); c = make("clients", name="T client"); k = api("admin", "POST", "/r/api_keys", {"name": "T client key", "scopes": ["orders"], "client_id": c})["key"]; p = num("44"); o = order(p); v1("POST", f"/orders/{o['external_id']}/delivery", {"state": "returned"})

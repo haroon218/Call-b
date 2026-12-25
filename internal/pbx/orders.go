@@ -413,9 +413,10 @@ func (e *Engine) orderLoop() {
 	}
 }
 
+// orderTick calls the next orders, some of each company, so that one with many does not keep the others waiting.
 func (e *Engine) orderTick() {
 	rows, err := e.DB.Sys.Query(e.ctx, `SELECT o.id,o.company_id,coalesce(o.store_id,0),coalesce(o.contact_id,0),coalesce(o.template_id,s.template_id,k.template_id,0),o.template_id IS NOT NULL,coalesce(o.client_id,0),coalesce(k.caller_id,''),o.number,o.customer_name,o.phone,o.amount::float8,o.currency,o.address,coalesce(k.name,s.name,c.name),o.items,o.variables,o.kind,coalesce(p.ask_address,'bad'),o.address_ok,o.risk,coalesce(o.link,''),coalesce(f.text,''),coalesce(f.yes_key,''),coalesce(f.yes_text,''),coalesce(f.lang,''),coalesce(f.item,''),coalesce(f.price,0)::float8
-		FROM orders o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'robocall'=ANY(c.modules) LEFT JOIN stores s ON s.id=o.store_id LEFT JOIN clients k ON k.id=o.client_id LEFT JOIN order_paths p ON p.id=o.path_id LEFT JOIN order_offers f ON f.id=o.offer_id AND f.active AND o.offer_state='' WHERE coalesce(k.status,'active')='active' AND o.status='pending' AND o.next_attempt_at<=now() ORDER BY o.next_attempt_at LIMIT 100`)
+		FROM orders o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'robocall'=ANY(c.modules) LEFT JOIN stores s ON s.id=o.store_id LEFT JOIN clients k ON k.id=o.client_id LEFT JOIN order_paths p ON p.id=o.path_id LEFT JOIN order_offers f ON f.id=o.offer_id AND f.active AND o.offer_state='' WHERE coalesce(k.status,'active')='active' AND o.id IN (SELECT id FROM (SELECT id,row_number() OVER (PARTITION BY company_id ORDER BY next_attempt_at,id) AS n FROM orders WHERE status='pending' AND next_attempt_at<=now()) x WHERE n<=25) ORDER BY o.next_attempt_at LIMIT 1000`)
 	if err != nil {
 		return
 	}
@@ -460,7 +461,8 @@ func (e *Engine) orderTick() {
 		if o.address == "" && s.Address {
 			s.AddressText = "Your order has no address yet. Press 2 to say your address, or 1 to go on without it."
 		}
-		if !InWindow(time.Now(), co.Timezone, s.From, s.To, nil) {
+		if !InWindow(time.Now(), co.Timezone, s.From, s.To, nil) { // it leaves the front of the line, so that others are not kept waiting
+			e.DB.Sys.Exec(e.ctx, "UPDATE orders SET hold='quiet', next_attempt_at=now()+interval '1 minute' WHERE id=$1 AND status='pending'", o.id)
 			continue
 		}
 		if err := e.canPayOrder(o); err != nil { // the order waits, no try is used up
