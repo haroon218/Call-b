@@ -112,7 +112,7 @@ def tool_wait(c, name): return wait(name, lambda: next((l["text"] for l in lines
 def t_confirm():
     "The AI makes the call that confirms an order of a shop"
     from live import order
-    tpl = sql("SELECT id FROM robocall_templates WHERE company_id=1 AND is_default"); api("admin", "PATCH", f"/r/robocall_templates/{tpl}", {"ai_agent_id": g["a"]}); k = api("admin", "POST", "/r/api_keys", {"name": "phone ai", "scopes": ["orders"]})["key"]
+    tpl = sql("SELECT id FROM robocall_templates WHERE company_id=1 AND is_default"); api("admin", "PATCH", f"/r/robocall_templates/{tpl}", {"ai_agent_id": g["a"]}); k = api("admin", "POST", "/r/api_keys", {"name": "phone ai", "scopes": ["orders"]})["key"]; risky = "UPDATE order_paths SET active=%s WHERE company_id=1 AND name='High risk'"; sql(risky % "false")  # many orders of one number would use another script
     try:
         for word, want in (("confirm", "confirmed"), ("change", "change_requested")):
             x = f"AI{int(time.time())}"; old = {l.split("!")[0] for l in world("core show channels concise").splitlines()}; n = last_id()
@@ -121,7 +121,7 @@ def t_confirm():
             c.say(f"Yes, {word} it please."); wait(want, lambda: sql(f"SELECT status FROM orders WHERE external_id='{x}'") == want); hears(i, "that is noted"); r = ended(i); y = wait("the end", lambda: (y := ai_call(i)) and y["outcome"] and y); assert y["outcome"] == "done" and "Order" in y["reason"], y
         # the AI cannot, so the usual keys do it
         go(enabled=False); x = f"AI{int(time.time())}"; order("0300 5551043", k, x); wait("confirmed by key", lambda: sql(f"SELECT status FROM orders WHERE external_id='{x}'") == "confirmed", 60)
-    finally: api("admin", "PATCH", f"/r/robocall_templates/{tpl}", {"ai_agent_id": None}); go(enabled=True, intro="Welcome to {{company}}. How can I help you?")
+    finally: sql(risky % "true"); api("admin", "PATCH", f"/r/robocall_templates/{tpl}", {"ai_agent_id": None}); go(enabled=True, intro="Welcome to {{company}}. How can I help you?")
 
 def t_flow():
     d0 = api("admin", "GET", f"/r/flows/{api('admin', 'GET', '/r/flows')['rows'][0]['id']}")["draft"]; e0 = d0["edges"][0]
