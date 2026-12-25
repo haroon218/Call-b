@@ -98,6 +98,7 @@ func (s *Server) routes() {
 	s.brandRoutes()
 	s.billRoutes()
 	s.signupRoutes()
+	s.crmRoutes()
 	s.newsRoutes()
 	s.leadRoutes()
 	s.writeRoutes()

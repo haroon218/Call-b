@@ -176,6 +176,9 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 		}
+		if _, err := tx.Exec(ctx, "UPDATE crm_pairs p SET row_id=$1 WHERE p.entity='contacts' AND p.row_id=$2 AND NOT EXISTS (SELECT 1 FROM crm_pairs o WHERE o.link_id=p.link_id AND o.object=p.object AND o.row_id=$1)", in.Keep, in.Drop); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE contacts k SET email=coalesce(nullif(k.email,''),d.email), phone=coalesce(nullif(k.phone,''),d.phone), phone_norm=coalesce(nullif(k.phone_norm,''),d.phone_norm), organization=coalesce(nullif(k.organization,''),d.organization), city=coalesce(nullif(k.city,''),d.city), address=coalesce(nullif(k.address,''),d.address),
 			alt_phone=coalesce(nullif(k.alt_phone,''),nullif(d.phone,k.phone),''), score=greatest(k.score,d.score), marketing_off_at=coalesce(k.marketing_off_at,d.marketing_off_at), email_off_at=coalesce(k.email_off_at,d.email_off_at), sms_off_at=coalesce(k.sms_off_at,d.sms_off_at), custom=d.custom||k.custom, tags=ARRAY(SELECT DISTINCT unnest(k.tags||d.tags)) FROM contacts d WHERE k.id=$1 AND d.id=$2`, in.Keep, in.Drop); err != nil {
 			return err

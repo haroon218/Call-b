@@ -170,6 +170,20 @@ SMS services were tried with a stand-in that answers like them, not with real ac
 | Companies, plans, modules, roles, sidebar for each role | ✅ |
 | Every Asterisk table in the database and editable in the panel | ✅ |
 
+## Other CRMs
+A company that stays with its CRM can use only the parts it needs here. Settings → Connections → Other CRMs.
+
+- HubSpot (private app token), Salesforce (client credentials), Zoho CRM (self client), Pipedrive (API token), and any other system with a REST interface that is described in the panel: addresses, fields, search, history.
+- Contacts, companies, deals and tickets are kept the same. Every pair remembers the values both sides had last time, so changes to different fields on both sides both stay. When the same field changed, the newest counts, or always one side.
+- Field by field: direction, partner of each value (stages, choices), own fields, a fixed value for new records. "Try with real records" shows what would happen before anything is saved.
+- The same people are found by email and phone, companies by name. Only some records: by a field there, by a customer group here. Owners are found by email or chosen.
+- Calls (who, how long, result, notes, summary, link to the recording), notes, tasks and meetings go into the history there.
+- A caller nobody knows here is looked up there while the phone rings, and the agent sees the name.
+- Changes from here go out within seconds, whatever made them: panel, imports, automations, AI, calls. Changes from there are read every 1 minute to 1 day.
+- Busy or missing systems are tried again later, one wrong record does not stop the others, and the Sync log says what happened to each record and why. Records deleted on one side stay on the other and do not come back.
+
+The requests follow the public documentation and were tested against `tests/crmmock.py`, a stand-in that checks them the same way. No real account was used: try a new connection with a test account of that system first.
+
 ## Email
 | Feature | Status |
 |---|---|

@@ -291,6 +291,8 @@ var Menu = []MenuItem{
 	{"invoices", "Invoices", "file", "/invoices", "Settings", "Money", Core, "invoices.view"},
 	{"automations", "Automations", "bolt", "/automations", "Settings", "Connections", Core, "api.edit"},
 	{"connect", "Connect other tools", "branch", "/connect", "Settings", "Connections", Core, "api.edit"},
+	{"crm-links", "Other CRMs", "refresh", "/crm-connections", "Settings", "Connections", Core, "api.edit"},
+	{"crm-log", "Sync log", "list", "/sync-log", "Settings", "Connections", Core, "api.edit"},
 	{"sdk", "Dialer for your site", "code", "/dialer-sdk", "Settings", "Connections", "calls|dialer", "api.edit"},
 	{"webhooks", "Webhooks", "plug", "/webhooks", "Settings", "Connections", Core, "api.edit"},
 	{"keys", "API keys", "key", "/api-keys", "Settings", "Connections", Core, "api.edit"},

@@ -259,6 +259,32 @@ func (c *Call) log(e *Engine, typ string, detail map[string]any) {
 	}
 }
 
+// KnowCaller names a caller who was found while the phone rings already.
+func (e *Engine) KnowCaller(call, contact int64) {
+	e.mu.Lock()
+	c := e.calls[call]
+	ask := []int64{}
+	for u, a := range e.agents {
+		if a.ringing == call {
+			ask = append(ask, u)
+		}
+	}
+	e.mu.Unlock()
+	var name string
+	if c == nil || e.DB.Sys.QueryRow(e.ctx, "SELECT name FROM contacts WHERE id=$1", contact).Scan(&name) != nil {
+		return
+	}
+	c.mu.Lock()
+	c.contact, c.name = contact, name
+	c.mu.Unlock()
+	for _, u := range ask {
+		v := e.view(c)
+		v.Status = "ringing"
+		e.Hub.ToUser(u, "call", v)
+	}
+	e.show(c)
+}
+
 // matchContact links the call to the CRM.
 func (e *Engine) matchContact(c *Call) {
 	phone := Norm(c.Outside(), c.co.Country)

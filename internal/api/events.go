@@ -36,6 +36,9 @@ func (s *Server) Emit(company int64, event string, data any) {
 			slog.Error("webhook", "err", err)
 		}
 		s.wakeWorker()
+		if event == "call.started" {
+			go s.crmCaller(context.WithoutCancel(ctx), company, b)
+		}
 		if event == "call.ended" {
 			s.mailCall(ctx, company, b)
 		}
@@ -103,6 +106,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 20*time.Second, nil, s.repMailTick)
 	go s.loop(ctx, time.Minute, s.billWake, s.billTick)
 	go s.loop(ctx, 20*time.Second, nil, s.newsTick)
+	go s.loop(ctx, 2*time.Second, s.crmWake, s.crmTick)
 	go s.loop(ctx, time.Hour, nil, s.cleanup)
 }
 
@@ -136,6 +140,7 @@ func (s *Server) cleanup(ctx context.Context) {
 		"DELETE FROM password_links WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
 		"DELETE FROM queue_log WHERE at<now()-interval '180 days'",
+		"DELETE FROM crm_log WHERE at<now()-interval '45 days'",
 		"DELETE FROM api_replies WHERE created_at<now()-interval '2 days'",
 		"DELETE FROM chat_drafts WHERE updated_at<now()-interval '60 days'",
 		"DELETE FROM chat_rule_runs WHERE at<now()-interval '400 days'",

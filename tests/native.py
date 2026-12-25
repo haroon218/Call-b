@@ -101,7 +101,7 @@ def t_music():
     "Hold music of the company: its own files, one list for a queue, one for everybody, and none after the files are gone"
     for m in api("admin", "GET", "/r/hold_music")["rows"]: api("admin", "DELETE", f"/r/hold_music/{m['id']}")
     a, b = (api("admin", "POST", "/audio/tts", {"name": n, "text": n + " music for people who wait. " * 6, "lang": "en"})["id"] for n in ("Piano", "Guitar"))
-    kept = Q1.get("music_id"); own = api("admin", "POST", "/r/hold_music", {"name": "Sales music", "files": [a, b]})["id"]; main = api("admin", "POST", "/r/hold_music", {"name": "House music", "files": [b], "main": True})["id"]
+    kept = None; own = api("admin", "POST", "/r/hold_music", {"name": "Sales music", "files": [a, b]})["id"]; main = api("admin", "POST", "/r/hold_music", {"name": "House music", "files": [b], "main": True})["id"]
     try:
         assert api("admin@bluebird.test", "GET", "/r/hold_music")["rows"] == [] and api("admin@bluebird.test", "POST", "/r/hold_music", {"name": "Theirs", "files": [a]}, ok=False)[0] == 400, "files of another company"
         def heard(what, cls, times=1): return wait(f"{what} to be list {cls}", lambda: open(ROOT + "/run/log/moh.test").read().count(f"class 'm{cls}'") >= times, 10)

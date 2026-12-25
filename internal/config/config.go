@@ -29,6 +29,7 @@ type Config struct {
 	StaticDir                                  string
 	StunServer, TurnServer, TurnUser, TurnPass string
 	TrustProxy                                 bool
+	CRMTestHost                                string // a stand-in for HubSpot and Zoho in development
 	// The encrypted phone line for WhatsApp calls.
 	SIPDomain, SIPTLSBind, SIPCertDir, SIPCertFrom, SIPCAFile, WASIPHost, WASIPVia string
 }
@@ -54,8 +55,8 @@ func Load() (*Config, error) {
 		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",
 		TTSCommand: env("TTS_COMMAND", "espeak-ng -v {lang} -s 150 -w {out} --stdin"), StaticDir: os.Getenv("STATIC_DIR"),
 		StunServer: os.Getenv("STUN_SERVER"), TurnServer: os.Getenv("TURN_SERVER"), TurnUser: os.Getenv("TURN_USER"), TurnPass: os.Getenv("TURN_PASSWORD"),
-		TrustProxy: os.Getenv("TRUST_PROXY") == "1",
-		SIPDomain:  os.Getenv("SIP_DOMAIN"), SIPTLSBind: env("SIP_TLS_BIND", "0.0.0.0:5061"), SIPCertDir: env("SIP_CERT_DIR", filepath.Join(filepath.Dir(env("SOUNDS_DIR", "/var/lib/switchyard/sounds")), "tls")),
+		TrustProxy: os.Getenv("TRUST_PROXY") == "1", CRMTestHost: strings.TrimRight(os.Getenv("CRM_TEST_HOST"), "/"),
+		SIPDomain: os.Getenv("SIP_DOMAIN"), SIPTLSBind: env("SIP_TLS_BIND", "0.0.0.0:5061"), SIPCertDir: env("SIP_CERT_DIR", filepath.Join(filepath.Dir(env("SOUNDS_DIR", "/var/lib/switchyard/sounds")), "tls")),
 		SIPCertFrom: os.Getenv("SIP_CERT_FROM"), SIPCAFile: env("SIP_CA_FILE", "/etc/ssl/certs/ca-certificates.crt"), WASIPHost: env("WHATSAPP_SIP_HOST", "wa.meta.vc"),
 		WASIPVia: os.Getenv("WHATSAPP_SIP_VIA"), // another address to reach Meta, such as a SIP proxy
 	}

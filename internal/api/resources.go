@@ -218,14 +218,15 @@ func init() {
 		Empty: "Contacts appear here when you add them, import a list, or when someone calls or messages you.",
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
-			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "email", "api").D("manual").L(),
+			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "leadads", "order", "email", "api", "crm").D("manual").L(),
 			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("sms_off_at", "No texts since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
 		After: func(h *hook) error {
 			if h.New || h.Vals["phone"] != nil {
 				_, err := h.Tx.Exec(h.R.Context(), "UPDATE contacts SET phone_norm=$2, updated_at=now() WHERE id=$1", h.Row, NormPhone(h.str("phone"), h.S.country(h)))
 				return err
 			}
-			return nil
+			_, err := h.Tx.Exec(h.R.Context(), "UPDATE contacts SET updated_at=now() WHERE id=$1", h.Row)
+			return err
 		}})
 	define(&Resource{Name: "organizations", Label: "Companies", One: "company", Table: "organizations", Module: "crm", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "website", "phone", "email", "city"}, Order: "t.name", Empty: "Companies appear here when a contact has one, or when you add them.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("website", "Website", "text").L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email"), f("industry", "Industry", "text").L(), f("size", "People who work there", "enum").E("1-10", "11-50", "51-200", "201-1000", "1000+"), f("city", "City", "text").L(), f("address", "Address", "long"),
@@ -724,6 +725,7 @@ func init() {
 	parcelResources()
 	smsResources()
 	outreachResources()
+	crmResources()
 	landingResources()
 	growthResources()
 	planResources()

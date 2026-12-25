@@ -114,7 +114,7 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 65 Native Asterisk queues (app_queue) from the database, controlled over AMI
 - [x] 66 Call centre: hold music lists for the company and each queue, checked with real calls; a deeper queue report; live Asterisk queues for the platform owner
 - [x] 67 Marketing: email, SMS and robo call campaigns, reminders, campaigns on demand, landing pages, SMS services for companies and the platform, three reports; a module that works alone
-- [ ] 68 Ready connections to HubSpot, Salesforce, Zoho and Pipedrive with fields matched in the panel
+- [x] 68 Connections to other CRMs: HubSpot, Salesforce, Zoho CRM, Pipedrive and any system described in the panel; fields both ways, history, unknown callers, sync log
 - [ ] 69 Own record types and deeper automations without code
 - [ ] 70 Final check
 

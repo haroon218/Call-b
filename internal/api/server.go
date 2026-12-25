@@ -59,6 +59,10 @@ type Server struct {
 
 	alertSince map[alertKey]time.Time // since when something is not normal; only alertTick uses it
 
+	crmSlots  chan struct{}
+	crmFields sync.Map // fields of other CRMs, for some minutes
+	crmWake   chan struct{}
+
 	PBX *pbx.Engine
 	Out *outhttp.Client // for addresses that customers typed in
 	// OrderDecided runs the follow-up of a result that a person set by hand.
@@ -66,7 +70,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
+	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
 	s.OrderDecided = func(o int64, by string) { go s.orderDone(o, by) }
 	s.routes()
 	return s
