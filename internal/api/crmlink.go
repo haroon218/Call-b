@@ -1892,7 +1892,7 @@ func (w *crmRun) act(ctx context.Context, kind string, row int64) (a *crmAct, co
 		if a.Seconds > 0 {
 			says = append(says, fmt.Sprintf("Talked: %d:%02d", a.Seconds/60, a.Seconds%60))
 		}
-		says = append(says, map[bool]string{true: "Recording and details: ", false: "Details: "}[recorded]+w.s.Cfg.PublicURL+"/calls?call="+strconv.FormatInt(row, 10))
+		says = append(says, map[bool]string{true: "Recording and details: ", false: "Details: "}[recorded]+w.s.Cfg.PublicURL+"/calls/"+strconv.FormatInt(row, 10))
 		a.Body = strings.Join(says, "\n")
 	case "notes":
 		err = w.s.DB.Sys.QueryRow(ctx, "SELECT body,created_at,contact_id,user_id FROM notes WHERE id=$1 AND company_id=$2", row, w.l.Company).Scan(&a.Body, &a.Start, &contact, &user)
