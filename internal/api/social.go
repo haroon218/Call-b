@@ -221,6 +221,19 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	s.audit(r, id, map[bool]string{true: "drafted", false: "planned"}[in.Draft], "posts", n, M{"at": at})
+	if !in.Draft { // it stays a draft until somebody approved it
+		if _, err = s.DB.Sys.Exec(ctx, "UPDATE posts SET draft=true WHERE id=$1", n); err != nil {
+			return nil, err
+		}
+		wait, err := s.askFirst(r, id, "post", n)
+		if wait {
+			return M{"id": n, "waiting": true}, nil
+		}
+		if err == nil {
+			_, err = s.DB.Sys.Exec(ctx, "UPDATE posts SET draft=false WHERE id=$1", n)
+		}
+		return M{"id": n}, err
+	}
 	return M{"id": n}, nil
 }
 

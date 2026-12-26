@@ -606,6 +606,8 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 				(SELECT coalesce(avg(x.seconds),0)::bigint FROM deal_moves x WHERE x.from_stage=s.id AND x.at>=$1 AND x.at<$2) AS stay FROM stages s JOIN pipelines p ON p.id=s.pipeline_id LEFT JOIN deal_moves m ON m.to_stage=s.id AND m.at>=$1 AND m.at<$2 WHERE s.kind='open' AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY s.id,p.id ORDER BY p.position,p.id,s.position,s.id`, sp.from, sp.to, pipe)
 			list("companies", "SELECT o.id,o.name,count(*) AS n,sum(d.amount) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' JOIN organizations o ON o.id=d.org_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY o.id ORDER BY 4 DESC LIMIT 10", sp.from, sp.to, pipe)
 			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum(amount) AS amount,round(sum(amount*s.chance/100.0),2) AS likely,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) AND ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY 1 ORDER BY 1 LIMIT 6", pipe)
+		case "credit":
+			return s.creditReport(ctx, id.Company, sp, out, one, list)
 		default:
 			moduleReport(kind, out, sp, one, list, series)
 		}

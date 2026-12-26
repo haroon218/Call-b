@@ -153,6 +153,8 @@ var eventInfo = map[string]eventDoc{
 	"coupon.given":             {"Somebody got a code.", "outreach", M{"contact_id": 97, "coupon_id": 3, "coupon": "Welcome", "code": "HI7KQ2MXPA", "gives": "10% off", "until": "2026-01-31T18:59:00Z", "by": "pop-up"}},
 	"contact.level":            {"Somebody became hot, warm or cold by the rules for points.", pointMod, M{"contact_id": 97, "level": "hot", "before": "warm", "points": 74}},
 	"customer.group":           {"A customer moved to another group: best, loyal, new, one_time, at_risk, sleeping or lost.", pointMod, M{"contact_id": 97, "group": "at_risk", "before": "loyal", "orders": 4, "spent": 218000, "currency": "PKR", "days": 61}},
+	"plan.budget":              {"A marketing plan used 80% or all of its budget.", mktMod, M{"plan_id": 4, "plan": "Autumn sofas", "percent": 82, "spent": 123000, "budget": 150000, "currency": "PKR"}},
+	"marketing.check":          {"A campaign, a broadcast or a post waits for an approval, was approved or sent back.", mktMod, M{"kind": "campaign", "id": 12, "name": "Winter clearance", "people": 840, "state": "waiting", "by": "Ayesha Khan"}},
 	"coupon.used":              {"An order used a code.", "outreach", M{"contact_id": 97, "coupon_id": 3, "coupon": "Welcome", "code": "HI7KQ2MXPA", "number": "1084", "amount": 91500, "currency": "PKR"}},
 	"site.order":               {"A known customer ordered on the website.", "outreach", M{"contact_id": 97, "site": "Shop", "path": "/thanks", "number": "1084", "amount": 91500, "currency": "PKR"}},
 	"site.event":               {"Your website reported something of its own about a known customer.", "outreach", M{"contact_id": 97, "site": "Shop", "path": "/plan", "name": "Room planner used", "data": M{"room": "kitchen"}}},

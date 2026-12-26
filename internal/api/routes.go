@@ -271,6 +271,7 @@ func (s *Server) routes() {
 	s.parcelRoutes()
 	s.smsRoutes()
 	s.outreachRoutes()
+	s.marketingRoutes()
 	s.landingRoutes()
 	s.setupRoutes()
 	s.growthRoutes()

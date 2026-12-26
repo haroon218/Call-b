@@ -78,12 +78,12 @@ var ownDate = regexp.MustCompile(`^field:[a-z0-9_]{1,60}$`)
 
 func outreachResources() {
 	define(&Resource{Name: "outreach", Module: smsMod, Label: "Campaigns", One: "campaign", Table: "outreach", View: "outreach.view", Edit: "outreach.edit", Search: []string{"name"}, Order: "t.id DESC", Empty: "Reach many customers at once.",
-		Extra: outStats + ",(SELECT json_build_object('id',y.id,'status',y.status) FROM outreach y WHERE y.again_of=t.id ORDER BY y.id LIMIT 1) AS again,t.started_at,t.finished_at,t.test_until,t.winner,t.why",
+		Extra: outStats + ",(SELECT json_build_object('id',y.id,'status',y.status) FROM outreach y WHERE y.again_of=t.id ORDER BY y.id LIMIT 1) AS again,(SELECT json_build_object('id',c.id,'state',c.state,'answer',c.answer,'at',coalesce(c.at,c.asked_at),'by',(SELECT name FROM users u WHERE u.id=coalesce(c.by_id,c.asked_by))) FROM mkt_checks c WHERE c.kind='campaign' AND c.ref=t.id ORDER BY c.id DESC LIMIT 1) AS approval,(SELECT p.plan_id FROM mkt_parts p WHERE p.kind='campaign' AND p.ref=t.id::text) AS plan_id,(SELECT p.name FROM mkt_parts y JOIN mkt_plans p ON p.id=y.plan_id WHERE y.kind='campaign' AND y.ref=t.id::text) AS plan_name,(SELECT count(*) FROM mkt_held h WHERE h.kind='campaign' AND h.ref=t.id) AS held,t.started_at,t.finished_at,t.test_until,t.winner,t.why",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("channel", "By", "enum").E("email", "sms", "call").R().O().L(), f("kind", "Kind", "enum").E("campaign", "reminder", "demand").D("campaign").O().L(), f("status", "Status", "enum").E("draft", "scheduled", "running", "paused", "finished").RO().L(),
 			f("segment_id", "Customer group", "ref").To("segments").L(), f("everyone", "All contacts", "bool").D(false), f("content", "Content", "json").D(map[string]any{}), f("send_at", "Starts", "ts").L(), f("repeat", "Again every", "enum").E("", "day", "week", "month").D(""),
 			f("from_hour", "From", "int").D(9).B(0, 23), f("to_hour", "Until", "int").D(20).B(0, 24), f("weekdays", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6, 7}), f("quiet_days", "Leave out people who got one in the last days", "int").D(0).B(0, 90), f("per_hour", "At most in an hour", "int").D(0).B(0, 100000),
-			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("coupon_id", "Coupon", "ref").To("coupons").H("Write {{coupon}} where the code belongs."), f("best_hour", "Each person in their best hour", "bool").D(false), f("again_days", "Once more after days", "int").D(0).B(0, 30), f("again_of", "Once more for", "ref").To("outreach").RO(), f("past_limit", "Also to people who reached the limit or never open", "bool").D(false), f("test_share", "Test with (%)", "int").D(0).B(0, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("about", "Date", "text"), f("offset_n", "Distance", "int").D(1).B(0, 1000), f("offset_unit", "Unit", "enum").E("minutes", "hours", "days").D("days"), f("offset_side", "Side", "enum").E("before", "after").D("before"), f("at_hour", "At", "int").D(10).B(0, 23), f("yearly", "Every year", "bool").D(false), f("created_at", "Created", "ts").RO().L()},
-		Before: outreachBefore})
+			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("coupon_id", "Coupon", "ref").To("coupons").H("Write {{coupon}} where the code belongs."), f("best_hour", "Each person in their best hour", "bool").D(false), f("again_days", "Once more after days", "int").D(0).B(0, 30), f("again_of", "Once more for", "ref").To("outreach").RO(), f("past_limit", "Also to people who reached the limit or never open", "bool").D(false), f("hold_share", "Leave out, to compare (%)", "int").D(0).B(0, 50), f("test_share", "Test with (%)", "int").D(0).B(0, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("about", "Date", "text"), f("offset_n", "Distance", "int").D(1).B(0, 1000), f("offset_unit", "Unit", "enum").E("minutes", "hours", "days").D("days"), f("offset_side", "Side", "enum").E("before", "after").D("before"), f("at_hour", "At", "int").D(10).B(0, 23), f("yearly", "Every year", "bool").D(false), f("created_at", "Created", "ts").RO().L()},
+		Before: outreachBefore, After: func(h *hook) error { return h.stillFine("campaign", "outreach", "'scheduled','running'") }})
 	mailResources()
 	define(&Resource{Name: "outreach_people", Module: smsMod, Label: "People", One: "person", Table: "outreach_people", View: "outreach.view", Edit: "outreach.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "address"}, Order: "t.id DESC", Where: "t.turn NOT LIKE 'test%'", Empty: "Nobody is in this campaign yet.",
 		Extra: "t.tries,t.next_at,t.turn",
@@ -229,10 +229,11 @@ type outreach struct {
 	Coupon                *int64
 	Best                  bool   // each person in their best hour
 	Again                 *int64 // people who did not open that one
+	Hold                  int    // so many percent get nothing, to compare
 }
 
 func (s *Server) outreachBy(ctx context.Context, where string, args ...any) ([]*outreach, error) {
-	rows, err := s.DB.Sys.Query(ctx, `SELECT o.id,o.company_id,o.name,o.channel,o.kind,o.status,o.segment_id,o.everyone,o.content,o.send_at,o.repeat,o.from_hour,o.to_hour,o.weekdays,o.quiet_days,o.per_hour,o.test_share,o.test_hours,o.test_until,o.winner,o.about,o.offset_n,o.offset_unit,o.offset_side,o.at_hour,o.yearly,o.started_at,c.timezone,c.name,o.past_limit,o.topic_id,o.coupon_id,o.best_hour,o.again_of
+	rows, err := s.DB.Sys.Query(ctx, `SELECT o.id,o.company_id,o.name,o.channel,o.kind,o.status,o.segment_id,o.everyone,o.content,o.send_at,o.repeat,o.from_hour,o.to_hour,o.weekdays,o.quiet_days,o.per_hour,o.test_share,o.test_hours,o.test_until,o.winner,o.about,o.offset_n,o.offset_unit,o.offset_side,o.at_hour,o.yearly,o.started_at,c.timezone,c.name,o.past_limit,o.topic_id,o.coupon_id,o.best_hour,o.again_of,o.hold_share
 		FROM outreach o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules) WHERE `+where+" ORDER BY o.id", args...)
 	if err != nil {
 		return nil, err
@@ -240,7 +241,7 @@ func (s *Server) outreachBy(ctx context.Context, where string, args ...any) ([]*
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (*outreach, error) {
 		o := &outreach{}
 		var b []byte
-		err := r.Scan(&o.ID, &o.Company, &o.Name, &o.Channel, &o.Kind, &o.Status, &o.Segment, &o.Everyone, &b, &o.SendAt, &o.Repeat, &o.From, &o.To, &o.Days, &o.Quiet, &o.PerHour, &o.Share, &o.Hours, &o.Until, &o.Winner, &o.About, &o.N, &o.Unit, &o.Side, &o.AtHour, &o.Yearly, &o.Started, &o.Zone, &o.CompanyName, &o.Past, &o.Topic, &o.Coupon, &o.Best, &o.Again)
+		err := r.Scan(&o.ID, &o.Company, &o.Name, &o.Channel, &o.Kind, &o.Status, &o.Segment, &o.Everyone, &b, &o.SendAt, &o.Repeat, &o.From, &o.To, &o.Days, &o.Quiet, &o.PerHour, &o.Share, &o.Hours, &o.Until, &o.Winner, &o.About, &o.N, &o.Unit, &o.Side, &o.AtHour, &o.Yearly, &o.Started, &o.Zone, &o.CompanyName, &o.Past, &o.Topic, &o.Coupon, &o.Best, &o.Again, &o.Hold)
 		json.Unmarshal(b, &o.C)
 		return o, err
 	})
@@ -312,6 +313,16 @@ func (s *Server) outFill(ctx context.Context, tx pgx.Tx, o *outreach, turn strin
 		return 0, err
 	}
 	col, may := addressOf(o.Channel)
+	if o.Hold > 0 && o.Kind == "campaign" && o.Again == nil { // some get nothing, to compare
+		w, args, err := o.who(ctx, tx, 4)
+		if err != nil {
+			return 0, err
+		}
+		if _, err = tx.Exec(ctx, "INSERT INTO mkt_held(company_id,kind,ref,contact_id) SELECT $1,'campaign',$2::bigint,id FROM (SELECT DISTINCT ON ("+col+") k.id FROM contacts k WHERE k.company_id=$1 AND "+may+" AND "+w+o.quiet()+o.calm()+o.wanted()+" ORDER BY "+col+",k.id) x WHERE in_share(id,'campaign'||$2::bigint,$3::int) ON CONFLICT DO NOTHING", append([]any{o.Company, o.ID, o.Hold}, args...)...); err != nil {
+			return 0, err
+		}
+		where += " AND NOT EXISTS (SELECT 1 FROM mkt_held h WHERE h.kind='campaign' AND h.ref=" + itoa(o.ID) + " AND h.contact_id=k.id)"
+	}
 	t, err := tx.Exec(ctx, `INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,variant) SELECT $1,$2,id,$3,address,name,CASE WHEN $4::int=0 THEN '' WHEN n*100<=$4*total THEN CASE WHEN n%2=1 THEN 'a' ELSE 'b' END ELSE '' END
 		FROM (SELECT x.*,row_number() OVER (ORDER BY md5(x.id::text||($2::bigint)::text)) AS n,count(*) OVER () AS total FROM (SELECT DISTINCT ON (`+col+`) k.id,k.name,`+col+` AS address FROM contacts k WHERE k.company_id=$1 AND `+may+" AND "+where+o.quiet()+o.calm()+o.wanted()+` ORDER BY `+col+`,k.id) x) z ON CONFLICT DO NOTHING`, append([]any{o.Company, o.ID, turn, o.Share}, args...)...)
 	if err == nil && o.Share == 0 {
@@ -806,6 +817,48 @@ func (s *Server) outAdd(ctx context.Context, company, id, contact int64, address
 
 // ── the panel ──
 
+// outBegin starts a campaign at its time or at once, goes on after a pause, or switches a reminder on.
+func (s *Server) outBegin(ctx context.Context, o *outreach) (err error) {
+	set := func(sql string, from ...string) error { return s.outSet(ctx, o, sql, from...) }
+	switch {
+	case o.Status == "paused" && o.Started != nil && (o.Kind != "campaign" || o.Repeat == ""):
+		err = set("status='running',risk_ok=risk_ok OR why<>'',why=''", "paused")
+	case o.Kind == "reminder" && o.About == "":
+		err = badField("about", "Choose the date that this reminder follows.")
+	case o.Kind != "campaign":
+		err = set("status='running',started_at=now()", "draft", "paused", "finished")
+	case o.Segment == nil && !o.Everyone && o.Again == nil:
+		err = badField("segment_id", "Choose who gets it.")
+	case o.SendAt != nil && o.SendAt.After(time.Now()):
+		err = set("status='scheduled'", "draft", "paused")
+	case !slices.Contains([]string{"draft", "paused"}, o.Status):
+		err = conflict("This campaign was sent already. Make a copy to send it again.")
+	default:
+		if e := s.outStart(ctx, o); e != nil {
+			var x *Err
+			if err = e; !errors.As(e, &x) {
+				err = conflict(asText(e))
+			}
+		} else if o.SendAt == nil {
+			_, err = s.DB.Sys.Exec(ctx, "UPDATE outreach SET send_at=now() WHERE id=$1", o.ID)
+		}
+	}
+	return err
+}
+
+// outSet changes the state of a campaign, if it is in one of these states.
+func (s *Server) outSet(ctx context.Context, o *outreach, sql string, from ...string) error {
+	if !slices.Contains(from, o.Status) {
+		return conflict("This does not work now: the campaign is " + map[string]string{"draft": "a draft", "scheduled": "planned", "running": "running", "paused": "paused", "finished": "finished"}[o.Status] + ".")
+	}
+	_, err := s.DB.Sys.Exec(ctx, "UPDATE outreach SET "+sql+" WHERE id=$1", o.ID)
+	return err
+}
+
+// copyCampaign makes a draft of campaign $1 for person $2.
+const copyCampaign = `INSERT INTO outreach(company_id,name,channel,kind,segment_id,everyone,content,repeat,from_hour,to_hour,weekdays,quiet_days,per_hour,test_share,test_hours,about,offset_n,offset_unit,offset_side,at_hour,yearly,past_limit,topic_id,coupon_id,best_hour,again_days,again_of,hold_share,created_by)
+	SELECT company_id,left('Copy of '||name,200),channel,kind,segment_id,everyone,content,repeat,from_hour,to_hour,weekdays,quiet_days,per_hour,test_share,test_hours,about,offset_n,offset_unit,offset_side,at_hour,yearly,past_limit,topic_id,coupon_id,best_hour,again_days,again_of,hold_share,$2 FROM outreach WHERE id=$1 RETURNING id`
+
 func (s *Server) outreachRoutes() {
 	h := s.handle
 	mine := func(r *http.Request, id *Ident) (*outreach, error) {
@@ -835,11 +888,14 @@ func (s *Server) outreachRoutes() {
 			}
 			col, may := addressOf(o.Channel)
 			has := map[string]string{"email": "k.email LIKE '%_@_%'"}[o.Channel]
-			var people, able, none, enough, asleep, blocked, unwanted int
-			if err = tx.QueryRow(r.Context(), "SELECT count(*),count(DISTINCT "+col+") FILTER (WHERE "+may+o.quiet()+o.calm()+o.wanted()+"),count(DISTINCT "+col+") FILTER (WHERE "+may+" AND NOT may_touch(k.company_id,k.id)),count(DISTINCT "+col+") FILTER (WHERE "+map[bool]string{true: may + " AND may_touch(k.company_id,k.id) AND mail_asleep(k.company_id,k.id)", false: "false"}[o.Channel == "email"]+"),count(*) FILTER (WHERE EXISTS (SELECT 1 FROM mail_blocked b WHERE b.company_id=k.company_id AND b.address=lower(trim(k.email)) AND b.why<>'')),count(*) FILTER (WHERE NOT ("+first(has, "length(k.phone_norm) BETWEEN 7 AND 15")+")),count(DISTINCT "+col+") FILTER (WHERE "+may+" AND NOT (true"+o.wanted()+")) FROM contacts k WHERE "+where, args...).Scan(&people, &able, &enough, &asleep, &blocked, &none, &unwanted); err != nil {
+			var people, able, none, enough, asleep, blocked, unwanted, held int
+			if err = tx.QueryRow(r.Context(), "SELECT count(*),count(DISTINCT "+col+") FILTER (WHERE "+may+o.quiet()+o.calm()+o.wanted()+"),count(DISTINCT "+col+") FILTER (WHERE "+may+" AND NOT may_touch(k.company_id,k.id)),count(DISTINCT "+col+") FILTER (WHERE "+map[bool]string{true: may + " AND may_touch(k.company_id,k.id) AND mail_asleep(k.company_id,k.id)", false: "false"}[o.Channel == "email"]+"),count(*) FILTER (WHERE EXISTS (SELECT 1 FROM mail_blocked b WHERE b.company_id=k.company_id AND b.address=lower(trim(k.email)) AND b.why<>'')),count(*) FILTER (WHERE NOT ("+first(has, "length(k.phone_norm) BETWEEN 7 AND 15")+")),count(DISTINCT "+col+") FILTER (WHERE "+may+" AND NOT (true"+o.wanted()+") AND NOT held_back(k.company_id,k.id)),count(DISTINCT "+col+") FILTER (WHERE "+may+" AND held_back(k.company_id,k.id)) FROM contacts k WHERE "+where, args...).Scan(&people, &able, &enough, &asleep, &blocked, &none, &unwanted, &held); err != nil {
 				return err
 			}
 			out["people"], out["reach"], out["no_address"], out["unwanted"] = people, able, none, unwanted
+			if o.Kind == "campaign" {
+				out["held"] = held
+			}
 			if o.Kind == "campaign" && !o.Past {
 				out["enough"], out["asleep"] = enough, asleep
 			}
@@ -888,41 +944,19 @@ func (s *Server) outreachRoutes() {
 			return nil, err
 		}
 		ctx, act := r.Context(), r.PathValue("act")
-		set := func(sql string, from ...string) error {
-			if !slices.Contains(from, o.Status) {
-				return conflict("This does not work now: the campaign is " + map[string]string{"draft": "a draft", "scheduled": "planned", "running": "running", "paused": "paused", "finished": "finished"}[o.Status] + ".")
-			}
-			_, err := s.DB.Sys.Exec(ctx, "UPDATE outreach SET "+sql+" WHERE id=$1", o.ID)
-			return err
-		}
+		set := func(sql string, from ...string) error { return s.outSet(ctx, o, sql, from...) }
 		switch act {
 		case "start":
 			if err = s.outReady(ctx, o); err != nil {
 				return nil, err
 			}
-			switch {
-			case o.Status == "paused" && o.Started != nil && (o.Kind != "campaign" || o.Repeat == ""):
-				err = set("status='running',risk_ok=risk_ok OR why<>'',why=''", "paused")
-			case o.Kind == "reminder" && o.About == "":
-				err = badField("about", "Choose the date that this reminder follows.")
-			case o.Kind != "campaign":
-				err = set("status='running',started_at=now()", "draft", "paused", "finished")
-			case o.Segment == nil && !o.Everyone && o.Again == nil:
-				err = badField("segment_id", "Choose who gets it.")
-			case o.SendAt != nil && o.SendAt.After(time.Now()):
-				err = set("status='scheduled'", "draft", "paused")
-			case !slices.Contains([]string{"draft", "paused"}, o.Status):
-				err = conflict("This campaign was sent already. Make a copy to send it again.")
-			default:
-				if e := s.outStart(ctx, o); e != nil {
-					var x *Err
-					if err = e; !errors.As(e, &x) {
-						err = conflict(asText(e))
-					}
-				} else if o.SendAt == nil {
-					_, err = s.DB.Sys.Exec(ctx, "UPDATE outreach SET send_at=now() WHERE id=$1", o.ID)
-				}
+			if wait, e := s.askFirst(r, id, "campaign", o.ID); e != nil {
+				return nil, e
+			} else if wait {
+				s.changed("outreach", id.Company)
+				return M{"waiting": true}, nil
 			}
+			err = s.outBegin(ctx, o)
 		case "pause":
 			err = set("status='paused'", "running", "scheduled")
 		case "stop":
@@ -945,8 +979,7 @@ func (s *Server) outreachRoutes() {
 		}
 		var n int64
 		err = s.tenant(r, id, func(tx pgx.Tx) error {
-			return tx.QueryRow(r.Context(), `INSERT INTO outreach(company_id,name,channel,kind,segment_id,everyone,content,repeat,from_hour,to_hour,weekdays,quiet_days,per_hour,test_share,test_hours,about,offset_n,offset_unit,offset_side,at_hour,yearly,past_limit,topic_id,coupon_id,best_hour,again_days,again_of,created_by)
-				SELECT company_id,left('Copy of '||name,200),channel,kind,segment_id,everyone,content,repeat,from_hour,to_hour,weekdays,quiet_days,per_hour,test_share,test_hours,about,offset_n,offset_unit,offset_side,at_hour,yearly,past_limit,topic_id,coupon_id,best_hour,again_days,again_of,$2 FROM outreach WHERE id=$1 RETURNING id`, o.ID, id.User).Scan(&n)
+			return tx.QueryRow(r.Context(), copyCampaign, o.ID, id.User).Scan(&n)
 		})
 		return M{"id": n}, err
 	})

@@ -322,6 +322,21 @@ Some mail programs open every email by themselves, so "opened" is always a littl
 
 The next twelve months are an estimate: average order × orders a year at the pace so far, only for customers who come back and are not late.
 
+### Marketing plans, profit and approval
+| What | Where |
+|---|---|
+| One plan over all ways: email, SMS, robo calls, WhatsApp, series, ads, posts, links, forms, coupons and names in the address (`utm_campaign`), with a goal, a budget, dates and a responsible person | Marketing plans |
+| Costs count by themselves: ads from Meta, WhatsApp by the prices of Meta, texts, calls and emails by your prices. Everything else is written down and can be spread over days | Marketing costs |
+| At 80% and 100% of the budget the responsible person is told. If you want, campaigns, broadcasts and Meta ads of the plan are paused by themselves | Marketing plans |
+| Who gets the credit for a sale: the last, the first, all the same, or the first and last most. You also choose the number of days, and what is left of a sale after the goods are paid | Marketing plans, How sales are counted |
+| A copy of a plan has new dates, its costs and drafts of its messages | Marketing plan |
+| Everything that goes out in one month, with plans as bars and your sales days. What still waits can be dragged to another day | Marketing calendar, Sales days |
+| Somebody has to say yes first: for campaigns, broadcasts and posts, from a number of people on, and always by a second person if you want. A change after the approval needs a new one | Approvals |
+| Some people get nothing, for one campaign or for all marketing. The page compares who bought, and says so when there are too few people to be sure | Comparison groups |
+| What each campaign, ad, post and link costs and brings, the way of customers to the order, the time until it, and what a new customer costs | What marketing brings |
+
+Events for other systems: `plan.budget`, `marketing.check`. The right to approve is part of each role.
+
 ## CRM structure
 | Feature | State |
 |---|---|

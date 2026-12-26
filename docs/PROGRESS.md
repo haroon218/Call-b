@@ -126,7 +126,7 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 - [x] 75 Shop journeys and coupons: own codes made in the shop, back in stock, cheaper, looked but not bought, ready examples
 - [x] 76 Better emails: products, columns, parts for some, designs, AI, check, best hour, once more, where people clicked
 - [x] 77 Points and value of customers: rules that fade, reasons, hot and warm, seven customer groups, second orders, report
-- [ ] 78 Marketing plan: budget, profit, calendar, approval, comparison group
+- [x] 78 Marketing plan: budget that can stop messages and ads, costs, profit, four ways to share the credit, calendar, approval, people left out to compare, report
 - [ ] 79 Surveys, reviews and mentions
 - [ ] 80 Loyalty and referrals
 - [ ] 81 Google, TikTok, LinkedIn and others

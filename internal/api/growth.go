@@ -40,12 +40,12 @@ func growthResources() {
 			return err
 		}})
 	define(&Resource{Name: "wa_broadcasts", Module: "meta", Label: "Broadcasts", One: "broadcast", Table: "wa_broadcasts", View: "meta.edit", Edit: "meta.edit", Search: []string{"name"}, Empty: "Send an approved template to many contacts at once.",
-		Extra: fmt.Sprintf(recipientStats, "broadcast_id") + `,t.test_until,t.winner,t.started_at,(SELECT json_object_agg(variant,y) FROM (SELECT variant,count(*) FILTER (WHERE status NOT IN ('pending','failed','skipped')) AS sent,count(*) FILTER (WHERE status IN ('read','replied')) AS read,count(clicked_at) AS clicked,count(*) FILTER (WHERE status='replied') AS replied FROM wa_recipients x WHERE x.broadcast_id=t.id AND variant<>'' GROUP BY 1) y) AS variants`,
+		Extra: fmt.Sprintf(recipientStats, "broadcast_id") + `,t.test_until,t.winner,t.started_at,(SELECT json_build_object('id',c.id,'state',c.state,'answer',c.answer,'at',coalesce(c.at,c.asked_at),'by',(SELECT name FROM users u WHERE u.id=coalesce(c.by_id,c.asked_by))) FROM mkt_checks c WHERE c.kind='broadcast' AND c.ref=t.id ORDER BY c.id DESC LIMIT 1) AS approval,(SELECT p.plan_id FROM mkt_parts p WHERE p.kind='broadcast' AND p.ref=t.id::text) AS plan_id,(SELECT p.name FROM mkt_parts y JOIN mkt_plans p ON p.id=y.plan_id WHERE y.kind='broadcast' AND y.ref=t.id::text) AS plan_name,(SELECT count(*) FROM mkt_held h WHERE h.kind='broadcast' AND h.ref=t.id) AS held,(SELECT json_object_agg(variant,y) FROM (SELECT variant,count(*) FILTER (WHERE status NOT IN ('pending','failed','skipped')) AS sent,count(*) FILTER (WHERE status IN ('read','replied')) AS read,count(clicked_at) AS clicked,count(*) FILTER (WHERE status='replied') AS replied FROM wa_recipients x WHERE x.broadcast_id=t.id AND variant<>'' GROUP BY 1) y) AS variants`,
 		Fields: []Field{f("name", "Name", "text").R().L(), f("account_id", "WhatsApp account", "ref").To("meta_accounts").R().O().L(), f("template_id", "Template", "ref").To("wa_templates").R().L(), f("variables", "Values", "json").D([]any{}).H("One for each {{number}}. You can use {{name}}, {{phone}}, {{city}} or {{organization}}."),
 			f("segment_id", "Customer group", "ref").To("segments"), f("send_at", "Send at", "ts"), f("from_hour", "Send from", "int").D(0).B(0, 23), f("to_hour", "Send until", "int").D(24).B(0, 24), f("quiet_days", "Leave out people who got an offer in the last days", "int").D(0).B(0, 90),
-			f("template_b_id", "Second template", "ref").To("wa_templates"), f("variables_b", "Values of the second template", "json").D([]any{}), f("test_share", "Test with (%)", "int").D(20).B(1, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("test_by", "The winner has more", "enum").E("read", "clicked", "replied").D("read"),
+			f("template_b_id", "Second template", "ref").To("wa_templates"), f("variables_b", "Values of the second template", "json").D([]any{}), f("hold_share", "Leave out, to compare (%)", "int").D(0).B(0, 50), f("test_share", "Test with (%)", "int").D(20).B(1, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("test_by", "The winner has more", "enum").E("read", "clicked", "replied").D("read"),
 			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("status", "Status", "enum").E("draft", "scheduled", "sending", "paused", "finished").RO().L(), f("created_at", "Created", "ts").RO().L()},
-		Before: broadcastRules})
+		Before: broadcastRules, After: func(h *hook) error { return h.stillFine("broadcast", "wa_broadcasts", "'scheduled','sending'") }})
 	define(&Resource{Name: "wa_recipients", Module: "meta", Label: "Recipients", One: "recipient", Table: "wa_recipients", View: "meta.edit", Edit: "meta.edit", NoCreate: true, Search: []string{"name", "phone"}, Order: "t.id", Empty: "Add recipients from your contacts.",
 		Fields: []Field{f("broadcast_id", "Broadcast", "ref").To("wa_broadcasts").RO(), f("sequence_id", "Series", "ref").To("sequences").RO(), f("name", "Name", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("status", "Status", "enum").E("pending", "sent", "delivered", "read", "replied", "failed", "skipped").RO().L(), f("clicked_at", "Opened the link", "ts").RO().L(), f("error", "Problem", "text").RO().L()}})
 	define(&Resource{Name: "sequences", Module: "meta|outreach", Label: "Message series", One: "message series", Table: "sequences", View: "meta.edit|outreach.edit", Edit: "meta.edit|outreach.edit", Search: []string{"name"}, Order: "t.name", Empty: "Messages that follow each other by themselves, for example after a first order.",
@@ -441,6 +441,16 @@ func fillFrom(ctx context.Context, tx pgx.Tx, company, broadcast int64, g segmen
 	if err != nil {
 		return 0, err
 	}
+	var hold int
+	if err = tx.QueryRow(ctx, "SELECT hold_share FROM wa_broadcasts WHERE id=$1", broadcast).Scan(&hold); err != nil {
+		return 0, err
+	}
+	if hold > 0 { // some get nothing, to compare
+		if _, err = tx.Exec(ctx, "INSERT INTO mkt_held(company_id,kind,ref,contact_id) SELECT $1::bigint,'broadcast',$2::bigint,k.id FROM contacts k WHERE k.company_id=$1 AND "+reachable+wantsCast("$2")+" AND "+where+" AND in_share(k.id,'broadcast'||$2::bigint,"+strconv.Itoa(hold)+") AND NOT EXISTS (SELECT 1 FROM wa_recipients r WHERE r.broadcast_id=$2 AND r.contact_id=k.id) ON CONFLICT DO NOTHING", append([]any{company, broadcast}, args...)...); err != nil {
+			return 0, err
+		}
+		where += " AND NOT EXISTS (SELECT 1 FROM mkt_held h WHERE h.kind='broadcast' AND h.ref=$2 AND h.contact_id=k.id)"
+	}
 	tag, err := tx.Exec(ctx, "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT DISTINCT ON (k.phone_norm) $1::bigint,$2::bigint,k.phone_norm,k.id,k.name FROM contacts k WHERE k.company_id=$1 AND "+reachable+wantsCast("$2")+" AND "+where+" ORDER BY k.phone_norm,k.id ON CONFLICT DO NOTHING", append([]any{company, broadcast}, args...)...)
 	return tag.RowsAffected(), err
 }
@@ -526,43 +536,53 @@ func (s *Server) broadcastAgain(r *http.Request, id *Ident) (any, error) {
 	return M{"id": made, "people": people}, err
 }
 
+// castBegin sends a broadcast at its time or at once.
+func (s *Server) castBegin(ctx context.Context, tx pgx.Tx, company, n int64) error {
+	var st, tplA, tplB string
+	var same bool
+	var at *time.Time
+	if err := tx.QueryRow(ctx, "SELECT b.status,t.status,coalesce(u.status,'APPROVED'),t.account_id=b.account_id,b.send_at FROM wa_broadcasts b JOIN wa_templates t ON t.id=b.template_id LEFT JOIN wa_templates u ON u.id=b.template_b_id WHERE b.id=$1", n).Scan(&st, &tplA, &tplB, &same, &at); err != nil {
+		return err
+	}
+	switch {
+	case st == "sending" || st == "finished":
+		return conflict("This broadcast was sent already.")
+	case tplA != "APPROVED" || tplB != "APPROVED":
+		return conflict("Meta has not approved this template yet.")
+	case !same:
+		return conflict("The template belongs to another WhatsApp account.")
+	}
+	if err := fillGroup(ctx, tx, company, n); err != nil {
+		return err
+	}
+	var waiting int
+	if tx.QueryRow(ctx, "SELECT count(*) FROM wa_recipients WHERE broadcast_id=$1 AND status='pending'", n).Scan(&waiting); waiting == 0 {
+		return conflict("Add recipients first.")
+	}
+	st = "sending"
+	if at != nil && at.After(time.Now()) {
+		st = "scheduled"
+	}
+	_, err := tx.Exec(ctx, "UPDATE wa_broadcasts SET status=$2,started_at=CASE WHEN $2='sending' THEN coalesce(started_at,now()) ELSE started_at END WHERE id=$1", n, st)
+	return err
+}
+
 func (s *Server) broadcastAct(r *http.Request, id *Ident) (any, error) {
 	n, err := pathID(r, "id")
 	if err != nil {
 		return nil, err
 	}
 	act := r.PathValue("act")
+	if act == "send" {
+		if wait, err := s.askFirst(r, id, "broadcast", n); err != nil || wait {
+			return M{"waiting": wait}, err
+		}
+	}
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		switch act {
 		case "send":
-			var st, tplA, tplB string
-			var same bool
-			var at *time.Time
-			if err := tx.QueryRow(ctx, "SELECT b.status,t.status,coalesce(u.status,'APPROVED'),t.account_id=b.account_id,b.send_at FROM wa_broadcasts b JOIN wa_templates t ON t.id=b.template_id LEFT JOIN wa_templates u ON u.id=b.template_b_id WHERE b.id=$1", n).Scan(&st, &tplA, &tplB, &same, &at); err != nil {
-				return err
-			}
-			switch {
-			case st == "sending" || st == "finished":
-				return conflict("This broadcast was sent already.")
-			case tplA != "APPROVED" || tplB != "APPROVED":
-				return conflict("Meta has not approved this template yet.")
-			case !same:
-				return conflict("The template belongs to another WhatsApp account.")
-			}
-			if err := fillGroup(ctx, tx, id.Company, n); err != nil {
-				return err
-			}
-			var waiting int
-			if tx.QueryRow(ctx, "SELECT count(*) FROM wa_recipients WHERE broadcast_id=$1 AND status='pending'", n).Scan(&waiting); waiting == 0 {
-				return conflict("Add recipients first.")
-			}
-			st = "sending"
-			if at != nil && at.After(time.Now()) {
-				st = "scheduled"
-			}
-			_, err := tx.Exec(ctx, "UPDATE wa_broadcasts SET status=$2,started_at=CASE WHEN $2='sending' THEN coalesce(started_at,now()) ELSE started_at END WHERE id=$1", n, st)
-			return err
+			return s.castBegin(ctx, tx, id.Company, n)
 		case "pause":
 			_, err := tx.Exec(ctx, "UPDATE wa_broadcasts SET status='paused' WHERE id=$1 AND status IN ('sending','scheduled')", n)
 			return err
@@ -1202,12 +1222,12 @@ func (s *Server) sequenceText(ctx context.Context, q *sequence, contact int64, t
 
 // ── what brought sales ──
 
-// Each sale counts for the last message, link or ad that reached the person in the 7 days before it.
+// Each sale counts for the last message, link or ad that reached the person in the days before it that the company set.
 const salesFrom = `sales AS (SELECT y.*,t.kind,t.ref FROM ` + salesSQL + ` y LEFT JOIN LATERAL (
-	SELECT kind,ref FROM (SELECT CASE WHEN broadcast_id IS NULL THEN 'series' ELSE 'broadcast' END AS kind,coalesce(broadcast_id,sequence_id)::text AS ref,sent_at AS at FROM wa_recipients r WHERE r.contact_id=y.contact_id AND sent_at<=y.at AND sent_at>y.at-interval '7 days'
-		UNION ALL SELECT 'campaign',outreach_id::text,sent_at FROM outreach_people r WHERE r.contact_id=y.contact_id AND status IN ('sent','delivered','answered') AND sent_at<=y.at AND sent_at>y.at-interval '7 days'
-		UNION ALL SELECT 'link',link_id::text,link_at FROM conversations v WHERE v.contact_id=y.contact_id AND link_id IS NOT NULL AND link_at<=y.at AND link_at>y.at-interval '7 days'
-		UNION ALL SELECT 'ad',coalesce(nullif(context->'ad'->>'source_id',''),'?'),ad_at FROM conversations v WHERE v.contact_id=y.contact_id AND ad_at<=y.at AND ad_at>y.at-interval '7 days') z ORDER BY at DESC LIMIT 1) t ON true WHERE y.at>=$1 AND y.at<$2)`
+	SELECT kind,ref FROM (SELECT CASE WHEN broadcast_id IS NULL THEN 'series' ELSE 'broadcast' END AS kind,coalesce(broadcast_id,sequence_id)::text AS ref,sent_at AS at FROM wa_recipients r WHERE r.contact_id=y.contact_id AND sent_at<=y.at AND sent_at>y.at-(SELECT credit_days())
+		UNION ALL SELECT 'campaign',outreach_id::text,sent_at FROM outreach_people r WHERE r.contact_id=y.contact_id AND status IN ('sent','delivered','answered') AND sent_at<=y.at AND sent_at>y.at-(SELECT credit_days())
+		UNION ALL SELECT 'link',link_id::text,link_at FROM conversations v WHERE v.contact_id=y.contact_id AND link_id IS NOT NULL AND link_at<=y.at AND link_at>y.at-(SELECT credit_days())
+		UNION ALL SELECT 'ad',coalesce(nullif(context->'ad'->>'source_id',''),'?'),ad_at FROM conversations v WHERE v.contact_id=y.contact_id AND ad_at<=y.at AND ad_at>y.at-(SELECT credit_days())) z ORDER BY at DESC LIMIT 1) t ON true WHERE y.at>=$1 AND y.at<$2)`
 
 // money adds amounts in the currency of the company.
 func money(where string) string {

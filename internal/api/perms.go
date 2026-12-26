@@ -61,7 +61,7 @@ var Catalog = []Module{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"},
 		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"},
 		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
-	{"outreach", "Email, SMS and robo calls", "Campaigns, reminders and landing pages, with its own lines.", []Perm{{Key: "outreach.view", Label: "See campaigns by email, SMS and robo call"}, {Key: "outreach.edit", Label: "Send campaigns, set up SMS services and landing pages"}}},
+	{"outreach", "Email, SMS and robo calls", "Campaigns, reminders and landing pages, with its own lines.", []Perm{{Key: "outreach.view", Label: "See campaigns by email, SMS and robo call"}, {Key: "outreach.edit", Label: "Send campaigns, set up SMS services and landing pages"}, {Key: "marketing.approve", Label: "Approve campaigns, broadcasts and posts"}}},
 	{"ai", "AI assistant", "Answers customers from your knowledge base: in Meta channels, on the phone and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}, {Key: "aicalls.view", Label: "See and read the calls of the AI"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "reports.build", Label: "Build reports and dashboards"}, {Key: "reports.mail", Label: "Send reports by email"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
@@ -70,7 +70,7 @@ var Catalog = []Module{
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
-	"contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
+	"marketing.approve": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": "meta|" + phoneMod, "inbox.reply": "meta|" + phoneMod, "meta.edit": "meta|" + phoneMod, // an AI on the phone sells with the same services and shops
 	"payments.view": "meta|crm|robocall", "payments.check": "meta|crm|robocall", "payments.edit": "meta|crm|robocall",
@@ -214,6 +214,12 @@ var Menu = []MenuItem{
 	{"r-whatsapp", "WhatsApp report", "chart", "/reports/whatsapp", "Messages", "Reports", "meta", "reports.view"},
 	{"r-wa-calls", "WhatsApp call report", "chart", "/reports/whatsapp-calls", "Messages", "Reports", "meta+calls", "reports.view"},
 
+	{"marketing-plans", "Marketing plans", "target", "/marketing-plans", "Marketing", "Plan", mktMod, mktView},
+	{"marketing-calendar", "Marketing calendar", "calendar", "/marketing-calendar", "Marketing", "Plan", mktMod, mktView},
+	{"approvals", "Approvals", "check", "/approvals", "Marketing", "Plan", mktMod, mktView + "|marketing.approve"},
+	{"marketing-costs", "Marketing costs", "coins", "/marketing-costs", "Marketing", "Plan", mktMod, mktView},
+	{"comparisons", "Comparison groups", "split", "/comparison-groups", "Marketing", "Plan", mktMod, mktView},
+	{"marketing-days", "Sales days", "star", "/marketing-days", "Marketing", "Plan", mktMod, mktView},
 	{"email-campaigns", "Email campaigns", "mail", "/email-campaigns", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"email-designs", "Email designs", "image", "/email-designs", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"sms-campaigns", "SMS campaigns", "chat", "/sms-campaigns", "Marketing", "Campaigns", smsMod, "outreach.view"},
@@ -251,6 +257,7 @@ var Menu = []MenuItem{
 	{"audiences", "Audiences", "users", "/audiences", "Marketing", "Ads", "meta", "ads.view"},
 	{"ad-rules", "Ad rules", "bolt", "/ad-rules", "Marketing", "Ads", "meta", "ads.view"},
 	{"ad-results", "Results for Meta", "send", "/ad-results", "Marketing", "Ads", "meta", "ads.view"},
+	{"r-credit", "What marketing brings", "chart", "/reports/credit", "Marketing", "Reports", mktMod, "reports.view"},
 	{"r-website", "Website report", "chart", "/reports/website", "Marketing", "Reports", smsMod, "reports.view"},
 	{"r-customer-value", "Customer value report", "chart", "/reports/customer-value", "Marketing", "Reports", pointMod + "|robocall", "reports.view"},
 	{"r-email", "Email report", "chart", "/reports/email", "Marketing", "Reports", smsMod, "reports.view"},
