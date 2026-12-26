@@ -118,6 +118,21 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 - [x] 69 Own record types (fields, steps, board, rights, links, sums, reports, API) and automations with branches, waiting, dates, schedules, buttons and web addresses, a test without changes and a log
 - [x] 70 Final check
 
+Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETING.md))
+- [ ] 71 Safe sending: domain check, signature, emails that came back, blocked addresses, a limit for each person, people who never open
+- [ ] 72 Consent: topics, a page for the choice, confirming the address, a record of every yes and no
+- [ ] 73 Website visitors: pages, products, carts, where they came from
+- [ ] 74 Pop-ups, bars and slide-ins
+- [ ] 75 Shop journeys and coupons
+- [ ] 76 Better emails
+- [ ] 77 Points and value of customers
+- [ ] 78 Marketing plan: budget, profit, calendar, approval, comparison group
+- [ ] 79 Surveys, reviews and mentions
+- [ ] 80 Loyalty and referrals
+- [ ] 81 Google, TikTok, LinkedIn and others
+- [ ] 82 Web push, events, tests of landing pages
+- [ ] 83 Final check of round 9
+
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
