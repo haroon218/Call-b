@@ -267,6 +267,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 				if err := seedChats(ctx, tx, co, wa, users[1:], cs, names, ins, run); err != nil {
 					return err
 				}
+				if ferr == nil {
+					seedMails(run, ins, co, users[0])
+				}
 			}
 		}
 		return ferr

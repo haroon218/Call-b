@@ -212,6 +212,7 @@ var Menu = []MenuItem{
 	{"r-wa-calls", "WhatsApp call report", "chart", "/reports/whatsapp-calls", "Messages", "Reports", "meta+calls", "reports.view"},
 
 	{"email-campaigns", "Email campaigns", "mail", "/email-campaigns", "Marketing", "Campaigns", smsMod, "outreach.view"},
+	{"email-designs", "Email designs", "image", "/email-designs", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"sms-campaigns", "SMS campaigns", "chat", "/sms-campaigns", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"robo-calls", "Robo calls", "phone", "/robo-calls", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"reminders", "Reminders", "bell", "/reminders", "Marketing", "Campaigns", smsMod, "outreach.view"},

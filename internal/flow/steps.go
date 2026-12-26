@@ -69,7 +69,7 @@ func masked(note string, vars map[string]string) string {
 	return note
 }
 
-var fillRe = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.]+)\s*(?:\|\s*([a-z]+)\s*)?\}\}`)
+var fillRe = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.]+)\s*(?:\|\s*(?:or\s+([^{}|]*[^{}|\s])|([a-z]+))\s*)?\}\}`)
 
 // Forms are the ways to say a value: {{order | digits}}.
 var Forms = []string{"digits", "money", "date", "time", "first", "upper"}
@@ -78,7 +78,10 @@ var Forms = []string{"digits", "money", "date", "time", "first", "upper"}
 func Fill(s string, vars map[string]string) string {
 	return fillRe.ReplaceAllStringFunc(s, func(m string) string {
 		p := fillRe.FindStringSubmatch(m)
-		return form(vars[p[1]], p[2])
+		if v := vars[p[1]]; p[2] != "" && strings.TrimSpace(v) == "" { // {{first_name | or friend}}
+			return p[2]
+		}
+		return form(vars[p[1]], p[3])
 	})
 }
 

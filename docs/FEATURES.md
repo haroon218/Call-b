@@ -291,6 +291,23 @@ Tests: `tests/popups.py`, and `tests/popups.cjs` in call-f.
 
 A list of used codes is read from Shopify and WooCommerce every 30 minutes; orders over the shop's webhook count at once. Tests: `tests/coupons.py`, and `tests/coupons.cjs` in call-f.
 
+### Better emails
+
+| Part | What it does |
+|---|---|
+| Parts of an email | Heading, text, button, picture (address or file, with a link), products, two or three columns, coupon, links, line. Each part can stand in the middle, in a coloured box, and be shown only to a customer group or to everybody but one |
+| Products | Chosen ones, favourites, the newest, cheaper than before, what this person looked at, what is similar to it, or what is in their cart. Price and stock are looked up when each email goes out; sold out products and those that the person bought are left out, and no product comes twice |
+| Look and designs | Colours, logo and letters for each email. Eight emails to start from, and own designs under Marketing → Campaigns → Email designs |
+| Values | `{{first_name \| or there}}` gives another word when a value is empty |
+| AI | Writes the email or text from your facts in a tone and language, gives ideas for the subject, and makes one text shorter, friendlier, more formal, correct or translated. Counts against the limit of the company |
+| Check | Addresses that do not answer, values that nobody has, capitals, long subjects, pictures without a description, size, missing coupon or mail server. It runs again before the email goes out |
+| Preview | As a phone or a computer, and as any contact sees it |
+| Best hour | Each person gets it in the hour in which they usually open, click or visit, within the sending hours of the campaign |
+| Once more | To those who did not open it, some days later by itself or as a draft by hand, with another subject |
+| Where people clicked | The email with the share of people on each button, picture and product. The same address in two places counts for each place. "Show it in the browser" is in every email |
+
+Some mail programs open every email by themselves, so "opened" is always a little too high. Tests: `tests/mails.py`, and `tests/mails.cjs` in call-f.
+
 ## CRM structure
 | Feature | State |
 |---|---|

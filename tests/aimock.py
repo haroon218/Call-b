@@ -160,7 +160,12 @@ def think(b):
     if "search_knowledge" not in turn: return use("search_knowledge", query=ask[:200])
     if "note_open_question" not in turn: return use("note_open_question", question=txt[-1][:200].rstrip("?") + "?")
     return say("I am sorry, I do not know that. Shall I ask a colleague?")
+def letter(s, t):
+    """An email of a campaign: one part of each kind that is allowed."""
+    say = {"heading": "Warm light for long evenings", "text": "Hello {{first_name}},\n\nwe have something new: " + t.strip()[:160] + "\n\nCome and see it, or order it today.", "button": "See the new lamps", "coupon": "Your code for this week", "products": "See it"}
+    return {"subject": "New light for your home", "second_subject": "{{first_name}}, these lamps are new", "preview": "Three lamps that make evenings longer", "parts": [{"type": k, "text": say[k]} for k in ("heading", "text", "coupon", "products", "button") if k in s["properties"]["parts"]["items"]["properties"]["type"]["enum"]]}
 def shape(s, t):
+    if "second_subject" in s.get("properties", {}): return letter(s, t)
     if s.get("enum"): return s["enum"][0]
     k = s.get("type")
     if k == "object": return {n: shape(x, t) if n not in ("text",) else "Fresh news: " + t.strip()[:120] for n, x in s["properties"].items()}

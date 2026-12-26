@@ -124,7 +124,7 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 - [x] 73 Website visitors: pages, products, carts, where they came from
 - [x] 74 Pop-ups, bars and slide-ins with rules, forms, codes, countdown, free delivery and two versions
 - [x] 75 Shop journeys and coupons: own codes made in the shop, back in stock, cheaper, looked but not bought, ready examples
-- [ ] 76 Better emails
+- [x] 76 Better emails: products, columns, parts for some, designs, AI, check, best hour, once more, where people clicked
 - [ ] 77 Points and value of customers
 - [ ] 78 Marketing plan: budget, profit, calendar, approval, comparison group
 - [ ] 79 Surveys, reviews and mentions
