@@ -44,14 +44,14 @@ func growthResources() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("account_id", "WhatsApp account", "ref").To("meta_accounts").R().O().L(), f("template_id", "Template", "ref").To("wa_templates").R().L(), f("variables", "Values", "json").D([]any{}).H("One for each {{number}}. You can use {{name}}, {{phone}}, {{city}} or {{organization}}."),
 			f("segment_id", "Customer group", "ref").To("segments"), f("send_at", "Send at", "ts"), f("from_hour", "Send from", "int").D(0).B(0, 23), f("to_hour", "Send until", "int").D(24).B(0, 24), f("quiet_days", "Leave out people who got an offer in the last days", "int").D(0).B(0, 90),
 			f("template_b_id", "Second template", "ref").To("wa_templates"), f("variables_b", "Values of the second template", "json").D([]any{}), f("test_share", "Test with (%)", "int").D(20).B(1, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("test_by", "The winner has more", "enum").E("read", "clicked", "replied").D("read"),
-			f("status", "Status", "enum").E("draft", "scheduled", "sending", "paused", "finished").RO().L(), f("created_at", "Created", "ts").RO().L()},
+			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("status", "Status", "enum").E("draft", "scheduled", "sending", "paused", "finished").RO().L(), f("created_at", "Created", "ts").RO().L()},
 		Before: broadcastRules})
 	define(&Resource{Name: "wa_recipients", Module: "meta", Label: "Recipients", One: "recipient", Table: "wa_recipients", View: "meta.edit", Edit: "meta.edit", NoCreate: true, Search: []string{"name", "phone"}, Order: "t.id", Empty: "Add recipients from your contacts.",
 		Fields: []Field{f("broadcast_id", "Broadcast", "ref").To("wa_broadcasts").RO(), f("sequence_id", "Series", "ref").To("sequences").RO(), f("name", "Name", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("status", "Status", "enum").E("pending", "sent", "delivered", "read", "replied", "failed", "skipped").RO().L(), f("clicked_at", "Opened the link", "ts").RO().L(), f("error", "Problem", "text").RO().L()}})
 	define(&Resource{Name: "sequences", Module: "meta|outreach", Label: "Message series", One: "message series", Table: "sequences", View: "meta.edit|outreach.edit", Edit: "meta.edit|outreach.edit", Search: []string{"name"}, Order: "t.name", Empty: "Messages that follow each other by themselves, for example after a first order.",
 		Extra: fmt.Sprintf(recipientStats, "sequence_id") + `,(SELECT json_build_object('active',count(*) FILTER (WHERE status='active'),'done',count(*) FILTER (WHERE status='done'),'stopped',count(*) FILTER (WHERE status='stopped')) FROM sequence_people p WHERE p.sequence_id=t.id) AS people`,
 		Fields: []Field{f("name", "Name", "text").R().L(), f("account_id", "WhatsApp number", "ref").To("meta_accounts").L(), f("enabled", "On", "bool").D(false).L(), f("start_on", "Starts", "enum").E("hand", "event", "group").D("hand").L(), f("event", "Event", "text"), f("conditions", "Only if", "json").D([]any{}), f("segment_id", "Customer group", "ref").To("segments"),
-			f("stop_on_reply", "Stop when they answer", "bool").D(true), f("stop_on_order", "Stop when they order", "bool").D(true), f("again_days", "Same person again after days", "int").D(0).B(0, 3650), f("from_hour", "Send from", "int").D(9).B(0, 23), f("to_hour", "Send until", "int").D(21).B(0, 24), f("steps", "Steps", "json").D([]any{}), f("created_at", "Created", "ts").RO()},
+			f("stop_on_reply", "Stop when they answer", "bool").D(true), f("stop_on_order", "Stop when they order", "bool").D(true), f("again_days", "Same person again after days", "int").D(0).B(0, 3650), f("from_hour", "Send from", "int").D(9).B(0, 23), f("to_hour", "Send until", "int").D(21).B(0, 24), f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic leave the series."), f("steps", "Steps", "json").D([]any{}), f("created_at", "Created", "ts").RO()},
 		Before: sequenceRules})
 	define(&Resource{Name: "sequence_people", Module: "meta|outreach", Label: "People in series", One: "person", Table: "sequence_people", View: "meta.edit|outreach.edit", Edit: "meta.edit|outreach.edit", NoCreate: true, NoDelete: true, Order: "t.id DESC", Empty: "Nobody is in this series yet.",
 		Fields: []Field{f("sequence_id", "Series", "ref").To("sequences").RO(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("status", "Status", "enum").E("active", "done", "stopped").RO().L(), f("step", "Next step", "int").RO(), f("next_at", "Next", "ts").RO().L(), f("why", "Why it ended", "text").RO().L(), f("started_at", "Started", "ts").RO().L()}})
@@ -82,7 +82,7 @@ type segRule struct {
 const (
 	// Every sale we know of: orders sent in chats, orders of the shops, and won deals.
 	salesSQL = `(SELECT company_id,contact_id,created_at AS at,amount,currency FROM chat_orders WHERE status<>'cancelled' AND kind='order' UNION ALL SELECT company_id,contact_id,created_at,amount,currency FROM orders WHERE kind='order' AND status<>'cancelled'
-		UNION ALL SELECT d.company_id,d.contact_id,coalesce(d.closed_at,d.created_at),d.amount,d.currency FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.kind='won')`
+		UNION ALL SELECT d.company_id,d.contact_id,coalesce(d.closed_at,d.created_at),d.amount,d.currency FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.kind='won' UNION ALL SELECT company_id,contact_id,at,amount,currency FROM site_sales WHERE order_id IS NULL)`
 	recipientHas = "EXISTS (SELECT 1 FROM wa_recipients x WHERE x.contact_id=k.id AND x.broadcast_id=%s AND %s)"
 )
 
@@ -144,12 +144,41 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			sql = map[string]string{"created": "k.created_at>" + since, "wrote": "EXISTS (SELECT 1 FROM conversations v WHERE v.contact_id=k.id AND v.last_inbound_at>" + since + ")",
 				"ordered": "EXISTS (SELECT 1 FROM " + salesSQL + " y WHERE y.contact_id=k.id AND y.at>" + since + ")", "called": "EXISTS (SELECT 1 FROM calls c WHERE c.contact_id=k.id AND c.started_at>" + since + ")"}[r.Field]
 			not = r.Op == "before"
+		case "got_mail", "opened_mail", "clicked_mail":
+			var n string
+			if n, ok = whole(); !ok {
+				break
+			}
+			sql = "EXISTS (SELECT 1 FROM outreach_people x JOIN outreach xo ON xo.id=x.outreach_id AND xo.channel='email' WHERE x.contact_id=k.id AND x.turn NOT LIKE 'test%' AND x." + map[string]string{"got_mail": "sent_at", "opened_mail": "opened_at", "clicked_mail": "clicked_at"}[r.Field] + ">now()-make_interval(days=>least(" + n + ",36500)::int))"
+			not = r.Op == "before"
 		case "channel":
 			ok = slices.Contains([]string{"whatsapp", "facebook", "instagram"}, text)
 			sql = "EXISTS (SELECT 1 FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.contact_id=k.id AND a.channel=" + add(text) + "::text)"
 		case "offers":
 			sql = map[string]string{"yes": "k.marketing_on_at IS NOT NULL", "off": "k.marketing_off_at IS NOT NULL", "open": "(k.marketing_on_at IS NULL AND k.marketing_off_at IS NULL)"}[text]
 			ok = sql != ""
+		case "said_yes":
+			sql = map[string]string{"email": "(k.email_on_at IS NOT NULL AND k.email_off_at IS NULL)", "sms": "(k.sms_on_at IS NOT NULL AND k.sms_off_at IS NULL)", "whatsapp": "(k.marketing_on_at IS NOT NULL AND k.marketing_off_at IS NULL)"}[text]
+			ok, not = sql != "", r.Op == "not"
+		case "topic":
+			var n string
+			if n, ok = whole(); ok {
+				sql = "EXISTS (SELECT 1 FROM topics t LEFT JOIN topic_choices tc ON tc.topic_id=t.id AND tc.contact_id=k.id WHERE t.id=" + n + " AND t.company_id=k.company_id AND coalesce(tc.yes,NOT t.chosen_only))"
+				not = r.Op == "not"
+			}
+		case "visited", "looked", "cart_left":
+			var n string
+			if n, ok = whole(); !ok {
+				break
+			}
+			since := ">now()-make_interval(days=>least(" + n + ",36500)::int)"
+			sql = map[string]string{"visited": "EXISTS (SELECT 1 FROM visitors x WHERE x.contact_id=k.id AND x.last_at" + since + ")", "looked": "EXISTS (SELECT 1 FROM site_events x JOIN visitors v ON v.id=x.visitor_id WHERE v.contact_id=k.id AND x.kind='product' AND x.at" + since + ")",
+				"cart_left": "EXISTS (SELECT 1 FROM carts x WHERE x.contact_id=k.id AND x.status='left' AND x.pieces>0 AND x.left_at" + since + ")"}[r.Field]
+			not = r.Op == "before"
+		case "saw_page", "saw_product":
+			ok, not = text != "", r.Op == "not"
+			p := add(text)
+			sql = "EXISTS (SELECT 1 FROM site_events x JOIN visitors v ON v.id=x.visitor_id WHERE v.contact_id=k.id AND x.kind=" + map[string]string{"saw_page": "'page' AND position(lower(" + p + "::text) IN lower(x.path))>0", "saw_product": "'product' AND position(lower(" + p + "::text) IN lower(x.name))>0"}[r.Field] + ")"
 		case "ad":
 			sql = "EXISTS (SELECT 1 FROM conversations v WHERE v.contact_id=k.id AND v.ad_at IS NOT NULL)"
 			not = text == "no"
@@ -368,7 +397,7 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 		if in.Phones != "" {
 			for _, p := range regexp.MustCompile(`[\n,;]+`).Split(in.Phones, 20000) {
 				if p = NormPhone(p, cc); len(p) >= 7 && len(p) <= 15 {
-					tag, err := tx.Exec(ctx, "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT $1,$2,$3,(SELECT id FROM contacts WHERE phone_norm=$3 LIMIT 1),coalesce((SELECT name FROM contacts WHERE phone_norm=$3 LIMIT 1),'') WHERE NOT EXISTS (SELECT 1 FROM dnc WHERE phone=$3) AND NOT EXISTS (SELECT 1 FROM contacts WHERE phone_norm=$3 AND marketing_off_at IS NOT NULL) ON CONFLICT DO NOTHING", id.Company, n, p)
+					tag, err := tx.Exec(ctx, "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT $1,$2,$3,(SELECT id FROM contacts WHERE phone_norm=$3 LIMIT 1),coalesce((SELECT name FROM contacts WHERE phone_norm=$3 LIMIT 1),'') WHERE NOT EXISTS (SELECT 1 FROM dnc WHERE phone=$3) AND NOT EXISTS (SELECT 1 FROM contacts WHERE phone_norm=$3 AND (marketing_off_at IS NOT NULL OR NOT wants(contacts,'whatsapp',(SELECT topic_id FROM wa_broadcasts WHERE id=$2)))) ON CONFLICT DO NOTHING", id.Company, n, p)
 					if err != nil {
 						return err
 					}
@@ -395,13 +424,18 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 	return M{"added": added}, err
 }
 
+// wantsCast looks at the choice of a contact k for the topic of a broadcast.
+func wantsCast(broadcast string) string {
+	return " AND wants(k,'whatsapp',(SELECT topic_id FROM wa_broadcasts WHERE id=" + broadcast + "))"
+}
+
 // fillFrom adds everyone of a group who may get offers.
 func fillFrom(ctx context.Context, tx pgx.Tx, company, broadcast int64, g segment) (int64, error) {
 	where, args, err := segmentWhere(g.Match, g.Rules, 3)
 	if err != nil {
 		return 0, err
 	}
-	tag, err := tx.Exec(ctx, "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT DISTINCT ON (k.phone_norm) $1::bigint,$2::bigint,k.phone_norm,k.id,k.name FROM contacts k WHERE k.company_id=$1 AND "+reachable+" AND "+where+" ORDER BY k.phone_norm,k.id ON CONFLICT DO NOTHING", append([]any{company, broadcast}, args...)...)
+	tag, err := tx.Exec(ctx, "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT DISTINCT ON (k.phone_norm) $1::bigint,$2::bigint,k.phone_norm,k.id,k.name FROM contacts k WHERE k.company_id=$1 AND "+reachable+wantsCast("$2")+" AND "+where+" ORDER BY k.phone_norm,k.id ON CONFLICT DO NOTHING", append([]any{company, broadcast}, args...)...)
 	return tag.RowsAffected(), err
 }
 
@@ -447,7 +481,7 @@ func (s *Server) broadcastEstimate(r *http.Request, id *Ident) (any, error) {
 		if cat != "marketing" {
 			quiet = 0
 		}
-		return tx.QueryRow(ctx, "WITH p AS (SELECT phone FROM wa_recipients WHERE broadcast_id=$1 AND status='pending' UNION SELECT k.phone_norm FROM contacts k WHERE "+reachable+" AND "+where+" AND NOT EXISTS (SELECT 1 FROM wa_recipients x WHERE x.broadcast_id=$1 AND x.phone=k.phone_norm)) SELECT count(*),count(*) FILTER (WHERE "+gotOffer("p.phone", "$1", "$2")+") FROM p", append([]any{n, quiet}, args...)...).Scan(&people, &soon)
+		return tx.QueryRow(ctx, "WITH p AS (SELECT phone FROM wa_recipients WHERE broadcast_id=$1 AND status='pending' UNION SELECT k.phone_norm FROM contacts k WHERE "+reachable+wantsCast("$1")+" AND "+where+" AND NOT EXISTS (SELECT 1 FROM wa_recipients x WHERE x.broadcast_id=$1 AND x.phone=k.phone_norm)) SELECT count(*),count(*) FILTER (WHERE "+gotOffer("p.phone", "$1", "$2")+") FROM p", append([]any{n, quiet}, args...)...).Scan(&people, &soon)
 	})
 	return M{"people": people, "left_out": soon, "category": cat, "rate": rate, "currency": cur, "cost": float64(people-soon) * rate}, err
 }
@@ -674,6 +708,8 @@ func (s *Server) cast(ctx context.Context, j castJob) {
 		pause("the WhatsApp account is switched off")
 		return
 	}
+	s.DB.Sys.Exec(ctx, "UPDATE wa_recipients r SET status='skipped',error='Got enough offers lately.' WHERE r.id = ANY(ARRAY(SELECT x.id FROM wa_recipients x WHERE x.broadcast_id=$1 AND x.status='pending' AND (x.retry_at IS NULL OR x.retry_at<=now()) AND ($2 OR x.variant<>'') ORDER BY x.id LIMIT 60)) AND r.contact_id IS NOT NULL AND NOT may_touch(r.company_id,r.contact_id)", j.ID, j.TemplateB == nil)
+	s.DB.Sys.Exec(ctx, "UPDATE wa_recipients r SET status='skipped',error='Does not want this now.' FROM contacts k,wa_broadcasts b WHERE k.id=r.contact_id AND b.id=r.broadcast_id AND b.id=$1 AND r.status='pending' AND (r.retry_at IS NULL OR r.retry_at<=now()) AND NOT wants(k,'whatsapp',b.topic_id)", j.ID)
 	rows, err := s.DB.Sys.Query(ctx, "SELECT r.id,r.phone,r.name,coalesce(k.email,''),coalesce(k.city,''),coalesce(k.organization,''),r.variant FROM wa_recipients r LEFT JOIN contacts k ON k.id=r.contact_id WHERE r.broadcast_id=$1 AND r.status='pending' AND (r.retry_at IS NULL OR r.retry_at<=now()) AND ($2 OR r.variant<>'') ORDER BY r.id LIMIT 60", j.ID, j.TemplateB == nil)
 	if err != nil {
 		return
@@ -872,8 +908,10 @@ func (s *Server) sequenceEvent(ctx context.Context, company, contact int64, even
 		stop(" AND q.stop_on_reply", "They answered")
 	case "chat.order", "order.confirmed", "deal.won":
 		stop(" AND q.stop_on_order", "They ordered")
-	case "contact.opted_out":
-		stop("", "They want no offers")
+	case "contact.opted_out": // the other ways go on when only one of them was closed
+		if ch := vars["channel"]; ch != "email" && ch != "sms" {
+			stop("", "They want no offers")
+		}
 	}
 	for _, q := range s.sequencesOf(ctx, " AND q.company_id=$1 AND q.start_on='event' AND q.event=$2", company, event) {
 		if !slices.ContainsFunc(q.Conds, func(c struct{ Field, Op, Value string }) bool { return !flow.Compare(vars[c.Field], c.Op, c.Value) }) {
@@ -1024,7 +1062,28 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		return
 	}
 	goes := true
-	if x.Only != "" {
+	if writes || x.Type == "robo_call" {
+		var may bool
+		if s.DB.Sys.QueryRow(ctx, "SELECT may_touch($1,$2)", q.Company, p.Contact).Scan(&may) == nil && !may { // enough offers for now: the series waits
+			later(6 * time.Hour)
+			return
+		}
+	}
+	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" {
+		var wants, topic, waits, off bool
+		if s.DB.Sys.QueryRow(ctx, "SELECT wants(k,$2,q.topic_id),wants(k,'',q.topic_id) OR coalesce(k.paused_until>now(),false),(coalesce(k.paused_until>now(),false) OR $2=ANY(k.unsure)) AND p.started_at>now()-interval '100 days',CASE $2 WHEN 'email' THEN k.email_off_at IS NOT NULL WHEN 'sms' THEN k.sms_off_at IS NOT NULL ELSE false END FROM sequence_people p JOIN sequences q ON q.id=p.sequence_id JOIN contacts k ON k.id=p.contact_id WHERE p.id=$1", p.ID, way).Scan(&wants, &topic, &waits, &off) == nil && (!wants || off) {
+			switch {
+			case topic && waits && !off: // a break, or the address is not confirmed yet
+				later(6 * time.Hour)
+				return
+			case !topic:
+				end("stopped", "They do not want this topic")
+				return
+			}
+			goes = false // this way is closed, the next step may use another one
+		}
+	}
+	if goes && x.Only != "" {
 		cond := map[string]string{"read": "read_at IS NOT NULL", "unread": "read_at IS NULL", "clicked": "clicked_at IS NOT NULL", "unclicked": "clicked_at IS NULL"}[x.Only]
 		goes = false
 		s.DB.Sys.QueryRow(ctx, "SELECT "+cond+" FROM wa_recipients WHERE sequence_id=$1 AND contact_id=$2 ORDER BY id DESC LIMIT 1", q.ID, p.Contact).Scan(&goes)
@@ -1065,6 +1124,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			end("stopped", fmt.Sprintf("Step %d: %s", p.Step+1, err))
 			return
 		}
+		s.touched(ctx, q.Company, contact, q.ID, x.Type)
 	}
 	if p.Step++; p.Step >= len(q.Steps) {
 		end("done", "")

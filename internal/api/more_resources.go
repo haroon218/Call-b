@@ -87,9 +87,16 @@ func moreResources() {
 	define(&Resource{Name: "targets", Label: "Targets", One: "target", Table: "targets", View: "", Edit: "settings.edit", Order: "t.id", Empty: "Set a goal for a person or the whole team.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("user_id", "Person", "ref").To("users").L().H("Empty: the whole team."), f("metric", "Measure", "enum").E("won_amount", "won_deals", "calls", "talk_minutes", "orders_confirmed").D("won_amount").L(), f("period", "Every", "enum").E("day", "week", "month").D("month").L(), f("goal", "Goal", "num").R().B(0.01, 1e12).L()}})
 	define(&Resource{Name: "web_forms", Label: "Web forms", One: "web form", Table: "web_forms", View: "contacts.view", Edit: "api.edit", Order: "t.name", Empty: "Put a form on your website. Each entry becomes a contact.",
-		Extra:  "t.public_id, t.submissions",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("fields", "Fields", "json").D([]any{"name", "phone", "email"}), f("tag", "Add tag", "text"), f("owner_id", "Owner", "ref").To("users").L(), f("campaign_id", "Call at once in", "ref").To("campaigns").L(), f("redirect_url", "Then open", "text"), f("enabled", "Enabled", "bool").D(true).L()},
-		Before: func(h *hook) error { return httpURL("redirect_url", h.str("redirect_url")) }})
+		Extra: "t.public_id, t.submissions",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("fields", "Fields", "json").D([]any{"name", "phone", "email"}), f("tag", "Add tag", "text"), f("owner_id", "Owner", "ref").To("users").L(), f("campaign_id", "Call at once in", "ref").To("campaigns").L(), f("redirect_url", "Then open", "text"),
+			f("ask", "Words next to a box for offers", "long").H("For example: Yes, send me offers by email. Empty: the form does not ask."), f("ask_ways", "The box counts for", "tags").D([]string{"email"}), f("topic_id", "Topic they choose with it", "ref").To("topics"), f("confirm", "Confirm the email address first", "bool").D(false).H("We send an email with a button. Campaigns start when it was pressed."), f("enabled", "Enabled", "bool").D(true).L()},
+		Before: func(h *hook) error {
+			var l []string
+			if json.Unmarshal([]byte(h.str("ask_ways")), &l); slices.ContainsFunc(l, func(w string) bool { return !slices.Contains(askWays, w) }) {
+				return badField("ask_ways", "Choose email, sms or whatsapp.")
+			}
+			return httpURL("redirect_url", h.str("redirect_url"))
+		}})
 	define(&Resource{Name: "automations", Label: "Automations", One: "automation", Table: "automations", View: "api.edit", Edit: "api.edit", Order: "t.name", Empty: "When something happens, do the next step by itself.",
 		Extra:  "t.runs, t.last_run_at, t.last_error",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("event", "When", "enum").E(slices.DeleteFunc(slices.Clone(WebhookEvents), func(e string) bool { return slices.Contains(loud, e) })...).R().L(), f("conditions", "Only if", "json").D([]any{}), f("actions", "Do", "json").D([]any{}), f("enabled", "Enabled", "bool").D(true).L()},

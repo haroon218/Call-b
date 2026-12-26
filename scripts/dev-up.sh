@@ -35,6 +35,8 @@ SIP_CA_FILE=$root/run/world/tls/ca.crt
 SIP_CERT_DIR=$root/run/tls
 WHATSAPP_SIP_HOST=wa.meta.test
 WHATSAPP_SIP_VIA=127.0.0.4
+# The stand-in for the DNS (tests/dnsmock.py), for the check of sending domains
+DNS_SERVER=127.0.0.1:9530
 ENV
 fi
 set -a; . run/dev.env; set +a

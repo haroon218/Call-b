@@ -187,10 +187,16 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if _, err := tx.Exec(ctx, "UPDATE sequence_people SET status='stopped',why='Two contacts were joined',ended_at=now() WHERE contact_id=$1 AND status='active'", in.Drop); err != nil {
 			return err
 		}
-		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs"} {
+		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO topic_choices(company_id,contact_id,topic_id,yes) SELECT company_id,$1,topic_id,yes FROM topic_choices WHERE contact_id=$2 ON CONFLICT(contact_id,topic_id) DO UPDATE SET yes=topic_choices.yes AND excluded.yes", in.Keep, in.Drop); err != nil {
+			return err
+		}
+		if err := sayWhy(ctx, tx, because{Source: "merge", User: itoa(id.User)}); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE crm_pairs p SET row_id=$1 WHERE p.entity='contacts' AND p.row_id=$2 AND NOT EXISTS (SELECT 1 FROM crm_pairs o WHERE o.link_id=p.link_id AND o.object=p.object AND o.row_id=$1)", in.Keep, in.Drop); err != nil {
 			return err
@@ -201,7 +207,7 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE contacts k SET email=coalesce(nullif(k.email,''),d.email), phone=coalesce(nullif(k.phone,''),d.phone), phone_norm=coalesce(nullif(k.phone_norm,''),d.phone_norm), organization=coalesce(nullif(k.organization,''),d.organization), city=coalesce(nullif(k.city,''),d.city), address=coalesce(nullif(k.address,''),d.address),
-			alt_phone=coalesce(nullif(k.alt_phone,''),nullif(d.phone,k.phone),''), score=greatest(k.score,d.score), marketing_off_at=coalesce(k.marketing_off_at,d.marketing_off_at), email_off_at=coalesce(k.email_off_at,d.email_off_at), sms_off_at=coalesce(k.sms_off_at,d.sms_off_at), custom=d.custom||k.custom, tags=ARRAY(SELECT DISTINCT unnest(k.tags||d.tags)) FROM contacts d WHERE k.id=$1 AND d.id=$2`, in.Keep, in.Drop); err != nil {
+			alt_phone=coalesce(nullif(k.alt_phone,''),nullif(d.phone,k.phone),''), score=greatest(k.score,d.score), marketing_off_at=coalesce(k.marketing_off_at,d.marketing_off_at), email_off_at=coalesce(k.email_off_at,d.email_off_at), sms_off_at=coalesce(k.sms_off_at,d.sms_off_at), email_on_at=CASE WHEN coalesce(k.email_off_at,d.email_off_at) IS NULL THEN coalesce(k.email_on_at,CASE WHEN lower(k.email) IN ('',lower(d.email)) THEN d.email_on_at END) END, sms_on_at=CASE WHEN coalesce(k.sms_off_at,d.sms_off_at) IS NULL THEN coalesce(k.sms_on_at,CASE WHEN k.phone_norm IN ('',d.phone_norm) THEN d.sms_on_at END) END, paused_until=greatest(k.paused_until,d.paused_until), custom=d.custom||k.custom, tags=ARRAY(SELECT DISTINCT unnest(k.tags||d.tags)) FROM contacts d WHERE k.id=$1 AND d.id=$2`, in.Keep, in.Drop); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM contacts WHERE id=$1", in.Drop)
@@ -220,6 +226,8 @@ type importReq struct {
 	Map  map[string]string `json:"map"` // field -> column header
 	Tag  string            `json:"tag"`
 	Also bool              `json:"contacts"` // campaign import: also create contacts
+	Yes  []string          `json:"agreed"`   // ways over which these people agreed to get offers
+	From string            `json:"agreed_from"`
 }
 
 func readCSV(text string, each func(get func(string) string, rest map[string]string) error) error {
@@ -266,6 +274,17 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	if in.Map["name"] == "" && in.Map["phone"] == "" {
 		return nil, badField("map", "Choose the column with the name or the phone number.")
 	}
+	yes := ""
+	for _, w := range in.Yes {
+		on, off := map[string]string{"email": "email_on_at", "sms": "sms_on_at", "whatsapp": "marketing_on_at"}[w], map[string]string{"email": "email_off_at", "sms": "sms_off_at", "whatsapp": "marketing_off_at"}[w]
+		if on == "" {
+			return nil, badField("agreed", "Choose email, sms or whatsapp.")
+		}
+		yes += "," + on + "=CASE WHEN " + off + " IS NULL THEN coalesce(" + on + ",now()) END" // who left before stays away
+	}
+	if in.From = strings.TrimSpace(in.From); yes != "" && in.From == "" {
+		return nil, badField("agreed_from", "Write where and when these people agreed.")
+	}
 	cc := s.countryOf(r.Context(), id.Company)
 	own, err := s.customFields(r.Context(), s.DB.Sys, id.Company)
 	if err != nil {
@@ -274,6 +293,9 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	added, updated, skipped := 0, 0, 0
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
+		if err := sayWhy(ctx, tx, because{Source: "import", Detail: cutRunes(in.From, 300), User: map[bool]string{false: itoa(id.User)}[id.Super]}); err != nil {
+			return err
+		}
 		return readCSV(in.CSV, func(get func(string) string, rest map[string]string) error {
 			v := map[string]string{}
 			used := map[string]bool{}
@@ -303,7 +325,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 				tags = append(tags, in.Tag)
 			}
 			if phone != "" {
-				tag, err := tx.Exec(ctx, `UPDATE contacts SET email=coalesce(nullif($2,''),email), organization=coalesce(nullif($3,''),organization), city=coalesce(nullif($4,''),city), address=coalesce(nullif($5,''),address), custom=custom||$6, tags=ARRAY(SELECT DISTINCT unnest(tags||$7::text[])), updated_at=now() WHERE id=(SELECT id FROM contacts WHERE phone_norm=$1 ORDER BY id LIMIT 1)`,
+				tag, err := tx.Exec(ctx, `UPDATE contacts SET email=coalesce(nullif($2,''),email), organization=coalesce(nullif($3,''),organization), city=coalesce(nullif($4,''),city), address=coalesce(nullif($5,''),address), custom=custom||$6, tags=ARRAY(SELECT DISTINCT unnest(tags||$7::text[])), updated_at=now()`+yes+` WHERE id=(SELECT id FROM contacts WHERE phone_norm=$1 ORDER BY id LIMIT 1)`,
 					phone, v["email"], v["organization"], v["city"], v["address"], cj, tags)
 				if err != nil {
 					return err
@@ -314,8 +336,12 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 				}
 			}
 			added++
-			_, err := tx.Exec(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,job_title,city,address,alt_phone,custom,tags,source,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'import',$13)",
-				id.Company, v["name"], v["phone"], phone, v["email"], v["organization"], v["job_title"], v["city"], v["address"], v["alt_phone"], cj, tags, owner(id))
+			var n int64
+			err := tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,job_title,city,address,alt_phone,custom,tags,source,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'import',$13) RETURNING id",
+				id.Company, v["name"], v["phone"], phone, v["email"], v["organization"], v["job_title"], v["city"], v["address"], v["alt_phone"], cj, tags, owner(id)).Scan(&n)
+			if err == nil && yes != "" {
+				_, err = tx.Exec(ctx, "UPDATE contacts SET "+yes[1:]+" WHERE id=$1", n)
+			}
 			return err
 		})
 	})

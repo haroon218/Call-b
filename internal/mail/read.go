@@ -1,6 +1,7 @@
 package mail
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"errors"
@@ -34,6 +35,46 @@ type Incoming struct {
 	// Auto is empty for an email that a person wrote. reply: an absence or the like, bounce: our email did not arrive, list: a newsletter, auto: another program.
 	Auto    string
 	NoReply bool // the sender does not want automatic answers
+	// Returned lists what a report says about our emails.
+	Returned []Returned
+}
+
+// Returned is one address that an email did not reach, or somebody who called it spam.
+type Returned struct {
+	Address, Status, Why string
+	Hard, Spam           bool // Hard: trying again does not help
+}
+
+func report(b []byte, spam bool) (out []Returned) {
+	r := textproto.NewReader(bufio.NewReader(bytes.NewReader(append(bytes.TrimLeft(b, "\r\n"), "\r\n\r\n"...))))
+	for range 200 {
+		h, err := r.ReadMIMEHeader()
+		addr := func(k string) string {
+			v := h.Get(k)
+			if _, x, ok := strings.Cut(v, ";"); ok {
+				v = x
+			}
+			a, _ := Address(strings.Trim(strings.TrimSpace(v), "<>"))
+			return strings.ToLower(a)
+		}
+		switch to := first(addr("Original-Recipient"), addr("Final-Recipient")); {
+		case spam:
+			if a := addr("Original-Rcpt-To"); a != "" {
+				out = append(out, Returned{Address: a, Spam: true, Why: "Marked as spam"})
+			} else if h.Get("Feedback-Type") != "" { // the address is often left out; our number in the original email tells who it was
+				out = append(out, Returned{Spam: true, Why: "Marked as spam"})
+			}
+		case to != "" && (strings.EqualFold(h.Get("Action"), "failed") || strings.EqualFold(h.Get("Action"), "delayed")):
+			_, why, _ := strings.Cut(h.Get("Diagnostic-Code"), ";")
+			st := strings.TrimSpace(h.Get("Status"))
+			// 5.1.x: no such address, 5.2.1: closed. A full mailbox or a refusal for other reasons may be over tomorrow.
+			out = append(out, Returned{Address: to, Status: st, Why: strings.TrimSpace(why), Hard: strings.EqualFold(h.Get("Action"), "failed") && (gone.MatchString(st) || gone.MatchString(why))})
+		}
+		if err != nil {
+			break
+		}
+	}
+	return
 }
 
 // Above stands in emails that we send. Everything below it is old.
@@ -193,6 +234,10 @@ func (x *reader) part(h textproto.MIMEHeader, body io.Reader, deep int) {
 		x.in.References = append(x.in.References, ids(string(b))...)
 		return
 	}
+	if kind == "message/delivery-status" || kind == "message/global-delivery-status" || kind == "message/feedback-report" {
+		x.in.Returned = append(x.in.Returned, report(b, kind == "message/feedback-report")...)
+		return
+	}
 	if how != "attachment" && name == "" && (kind == "text/plain" || kind == "text/html") {
 		s := string(b)
 		if r, err := charset.NewReaderLabel(first(p["charset"], "utf-8"), bytes.NewReader(b)); err == nil {
@@ -211,7 +256,7 @@ func (x *reader) part(h textproto.MIMEHeader, body io.Reader, deep int) {
 		}
 		return
 	}
-	if len(b) == 0 || kind == "message/delivery-status" || kind == "application/pgp-signature" || kind == "application/pkcs7-signature" || len(x.in.Files) >= 30 {
+	if len(b) == 0 || kind == "application/pgp-signature" || kind == "application/pkcs7-signature" || len(x.in.Files) >= 30 {
 		return
 	}
 	if strings.HasPrefix(kind, "image/") && h.Get("Content-Id") != "" && how != "attachment" && len(b) < 15<<10 { // a logo in the signature

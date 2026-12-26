@@ -13,6 +13,8 @@ func seedOutreach(run func(string, ...any), ins func(string, ...any) int64, co, 
 		recipe.URL = "http://127.0.0.1:9700/v1/messages"
 	}
 	run("INSERT INTO sms_services(company_id,name,sender,credentials_enc,recipe,main) VALUES($1,'City SMS','Northwind',$2,$3,true)", co, key, js(recipe))
+	run(`INSERT INTO topics(company_id,name,about,chosen_only,position) VALUES($1,'Offers','Prices and new furniture, twice a month',false,1),($1,'Ideas for your home','One letter each month',false,2),($1,'Workshops','Evenings in our showroom',true,3)`, co)
+	run(`INSERT INTO consent_rules(company_id,footer) VALUES($1,'Northwind Living, Plot 9, Shahrah-e-Faisal, Karachi') ON CONFLICT DO NOTHING`, co)
 	yes := func(k, act, label, say string) M { return M{"key": k, "action": act, "label": label, "say": say} }
 	camp := func(name, channel, status string, days int, content M) int64 {
 		return ins("INSERT INTO outreach(company_id,name,channel,status,everyone,content,send_at,started_at,finished_at,created_by) VALUES($1,$2,$3,$4,true,$5,CASE WHEN $4<>'draft' THEN now()-make_interval(days=>$6) END,CASE WHEN $4<>'draft' THEN now()-make_interval(days=>$6) END,CASE WHEN $4='finished' THEN now()-make_interval(days=>$6)+interval '3 hours' END,$7)", co, name, channel, status, js(content), days, admin)

@@ -26,16 +26,22 @@ import (
 var mailHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
 
 func init() {
-	fields := func() []Field {
-		return []Field{f("name", "Name", "text").R().L(), f("host", "Mail server", "text").R().L().H("For example smtp.example.com. Your email service names it under SMTP."), f("port", "Port", "int").D(587).B(1, 65535).L(),
+	fields := func(own bool) []Field {
+		l := []Field{f("name", "Name", "text").R().L(), f("host", "Mail server", "text").R().L().H("For example smtp.example.com. Your email service names it under SMTP."), f("port", "Port", "int").D(587).B(1, 65535).L(),
 			f("security", "Encryption", "enum").E("starttls", "tls", "none").D("starttls").R().H("Port 587 usually needs starttls, port 465 tls."), f("username", "Sign-in name", "text"), f("password", "Password", "secret").H("Services with a second step at sign-in need an app password."),
 			f("from_email", "Sender address", "email").R().L(), f("from_name", "Sender name", "text").H("Empty: the name of the company."), f("reply_to", "Answers go to", "email").H("Empty: the sender address."),
-			f("main", "Main mail server", "bool").D(false).L().H("Sends everything that has no other server."), f("enabled", "Enabled", "bool").D(true).L(), f("checked_at", "Tested", "ts").RO(), f("last_error", "Problem", "text").RO()}
+			f("main", "Main mail server", "bool").D(false).L().H("Sends everything that has no other server."), f("enabled", "Enabled", "bool").D(true).L()}
+		if own {
+			l = append(l, f("for_campaigns", "Use for email campaigns", "bool").D(false).H("Campaigns from an address of their own do not harm your invoices and answers when people complain."), f("day_limit", "Emails of campaigns in a day", "int").D(0).B(0, 10000000).H("0: no limit."),
+				f("warm", "Start slowly", "bool").D(false).H("For a new address or server: 50 emails on the first day, then half as many more each day. Receivers do not trust somebody new who sends thousands at once."))
+		}
+		return append(l, f("back_host", "Mailbox for returned emails", "text").H("IMAP server of the sender address, for example imap.example.com. We read only the reports about emails that did not arrive. Empty: do not read."), f("back_port", "Port of the mailbox", "int").D(993).B(1, 65535), f("back_security", "Encryption of the mailbox", "enum").E("tls", "starttls", "none").D("tls"),
+			f("back_username", "Sign-in name of the mailbox", "text"), f("back_password", "Password of the mailbox", "secret"), f("checked_at", "Tested", "ts").RO(), f("last_error", "Problem", "text").RO(), f("back_error", "Problem with the mailbox", "text").RO(), f("back_at", "Last returned email", "ts").RO())
 	}
 	log := []Field{f("created_at", "When", "ts").RO().L(), f("to_email", "To", "text").RO().L(), f("subject", "Subject", "text").RO().L(), f("kind", "Kind", "text").RO().L(), f("status", "Status", "enum").E("pending", "sent", "failed").RO().L(), f("error", "Problem", "text").RO().L(),
 		f("attempts", "Tries", "int").RO(), f("sent_at", "Sent", "ts").RO(), f("body", "Text", "long").RO()}
-	define(&Resource{Name: "mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", View: "settings.edit", Edit: "settings.edit", Where: "t.user_id IS NULL", Order: "t.main DESC,t.name", Empty: "Without your own mail server, emails go out over the server of the platform.", Fields: fields(), Before: mailBefore, After: mailAfter})
-	define(&Resource{Name: "platform_mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", Platform: true, Where: "t.company_id IS NULL", Order: "t.main DESC,t.name", Empty: "Add a mail server. Invitations and new passwords need it.", Fields: fields(), Before: mailBefore, After: mailAfter})
+	define(&Resource{Name: "mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", View: "settings.edit", Edit: "settings.edit", Where: "t.user_id IS NULL", Order: "t.main DESC,t.name", Empty: "Without your own mail server, emails go out over the server of the platform.", Fields: fields(true), Before: mailBefore, After: mailAfter})
+	define(&Resource{Name: "platform_mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", Platform: true, Where: "t.company_id IS NULL", Order: "t.main DESC,t.name", Empty: "Add a mail server. Invitations and new passwords need it.", Fields: fields(false), Before: mailBefore, After: mailAfter})
 	define(&Resource{Name: "emails", Label: "Sent emails", One: "email", Table: "emails", View: "settings.edit", Edit: "settings.edit", NoCreate: true, NoDelete: true, Search: []string{"to_email", "subject"}, Empty: "No email was sent yet.", Fields: log})
 	define(&Resource{Name: "platform_emails", Label: "Sent emails", One: "email", Table: "emails", Platform: true, NoCreate: true, NoDelete: true, Search: []string{"to_email", "subject"}, Empty: "No email was sent yet.", Extra: "(SELECT c.name FROM companies c WHERE c.id=t.company_id) AS company", Where: "(t.company_id IS NULL OR t.shared)",
 		Fields: slices.DeleteFunc(slices.Clone(log), func(f Field) bool { return f.Name == "body" })}) // what a company writes is not for the platform
@@ -50,6 +56,15 @@ func mailBefore(h *hook) error {
 			return badField("host", "Enter only the name of the server, for example smtp.example.com")
 		}
 		h.Vals["host"] = host
+	}
+	if v, ok := h.Vals["back_host"]; ok && v != nil && fmt.Sprint(v) != "" {
+		if v = strings.ToLower(strings.TrimSpace(fmt.Sprint(v))); !mailHost.MatchString(v.(string)) {
+			return badField("back_host", "Enter only the name of the server, for example imap.example.com")
+		}
+		h.Vals["back_host"] = v
+	}
+	if h.str("back_security") == "none" && !h.S.Cfg.AllowPrivateHTTP {
+		return badField("back_security", "Choose an encryption. Without it, anybody on the way could read your password.")
 	}
 	if h.str("security") == "none" && !h.ID.Super && !h.S.Cfg.AllowPrivateHTTP {
 		return badField("security", "Choose an encryption. Without it, anybody on the way could read your password.")
@@ -73,6 +88,16 @@ func mailBefore(h *hook) error {
 			return badField("password", "The server has changed. Enter the password again.")
 		}
 	}
+	if v, ok := h.Vals["back_host"].(string); ok && !h.New {
+		var was string
+		var has bool
+		if err := h.Tx.QueryRow(h.R.Context(), "SELECT back_host,back_password_enc<>'' FROM mail_accounts WHERE id=$1", h.Row).Scan(&was, &has); err != nil {
+			return err
+		}
+		if has && was != v && v != "" && h.str("back_password") == "" {
+			return badField("back_password", "The mailbox has changed. Enter its password again.")
+		}
+	}
 	return nil
 }
 
@@ -83,6 +108,14 @@ func mailAfter(h *hook) error {
 		if _, err := h.Tx.Exec(ctx, "UPDATE mail_accounts SET main=false WHERE id<>$1 AND "+same, h.Row); err != nil {
 			return err
 		}
+	}
+	if h.str("for_campaigns") == "true" {
+		if _, err := h.Tx.Exec(ctx, "UPDATE mail_accounts SET for_campaigns=false WHERE id<>$1 AND "+same, h.Row); err != nil {
+			return err
+		}
+	}
+	if _, err := h.Tx.Exec(ctx, "UPDATE mail_accounts SET warm_from=CASE WHEN warm THEN coalesce(warm_from,now()) END,back_next=now(),back_error='' WHERE id=$1", h.Row); err != nil {
+		return err
 	}
 	_, err := h.Tx.Exec(ctx, "UPDATE mail_accounts SET main=true WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM mail_accounts m WHERE m.main AND m."+strings.Replace(same, "AND user_id", "AND m.user_id", 1)+")", h.Row)
 	return err
@@ -132,6 +165,16 @@ func (s *Server) mailFrom(ctx context.Context, company int64, signIn bool) (id i
 	return
 }
 
+// mailFor is the server for one kind of email: campaigns may have their own.
+func (s *Server) mailFor(ctx context.Context, company int64, kind string) (id int64, shared bool, err error) {
+	if kind == "outreach" && company != 0 && s.DB.Sys.QueryRow(ctx, "SELECT id FROM mail_accounts WHERE company_id=$1 AND enabled AND user_id IS NULL AND for_campaigns LIMIT 1", company).Scan(&id) == nil {
+		return id, false, nil
+	}
+	return s.mailFrom(ctx, company, kind == "invite" || kind == "reset")
+}
+
+var errBlocked = errors.New("this address is blocked: emails came back, or the person called them spam")
+
 // mail puts an email in the queue.
 func (s *Server) mail(ctx context.Context, m outMail) error {
 	to, err := mail.Address(m.To)
@@ -140,8 +183,21 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	}
 	signIn, shared := m.Kind == "invite" || m.Kind == "reset", false
 	if m.Account == 0 {
-		if m.Account, shared, err = s.mailFrom(ctx, m.Company, signIn); err != nil {
+		if m.Account, shared, err = s.mailFor(ctx, m.Company, m.Kind); err != nil {
 			return err
+		}
+	}
+	status, problem := "pending", ""
+	if m.Company != 0 && !signIn { // an address that does not exist gets nothing, somebody who called it spam gets no more offers
+		var why string
+		if s.DB.Sys.QueryRow(ctx, "SELECT why FROM mail_blocked WHERE company_id=$1 AND address=lower($2) AND why<>''", m.Company, to).Scan(&why) == nil {
+			offer := m.Kind == "outreach" || m.Kind == "bulk" || m.Kind == "automation"
+			if m.Kind == "outreach" {
+				return errBlocked
+			}
+			if why == "returned" || offer {
+				status, problem = "failed", "Not sent: "+errBlocked.Error()+"."
+			}
 		}
 	}
 	if shared && !signIn {
@@ -175,8 +231,8 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if m.Refs == nil {
 		m.Refs = []string{}
 	}
-	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id,person_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0),nullif($26::bigint,0)) ON CONFLICT DO NOTHING`,
-		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket, m.Person)
+	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id,person_id,status,error) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0),nullif($26::bigint,0),$27,$28) ON CONFLICT DO NOTHING`,
+		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket, m.Person, status, problem)
 	if err == nil {
 		select {
 		case s.mailWake <- struct{}{}:
@@ -201,6 +257,7 @@ func (s *Server) mailAccount(ctx context.Context, id int64) (a mail.Account, com
 	if company != 0 { // an address that a customer typed in
 		a.Dial = s.Out.Dial
 	}
+	a.Sign = s.signature(ctx, id)
 	return
 }
 
@@ -347,6 +404,12 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 	}
 	if err != nil {
 		slog.Error("emails", "err", err)
+	}
+	var none mail.GoneError
+	if errors.As(final.Err, &none) && len(m.CC) == 0 { // the server said at once that nobody has this address
+		if _, err := s.wentBack(context.WithoutCancel(ctx), returnedMail{Company: m.Company, IDs: []string{m.MessageID}, Returned: mail.Returned{Address: m.To, Hard: true, Why: none.Error()}}); err != nil {
+			slog.Error("emails", "err", err)
+		}
 	}
 	s.changed("emails", m.Company)
 }

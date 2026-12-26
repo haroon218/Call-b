@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
-	"email": smsMod, "sms": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "tickets": "crm", "messages": "meta", "chat-sales": sellMod, "payments": "meta|crm|robocall", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
+	"email": smsMod, "website": smsMod, "sms": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "tickets": "crm", "messages": "meta", "chat-sales": sellMod, "payments": "meta|crm|robocall", "parcels": "meta|crm|robocall", "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
 }
 
 type query func(key, sql string, args ...any)
@@ -99,6 +99,8 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		speechReport(sp, one, list, grid)
 	case "ai-calls":
 		aiCallsReport(sp, one, list, grid)
+	case "website":
+		siteReport(sp, one, list, grid)
 	case "email", "sms", "robo":
 		outreachReport(kind, sp, one, list, grid)
 	case "posts":

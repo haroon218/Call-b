@@ -22,6 +22,7 @@ type Config struct {
 	SoundsDir, RecordingsDir, MediaDir         string
 	GraphURL, GraphVersion                     string
 	AIURL, AIKey                               string
+	DNSServer                                  string // host:port, empty: the servers of the machine
 	AllowPrivateHTTP                           bool
 	CORSOrigins                                []string
 	CookieSecure                               bool
@@ -52,6 +53,7 @@ func Load() (*Config, error) {
 		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), MediaDir: env("MEDIA_DIR", filepath.Join(filepath.Dir(env("SOUNDS_DIR", "/var/lib/switchyard/sounds")), "media")), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
 		GraphURL: strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v27.0"),
 		AIURL: os.Getenv("AI_BASE_URL"), AIKey: os.Getenv("ANTHROPIC_API_KEY"),
+		DNSServer:        os.Getenv("DNS_SERVER"),
 		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",
 		TTSCommand: env("TTS_COMMAND", "espeak-ng -v {lang} -s 150 -w {out} --stdin"), StaticDir: os.Getenv("STATIC_DIR"),
 		StunServer: os.Getenv("STUN_SERVER"), TurnServer: os.Getenv("TURN_SERVER"), TurnUser: os.Getenv("TURN_USER"), TurnPass: os.Getenv("TURN_PASSWORD"),

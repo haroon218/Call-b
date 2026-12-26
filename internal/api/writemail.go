@@ -264,7 +264,7 @@ func (s *Server) mailbox(r *http.Request, id *Ident) (any, error) {
 	return b, err
 }
 
-var stopPage = template.Must(template.New("stop").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Emails from {{.Company}}</title><style>body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:440px;margin:12vh auto 0;padding:28px;background:#fff;border:1px solid #dbe1ec;border-radius:14px}h1{margin:0 0 8px;font-size:22px}button{margin-top:12px;min-height:48px;width:100%;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;cursor:pointer}button:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}</style></head><body><main>{{if .Done}}<h1>Done</h1><p>{{.Company}} sends you no more automatic emails. You still get answers when you write.</p>{{else}}<h1>Stop these emails?</h1><p>{{.Company}} will send you no more automatic emails.</p><form method="post"><button>Stop the emails</button></form>{{end}}</main></body></html>`))
+var stopPage = template.Must(template.New("stop").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Emails from {{.Company}}</title><style>body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:440px;margin:12vh auto 0;padding:28px;background:#fff;border:1px solid #dbe1ec;border-radius:14px}h1{margin:0 0 8px;font-size:22px}a{color:#1d4ed8}button{margin-top:12px;min-height:48px;width:100%;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;cursor:pointer}button:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}</style></head><body><main>{{if .Done}}<h1>Done</h1><p>{{.Company}} sends you no more automatic emails. You still get answers when you write.</p><p><a href="{{.More}}">Choose what else you get from us</a></p>{{else}}<h1>Stop these emails?</h1><p>{{.Company}} will send you no more automatic emails.</p><form method="post"><button>Stop the emails</button></form><p style="margin:16px 0 0"><a href="{{.More}}">Or choose what you get</a></p>{{end}}</main></body></html>`))
 
 func (s *Server) writeRoutes() {
 	h := s.handle
@@ -342,34 +342,33 @@ func (s *Server) writeRoutes() {
 		if err = body(r, &in); err != nil {
 			return nil, err
 		}
-		return nil, s.tenant(r, id, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(r.Context(), "UPDATE contacts SET email_off_at=CASE WHEN $2 THEN NULL ELSE coalesce(email_off_at,now()) END WHERE id=$1", n, in.On)
-			if err == nil && tag.RowsAffected() == 0 {
-				return notFound()
-			}
-			return err
-		})
+		return nil, s.agree(r.Context(), id.Company, id.because(""), func(tx pgx.Tx) error { return setWay(r.Context(), tx, n, "email", in.On, "team", "") })
 	})
 	stop := func(done bool) func(http.ResponseWriter, *http.Request) error {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			n, key, _ := strings.Cut(r.PathValue("key"), "-")
 			var company string
-			if !hmac.Equal([]byte(key), []byte(s.stopKey(atoi(n)))) || s.DB.Sys.QueryRow(r.Context(), "SELECT c.name FROM contacts k JOIN companies c ON c.id=k.company_id WHERE k.id=$1", atoi(n)).Scan(&company) != nil {
+			var co int64
+			var off bool
+			if !hmac.Equal([]byte(key), []byte(s.stopKey(atoi(n)))) || s.DB.Sys.QueryRow(r.Context(), "SELECT c.name,c.id,k.email_off_at IS NOT NULL FROM contacts k JOIN companies c ON c.id=k.company_id WHERE k.id=$1", atoi(n)).Scan(&company, &co, &off) != nil {
 				http.Error(w, "This link does not exist.", 404)
 				return nil
 			}
 			if done {
-				if _, err := s.DB.Sys.Exec(r.Context(), "UPDATE contacts SET email_off_at=coalesce(email_off_at,now()) WHERE id=$1", atoi(n)); err != nil {
+				if err := s.agree(r.Context(), co, s.visitor(r, "link", "", ""), func(tx pgx.Tx) error { return setWay(r.Context(), tx, atoi(n), "email", false, "customer", "") }); err != nil {
 					return err
 				}
-				s.DB.Sys.Exec(r.Context(), "UPDATE outreach_people SET stopped_at=coalesce(stopped_at,now()) WHERE contact_id=$1 AND id=(SELECT id FROM outreach_people WHERE contact_id=$1 AND ($2='' OR code=$2) AND address LIKE '%@%' ORDER BY id DESC LIMIT 1)", atoi(n), r.URL.Query().Get("c"))
+				s.stopped(r.Context(), atoi(n), r.URL.Query().Get("c"))
+				if !off {
+					s.told(co, atoi(n), "email", false, "customer")
+				}
 			}
 			h := w.Header()
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			h.Set("Cache-Control", "no-store")
 			h.Set("Referrer-Policy", "no-referrer")
 			h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-			return stopPage.Execute(w, M{"Company": company, "Done": done})
+			return stopPage.Execute(w, M{"Company": company, "Done": done, "More": strings.Replace(s.choiceLink(co, atoi(n)), s.site(co), "", 1) + map[bool]string{true: "?c=" + r.URL.Query().Get("c")}[landSlug.MatchString(r.URL.Query().Get("c"))]})
 		}
 	}
 	s.public("GET /stop-emails/{key}", stop(false))

@@ -18,6 +18,7 @@ import (
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,7 @@ type Account struct {
 	ReplyTo  string
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
 	TLS      *tls.Config // only for tests
+	Sign     *Signature
 }
 
 type File struct {
@@ -64,6 +66,14 @@ type AccountError struct{ Err error }
 
 func (a AccountError) Error() string { return a.Err.Error() }
 func (a AccountError) Unwrap() error { return a.Err }
+
+// GoneError says that the address does not exist.
+type GoneError struct{ Err error }
+
+func (g GoneError) Error() string { return g.Err.Error() }
+func (g GoneError) Unwrap() error { return g.Err }
+
+var gone = regexp.MustCompile(`(?i)\b5\.(1\.[0-36]|1\.10|2\.1)\b|user unknown|unknown user|no such (user|recipient|mailbox|address)|(user|recipient|mailbox|address|account) (does not exist|doesn't exist|not found|is disabled)|unknown recipient|invalid recipient`)
 
 // Address checks one address and returns it bare. Anything with a line break or more than one address is refused.
 func Address(s string) (string, error) {
@@ -319,6 +329,11 @@ func Send(ctx context.Context, a Account, m Message, at time.Time) error {
 	if err != nil {
 		return Permanent{err}
 	}
+	if a.Sign != nil {
+		if raw, err = a.Sign.Sign(raw, at); err != nil {
+			return Permanent{err}
+		}
+	}
 	c, err := open(ctx, a)
 	if err != nil {
 		return AccountError{err}
@@ -329,7 +344,12 @@ func Send(ctx context.Context, a Account, m Message, at time.Time) error {
 	}
 	for _, to := range append(append([]string{}, m.To...), m.Cc...) {
 		if err = c.Rcpt(to); err != nil {
-			return sort(fmt.Errorf("the mail server refused %s: %w", to, err), err)
+			var e *textproto.Error
+			show := fmt.Errorf("the mail server refused %s: %w", to, err)
+			if errors.As(err, &e) && e.Code >= 550 && e.Code <= 554 && gone.MatchString(e.Msg) {
+				return Permanent{GoneError{show}}
+			}
+			return sort(show, err)
 		}
 	}
 	w, err := c.Data()

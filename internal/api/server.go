@@ -21,6 +21,7 @@ import (
 	"github.com/haroon218/call-b/internal/config"
 	"github.com/haroon218/call-b/internal/db"
 	"github.com/haroon218/call-b/internal/hub"
+	"github.com/haroon218/call-b/internal/mail"
 	"github.com/haroon218/call-b/internal/outhttp"
 	"github.com/haroon218/call-b/internal/pbx"
 	"github.com/haroon218/call-b/internal/secure"
@@ -29,6 +30,7 @@ import (
 )
 
 type Server struct {
+	dns                                                                           mail.Resolver
 	Cfg                                                                           *config.Config
 	DB                                                                            *db.DB
 	Box                                                                           *secure.Box
@@ -36,6 +38,7 @@ type Server struct {
 	jwtKey                                                                        []byte
 	limits                                                                        *limiter
 	idents                                                                        sync.Map // user id -> cachedIdent
+	siteCache                                                                     sync.Map // public number -> website
 	looks                                                                         sync.Map // company -> look
 	mux                                                                           *http.ServeMux
 	wake                                                                          chan struct{}
@@ -71,7 +74,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), autoWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP)}
+	s := &Server{phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), autoWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP), dns: mail.DNS(cfg.DNSServer)}
 	s.OrderDecided = func(o int64, by string) { go s.orderDone(o, by) }
 	s.routes()
 	return s
@@ -299,7 +302,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/invoice/") || strings.HasPrefix(p, "/brand/") || p == "/brand-host" || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || strings.HasPrefix(p, "/sms-hook/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/lp/") || p == "/sip-ws" || p == "/healthz" {
+		if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/my-messages/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/confirm-email/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/invoice/") || strings.HasPrefix(p, "/brand/") || p == "/brand-host" || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || strings.HasPrefix(p, "/sms-hook/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/lp/") || p == "/sip-ws" || p == "/healthz" {
 			s.mux.ServeHTTP(w, r)
 			return
 		}

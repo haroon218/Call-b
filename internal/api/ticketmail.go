@@ -327,6 +327,7 @@ func (s *Server) ticketMail(ctx context.Context, b *mailBox, raw []byte) error {
 		x := sha256.Sum256(raw)
 		m.ID = hex.EncodeToString(x[:16]) + "@without-number"
 	}
+	s.returnedIn(ctx, b.Company, 0, m)
 	from := strings.ToLower(m.From.Address)
 	var known, own bool
 	var staff *int64

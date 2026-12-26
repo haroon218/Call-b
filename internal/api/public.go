@@ -340,7 +340,7 @@ func (s *Server) publicRoutes() {
 	s.public("OPTIONS /v1/forms/{public}", func(w http.ResponseWriter, r *http.Request) error { cors(w); w.WriteHeader(204); return nil })
 	s.public("GET /v1/forms/{public}", func(w http.ResponseWriter, r *http.Request) error {
 		cors(w)
-		one, err := db.One(r.Context(), s.DB.Sys, "SELECT f.name,f.fields,f.redirect_url FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", r.PathValue("public"))
+		one, err := db.One(r.Context(), s.DB.Sys, "SELECT f.name,f.fields,f.redirect_url,f.ask FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", r.PathValue("public"))
 		if err == nil {
 			writeJSON(w, 200, one)
 		}
@@ -372,7 +372,7 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 				vals[k] = r.PostForm.Get(k)
 			}
 		}
-		next, err := s.formEntry(r.Context(), r.PathValue("public"), vals, "api", nil)
+		next, err := s.formEntry(r, r.PathValue("public"), vals, "api", nil)
 		if err != nil {
 			return err
 		}
@@ -386,15 +386,19 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 }
 
 // formEntry makes a contact from what somebody wrote into a form. more says where it came from.
-func (s *Server) formEntry(ctx context.Context, public string, vals map[string]string, source string, more M) (next string, err error) {
+func (s *Server) formEntry(r *http.Request, public string, vals map[string]string, source string, more M) (next string, err error) {
+	ctx := r.Context()
 	var form, company int64
-	var owner, camp *int64
+	var owner, camp, topic *int64
+	var name, ask string
+	var ways []string
+	var confirm bool
 	var fields []string
 	var tag string
-	if err = s.DB.Sys.QueryRow(ctx, "SELECT f.id,f.company_id,f.owner_id,f.campaign_id,f.fields,f.tag,f.redirect_url FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", public).Scan(&form, &company, &owner, &camp, &fields, &tag, &next); err != nil {
+	if err = s.DB.Sys.QueryRow(ctx, "SELECT f.id,f.company_id,f.owner_id,f.campaign_id,f.fields,f.tag,f.redirect_url,f.name,f.ask,f.ask_ways,f.topic_id,f.confirm FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", public).Scan(&form, &company, &owner, &camp, &fields, &tag, &next, &name, &ask, &ways, &topic, &confirm); err != nil {
 		return "", err
 	}
-	if vals["_website"] != "" { // a hidden field that only robots fill in
+	if vals["_website"] != "" || vals["website"] != "" && !slices.Contains(fields, "website") { // a hidden field that only robots fill in
 		return "", nil
 	}
 	in := leadIn{Custom: map[string]any{}, Owner: owner, Campaign: camp}
@@ -423,8 +427,12 @@ func (s *Server) formEntry(ctx context.Context, public string, vals map[string]s
 	if tag != "" {
 		in.Tags = []string{tag}
 	}
-	who, _, err := s.lead(ctx, company, source, in)
+	who, fresh, err := s.lead(ctx, company, source, in)
 	if err != nil {
+		return "", err
+	}
+	s.visitorForm(ctx, company, who, vals["_visitor"])
+	if err := s.formConsent(r, company, who, fresh, name, ask, ways, topic, confirm, vals["_offers"] != ""); err != nil {
 		return "", err
 	}
 	said := M{"contact_id": who, "name": in.Name, "phone": in.Phone, "email": in.Email, "form_id": form}

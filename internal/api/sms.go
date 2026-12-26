@@ -417,11 +417,17 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 	s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET replied_at=coalesce(replied_at,now()) WHERE id=(SELECT person_id FROM sms WHERE company_id=$1 AND phone=$2 AND direction='out' AND person_id IS NOT NULL AND created_at>now()-interval '7 days' ORDER BY id DESC LIMIT 1)", company, phone)
 	switch {
 	case stopWord.MatchString(text):
-		s.DB.Sys.Exec(ctx, "UPDATE contacts SET sms_off_at=coalesce(sms_off_at,now()) WHERE company_id=$1 AND phone_norm=$2", company, phone)
+		s.agree(ctx, company, because{Source: "customer", Detail: "SMS: " + cutRunes(text, 60)}, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "UPDATE contacts SET sms_off_at=coalesce(sms_off_at,now()),sms_on_at=NULL WHERE phone_norm=$1", phone)
+			return err
+		})
 		s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET stopped_at=coalesce(stopped_at,now()) WHERE id=(SELECT person_id FROM sms WHERE company_id=$1 AND phone=$2 AND direction='out' AND person_id IS NOT NULL ORDER BY id DESC LIMIT 1)", company, phone)
 		s.Emit(company, "contact.opted_out", M{"contact_id": contact, "phone": phone, "name": name, "channel": "sms"})
 	case startWord.MatchString(text):
-		s.DB.Sys.Exec(ctx, "UPDATE contacts SET sms_off_at=NULL WHERE company_id=$1 AND phone_norm=$2", company, phone)
+		s.agree(ctx, company, because{Source: "customer", Detail: "SMS: " + cutRunes(text, 60)}, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "UPDATE contacts SET sms_off_at=NULL,sms_on_at=now() WHERE phone_norm=$1", phone)
+			return err
+		})
 	default:
 		n := M{"text": "SMS from " + first(name, "+"+phone) + ": " + cutRunes(text, 120), "contact_id": contact}
 		if owner != nil {
@@ -530,13 +536,7 @@ func (s *Server) smsRoutes() {
 		if err = body(r, &in); err != nil {
 			return nil, err
 		}
-		return nil, s.tenant(r, id, func(tx pgx.Tx) error {
-			tag, err := tx.Exec(r.Context(), "UPDATE contacts SET sms_off_at=CASE WHEN $2 THEN NULL ELSE coalesce(sms_off_at,now()) END WHERE id=$1", n, in.On)
-			if err == nil && tag.RowsAffected() == 0 {
-				return notFound()
-			}
-			return err
-		})
+		return nil, s.agree(r.Context(), id.Company, id.because(""), func(tx pgx.Tx) error { return setWay(r.Context(), tx, n, "sms", in.On, "team", "") })
 	})
 }
 

@@ -5,7 +5,7 @@ func outreachReport(kind string, sp span, one, list query, grid func(cols, table
 	channel := map[string]string{"email": "email", "sms": "sms", "robo": "call"}[kind]
 	of := " x.outreach_id IN (SELECT id FROM outreach WHERE channel='" + channel + "') AND x.turn NOT LIKE 'test%'"
 	in := of + " AND x.sent_at>=$1 AND x.sent_at<$2"
-	const sums = `count(*) AS sent,count(*) FILTER (WHERE x.status IN ('delivered','answered')) AS delivered,count(x.opened_at) AS opened,count(x.clicked_at) AS clicked,count(x.replied_at) AS replied,count(x.stopped_at) AS stopped,count(*) FILTER (WHERE x.status='failed') AS failed,
+	const sums = `count(*) AS sent,count(*) FILTER (WHERE x.status IN ('delivered','answered')) AS delivered,count(x.opened_at) AS opened,count(x.clicked_at) AS clicked,count(x.replied_at) AS replied,count(x.stopped_at) AS stopped,count(x.returned_at) AS returned,count(x.spam_at) AS spam,count(*) FILTER (WHERE x.status='failed') AS failed,
 		count(*) FILTER (WHERE x.status='no_answer') AS no_answer,count(*) FILTER (WHERE x.choice='yes') AS yes,count(*) FILTER (WHERE x.choice='no') AS no,count(*) FILTER (WHERE x.choice='agent') AS agent,count(*) FILTER (WHERE x.choice='sms') AS texted,count(*) FILTER (WHERE x.choice='machine') AS machine`
 	one("totals", "SELECT "+sums+",$3::text AS currency FROM outreach_people x WHERE"+in, sp.from, sp.to, sp.cur)
 	good := map[string]string{"email": "x.opened_at", "sms": "coalesce(x.clicked_at,x.replied_at)", "robo": "CASE WHEN x.status='answered' THEN x.id END"}[kind]

@@ -143,7 +143,7 @@ func (s *Server) consent(ctx context.Context, company int64, peer string, on boo
 		}
 		return
 	}
-	s.Emit(company, map[bool]string{true: "contact.opted_in", false: "contact.opted_out"}[on], M{"contact_id": id, "phone": peer, "by": by})
+	s.Emit(company, map[bool]string{true: "contact.opted_in", false: "contact.opted_out"}[on], M{"contact_id": id, "phone": peer, "channel": "whatsapp", "by": by})
 }
 
 func (s *Server) optedOut(ctx context.Context, company int64, peer string) (off bool) {
@@ -195,7 +195,7 @@ func (s *Server) marketingSet(r *http.Request, id *Ident) (any, error) {
 		}
 		sql = "UPDATE contacts SET marketing_off_at=NULL,marketing_off_by='',marketing_on_at=now(),marketing_on_from=$2 WHERE id=$1"
 	}
-	err = s.tenant(r, id, func(tx pgx.Tx) error {
+	err = s.agree(r.Context(), id.Company, id.because(in.From), func(tx pgx.Tx) error {
 		t, err := tx.Exec(r.Context(), sql, n, cutRunes(in.From, 200))
 		if err == nil && t.RowsAffected() == 0 {
 			err = notFound()
@@ -204,7 +204,7 @@ func (s *Server) marketingSet(r *http.Request, id *Ident) (any, error) {
 	})
 	if err == nil {
 		s.audit(r, id, map[bool]string{true: "allowed offers", false: "stopped offers"}[in.On], "contacts", n, M{"from": in.From})
-		s.Emit(id.Company, map[bool]string{true: "contact.opted_in", false: "contact.opted_out"}[in.On], M{"contact_id": n, "by": "team"})
+		s.Emit(id.Company, map[bool]string{true: "contact.opted_in", false: "contact.opted_out"}[in.On], M{"contact_id": n, "channel": "whatsapp", "by": "team"})
 		s.changed("contacts", id.Company)
 	}
 	return nil, err

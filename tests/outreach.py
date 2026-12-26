@@ -42,7 +42,7 @@ def t_email():
     assert stats(n)["clicked"] == 1 and api("admin", "GET", f"/r/outreach_links?f.outreach_id={n}")["rows"][0]["people"] == 1
     assert visit(BASE + "/e/nothing/1")[0] in (302, 404) and visit(local(link)[:-1] + "99")[0] in (302, 404)
     # the link at the end
-    stop = next(x.replace("&amp;", "&") for x in re.findall(r'href="([^"]+)"', h) if "/e/" not in x and "northwind.example" not in x); assert visit(local(stop))[0] == 200 and not sql(f"SELECT email_off_at FROM contacts WHERE id={a}"), "looking is not leaving"
+    stop = next(x.replace("&amp;", "&") for x in re.findall(r'href="([^"]+)"', h) if "/stop-emails/" in x); assert visit(local(stop))[0] == 200 and not sql(f"SELECT email_off_at FROM contacts WHERE id={a}"), "looking is not leaving"
     u = urllib.parse.urlsplit(stop); assert http_("POST", u.path + ("?" + u.query if u.query else ""), b"", {"Content-Type": "application/x-www-form-urlencoded"})[0] == 200 and sql(f"SELECT email_off_at IS NOT NULL FROM contacts WHERE id={a}") == "t" and stats(n)["stopped"] == 1
     assert any(x["id"] == a for x in api("admin", "GET", f"/unsubscribed?q=p{pa}")["rows"]); r = api("admin", "GET", "/reports/email?range=7d"); x = next(x for x in r["rows"] if x["id"] == n); assert x["sent"] == 1 and x["clicked"] == 1 and x["stopped"] == 1 and r["totals"]["sent"] >= 1 and r["links"], x
     bad = camp("email", {"subject": "", "blocks": []}, segment_id=group(t + "x")); refused("subject", "admin", "POST", f"/outreach/{bad}/act/start", {}); api("admin", "PATCH", f"/r/outreach/{bad}", {"content": {**MAIL, "blocks": [{"type": "button", "text": "x", "url": "javascript:alert(1)"}]}}); refused("blocks", "admin", "POST", f"/outreach/{bad}/act/start", {})

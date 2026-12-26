@@ -219,6 +219,33 @@ Tests: `tests/nocode.py` (engine, rights, API, reports, safety) and `tests/nocod
 | "Send an email" in automations and message series | ✅ |
 | List of all emails with status, reason and a new try | ✅ |
 
+## Safe sending
+
+| Area | What it does | State |
+|---|---|---|
+| Sending domains | Reads SPF, DKIM, DMARC and MX of every sender address, says what is missing and shows the finished record to copy. Knows the common mail services. Checked every day | ✅ |
+| Signature | The system can sign emails itself (DKIM, 2048 bit). It starts only when the record is found | ✅ |
+| Returned emails | From three sides: the mail server refuses at once, a report arrives in the mailbox (IMAP), or the mail service tells it (SES, SendGrid, Mailgun, Postmark, Brevo, Mailjet, SparkPost, Resend, own form) | ✅ |
+| Blocked addresses | Addresses that do not exist and people who marked an email as spam get nothing more. A full mailbox counts after several times | ✅ |
+| Limit for each person | At most so many messages in so many days, over email, SMS, WhatsApp and robo calls together. A series waits, a campaign leaves the person out, important news may ignore it | ✅ |
+| People who never open | Left out of email campaigns after a number of emails | ✅ |
+| Slow start and daily limit | A new sender starts with 50 a day and grows by half each day. Campaigns can have a server of their own | ✅ |
+| Campaign stops itself | When too many emails come back or too many people report spam. It says why | ✅ |
+| Customer groups | Got, opened, clicked an email in the last days, or not | ✅ |
+
+## Consent
+
+| Area | What it does | State |
+|---|---|---|
+| Topics | What a company writes about. A topic goes to everybody who did not say no, or only to people who chose it | ✅ |
+| Choice page | Each customer has an own page, linked in every campaign email: email, SMS, WhatsApp, topics, a break of 30 or 90 days, or nothing at all. Texts and look come from the panel | ✅ |
+| Who gets campaigns | For each way: everybody who did not say no, or only people who said yes | ✅ |
+| Confirming an address | A form can ask new people to press a button in an email. Asked once more, never more than three times. Who left comes back only this way | ✅ |
+| Box in a form | Website forms and landing pages can show a box with own words. It counts for the ways and the topic that the company chooses | ✅ |
+| Consent record | Every yes and no with time, place, words, internet address and who wrote it. Nobody can change it | ✅ |
+| Everywhere the same | Campaigns, broadcasts, series, customer groups, import, joining contacts, API (`/v1/contacts/{id}/consent`, `/v1/topics`), events `contact.opted_in`, `contact.opted_out`, `contact.confirmed` | ✅ |
+| Postal address | Stands under every campaign email | ✅ |
+
 ## CRM structure
 | Feature | State |
 |---|---|

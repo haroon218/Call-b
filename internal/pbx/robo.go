@@ -103,6 +103,9 @@ func (e *Engine) roboTick() {
 		if room <= 0 {
 			continue
 		}
+		if real {
+			e.DB.Sys.Exec(e.ctx, "UPDATE outreach_people p SET status='skipped',error='Got enough offers lately.' FROM outreach x WHERE x.id=p.outreach_id AND x.kind='campaign' AND NOT x.past_limit AND p.id = ANY(ARRAY(SELECT id FROM outreach_people WHERE outreach_id=$1 AND status='pending' AND tries=0 AND next_at<=now() AND turn NOT LIKE 'test%' ORDER BY next_at,id LIMIT 20)) AND p.contact_id IS NOT NULL AND NOT may_touch(p.company_id,p.contact_id)", o.Outreach)
+		}
 		rows, err := e.DB.Sys.Query(e.ctx, `WITH p AS (UPDATE outreach_people SET status='working',tries=tries+1,next_at=now(),sent_at=now() WHERE id = ANY(ARRAY(SELECT id FROM outreach_people WHERE outreach_id=$1 AND status='pending' AND next_at<=now() AND (turn LIKE 'test%' OR $3) ORDER BY turn LIKE 'test%' DESC,next_at,id LIMIT $2 FOR UPDATE SKIP LOCKED)) RETURNING *)
 			SELECT p.id,coalesce(p.contact_id,0),p.turn,p.address,p.name,p.tries,p.vars,coalesce(k.email,''),coalesce(k.city,''),coalesce(k.organization,''),coalesce(k.custom,'{}') FROM p LEFT JOIN contacts k ON k.id=p.contact_id`, o.Outreach, min(room, 10), real)
 		if err != nil {

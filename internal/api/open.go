@@ -258,6 +258,11 @@ func (s *Server) openRoutes() {
 		return s.v1One(r, k, "contact", "UPDATE contacts SET tags=ARRAY(SELECT DISTINCT t FROM unnest(tags||coalesce($2::text[],'{}')) t WHERE NOT t=ANY(coalesce($3::text[],'{}')) ORDER BY t),updated_at=now() WHERE id=$1 RETURNING id,tags", n, in.Add, in.Remove)
 	})
 	s.v1("POST /v1/contacts/{id}/offers", "contacts", as(s.marketingSet))
+	s.v1("GET /v1/contacts/{id}/consent", "contacts", as(s.contactConsent))
+	s.v1("PUT /v1/contacts/{id}/consent", "contacts", as(s.contactConsentSet))
+	s.v1("GET /v1/topics", "contacts", func(r *http.Request, k *apiKey) (any, error) {
+		return s.v1List(r, k, "topics", "SELECT id,name,about,chosen_only FROM topics WHERE enabled ORDER BY position,id")
+	})
 	s.v1("GET /v1/groups", "contacts", as(s.segmentList))
 	s.v1("GET /v1/groups/{id}/contacts", "contacts", s.v1Group)
 	s.v1("GET /v1/series", "messages", func(r *http.Request, k *apiKey) (any, error) {

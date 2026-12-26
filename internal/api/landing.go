@@ -93,8 +93,9 @@ func (s *Server) landingRoutes() {
 			in.Accent = ""
 		}
 		var fields []string
-		s.DB.Sys.QueryRow(r.Context(), "SELECT fields FROM web_forms WHERE id=$1 AND company_id=$2", in.Form, id.Company).Scan(&fields)
-		d, err := s.landData(r, id.Company, in.Title, "", in.Accent, in.Blocks, fields)
+		var ask string
+		s.DB.Sys.QueryRow(r.Context(), "SELECT fields,ask FROM web_forms WHERE id=$1 AND company_id=$2", in.Form, id.Company).Scan(&fields, &ask)
+		d, err := s.landData(r, id.Company, in.Title, "", in.Accent, in.Blocks, fields, ask)
 		if err != nil {
 			return nil, err
 		}
@@ -109,7 +110,7 @@ type landField struct {
 	Must                          bool
 }
 
-func (s *Server) landData(r *http.Request, company int64, title, about, accent string, blocks []landBlock, fields []string) (M, error) {
+func (s *Server) landData(r *http.Request, company int64, title, about, accent string, blocks []landBlock, fields []string, ask string) (M, error) {
 	ctx := r.Context()
 	var name, tel string
 	if err := s.DB.Sys.QueryRow(ctx, "SELECT name FROM companies WHERE id=$1", company).Scan(&name); err != nil {
@@ -149,18 +150,18 @@ func (s *Server) landData(r *http.Request, company int64, title, about, accent s
 			break
 		}
 	}
-	return M{"Title": title, "About": about, "Picture": picture, "Look": b.page(), "Company": first(b.Customer, name), "Phone": tel, "Blocks": blocks, "Fields": list}, nil
+	return M{"Title": title, "About": about, "Picture": picture, "Look": b.page(), "Company": first(b.Customer, name), "Phone": tel, "Blocks": blocks, "Fields": list, "Ask": ask}, nil
 }
 
 func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var id, company int64
-	var title, about, accent string
+	var title, about, accent, ask, count string
 	var raw []byte
 	var form *string
 	var fields []string
-	err := s.DB.Sys.QueryRow(ctx, `SELECT p.id,p.company_id,coalesce(nullif(p.title,''),p.name),p.summary,p.accent,p.blocks,f.public_id,coalesce(ARRAY(SELECT jsonb_array_elements_text(to_jsonb(f.fields))),'{}') FROM landing_pages p JOIN companies c ON c.id=p.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules)
-		LEFT JOIN web_forms f ON f.id=p.form_id AND f.enabled WHERE p.slug=$1 AND p.enabled`, r.PathValue("slug")).Scan(&id, &company, &title, &about, &accent, &raw, &form, &fields)
+	err := s.DB.Sys.QueryRow(ctx, `SELECT p.id,p.company_id,coalesce(nullif(p.title,''),p.name),p.summary,p.accent,p.blocks,f.public_id,coalesce(ARRAY(SELECT jsonb_array_elements_text(to_jsonb(f.fields))),'{}'),coalesce(f.ask,''),coalesce((SELECT t.public_id FROM sites t WHERE t.company_id=p.company_id AND t.landing AND t.enabled LIMIT 1),'') FROM landing_pages p JOIN companies c ON c.id=p.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules)
+		LEFT JOIN web_forms f ON f.id=p.form_id AND f.enabled WHERE p.slug=$1 AND p.enabled`, r.PathValue("slug")).Scan(&id, &company, &title, &about, &accent, &raw, &form, &fields, &ask, &count)
 	if errors.Is(err, pgx.ErrNoRows) {
 		http.Error(w, "This page does not exist.", 404)
 		return nil
@@ -169,7 +170,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 	}
 	var blocks []landBlock
 	json.Unmarshal(raw, &blocks)
-	d, err := s.landData(r, company, title, about, accent, blocks, fields)
+	d, err := s.landData(r, company, title, about, accent, blocks, fields, ask)
 	if err != nil {
 		return err
 	}
@@ -179,6 +180,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 			from.Set(k, cutRunes(v, 100))
 		}
 	}
+	d["Count"] = count
 	d["Query"] = template.URL(from.Encode())
 	code := 200
 	if r.Method == http.MethodPost {
@@ -193,7 +195,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 		for k := range r.PostForm {
 			vals[k] = strings.TrimSpace(r.PostForm.Get(k))
 		}
-		next, err := s.formEntry(ctx, *form, vals, "landing", M{"page": title, "page_id": id, "utm_source": from.Get("utm_source"), "utm_medium": from.Get("utm_medium"), "utm_campaign": from.Get("utm_campaign")})
+		next, err := s.formEntry(r, *form, vals, "landing", M{"page": title, "page_id": id, "utm_source": from.Get("utm_source"), "utm_medium": from.Get("utm_medium"), "utm_campaign": from.Get("utm_campaign")})
 		var no *Err
 		switch {
 		case errors.As(err, &no) && no.Status < 500:
@@ -219,7 +221,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; form-action 'self' https:; base-uri 'none'; frame-ancestors 'none'"+map[bool]string{true: "; script-src 'self'; connect-src 'self'"}[count != ""])
 	w.WriteHeader(code)
 	return landingPage.Execute(w, d)
 }
