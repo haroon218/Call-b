@@ -1,6 +1,9 @@
 package api
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // The catalog is the single list of modules, permissions and sidebar items.
 // The super admin switches modules on per company; company admins hand out permissions per role.
@@ -227,9 +230,11 @@ var Menu = []MenuItem{
 	{"marketing-products", "Shop products", "tag", "/marketing-products", "Marketing", "Shop", smsMod, "outreach.view"},
 	{"sms-log", "SMS messages", "list", "/sms-messages", "Marketing", "SMS", smsMod, "outreach.view"},
 	{"sms-services", "SMS services", "plug", "/sms-services", "Marketing", "SMS", smsMod, "outreach.edit"},
+	{"segments", "Customer groups", "users", "/customer-groups", "Marketing", "People", "meta|outreach", "meta.edit|outreach.edit"},
+	{"customer-value", "Customer value", "star", "/customer-value", "Marketing", "People", pointMod + "|robocall", "outreach.view|meta.edit|settings.edit|reports.view"},
+	{"points", "Points", "target", "/points", "Marketing", "People", pointMod, pointView},
 	{"broadcasts", "Broadcasts", "send", "/broadcasts", "Marketing", "Broadcasts", "meta", "meta.edit"},
 	{"sequences", "Message series", "list", "/message-series", "Marketing", "Broadcasts", "meta|outreach", "meta.edit|outreach.edit"},
-	{"segments", "Customer groups", "users", "/customer-groups", "Marketing", "Broadcasts", "meta|outreach", "meta.edit|outreach.edit"},
 	{"templates", "Templates", "file", "/templates", "Marketing", "Broadcasts", "meta", "meta.edit"},
 	{"topics", "Topics", "tag", "/topics", "Marketing", "Consent", "meta|outreach", "meta.edit|outreach.view"},
 	{"choice-page", "Choice page", "users", "/choice-page", "Marketing", "Consent", "meta|outreach", "meta.edit|outreach.view"},
@@ -247,6 +252,7 @@ var Menu = []MenuItem{
 	{"ad-rules", "Ad rules", "bolt", "/ad-rules", "Marketing", "Ads", "meta", "ads.view"},
 	{"ad-results", "Results for Meta", "send", "/ad-results", "Marketing", "Ads", "meta", "ads.view"},
 	{"r-website", "Website report", "chart", "/reports/website", "Marketing", "Reports", smsMod, "reports.view"},
+	{"r-customer-value", "Customer value report", "chart", "/reports/customer-value", "Marketing", "Reports", pointMod + "|robocall", "reports.view"},
 	{"r-email", "Email report", "chart", "/reports/email", "Marketing", "Reports", smsMod, "reports.view"},
 	{"r-sms", "SMS report", "chart", "/reports/sms", "Marketing", "Reports", smsMod, "reports.view"},
 	{"r-robo", "Robo call report", "chart", "/reports/robo", "Marketing", "Reports", smsMod, "reports.view"},
@@ -358,6 +364,11 @@ func (id *Ident) menuFor() []MenuItem {
 			}
 		case m.Group == "Sales" && !id.moduleOn("crm"), m.Key == "dnc" && !id.moduleOn("dialer"):
 			m.Group, m.Part = "Marketing", "People"
+		case m.Group == "Marketing" && !id.moduleOn("meta|outreach") && slices.Contains([]string{"customer-value", "points", "r-customer-value"}, m.Key): // without marketing they belong to selling, or to the orders
+			m.Group = map[bool]string{true: "Sales", false: "Orders"}[id.moduleOn("crm")]
+			if m.Key != "r-customer-value" {
+				m.Part = map[bool]string{true: "Setup", false: "Customers"}[m.Key == "points"]
+			}
 		case m.Part == "Selling in chats" && !id.moduleOn("ai"):
 			m.Group = "Messages"
 		}

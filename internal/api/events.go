@@ -37,6 +37,7 @@ func (s *Server) Emit(company int64, event string, data any) {
 				slog.Error("event", "event", event, "err", p)
 			}
 		}()
+		s.touchEvent(company, event, b)
 		s.tellRaw(ctx, company, event, b)
 		if event == "call.started" {
 			go s.crmCaller(context.WithoutCancel(ctx), company, b)
@@ -109,6 +110,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.lookTick)
 	go s.loop(ctx, 15*time.Second, nil, s.itemTick)
 	go s.loop(ctx, time.Minute, nil, s.couponTick)
+	go s.loop(ctx, 5*time.Second, s.touch.wake, s.pointsTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
 	go s.loop(ctx, 30*time.Second, nil, s.remindTick)

@@ -452,6 +452,7 @@ func (s *Server) formEntry(r *http.Request, public string, vals map[string]strin
 			said[k] = v
 		}
 	}
+	s.DB.Sys.Exec(ctx, "INSERT INTO form_fills(company_id,contact_id,form_id,name) VALUES($1,$2,$3,$4)", company, who, form, name)
 	s.Emit(company, "lead.received", said)
 	s.DB.Sys.Exec(ctx, "UPDATE web_forms SET submissions=submissions+1 WHERE id=$1", form)
 	return who, next, nil

@@ -152,7 +152,7 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 			}
 			names = append(names, nm)
 			cs = append(cs, ins("INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,city,status,source,owner_id,tags,score,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now()-make_interval(hours=>$13))", co, nm, "+"+ph, ph, fmt.Sprintf("customer%d@example.com", i+1), []string{"", "", "Studio Eleven", "Crescent Builders"}[i%4], cities[i%5],
-				[]string{"new", "contacted", "qualified", "customer", "lost"}[rnd.IntN(5)], []string{"call", "order", "whatsapp", "leadads", "import"}[i%5], users[i%len(users)], tags, rnd.IntN(90), i*7))
+				[]string{"new", "contacted", "qualified", "customer", "lost"}[rnd.IntN(5)], []string{"call", "order", "whatsapp", "leadads", "import"}[i%5], users[i%len(users)], tags, rnd.IntN(90)/70*10, i*7))
 		}
 		run("UPDATE stages SET stuck_days=CASE name WHEN 'New' THEN 5 WHEN 'Contacted' THEN 10 ELSE 14 END WHERE company_id=$1 AND kind='open'", co)
 		run("UPDATE organizations SET industry='Interior design',size='11-50',website='https://studio-eleven.example',phone='+922135550700',owner_id=$2 WHERE company_id=$1 AND name='Studio Eleven'", co, users[0])
@@ -286,6 +286,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	}
 	if err = seedPlan(ctx, d, co); err != nil {
 		return err
+	}
+	if err = seedPoints(ctx, d, co); err != nil {
+		return fmt.Errorf("demo points: %w", err)
 	}
 	if err = seedCallTexts(ctx, d, co); err != nil {
 		return fmt.Errorf("demo calls in writing: %w", err)

@@ -33,6 +33,7 @@ var siteHost = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-
 func siteResources() {
 	boxResources()
 	couponResources()
+	pointResources()
 	const see, edit = "outreach.view", "outreach.edit"
 	define(&Resource{Name: "sites", Module: smsMod, Label: "Websites", One: "website", Table: "sites", View: see, Edit: edit, Search: []string{"name"}, Order: "t.name", Empty: "Put a small script on your website, and see who visits, what they look at and what stays in the cart.",
 		Extra: "t.public_id,t.last_event_at,t.secret_enc<>'' AS secret_set,(SELECT count(*) FROM visits v WHERE v.site_id=t.id AND v.started_at>now()-interval '7 days') AS visits_7d",
@@ -141,6 +142,7 @@ func (s *Server) siteRoutes() {
 	s.public("POST /w/{public}/b", s.boxHear)
 	s.boxRoutes()
 	s.couponRoutes()
+	s.pointRoutes()
 	h := s.handle
 	const see, edit = "outreach.view", "outreach.edit"
 	h("POST /api/sites/{id}/secret", edit, func(r *http.Request, id *Ident) (any, error) {
@@ -503,6 +505,11 @@ func (s *Server) siteEvent(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent
 		_, err := tx.Exec(ctx, "INSERT INTO site_events(company_id,site_id,visitor_id,visit_id,kind,name,path,ref,item_id,amount,currency,data) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", x.Company, x.ID, visitor, visit, kind, name, path, ref, item, amount, map[bool]string{true: cur}[amount != nil], b)
 		return err
 	}
+	mark := func() {
+		if contact != nil {
+			s.didSomething(x.Company, *contact)
+		}
+	}
 	emit := func(event string, m M) func() {
 		if contact == nil {
 			return nil
@@ -517,7 +524,7 @@ func (s *Server) siteEvent(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent
 		}
 		return emit("site.page", M{"page": name}), add("page", name, nil, nil)
 	case "search":
-		return nil, add("search", name, nil, nil)
+		return mark, add("search", name, nil, nil)
 	case "checkout":
 		var again bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM site_events WHERE visit_id=$1 AND kind='checkout')", visit).Scan(&again); err != nil || again {

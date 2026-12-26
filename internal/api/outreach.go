@@ -1024,7 +1024,10 @@ func (s *Server) outreachRoutes() {
 		})
 	})
 	s.public("GET /e/{code}/dot.gif", func(w http.ResponseWriter, r *http.Request) error {
-		s.DB.Sys.Exec(r.Context(), "UPDATE outreach_people SET opened_at=coalesce(opened_at,now()) WHERE code=$1", r.PathValue("code"))
+		var company, contact int64
+		if s.DB.Sys.QueryRow(r.Context(), "UPDATE outreach_people SET opened_at=now() WHERE code=$1 AND opened_at IS NULL RETURNING company_id,coalesce(contact_id,0)", r.PathValue("code")).Scan(&company, &contact) == nil {
+			s.didSomething(company, contact)
+		}
 		w.Header().Set("Content-Type", "image/gif")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(dot)

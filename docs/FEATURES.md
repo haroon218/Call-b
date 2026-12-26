@@ -308,6 +308,20 @@ A list of used codes is read from Shopify and WooCommerce every 30 minutes; orde
 
 Some mail programs open every email by themselves, so "opened" is always a little too high. Tests: `tests/mails.py`, and `tests/mails.cjs` in call-f.
 
+### Points and value of customers
+
+| Part | What it does |
+|---|---|
+| Rules for points | For what people do (26 things: website, forms, emails, texts, broadcasts, calls, meetings, orders, opting out) and for who they are (the same rules as customer groups). Each rule has points, how often it counts and for how many days. Marketing → People → Points |
+| Fading | Points for what people do are worth half after a time you choose. Points for who somebody is count while it is true |
+| Reasons | The contact page shows where every point comes from. Points by hand or from automations stay beside them, and two contacts that become one keep theirs |
+| Hot, warm, cold | Own limits. A change is the event `contact.level`, for automations, message series and other systems, seconds after it happened |
+| Customer value | Best, comes back, new, bought once, good but late, sleeping, lost. Late is measured by the usual time between the orders of each customer, or by days you set. A change is the event `customer.group` |
+| Using it | One click makes a customer group of any of them and starts an email, SMS, robo call or broadcast. "Interest" and "As a customer" are rules for groups |
+| Report | How the groups change, sales by group, who bought again within one to six months, recency by frequency, which rules find hot people |
+
+The next twelve months are an estimate: average order × orders a year at the pace so far, only for customers who come back and are not late.
+
 ## CRM structure
 | Feature | State |
 |---|---|

@@ -220,7 +220,7 @@ func moreResources() {
 
 	// Columns added after the first version of a table.
 	add := func(res string, fs ...Field) { resources[res].Fields = append(resources[res].Fields, fs...) }
-	add("contacts", f("score", "Score", "int").D(0).B(-1000, 1000).L())
+	add("contacts", f("score", "Points", "int").D(0).B(-1000, 1000).L())
 	add("robocall_templates", f("wa_template_id", "WhatsApp when nobody answers", "ref").To("wa_templates"))
 	resources["deals"].Done = func(h *hook) error {
 		if h.Vals["stage_id"] == nil {

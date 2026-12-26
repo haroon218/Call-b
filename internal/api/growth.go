@@ -60,7 +60,7 @@ func growthResources() {
 func (s *Server) growthRoutes() {
 	h := s.handle
 	h("GET /api/segments", "meta.edit|outreach.view", s.segmentList)
-	h("POST /api/segments/preview", "meta.edit|outreach.view", s.segmentPreview)
+	h("POST /api/segments/preview", "meta.edit|outreach.view|settings.edit", s.segmentPreview)
 	h("POST /api/segments/{id}/tag", "meta.edit|outreach.edit", s.segmentTag)
 	h("POST /api/meta/broadcasts/{id}/recipients", "meta.edit", s.broadcastFill)
 	h("GET /api/meta/broadcasts/{id}/estimate", "meta.edit", s.broadcastEstimate)
@@ -131,6 +131,12 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			var n string
 			n, ok = num()
 			sql = "k.score" + map[bool]string{true: "<", false: ">="}[r.Op == "less"] + n
+		case "level":
+			ok = slices.Contains([]string{"hot", "warm", "cold"}, text)
+			sql = "coalesce((SELECT x.level FROM contact_scores x WHERE x.contact_id=k.id),'cold')=" + add(text) + "::text"
+		case "value":
+			ok = slices.Contains(valueStages, text)
+			sql = "EXISTS (SELECT 1 FROM contact_value x WHERE x.contact_id=k.id AND x.stage=" + add(text) + "::text)"
 		case "spent", "orders":
 			var n string
 			n, ok = num()
