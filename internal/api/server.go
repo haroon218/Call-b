@@ -39,6 +39,7 @@ type Server struct {
 	limits                                                                        *limiter
 	idents                                                                        sync.Map // user id -> cachedIdent
 	siteCache                                                                     sync.Map // public number -> website
+	boxCache                                                                      sync.Map // website -> its pop-ups
 	looks                                                                         sync.Map // company -> look
 	mux                                                                           *http.ServeMux
 	wake                                                                          chan struct{}

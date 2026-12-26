@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -110,16 +111,8 @@ type landField struct {
 	Must                          bool
 }
 
-func (s *Server) landData(r *http.Request, company int64, title, about, accent string, blocks []landBlock, fields []string, ask string) (M, error) {
-	ctx := r.Context()
-	var name, tel string
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT name FROM companies WHERE id=$1", company).Scan(&name); err != nil {
-		return nil, err
-	}
-	b := *s.brand(ctx, company)
-	if accent != "" {
-		b.Accent = accent
-	}
+// formFields says how the fields of a form look to a customer.
+func (s *Server) formFields(ctx context.Context, company int64, fields []string) ([]landField, error) {
 	own, err := s.customFields(ctx, s.DB.Sys, company)
 	if err != nil {
 		return nil, err
@@ -139,6 +132,23 @@ func (s *Server) landData(r *http.Request, company int64, title, about, accent s
 		x.Key, x.Kind = k, first(x.Kind, "text")
 		x.Must = x.Must || k == "phone" && !slices.Contains(fields, "email") || k == "email" && !slices.Contains(fields, "phone")
 		list = append(list, x)
+	}
+	return list, nil
+}
+
+func (s *Server) landData(r *http.Request, company int64, title, about, accent string, blocks []landBlock, fields []string, ask string) (M, error) {
+	ctx := r.Context()
+	var name, tel string
+	if err := s.DB.Sys.QueryRow(ctx, "SELECT name FROM companies WHERE id=$1", company).Scan(&name); err != nil {
+		return nil, err
+	}
+	b := *s.brand(ctx, company)
+	if accent != "" {
+		b.Accent = accent
+	}
+	list, err := s.formFields(ctx, company, fields)
+	if err != nil {
+		return nil, err
 	}
 	picture := ""
 	for _, x := range blocks {

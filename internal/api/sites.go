@@ -31,12 +31,13 @@ var siteScript string
 var siteHost = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]*[a-z0-9])?(:\d{1,5})?$`)
 
 func siteResources() {
+	boxResources()
 	const see, edit = "outreach.view", "outreach.edit"
 	define(&Resource{Name: "sites", Module: smsMod, Label: "Websites", One: "website", Table: "sites", View: see, Edit: edit, Search: []string{"name"}, Order: "t.name", Empty: "Put a small script on your website, and see who visits, what they look at and what stays in the cart.",
 		Extra: "t.public_id,t.last_event_at,t.secret_enc<>'' AS secret_set,(SELECT count(*) FROM visits v WHERE v.site_id=t.id AND v.started_at>now()-interval '7 days') AS visits_7d",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("domains", "Addresses", "tags").R().L().H("For example shop.example.com. A *. in front covers all names below it."), f("currency", "Currency", "text"), f("enabled", "On", "bool").D(true).L(), f("landing", "Count the landing pages here too", "bool").D(false),
-			f("ask", "Ask visitors first", "bool").D(false).L(), f("ask_text", "Question", "long"), f("ask_yes", "Button for yes", "text"), f("ask_no", "Button for no", "text"), f("ask_link", "Page about privacy", "text"), f("respect", "Follow “do not track”", "bool").D(true),
-			f("carts", "Remember carts", "bool").D(true), f("cart_minutes", "A cart is left after (minutes)", "int").D(60).B(10, 10080), f("make_contacts", "Make a contact from what the page says", "bool").D(true), f("only_signed", "Only believe signed names", "bool").D(false),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("domains", "Web address", "tags").R().L().H("For example shop.example.com. A *. in front covers all names below it."), f("currency", "Currency", "text"), f("enabled", "On", "bool").D(true).L(), f("landing", "Count the landing pages here too", "bool").D(false),
+			f("ask", "Ask visitors first", "bool").D(false).L(), f("ask_text", "Question", "long").When("ask=true"), f("ask_yes", "Button for yes", "text").When("ask=true"), f("ask_no", "Button for no", "text").When("ask=true"), f("ask_link", "Page about privacy", "text").When("ask=true"), f("respect", "Follow “do not track”", "bool").D(true),
+			f("carts", "Remember carts", "bool").D(true), f("cart_minutes", "A cart is left after (minutes)", "int").D(60).B(10, 10080).When("carts=true"), f("make_contacts", "Make a contact from what the page says", "bool").D(true), f("only_signed", "Only believe signed names", "bool").D(false),
 			f("skip_ips", "Do not count these internet addresses", "tags"), f("keep_days", "Keep visits for (days)", "int").D(365).B(7, 1095)},
 		Before: func(h *hook) error {
 			for _, k := range []string{"domains", "skip_ips"} {
@@ -81,7 +82,7 @@ func siteResources() {
 	define(&Resource{Name: "visitors", Module: smsMod, Label: "Visitors", One: "visitor", Table: "visitors", View: see, Edit: edit, NoCreate: true, NoDelete: true, Search: []string{"source", "campaign", "landing"}, Order: "t.last_at DESC", Empty: "Nobody visited yet. Put the script on your website first.",
 		Extra: "(SELECT path FROM site_events e WHERE e.visitor_id=t.id AND e.kind='page' ORDER BY id DESC LIMIT 1) AS page,(SELECT c.total::float8 FROM carts c WHERE c.visitor_id=t.id AND c.status IN ('open','left') AND c.pieces>0) AS cart,(SELECT coalesce(sum(o.amount),0)::float8 FROM site_sales o WHERE o.visitor_id=t.id) AS bought",
 		Fields: []Field{f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("last_at", "Last here", "ts").RO().L(), f("visits", "Visits", "int").RO().L(), f("pages", "Pages", "int").RO().L(), f("way", "First came from", "enum").E(siteWays...).RO().L(), f("source", "Source", "text").RO().L(), f("campaign", "Campaign", "text").RO().L(),
-			f("landing", "First page", "text").RO(), f("device", "Device", "enum").E("phone", "tablet", "computer").RO().L(), f("browser", "Browser", "text").RO(), f("lang", "Language", "text").RO(), f("site_id", "Website", "ref").To("sites").RO().L(), f("known_at", "Known since", "ts").RO(), f("first_at", "First here", "ts").RO()}})
+			f("landing", "First page", "text").RO(), f("device", "Device", "enum").E("phone", "tablet", "computer").RO().L(), f("browser", "Browser", "text").RO(), f("lang", "Language", "text").RO(), f("site_id", "Website", "ref").To("sites").RO(), f("known_at", "Known since", "ts").RO(), f("first_at", "First here", "ts").RO()}})
 	define(&Resource{Name: "carts", Module: smsMod, Label: "Carts", One: "cart", Table: "carts", View: see, Edit: edit, NoCreate: true, NoDelete: true, Order: "t.updated_at DESC", Empty: "Carts of your website appear here.",
 		Extra:  "t.items,t.url,t.left_at,t.told_at,t.ordered_at,t.back,(SELECT v.key FROM visitors v WHERE v.id=t.visitor_id) IS NOT NULL AS seen",
 		Fields: []Field{f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("status", "State", "enum").E("open", "left", "ordered", "empty").RO().L(), f("total", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO().L(), f("pieces", "Pieces", "int").RO().L(), f("checkout", "Reached the checkout", "bool").RO().L(), f("updated_at", "Last change", "ts").RO().L(), f("site_id", "Website", "ref").To("sites").RO(), f("visitor_id", "Visitor", "int").RO(), f("created_at", "Started", "ts").RO()}})
@@ -136,6 +137,8 @@ func (x *site) owns(host string) bool {
 func (s *Server) siteRoutes() {
 	s.public("GET /w/{file}", s.siteFile)
 	s.public("POST /w/{public}/e", s.siteHear)
+	s.public("POST /w/{public}/b", s.boxHear)
+	s.boxRoutes()
 	h := s.handle
 	const see, edit = "outreach.view", "outreach.edit"
 	h("POST /api/sites/{id}/secret", edit, func(r *http.Request, id *Ident) (any, error) {
@@ -202,6 +205,9 @@ func (s *Server) visitorShown(r *http.Request, id *Ident, where string, n int64)
 
 // siteFile is the script of one website with its settings inside.
 func (s *Server) siteFile(w http.ResponseWriter, r *http.Request) error {
+	if f := r.PathValue("file"); f == "box.js" || f == "preview" {
+		return s.boxFile(w, f)
+	}
 	public, ok := strings.CutSuffix(r.PathValue("file"), ".js")
 	x, err := s.siteOf(r.Context(), public)
 	h := w.Header()
@@ -220,7 +226,7 @@ func (s *Server) siteFile(w http.ResponseWriter, r *http.Request) error {
 	c := M{"id": x.Public, "url": s.Cfg.PublicURL + "/w/" + x.Public, "origin": s.Cfg.PublicURL, "days": x.Days, "ask": x.Ask, "respect": x.Respect, "carts": x.Carts, "text": first(x.AskText, "May we remember your visit, to show you what fits and to remind you of your cart?"), "yes": first(x.AskYes, "Yes"), "no": first(x.AskNo, "No"), "more": x.AskLink, "moreText": "More about it",
 		"accent": accent, "on": "#ffffff", "offText": "This browser is not counted any more.", "onText": "This browser is counted again."}
 	j, _ := json.Marshal(c)
-	_, err = io.WriteString(w, strings.Replace(strings.Replace(siteScript, "__CONFIG__", string(j), 1), "__MORE__", "", 1))
+	_, err = io.WriteString(w, strings.Replace(siteScript, "__CONFIG__", string(j), 1))
 	return err
 }
 
@@ -310,13 +316,19 @@ func (s *Server) siteHear(w http.ResponseWriter, r *http.Request) error {
 			s.DB.Sys.Exec(ctx, "INSERT INTO site_days(company_id,site_id,day,path,views,unknown) SELECT $1,$2,(now() AT TIME ZONE timezone)::date,$3,1,$4 FROM companies WHERE id=$1 ON CONFLICT (site_id,day,path) DO UPDATE SET views=site_days.views+1,unknown=site_days.unknown+$4", x.Company, x.ID, cutRunes(first(clean(e.Path), "/"), 300), map[bool]int{false: 1}[known])
 		}
 	}
-	if !known {
-		w.WriteHeader(204)
-		return nil
+	out := M{}
+	if known {
+		if out, err = s.siteWrite(r, x, &in, u); err != nil {
+			return err
+		}
 	}
-	out, err := s.siteWrite(r, x, &in, u)
-	if err != nil {
-		return err
+	if slices.ContainsFunc(in.Events, func(e siteEvent) bool { return e.Kind == "page" }) && out["other"] == nil {
+		l, err := s.boxesFor(r, x, in.Key, whence(in.Marks, in.From, x).way)
+		if err != nil {
+			slog.Error("pop-ups", "err", err)
+		} else if len(l) > 0 {
+			out["boxes"] = l
+		}
 	}
 	if len(out) == 0 {
 		w.WriteHeader(204)
@@ -881,7 +893,10 @@ func (s *Server) siteLink(ctx context.Context, company int64, to, code string) s
 	if q.Get("utm_source") == "" && q.Get("utm_campaign") == "" {
 		var name, way string
 		if s.DB.Sys.QueryRow(ctx, "SELECT o.name,o.channel FROM outreach_people p JOIN outreach o ON o.id=p.outreach_id WHERE p.code=$1", code).Scan(&name, &way) == nil {
-			q.Set("utm_source", "switchyard")
+			q.Set("utm_source", map[string]string{"email": "newsletter"}[way])
+			if way != "email" {
+				q.Set("utm_source", way)
+			}
 			q.Set("utm_medium", way)
 			q.Set("utm_campaign", name)
 		}

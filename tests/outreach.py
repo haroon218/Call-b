@@ -153,7 +153,7 @@ def t_rights():
     assert api("ayesha", "GET", "/r/outreach", ok=False)[0] == 403 and api("ayesha", "POST", f"/outreach/{n}/act/start", {}, ok=False)[0] == 403; mods = sql("SELECT modules FROM companies WHERE id=1"); assert "outreach" in mods
     sql("UPDATE companies SET modules=array_remove(modules,'outreach') WHERE id=1")
     try: wait("the plan without it", lambda: api("admin", "GET", "/r/outreach", ok=False)[0] == 403)
-    finally: sql(f"UPDATE companies SET modules='{mods}' WHERE id=1")
+    finally: sql(f"UPDATE companies SET modules='{mods}' WHERE id=1"); wait("the plan with it", lambda: api("admin", "GET", "/r/outreach", ok=False)[0] == 200) # the next tests need it
 
 if __name__ == "__main__":
     want = sys.argv[1:]; bad = 0; sql("DELETE FROM mail_accounts WHERE company_id=1"); api("admin", "POST", "/r/mail_accounts", {"name": "Ours", "from_email": "team@northwind.test", "main": True, **SRV})

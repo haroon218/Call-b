@@ -246,6 +246,36 @@ Tests: `tests/nocode.py` (engine, rights, API, reports, safety) and `tests/nocod
 | Everywhere the same | Campaigns, broadcasts, series, customer groups, import, joining contacts, API (`/v1/contacts/{id}/consent`, `/v1/topics`), events `contact.opted_in`, `contact.opted_out`, `contact.confirmed` | ✅ |
 | Postal address | Stands under every campaign email | ✅ |
 
+## Websites
+
+One line on a website shows who visits, what they look at, what stays in the cart and which campaign brought them. It works alone with the marketing module and is set up in the panel.
+
+| Part | What it does |
+|---|---|
+| Script | `/w/<number>.js`, loaded without slowing the page. Counts pages (also those that change without loading), visits, time, device and where people come from: ads, search, social media, email, SMS, WhatsApp, AI answers, other websites, own campaigns |
+| Products and carts | Shopify and WooCommerce carts, products described for Google (schema.org, Open Graph) and events for Google Analytics 4 are understood without work. Everything else with one line: `switchyard('product' / 'cart' / 'order' / 'event', …)`. Products are matched with the connected shop |
+| Who it is | A visitor becomes known through one of our forms, a link in a campaign, or when the website says so. Without a signature a page can never change a contact. A second person at the same browser gets a history of their own |
+| Privacy | A question first if wanted, "do not track" and Global Privacy Control followed, visits deleted after the days you choose, own office left out, `#sy-off` for single browsers. Who says no is only a number |
+| Left carts | After the minutes you choose, the event `site.cart_left` starts automations, once per cart and day. An order from the shop closes the cart |
+| Pages | Websites, Visitors (live, with every step of every visit), Carts, Website report (sources, campaigns, way from visit to order, products, searches), and "On your website" on each contact |
+| Also | Customer groups by visit, page, product and left cart; events for webhooks and automations; `GET /v1/carts`; the visits of landing pages |
+
+Only addresses on the list of the website may report. Links, pictures and names from a browser are cleaned before they can appear in a message. Tests: `tests/sites.py`, and in call-f `tests/sites.cjs` with a small shop in a real browser.
+
+### Pop-ups
+
+| Part | What it does |
+|---|---|
+| Places | In the middle, in a corner, a bar at the top or at the bottom. Six ready examples, everything can be changed, with a live preview for computer and phone |
+| Goals | Fill in a form (its consent box, topic, tag and confirming email count here too), open a page, a chat or a call, copy a code, or only read |
+| When | After seconds, after a part of the page, when somebody is about to leave, between two dates |
+| Who | New or returning, known or unknown, bought or not, a customer group, where they came from, pages, cart, phone or computer. Never again after a success, and a rest of the days you choose after closing |
+| Extras | A countdown, "only {{missing}} until free delivery" that follows the cart, own colours and letters, picture, dark look |
+| Two versions | Half of the people see each. The page says whether the difference is more than chance, and shows orders in the 30 days after |
+| Safe | It lives in its own box, so the style of the shop cannot break it and it cannot break the shop. Keyboard, screen reader and phone are covered. The visitor's browser never learns the rules about persons |
+
+Tests: `tests/popups.py`, and `tests/popups.cjs` in call-f.
+
 ## CRM structure
 | Feature | State |
 |---|---|

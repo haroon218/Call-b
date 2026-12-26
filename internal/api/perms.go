@@ -217,6 +217,7 @@ var Menu = []MenuItem{
 	{"reminders", "Reminders", "bell", "/reminders", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"landing-pages", "Landing pages", "globe", "/landing-pages", "Marketing", "Campaigns", smsMod, "outreach.view"},
 	{"websites", "Websites", "globe", "/websites", "Marketing", "Website", smsMod, "outreach.view"},
+	{"pop-ups", "Pop-ups", "image", "/pop-ups", "Marketing", "Website", smsMod, "outreach.view"},
 	{"visitors", "Visitors", "users", "/visitors", "Marketing", "Website", smsMod, "outreach.view"},
 	{"carts", "Carts", "bag", "/carts", "Marketing", "Website", smsMod, "outreach.view"},
 	{"sms-log", "SMS messages", "list", "/sms-messages", "Marketing", "SMS", smsMod, "outreach.view"},

@@ -159,7 +159,7 @@ var eventInfo = map[string]eventDoc{
 	"contact.confirmed":        {"Someone confirmed the email address that was written into a form.", "", M{"contact_id": 97, "email": "rabia@example.com", "form": "Newsletter"}},
 	"contact.opted_out":        {"Someone wants no more offers.", "", M{"contact_id": 97, "phone": "923005551000", "by": "customer", "channel": "email"}},
 	"contact.opted_in":         {"Someone wants offers again.", "", M{"contact_id": 97, "phone": "923005551000", "by": "customer", "channel": "email"}},
-	"lead.received":            {"Someone filled in a lead form in an ad, or a form on your website.", "", M{"contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "email": "rabia@example.com", "campaign": "Spring lamps", "form_id": "555", "answers": M{"budget": "Up to 5,000"}}},
+	"lead.received":            {"Someone filled in a lead form in an ad, or a form on your website. A form in a pop-up also tells popup, popup_id and page.", "", M{"contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "email": "rabia@example.com", "campaign": "Spring lamps", "form_id": "555", "answers": M{"budget": "Up to 5,000"}}},
 	"ads.rule":                 {"An ad rule did something, for example stopped a campaign.", "meta", M{"rule": "Stop expensive ads", "campaign": "Spring lamps", "campaign_id": 8, "text": "Paused, a lead cost 910 PKR.", "ok": true}},
 	"post.published":           {"A post is online.", "meta", M{"post_id": 77, "account_id": 5, "channel": "facebook", "kind": "post", "external_id": "3000001_91", "text": "New in our shop."}},
 	"post.failed":              {"Meta did not take a post.", "meta", M{"post_id": 77, "account_id": 6, "channel": "instagram", "problem": "The picture is too narrow."}},

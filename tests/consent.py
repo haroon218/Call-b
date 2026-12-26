@@ -29,7 +29,7 @@ def t_page():
     r = visit(l, act="save", email=1, sms=1, whatsapp=1, **{f"t{b}": 1}); assert r[0] == 200 and "Saved" in r[1]
     assert reach(g, topic_id=a)["reach"] == 1 and reach(g, topic_id=a)["unwanted"] == 1 and reach(g, topic_id=b)["reach"] == 1 and reach(g)["reach"] == 2
     x = con(k); assert [(o["name"][-4:], o["on"], o["said"]) for o in x["topics"] if o["name"].startswith(P)] == [("fers", False, True), ("news", True, True)] and all(w["on"] for w in x["ways"]), x
-    r = [o for o in x["record"] if o["way"] == "topic"]; assert {(o["topic"][-4:], o["yes"], o["source"]) for o in r} == {("fers", False, "page"), ("news", True, "page")} and r[0]["ip"] and r[0]["words"] == "What may we send you?", r
+    r = [o for o in x["record"] if o["way"] == "topic" and U in o["topic"]]; assert {(o["topic"][-4:], o["yes"], o["source"]) for o in r} == {("fers", False, "page"), ("news", True, "page")} and r[0]["ip"] and r[0]["words"] == "What may we send you?", r
     n = camp("email", {**MAIL, "subject": "About offers " + U}, segment_id=g, topic_id=a); go(n); got(e2, "About offers"); wait("the end", lambda: st(n) == "finished"); assert stats(n)["total"] == 1
     # a break, the end of it, and nothing at all
     visit(l, act="save", email=1, sms=1, whatsapp=1, pause=30, **{f"t{b}": 1}); assert reach(g)["reach"] == 1 and con(k)["paused_until"] and last(k)["way"] == "pause" and "End the break" in visit(l)[1]

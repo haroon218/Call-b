@@ -187,7 +187,7 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if _, err := tx.Exec(ctx, "UPDATE sequence_people SET status='stopped',why='Two contacts were joined',ended_at=now() WHERE contact_id=$1 AND status='active'", in.Drop); err != nil {
 			return err
 		}
-		for _, t := range []string{"sequence_people", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents"} {
+		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}

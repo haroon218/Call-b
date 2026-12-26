@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"slices"
@@ -413,7 +414,11 @@ func (s *Server) formEntry(r *http.Request, public string, vals map[string]strin
 		case "phone":
 			in.Phone = v
 		case "email":
-			in.Email = v
+			if in.Email = strings.TrimSpace(v); in.Email != "" {
+				if a, err := mail.ParseAddress(in.Email); err != nil || a.Address != in.Email || !strings.Contains(in.Email[strings.LastIndex(in.Email, "@"):], ".") {
+					return "", badField(f, "This is not an email address.")
+				}
+			}
 		case "city":
 			in.City = v
 		case "organization":

@@ -63,6 +63,7 @@
     fetch(C.url + '/e', { method: 'POST', body: JSON.stringify(b), keepalive: true, credentials: 'omit' }).then(function (r) { return r.status === 200 ? r.json() : null; }).then(function (a) {
       if (!a) return;
       if (a.other) { fresh(); if (b.who || b.c) send({ who: b.who, c: b.c }); } // somebody else uses this browser now
+      if (a.boxes) arm(a.boxes);
       hooks.forEach(function (f) { f(a); });
     }).catch(function () { /* the shop goes on without us */ });
   }
@@ -85,6 +86,7 @@
   // ── pages ──
   function page() {
     if (L.pathname === path) return;
+    disarm();
     path = L.pathname;
     add('page', { n: D.title.slice(0, 200), p: path });
     var m = L.search.match(/[?&](?:q|s|query|search|keyword)=([^&]+)/);
@@ -122,9 +124,10 @@
     var x = { items: list(c.items).slice(0, 60).map(function (i) { return { id: String(i.id || i.sku || ''), variant: i.variant ? String(i.variant) : '', name: String(i.name || '').slice(0, 200), qty: Math.max(1, Math.round(num(i.qty || i.quantity) || 1)), price: num(i.price), url: i.url ? new URL(i.url, L.href).href : '', img: i.img || i.image || '' }; }), total: num(c.total), cur: c.currency, url: c.url ? new URL(c.url, L.href).href : '' };
     if (x.total === undefined) x.total = x.items.reduce(function (a, i) { return a + (i.price || 0) * i.qty; }, 0);
     var s = JSON.stringify(x);
-    if (temp('sy_c') === s || !x.items.length && !temp('sy_c')) return;
-    temp('sy_c', s);
+    if (JSON.stringify(temp('sy_c')) === s || !x.items.length && !temp('sy_c')) return;
+    temp('sy_c', x);
     add('cart', x);
+    bought();
   }
   function carts() {
     if (!C.carts || !may()) return;
@@ -202,6 +205,77 @@
   }
 
   // ── what a page can tell us ──
+  // ── pop-ups, slide-ins and bars ──
+  var round = 0, boxes = [], big = null, bars = {}, loading = null;
+  function disarm() { round++; boxes = []; if (big) big(); for (var i in bars) bars[i](); bars = {}; }
+  function memory(v) { // what was seen before. After a "no" only until the browser closes
+    var keep = may();
+    if (v) { if (keep) try { localStorage.setItem('sy_b', JSON.stringify(v)); return; } catch (e) { /* closed */ } temp('sy_b', v); return; }
+    if (keep) try { return JSON.parse(localStorage.getItem('sy_b') || '{}'); } catch (e) { return {}; }
+    return temp('sy_b') || {};
+  }
+  function wants(list, any) { // "/sofas" is found anywhere in the address, "/" is only the first page
+    return !(list || []).length ? any : list.some(function (x) { return x === '/' ? L.pathname === '/' : L.pathname.toLowerCase().indexOf(x.toLowerCase()) >= 0; });
+  }
+  function worth() { var c = temp('sy_c'); return c && c.items && c.items.length ? c.total || 0 : -1; }
+  function fits(b) {
+    var r = b.rules, m = memory()[b.id] || {}, day = 86400000, w = worth();
+    if (m.d || !wants(r.pages, true) || wants(r.not_pages, false)) return false;
+    if (r.device && r.device !== (W.innerWidth < 700 ? 'phone' : 'computer')) return false;
+    if (r.cart === 'has' && w < 0 || r.cart === 'empty' && w >= 0 || r.cart_min && w < r.cart_min) return false;
+    return !(m.t && (r.again ? Date.now() - m.t < r.again * day : (temp('sy_s') || []).indexOf(b.id) >= 0));
+  }
+  function arm(list) {
+    var mine = ++round;
+    boxes = list;
+    list.forEach(function (b) {
+      if (bars[b.id] || !fits(b)) return;
+      var r = b.rules, fired = false, go = function () {
+        if (fired || mine !== round) return;
+        if (D.getElementById('sy-ask') || big && !flat(b)) return setTimeout(go, 1000); // one thing after the other
+        if (!fits(b)) return;
+        fired = true; off(); open(b);
+      }, scroll = function () { var h = D.documentElement.scrollHeight - W.innerHeight; if (h < 80 || (W.scrollY || 0) / h * 100 >= r.scroll) go(); }, out = function (e) { if (!e.relatedTarget && e.clientY <= 0) go(); };
+      function off() { W.removeEventListener('scroll', scroll); D.removeEventListener('mouseout', out); }
+      if (r.after != null) setTimeout(go, r.after * 1000);
+      if (r.scroll) W.addEventListener('scroll', scroll, { passive: true });
+      if (r.leaving) {
+        D.addEventListener('mouseout', out);
+        if (W.innerWidth < 700) { var top = 0; W.addEventListener('scroll', function () { var y = W.scrollY; top = Math.max(top, y); if (top > 600 && top - y > 350) go(); }, { passive: true }); } // phones have no mouse: quickly back up
+      }
+      if (r.after == null && !r.scroll && !r.leaving) setTimeout(go, 200);
+    });
+  }
+  function flat(b) { return b.kind === 'top' || b.kind === 'bottom'; }
+  function half(b) { // the same person always sees the same version
+    if (!b.other) return 1;
+    var s = (may() ? key() : temp('sy_h') || (temp('sy_h', String(Math.random())), temp('sy_h'))) + b.id, h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return h & 4 ? 2 : 1;
+  }
+  function open(b, again) {
+    loading = loading || new Promise(function (ok, no) { var s = D.createElement('script'); s.src = C.origin + '/w/box.js'; s.onload = ok; s.onerror = no; D.head.appendChild(s); });
+    var mine = round;
+    loading.then(function () {
+      if (mine !== round || !flat(b) && big) return;
+      var n = half(b), x = {}, m;
+      for (var i in b) x[i] = b[i];
+      if (n === 2) { x.content = b.other; }
+      if (!again) { m = memory(); m[b.id] = { t: Date.now(), d: m[b.id] && m[b.id].d }; memory(m); temp('sy_s', (temp('sy_s') || []).concat(b.id)); }
+      var post = function (o) { o.box = b.id; o.n = n; o.v = key(); o.p = L.pathname; return fetch(C.url + '/b', { method: 'POST', body: JSON.stringify(o), keepalive: true, credentials: 'omit' }); };
+      var finish = function () { var m = memory(); m[b.id] = { t: Date.now(), d: 1 }; memory(m); };
+      var shut = W.__sybox(x, { cart: Math.max(0, worth()), gone: function () { if (flat(b)) delete bars[b.id]; else big = null; },
+        say: function (a) { if (again && a === 'shown') return; if (a === 'clicked') finish(); post({ a: a }).catch(function () {}); },
+        send: function (v, ok, no) { post({ a: 'done', f: v }).then(function (r) { return r.json().then(function (j) { if (r.ok) { finish(); ok(j); } else no(j.error && j.error.message || 'Please try again.'); }); }).catch(function () { no('Please try again.'); }); } });
+      if (flat(b)) bars[b.id] = shut; else big = shut;
+    }).catch(function () { loading = null; });
+  }
+  function bought() { // the cart changed: bars count again, others may fit now
+    var l = boxes; if (!l.length) return;
+    arm(l);
+    l.forEach(function (b) { if (bars[b.id] && /\{\{missing\}\}/.test(JSON.stringify([b.content, b.other]))) { bars[b.id](); open(b, true); } });
+  }
+
   function api(what, a, b) {
     if (what === 'who') { if (may() && a) { clearTimeout(timer); send({ who: a }); } }
     else if (what === 'product') add('product', { n: String(a.name || '').slice(0, 200), id: String(a.id || a.sku || L.pathname), price: num(a.price), cur: a.currency, img: a.image, stock: a.available !== false });
@@ -221,7 +295,6 @@
     if (m && may()) send({ c: m[1] });
     var old = W.switchyard && W.switchyard.q || [];
     W.switchyard = api; for (var i = 0; i < old.length; i++) api.apply(null, old[i]);
-    __MORE__
   }
   if (D.readyState === 'loading') D.addEventListener('DOMContentLoaded', start); else start();
 })();

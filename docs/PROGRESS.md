@@ -121,8 +121,8 @@ Gaps found by comparing each module with public pages of Pipedrive, HubSpot, Zoh
 Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETING.md))
 - [x] 71 Safe sending: domain check, signature, emails that came back, blocked addresses, a limit for each person, people who never open
 - [x] 72 Consent: topics, a page for the choice, confirming the address, a record of every yes and no
-- [ ] 73 Website visitors: pages, products, carts, where they came from
-- [ ] 74 Pop-ups, bars and slide-ins
+- [x] 73 Website visitors: pages, products, carts, where they came from
+- [x] 74 Pop-ups, bars and slide-ins with rules, forms, codes, countdown, free delivery and two versions
 - [ ] 75 Shop journeys and coupons
 - [ ] 76 Better emails
 - [ ] 77 Points and value of customers
