@@ -233,7 +233,10 @@ func (s *Server) metaCheck(r *http.Request, id *Ident) (any, error) {
 		if subFields != "" {
 			q.Set("subscribed_fields", subFields)
 		}
-		if e := s.g(ctx, a.Token, "POST", sub, q, nil, nil); e != nil {
+		wide := url.Values{"subscribed_fields": {subFields + ",mention,ratings"}} // some apps may not have these two
+		if subFields != "" && s.g(ctx, a.Token, "POST", sub, wide, nil, nil) == nil {
+			out["subscribed"] = true
+		} else if e := s.g(ctx, a.Token, "POST", sub, q, nil, nil); e != nil {
 			out["warning"] = e.Error()
 		} else {
 			out["subscribed"] = true
@@ -1417,6 +1420,30 @@ func (s *Server) metaChange(ctx context.Context, via *metaAccount, object, entry
 		} else if a != nil && v.Item == "comment" && v.Verb == "remove" {
 			_, err := s.DB.Sys.Exec(ctx, "UPDATE messages SET gone=true WHERE company_id=$1 AND external_id=$2", a.Company, v.Comment)
 			return err
+		}
+	case "page/mention":
+		var v struct {
+			Item, Verb, Message string
+			Comment             string `json:"comment_id"`
+			Post                string `json:"post_id"`
+			Name                string `json:"sender_name"`
+		}
+		json.Unmarshal(raw, &v)
+		if a := s.asset(ctx, via, "facebook", entry); a != nil && v.Post != "" && v.Verb != "remove" {
+			return s.mentioned(ctx, a, mention{Kind: map[bool]string{true: "comment", false: "post"}[v.Comment != ""], Media: v.Post, Comment: v.Comment, Name: v.Name, Text: v.Message})
+		}
+	case "page/ratings":
+		if a := s.asset(ctx, via, "facebook", entry); a != nil {
+			return s.pageReviews(ctx, a)
+		}
+	case "instagram/mentions":
+		var v struct {
+			Comment string `json:"comment_id"`
+			Media   string `json:"media_id"`
+		}
+		json.Unmarshal(raw, &v)
+		if a := s.asset(ctx, via, "instagram", entry); a != nil && regexp.MustCompile(`^[0-9]+$`).MatchString(v.Media) && regexp.MustCompile(`^[0-9]*$`).MatchString(v.Comment) {
+			return s.igMention(ctx, a, v.Media, v.Comment)
 		}
 	case "instagram/comments":
 		var v struct {

@@ -272,6 +272,7 @@ func (s *Server) routes() {
 	s.smsRoutes()
 	s.outreachRoutes()
 	s.marketingRoutes()
+	s.surveyRoutes()
 	s.landingRoutes()
 	s.setupRoutes()
 	s.growthRoutes()

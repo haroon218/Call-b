@@ -337,6 +337,23 @@ The next twelve months are an estimate: average order × orders a year at the pa
 
 Events for other systems: `plan.budget`, `marketing.check`. The right to approve is part of each role.
 
+### Surveys, reviews and mentions
+| What | Where |
+|---|---|
+| Four kinds: would you recommend us (0 to 10), how happy were you, how easy was it, and your own questions. Each has more questions, and you choose who sees which: happy, so-so or unhappy people | Surveys |
+| Asks by itself after an order was paid, an order arrived, a ticket was solved, a call or a meeting: hours later, only between the hours you set, by email, SMS or WhatsApp, for all or for a part of the people, with one reminder. Nobody gets the same survey again before the days you set | Surveys |
+| The question stands in the email and one tap answers it. A program that only opens the link saves nothing | Surveys, Email campaigns |
+| The same link in campaigns, series, automations (`{{survey_5}}`), on paper or on a website | Surveys |
+| An unhappy customer: a task, an email and a notice for the person you choose, and a list of answers that nobody looked at | Survey answers |
+| The result over time, all answers, by staff member, own words of customers and a summary of them by AI | Surveys |
+| A coupon as a thank-you: for everybody who answers, never only for good answers | Surveys |
+| Reviews of each product of an order with stars, words and pictures. You let them through or answer them. Hiding needs a reason, and "it is bad" is none | Reviews |
+| Reviews and stars on your website with one line of HTML; "Bought it" stands only on reviews of real orders | Reviews, Websites |
+| Who names or tags you on Instagram, names your page on Facebook or recommends it: in one list, answered from here | Mentions |
+| Groups of customers by their last answer or review, points for them, and the report "What customers say" | Customer groups, Points, Reports |
+
+Events for other systems: `survey.answered`, `review.received`, `mention.received`. What the networks do not give: mentions in stories, in posts of private accounts, and answers to tagged pictures.
+
 ## CRM structure
 | Feature | State |
 |---|---|

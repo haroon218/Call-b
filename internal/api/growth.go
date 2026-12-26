@@ -194,6 +194,18 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			cond := map[string]string{"got": "x.sent_at IS NOT NULL", "read": "x.read_at IS NOT NULL", "unread": "x.sent_at IS NOT NULL AND x.read_at IS NULL", "clicked": "x.clicked_at IS NOT NULL", "unclicked": "x.sent_at IS NOT NULL AND x.clicked_at IS NULL", "replied": "x.replied_at IS NOT NULL", "quiet": "x.sent_at IS NOT NULL AND x.replied_at IS NULL", "not": "x.sent_at IS NOT NULL"}[r.Op]
 			ok = ok && cond != ""
 			sql = fmt.Sprintf(recipientHas, n, cond)
+		case "feedback": // the last answer that they gave
+			cond := map[string]string{"good": "a.mood='good'", "mid": "a.mood='mid'", "bad": "a.mood='bad'", "any": "true", "none": "true"}[r.Op]
+			which := ""
+			if n, err := strconv.ParseInt(text, 10, 64); err == nil && n > 0 {
+				which = " AND a.survey_id=" + add(n) + "::bigint"
+			}
+			ok, not = cond != "", r.Op == "none"
+			sql = "coalesce((SELECT " + cond + " FROM survey_answers a WHERE a.contact_id=k.id AND a.done_at IS NOT NULL" + which + " ORDER BY a.done_at DESC LIMIT 1),false)"
+		case "review":
+			cond := map[string]string{"any": "true", "good": "x.stars>=4", "bad": "x.stars<=2", "none": "true"}[r.Op]
+			ok, not = cond != "", r.Op == "none"
+			sql = "EXISTS (SELECT 1 FROM reviews x WHERE x.contact_id=k.id AND " + cond + ")"
 		case "form", "link", "label", "sequence":
 			var n string
 			n, ok = whole()
@@ -1142,6 +1154,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			x.Type, err = "", nil // the next step may still fit
 		}
 		x.Coupon = 0
+		vars = s.fillSurveys(ctx, q.Company, contact, "series", vars, append([]string{x.Text, x.Subject}, x.Vars...)...)
 		var down *shopErr
 		if errors.As(err, &down) && !down.final { // the shop does not answer now
 			later(15 * time.Minute)

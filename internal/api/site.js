@@ -173,7 +173,7 @@
     var f = W.fetch; // Shopify changes the cart without a new page
     if (shopify()) W.fetch = function (a) { var r = f.apply(this, arguments); if (/\/cart\/(add|change|update|clear)/.test(String(a && a.url || a))) r.then(function () { setTimeout(carts, 400); }, function () {}); return r; };
     if (woo() && W.jQuery) W.jQuery(D.body).on('added_to_cart removed_from_cart updated_cart_totals', function () { setTimeout(carts, 400); });
-    ['pushState', 'replaceState'].forEach(function (m) { var h = history[m]; history[m] = function () { var r = h.apply(this, arguments); setTimeout(page, 60); return r; }; });
+    ['pushState', 'replaceState'].forEach(function (m) { var h = history[m]; history[m] = function () { var r = h.apply(this, arguments); setTimeout(page, 60); setTimeout(reviews, 300); return r; }; });
     W.addEventListener('popstate', function () { setTimeout(page, 60); });
     D.addEventListener('submit', function (e) { // our own forms say which visitor wrote them
       var f = e.target; if (!f || !f.action || String(f.action).indexOf(C.origin + '/') !== 0 || !may()) return;
@@ -287,12 +287,20 @@
     else if (what === 'forget') { put(KEY, '', 0); if (may()) fresh(); }
     else if (what === 'on') hooks.push(a);
   }
+  function reviews() { // the reviews of the shop, where its page has a place for them
+    if (!D.querySelector('[data-sy-reviews],[data-sy-stars]')) return;
+    if (W.__syreviews) { W.__syreviews.fill && W.__syreviews.fill(); return; }
+    var words = { somebody: 'A customer', bought: 'Bought it', picture: 'Picture of a customer', count: '{n} reviews', more: 'More reviews' }, own = D.querySelector('[data-sy-words]');
+    try { var x = JSON.parse(own.getAttribute('data-sy-words')); for (var i in x) words[i] = String(x[i]); } catch (e) { /* English */ }
+    W.__syreviews = { url: C.url, accent: C.accent, product: product, words: words };
+    var s = D.createElement('script'); s.src = C.origin + '/w/reviews.js'; s.async = true; D.head.appendChild(s);
+  }
   function start() {
     var m = L.search.match(/[?&]sy=([\w-]+)/), h = L.hash;
     if (h === '#sy-off' || h === '#sy-on') { put(OFF, h === '#sy-off' ? '1' : '', 3650); alert(h === '#sy-off' ? C.offText : C.onText); }
     if (m) { var u = new URL(L.href); u.searchParams.delete('sy'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
     if (D.visibilityState !== 'hidden') since = Date.now();
-    page(); listen(); bar();
+    page(); listen(); bar(); reviews();
     if (m && may()) send({ c: m[1] });
     var old = W.switchyard && W.switchyard.q || [];
     W.switchyard = api; for (var i = 0; i < old.length; i++) api.apply(null, old[i]);

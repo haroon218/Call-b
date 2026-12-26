@@ -62,6 +62,10 @@ var pointActs = []pointAct{
 	{"ticket", "Opens a ticket", "", "Calls and meetings", "crm", "SELECT contact_id,created_at AS at FROM tickets WHERE company_id=$co AND contact_id IS NOT NULL"},
 	{"order", "Buys something", "", "Orders", "", "SELECT contact_id,at FROM " + salesSQL + " y WHERE company_id=$co AND contact_id IS NOT NULL"},
 	{"coupon", "Uses a coupon", "", "Orders", smsMod, "SELECT contact_id,at FROM coupon_uses WHERE company_id=$co AND contact_id IS NOT NULL"},
+	{"survey", "Answers a survey", "", "What they say", mktMod, "SELECT contact_id,done_at AS at FROM survey_answers WHERE company_id=$co AND contact_id IS NOT NULL AND done_at IS NOT NULL"},
+	{"happy", "Is happy in a survey", "", "What they say", mktMod, "SELECT contact_id,done_at AS at FROM survey_answers WHERE company_id=$co AND contact_id IS NOT NULL AND mood='good'"},
+	{"unhappy", "Is unhappy in a survey", "", "What they say", mktMod, "SELECT contact_id,done_at AS at FROM survey_answers WHERE company_id=$co AND contact_id IS NOT NULL AND mood='bad'"},
+	{"review", "Writes a review", "", "What they say", mktMod, "SELECT contact_id,at FROM reviews WHERE company_id=$co AND contact_id IS NOT NULL"},
 	{"off", "Wants no more offers", "", "Lost interest", "", "SELECT id AS contact_id,at FROM contacts k CROSS JOIN LATERAL (VALUES (email_off_at),(sms_off_at),(marketing_off_at)) o(at) WHERE company_id=$co AND at IS NOT NULL"},
 	{"returned", "The email came back", "", "Lost interest", smsMod, "SELECT x.contact_id,x.returned_at AS at " + byMail + "x.returned_at IS NOT NULL"},
 }
@@ -124,7 +128,7 @@ func pointResources() {
 			return nil
 		},
 		Done: again})
-	define(&Resource{Name: "contact_value", Module: pointMod + "|robocall", Label: "Customers", One: "customer", Table: "contact_value", View: "contacts.view", Edit: "contacts.edit", NoCreate: true, NoDelete: true, Order: "t.spent DESC,t.id", Empty: "People appear here after their first order.",
+	define(&Resource{Name: "contact_value", Module: pointMod + "|robocall", Label: "Customers", One: "customer", Table: "contact_value", View: "contacts.view|meta.edit|settings.edit", Edit: "contacts.edit", NoCreate: true, NoDelete: true, Order: "t.spent DESC,t.id", Empty: "People appear here after their first order.",
 		Fields: []Field{f("contact_id", "Customer", "ref").To("contacts").RO().L(), f("stage", "Group", "enum").E(valueStages...).RO().L(), f("orders", "Orders", "int").RO().L(), f("spent", "Spent", "num").RO().L(), f("last_at", "Last order", "ts").RO().L(), f("next_at", "Next one expected", "ts").RO().L(),
 			f("year", "Next 12 months", "num").RO().L(), f("pace", "Days between orders", "int").RO(), f("first_at", "First order", "ts").RO(), f("r", "How recently (5: just now)", "int").RO(), f("f", "How often (5: most)", "int").RO(), f("m", "How much (5: most)", "int").RO()}})
 }
@@ -135,7 +139,7 @@ func (s *Server) pointRoutes() {
 	h("PUT /api/points", pointEdit, s.pointsSet)
 	h("POST /api/points/examples", pointEdit, s.pointsExamples)
 	h("GET /api/contacts/{id}/points", "contacts.view", s.pointsOf)
-	h("GET /api/customer-value", "contacts.view", s.valueShow)
+	h("GET /api/customer-value", "contacts.view|meta.edit|settings.edit|reports.view", s.valueShow)
 	h("POST /api/customer-value/{stage}/group", "outreach.edit|meta.edit", s.valueGroup)
 }
 

@@ -408,10 +408,10 @@ func (s *Server) boxHear(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) boxFile(w http.ResponseWriter, name string) error {
 	h := w.Header()
 	h.Set("Cache-Control", "public, max-age=300")
-	if name == "box.js" {
+	if name != "preview" {
 		h.Set("Content-Type", "text/javascript; charset=utf-8")
 		h.Set("Cross-Origin-Resource-Policy", "cross-origin")
-		_, err := io.WriteString(w, boxScript)
+		_, err := io.WriteString(w, map[bool]string{true: boxScript, false: reviewScript}[name == "box.js"])
 		return err
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")

@@ -81,7 +81,7 @@ def t_files():
     try:
         import openpyxl; ws = openpyxl.load_workbook(io.BytesIO(b)).active; assert ws["A4"].value == "Queue" and isinstance(ws["B5"].value, (int, float)), ws["B5"].value
     except ImportError: print("   openpyxl is not here")
-    kinds = [x["key"] for x in api("admin", "GET", "/report-kinds")["rows"]]; assert len(kinds) == 29, len(kinds)
+    kinds = [x["key"] for x in api("admin", "GET", "/report-kinds")["rows"]]; assert len(kinds) == 32, len(kinds)
     for k in kinds:
         for a in ("csv", "xlsx"): b, _ = raw("admin", "/report-files", {"kind": k, "as": a, "period": "30d"}); assert len(b) > 60, (k, a, b)
     for q in ("yesterday", "last_month", "month", "365d", "custom&from=2026-11-01&to=2026-11-30"): r = api("admin", "GET", "/reports/calls?range=" + q); assert r["series"], q

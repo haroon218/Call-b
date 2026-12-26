@@ -209,7 +209,7 @@ func (s *Server) visitorShown(r *http.Request, id *Ident, where string, n int64)
 
 // siteFile is the script of one website with its settings inside.
 func (s *Server) siteFile(w http.ResponseWriter, r *http.Request) error {
-	if f := r.PathValue("file"); f == "box.js" || f == "preview" {
+	if f := r.PathValue("file"); f == "box.js" || f == "reviews.js" || f == "preview" {
 		return s.boxFile(w, f)
 	}
 	public, ok := strings.CutSuffix(r.PathValue("file"), ".js")

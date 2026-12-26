@@ -112,6 +112,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.couponTick)
 	go s.loop(ctx, 5*time.Second, s.touch.wake, s.pointsTick)
 	go s.loop(ctx, time.Minute, nil, s.mktTick)
+	go s.loop(ctx, 20*time.Second, nil, s.surveyTick)
+	go s.loop(ctx, 5*time.Minute, nil, s.mentionTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
 	go s.loop(ctx, 30*time.Second, nil, s.remindTick)
@@ -386,6 +388,7 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 			return err
 		}
 	}
+	vars = s.fillSurveys(ctx, company, contact, "automation", vars, append([]string{a.Text, a.Subject}, a.Vars...)...)
 	text := flow.Fill(a.Text, vars)
 	var user, cid any
 	if a.User != 0 {

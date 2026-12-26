@@ -22,6 +22,7 @@ for i, c in enumerate(list(camps)):
         "insights": {"data": [{"spend": str(9000 * j + 700 * i), "impressions": str(21000 * j), "clicks": str(400 + 90 * j), "actions": [{"action_type": "lead" if i == 0 else "onsite_conversion.messaging_conversation_started_7d", "value": str(18 - 7 * j + i)}]}]}}
 auds = {"6601": {"id": "6601", "name": "Website visitors, 30 days", "subtype": "WEBSITE", "approximate_count_lower_bound": 5200, "approximate_count_upper_bound": 6100, "delivery_status": {"code": 200, "description": "This audience is ready for use."}, "operation_status": {"code": 200, "description": "Normal"}}}
 lforms = {"66": {"id": "66", "name": "Sofa offer", "status": "ACTIVE", "questions": [{"key": "full_name", "type": "FULL_NAME", "label": "Full name"}, {"key": "phone_number", "type": "PHONE", "label": "Phone"}, {"key": "sofa_size", "type": "CUSTOM", "label": "Sofa size?", "options": [{"key": "a", "value": "2 seats"}, {"key": "b", "value": "3 seats"}]}], "privacy_policy_url": "https://northwind.example/privacy"}}
+tagged, rated = [], []
 calling, permits = {}, {}  # settings of each number; who may be called: peer -> no_permission, temporary or permanent
 class Bad(Exception): pass
 def settings(b):
@@ -50,6 +51,9 @@ class H(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); js = {}
         if "json" in (self.headers.get("Content-Type") or ""): js = json.loads(raw or b"{}")
         if u.path == "/_log": return self.out(200, log)
+        if u.path == "/_tag": tagged.insert(0, js); return self.out(200, {})
+        if u.path == "/_rate": rated.insert(0, js); return self.out(200, {})
+        if u.path == "/open.png": return self.out(200, PNG, "image/png")
         if u.path == "/_permit": permits.update(js); return self.out(200, {})
         if u.path == "/_fail": fail.update(js); return self.out(200, {})
         m = re.match(r"^/v\d+\.\d+/(.*)$", u.path)
@@ -140,7 +144,9 @@ class H(http.server.BaseHTTPRequestHandler):
             if "REFUSE" in b["flow_json"]: return {"id": i, "success": False, "validation_errors": [{"error": "INVALID_PROPERTY", "message": "This label is not allowed."}]}
             flows[i] = f; return {"id": i, "success": True, "validation_errors": []}
         if a[-1] == "products": return {"data": goods}
-        if a[-1] == "subscribed_apps": return {"success": True}
+        if a[-1] == "subscribed_apps":
+            if "mention" in q.get("subscribed_fields", "") and fail.get("narrow"): raise Bad("(#100) Param subscribed_fields[6] must be one of {messages, feed}")
+            return {"success": True}
         if a[-1] == "message_templates":
             if me == "GET":
                 l = list(templates.values()); after = int(q.get("after", 0)); size = 2
@@ -207,6 +213,19 @@ class H(http.server.BaseHTTPRequestHandler):
             if "FORBIDDEN" in json.dumps(b): raise Bad("This content is not allowed")
             i = a[0] + "_" + nid(); posts[a[0]].insert(0, {"id": i, "message": b.get("message", b.get("caption", b.get("description", ""))), "created_time": now(), "permalink_url": "https://www.facebook.com/" + ("reel/" if a[-1] == "video_reels" else "") + i, "shares": {"count": 2}, "likes": {"data": [], "summary": {"total_count": 3}}, "comments": {"data": [], "summary": {"total_count": 1}}, "insights": {"data": [{"name": "post_media_view", "values": [{"value": 140}]}, {"name": "post_total_media_view_unique", "values": [{"value": 90}]}]}}); return {"post_id": i} if "video" in a[-1] or "stories" in a[-1] else {"id": i}
         if a[-1] == "stories": return {"data": []}
+        if "mentioned_" in q.get("fields", ""):
+            k = re.match(r"^(mentioned_media\.media_id|mentioned_comment\.comment_id)\((\d+)\)\{(.+)\}$", q["fields"])
+            if not k or a[0] != "4000001": raise Bad("Unsupported field")
+            if k[2].endswith("000"): raise Bad("The media is of a private account", 10)
+            if k[1].startswith("mentioned_media"): return {"mentioned_media": {"id": k[2], "username": "homeideas", "caption": "My new corner with @northwind.living " + k[2], "permalink": "https://www.instagram.com/p/" + k[2], "media_url": "http://127.0.0.1:9100/open.png", "media_type": "IMAGE", "timestamp": now(), "like_count": 34, "comments_count": 5}, "id": a[0]}
+            return {"mentioned_comment": {"id": k[2], "text": "@northwind.living do you have it in oak? " + k[2], "timestamp": now(), "like_count": 2, "from": {"id": "77", "username": "sana.home"}, "media": {"id": "555", "permalink": "https://www.instagram.com/p/555", "media_type": "IMAGE"}}, "id": a[0]}
+        if a[-1] == "mentions" and me == "POST":
+            if a[0] != "4000001" or not b.get("media_id") or not b.get("message"): raise Bad("Invalid parameter")
+            return {"id": nid()}
+        if a[-1] == "tags": return {"data": tagged}
+        if a[-1] == "ratings":
+            if fail.get("ratings"): raise Bad("(#12) ratings is deprecated", 12)
+            return {"data": rated}
         if a[-1] == "insights" and any(x["id"] == a[0] for x in posts["4000001"]): return {"data": [{"name": k, "values": [{"value": v}]} for k, v in {"views": 210, "reach": 160, "shares": 4, "saved": 5}.items() if k in q["metric"]]}
         if q.get("fields") == "followers_count": return {"followers_count": 8431 if a[0] == "3000001" else 12671, "id": a[0]}
         if a[-1] == "likes" and me == "POST": return {"success": True}

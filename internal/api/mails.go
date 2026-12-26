@@ -27,7 +27,7 @@ import (
 // Emails of campaigns: their parts, products that are looked up at the moment of sending, parts only for some people, designs,
 // help by the AI, a check before sending, where people click, and once more to those who did not open.
 
-var mailParts = []string{"heading", "text", "image", "button", "line", "products", "columns", "coupon", "links"}
+var mailParts = []string{"heading", "text", "image", "button", "line", "products", "columns", "coupon", "links", "survey"}
 var productsFrom = []string{"chosen", "new", "best", "cheaper", "looked", "like", "cart"}
 var colorCode = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
@@ -74,6 +74,8 @@ func (b *block) empty() bool {
 	switch b.Type {
 	case "line", "coupon":
 		return false
+	case "survey":
+		return b.Survey == 0
 	case "products":
 		return b.From == "chosen" && len(b.IDs) == 0
 	case "image":
@@ -101,6 +103,12 @@ func (s *Server) mailReady(ctx context.Context, o *outreach) error {
 		}
 		if b.Type == "products" && b.From == "chosen" && len(b.IDs) == 0 {
 			return badField("blocks", fmt.Sprintf("Choose the products of part %d.", n))
+		}
+		if b.Type == "survey" {
+			var ok bool
+			if s.DB.Sys.QueryRow(ctx, "SELECT enabled FROM surveys WHERE id=$1 AND company_id=$2", b.Survey, o.Company).Scan(&ok) != nil || !ok {
+				return badField("blocks", fmt.Sprintf("Choose a survey for part %d that is switched on.", n))
+			}
 		}
 		if b.empty() {
 			continue
@@ -398,6 +406,20 @@ func (s *Server) outHTML(ctx context.Context, o *outreach, v map[string]string, 
 			t.WriteString(flow.Fill(first(x.Text, "Open"), v) + ": " + link(x.URL) + "\n\n")
 		case "line":
 			p.WriteString(`<hr style="border:0;border-top:1px solid #dfe4ee;margin:22px 0">`)
+		case "survey":
+			one, err := s.surveyBy(ctx, "v.id=$1 AND v.company_id=$2", x.Survey, o.Company)
+			if err != nil {
+				continue
+			}
+			to := first(x.URL, "#")
+			if x.URL == "" && code != "" && contact != 0 {
+				if to, err = s.invite(ctx, one, contact, "campaign", true); err != nil {
+					continue
+				}
+			}
+			a, words := s.scaleHTML(one, to, accent)
+			p.WriteString(a)
+			t.WriteString(words)
 		case "coupon":
 			p.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td align="center" style="border:2px dashed ` + accent + `;border-radius:8px;padding:18px 14px"><div style="font-size:14px">` + bold(first(x.Text, "Your code")) + `</div><div style="font:700 25px/1.5 Consolas,Menlo,monospace;letter-spacing:.06em">` + fill("{{coupon}}") + `</div><div style="font-size:13.5px;color:#5b6784">` + couponLine(v) + `</div></td></tr></table>`)
 			t.WriteString(flow.Fill(first(x.Text, "Your code"), v) + ": " + v["coupon"] + "\n" + html.UnescapeString(couponLine(v)) + "\n\n")

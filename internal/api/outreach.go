@@ -40,6 +40,7 @@ type block struct {
 	Cols     []blockCol `json:"cols,omitempty"`
 	Group    int64      `json:"group,omitempty"`  // only for this customer group
 	Unless   bool       `json:"unless,omitempty"` // or for everybody else
+	Survey   int64      `json:"survey,omitempty"`
 }
 
 type blockCol struct {
@@ -150,7 +151,7 @@ func (c *outContent) sane(channel string) error {
 
 var boldText = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
 
-var okLink = regexp.MustCompile(`^(https?://[^\s<>"]+|\{\{\s*[a-z_]+\s*\}\})$`)
+var okLink = regexp.MustCompile(`^(https?://[^\s<>"]+|\{\{\s*[a-z_0-9]+\s*\}\})$`)
 
 // ready says what is missing before a campaign may start.
 func (s *Server) outReady(ctx context.Context, o *outreach) error {
@@ -570,6 +571,11 @@ func (s *Server) outOne(ctx context.Context, o *outreach, p *outPerson, links *l
 			return err
 		}
 	}
+	if strings.HasPrefix(p.Turn, "test") {
+		v = s.fillSurveys(ctx, o.Company, 0, "campaign", v, o.words())
+	} else {
+		v = s.fillSurveys(ctx, o.Company, contact, "campaign", v, o.words())
+	}
 	if o.Channel == "sms" {
 		text := o.C.Text
 		if p.Variant == "b" {
@@ -642,6 +648,9 @@ func (s *Server) outClick(w http.ResponseWriter, r *http.Request) error {
 	if s.DB.Sys.QueryRow(ctx, "SELECT p.id,p.company_id,l.id,l.url,p.contact_id,p.name,coalesce(p.clicked_at::text,''),p.vars FROM outreach_people p JOIN outreach_links l ON l.outreach_id=p.outreach_id AND l.n=$2 WHERE p.code=$1", r.PathValue("code"), atoi(r.PathValue("n"))).Scan(&id, &company, &link, &to, &contact, &name, &first, &vars) != nil {
 		http.Error(w, "This link does not exist.", 404)
 		return nil
+	}
+	if contact != nil && surveyWord.MatchString(to) {
+		vars = s.fillSurveys(ctx, company, *contact, "campaign", vars, to)
 	}
 	to = strings.TrimSpace(flow.Fill(to, vars))
 	if !httpAddr.MatchString(to) {
