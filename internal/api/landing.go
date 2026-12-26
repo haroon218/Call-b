@@ -205,7 +205,7 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 		for k := range r.PostForm {
 			vals[k] = strings.TrimSpace(r.PostForm.Get(k))
 		}
-		next, err := s.formEntry(r, *form, vals, "landing", M{"page": title, "page_id": id, "utm_source": from.Get("utm_source"), "utm_medium": from.Get("utm_medium"), "utm_campaign": from.Get("utm_campaign")})
+		_, next, err := s.formEntry(r, *form, vals, "landing", M{"page": title, "page_id": id, "utm_source": from.Get("utm_source"), "utm_medium": from.Get("utm_medium"), "utm_campaign": from.Get("utm_campaign")})
 		var no *Err
 		switch {
 		case errors.As(err, &no) && no.Status < 500:

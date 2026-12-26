@@ -832,6 +832,15 @@ func sequenceRules(h *hook) error {
 			case x.Type == "text" && (strings.TrimSpace(x.Text) == "" || len([]rune(x.Text)) > 1000):
 				return no("write a text of at most 1000 characters.")
 			}
+			if couponWord.MatchString(x.Text+x.Subject+strings.Join(x.Vars, " ")) && x.Coupon == 0 {
+				return no("choose the coupon for {{coupon}}.")
+			}
+			if x.Coupon != 0 {
+				var ok bool
+				if h.Tx.QueryRow(ctx, "SELECT true FROM coupons WHERE id=$1", x.Coupon).Scan(&ok) != nil {
+					return no("this coupon does not exist any more.")
+				}
+			}
 			if x.Type == "send_template" {
 				var ok bool
 				acc, given := h.Vals["account_id"]
@@ -860,10 +869,10 @@ type sequence struct {
 	Again                int
 	Conds                []struct{ Field, Op, Value string }
 	From, To             int
-	Zone                 string
+	Zone, Event          string
 }
 
-const seqCols = "SELECT q.id,q.company_id,coalesce(q.account_id,0),q.steps,q.again_days,q.conditions,q.from_hour,q.to_hour,c.timezone FROM sequences q JOIN companies c ON c.id=q.company_id AND c.status<>'suspended' WHERE q.enabled"
+const seqCols = "SELECT q.id,q.company_id,coalesce(q.account_id,0),q.steps,q.again_days,q.conditions,q.from_hour,q.to_hour,c.timezone,q.event FROM sequences q JOIN companies c ON c.id=q.company_id AND c.status<>'suspended' WHERE q.enabled"
 
 func (s *Server) sequencesOf(ctx context.Context, where string, args ...any) []sequence {
 	rows, err := s.DB.Sys.Query(ctx, seqCols+where, args...)
@@ -1061,15 +1070,17 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		later(10 * time.Minute)
 		return
 	}
+	// Who asked to be told gets that message, whatever they said about offers. Only our own shop can start this.
+	asked := p.Vars["asked"] == "yes" && (q.Event == "product.back" || q.Event == "product.cheaper")
 	goes := true
-	if writes || x.Type == "robo_call" {
+	if !asked && (writes || x.Type == "robo_call") {
 		var may bool
 		if s.DB.Sys.QueryRow(ctx, "SELECT may_touch($1,$2)", q.Company, p.Contact).Scan(&may) == nil && !may { // enough offers for now: the series waits
 			later(6 * time.Hour)
 			return
 		}
 	}
-	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" {
+	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" && !asked {
 		var wants, topic, waits, off bool
 		if s.DB.Sys.QueryRow(ctx, "SELECT wants(k,$2,q.topic_id),wants(k,'',q.topic_id) OR coalesce(k.paused_until>now(),false),(coalesce(k.paused_until>now(),false) OR $2=ANY(k.unsure)) AND p.started_at>now()-interval '100 days',CASE $2 WHEN 'email' THEN k.email_off_at IS NOT NULL WHEN 'sms' THEN k.sms_off_at IS NOT NULL ELSE false END FROM sequence_people p JOIN sequences q ON q.id=p.sequence_id JOIN contacts k ON k.id=p.contact_id WHERE p.id=$1", p.ID, way).Scan(&wants, &topic, &waits, &off) == nil && (!wants || off) {
 			switch {
@@ -1101,7 +1112,19 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			}
 		}
 		var err error
+		if vars, err = s.fillCoupon(ctx, q.Company, x.Coupon, contact, "series", vars, append([]string{x.Text, x.Subject}, x.Vars...)...); errors.Is(err, errUsedCode) {
+			x.Type, err = "", nil // the next step may still fit
+		}
+		x.Coupon = 0
+		var down *shopErr
+		if errors.As(err, &down) && !down.final { // the shop does not answer now
+			later(15 * time.Minute)
+			return
+		} else if err != nil {
+			x.Type = "wait"
+		}
 		switch x.Type {
+		case "", "wait":
 		case "stop":
 			end("done", "")
 			return

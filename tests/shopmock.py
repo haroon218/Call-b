@@ -12,7 +12,7 @@ def goods():
             "102": {"id": "102", "name": "Leather Belt", "description": "Brown belt.", "category": "Belts", "sku": "BE-1", "price": 1200, "stock": 10, "variants": []},
             "103": {"id": "103", "name": "Wool Scarf", "description": "Warm scarf.", "category": "Scarves", "sku": "SC-1", "price": 900, "stock": 0, "variants": []}}
 S = {}
-def reset(): S.update({k: {"goods": goods(), "orders": {}, "seq": 1000} for k in ("shopify", "woo", "plain")}, calls=[], next=[])
+def reset(): S.update({k: {"goods": goods(), "orders": {}, "seq": 1000, "coupons": {}} for k in ("shopify", "woo", "plain")}, calls=[], next=[])
 reset()
 class Stop(Exception): pass
 def find(sh, pid, vid):
@@ -48,6 +48,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     for x in S[k]["goods"].values():
                         for y in [x] + x["variants"]:
                             if y["id"] == pid: y.update(ch)
+                for x in S[k]["coupons"].values():
+                    if x["code"].lower() == str(b.get("coupon")).lower(): x["used"] += 1
                 for oid, ch in b.get("orders", {}).items():
                     if oid in S[k]["orders"]: S[k]["orders"][oid].update(ch)
             return self.out({})
@@ -76,6 +78,10 @@ class H(http.server.BaseHTTPRequestHandler):
             if not b.get("reference") or self.headers.get("Idempotency-Key") != b["reference"]: raise Stop("reference")
             old = next((o for o in S["plain"]["orders"].values() if o["ref"] == b["reference"]), None)
             return 200, order(old or make("plain", b["reference"], [(i["product_id"], i["variant_id"], i["quantity"]) for i in b["items"]], b))
+        if p == ["coupons"]:
+            c = S["plain"]["coupons"]
+            if b["code"] in c: return 409, {"message": "taken"}
+            c[b["code"]] = {**b, "used": 0}; return 201, {"id": "p-" + b["code"]}
         o = S["plain"]["orders"].get(p[1])
         if not o: return 404, {"message": "no order"}
         if p[2:] == ["paid"]: o["paid"] = b["paid"]; return 200, {}
@@ -101,6 +107,13 @@ class H(http.server.BaseHTTPRequestHandler):
             for l in b["line_items"]:
                 if type(l["product_id"]) is not int: raise Stop("line_items[0][product_id] is not of type integer.")
             return 201, order(make("woo", b["meta_data"][0]["value"], [(str(l["product_id"]), str(l.get("variation_id", "")), l["quantity"]) for l in b["line_items"]], b))
+        if p[0] == "coupons":
+            c = S["woo"]["coupons"]
+            if self.command == "GET": return 200, [{"id": x["id"], "code": k, "usage_count": x["used"]} for k, x in c.items() if str(x["id"]) in q["include"].split(",")]
+            bad = set(b) - {"code", "description", "discount_type", "amount", "free_shipping", "minimum_amount", "date_expires_gmt", "usage_limit", "usage_limit_per_user", "individual_use"}
+            if bad or type(b["amount"]) is not str: raise Stop(f"fields {bad}")
+            if b["code"].lower() in c: return 400, {"code": "woocommerce_rest_coupon_code_already_exists", "message": "The coupon code already exists"}
+            S["woo"]["seq"] += 1; c[b["code"].lower()] = {**b, "id": S["woo"]["seq"], "used": 0}; return 201, {"id": S["woo"]["seq"], "code": b["code"].lower()}
         o = S["woo"]["orders"].get(p[1])
         if not o: return 404, {"message": "Invalid ID."}
         if self.command == "PUT" and "set_paid" in b: o["paid"] = b["set_paid"]
@@ -147,6 +160,13 @@ class H(http.server.BaseHTTPRequestHandler):
             a = S["shopify"]["orders"][v["id"].split("/")[-1]].get("address") or {}; return d(order={"shippingAddress": {"firstName": a.get("firstName"), "lastName": a.get("lastName"), "company": None, "phone": a.get("phone"), "city": a.get("city"), "provinceCode": None, "zip": a.get("zip"), "countryCodeV2": a.get("countryCode")}})
         if "tagsAdd(" in t: S["shopify"]["orders"].get(v["id"].split("/")[-1], {}).setdefault("tags", []).extend(v["tags"]); return d(tagsAdd={"userErrors": []})
         if "orderCancel(" in t: S["shopify"]["orders"][v["id"].split("/")[-1]]["status"] = "cancelled"; return d(orderCancel={"orderCancelUserErrors": []})
+        for m, arg in (("discountCodeBasicCreate", "basicCodeDiscount"), ("discountCodeFreeShippingCreate", "freeShippingCodeDiscount")):
+            if m + "(" not in t: continue
+            c, w = S["shopify"]["coupons"], v["d"]; ok = {"title", "code", "startsAt", "endsAt", "context", "appliesOncePerCustomer", "combinesWith", "usageLimit", "minimumRequirement"} | ({"customerGets"} if "Basic" in m else {"destination"})
+            if set(w) - ok or not {"title", "code", "startsAt", "context"} <= set(w): return 200, {"errors": [{"message": f"Field is not defined: {set(w) - ok}"}]}
+            if any(x["code"].lower() == w["code"].lower() for x in c.values()): return d(**{m: {"codeDiscountNode": None, "userErrors": [{"code": "TAKEN", "message": "Code must be unique."}]}})
+            S["shopify"]["seq"] += 1; i = gid("DiscountCodeNode", S["shopify"]["seq"]); c[i] = {**w, "used": 0}; return d(**{m: {"codeDiscountNode": {"id": i}, "userErrors": []}})
+        if "nodes(ids" in t: return d(nodes=[{"id": i, "codeDiscount": {"asyncUsageCount": S["shopify"]["coupons"][i]["used"]}} if i in S["shopify"]["coupons"] else None for i in v["i"]])
         if "orders(" in t: r = v["q"].split("'")[1]; return d(orders={"nodes": [order(o) for o in S["shopify"]["orders"].values() if o["ref"] == r]})
         if "order(id" in t: o = S["shopify"]["orders"].get(v["id"].split("/")[-1]); return d(order=order(o) if o else None)
         if "products(" in t: return d(products={"nodes": [show(x) for x in g.values()], "pageInfo": {"hasNextPage": False, "endCursor": None}})

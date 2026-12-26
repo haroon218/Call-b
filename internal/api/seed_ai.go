@@ -237,6 +237,7 @@ func seedSelling(co, agent int64, contacts []int64, ins func(string, ...any) int
 			cushion = id
 		}
 	}
+	run("INSERT INTO product_waits(company_id,contact_id,item_id,want,price,source,created_at,told_at) SELECT $1::bigint,k.id,i.id,CASE WHEN i.available THEN 'price' ELSE 'stock' END,i.price,'pop-up',now()-make_interval(days=>(k.n%12)::int),CASE WHEN k.n%4=0 THEN now()-interval '1 day' END FROM (SELECT id,row_number() OVER (ORDER BY id DESC) AS n FROM contacts WHERE company_id=$1) k JOIN LATERAL (SELECT * FROM shop_items WHERE company_id=$1 ORDER BY id OFFSET k.n%6 LIMIT 1) i ON true WHERE k.n<=9", co)
 	order := ins("INSERT INTO chat_services(company_id,name,kind,about,fields,shop_ids,cancel_minutes,remind_minutes,remind_text,updates) VALUES($1,'Order','order','When the customer wants to buy something.',$2,ARRAY[$3::int],60,60,'Hi {{name}}, your order is almost done. Shall I finish it for you?',$4)", co,
 		js([]serviceField{ask("name", "Name", "text", true), ask("phone", "Phone", "phone", true), ask("address", "Address", "text", true), ask("city", "City", "text", true), ask("payment", "Payment", "choice", true, "Cash on delivery", "Bank transfer")}), shop,
 		js([]M{{"status": "sent", "text": "Good news, {{name}}! Your order {{number}} is on its way. {{tracking}}", "template_id": 0}}))

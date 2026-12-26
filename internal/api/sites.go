@@ -32,6 +32,7 @@ var siteHost = regexp.MustCompile(`^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)*[a-
 
 func siteResources() {
 	boxResources()
+	couponResources()
 	const see, edit = "outreach.view", "outreach.edit"
 	define(&Resource{Name: "sites", Module: smsMod, Label: "Websites", One: "website", Table: "sites", View: see, Edit: edit, Search: []string{"name"}, Order: "t.name", Empty: "Put a small script on your website, and see who visits, what they look at and what stays in the cart.",
 		Extra: "t.public_id,t.last_event_at,t.secret_enc<>'' AS secret_set,(SELECT count(*) FROM visits v WHERE v.site_id=t.id AND v.started_at>now()-interval '7 days') AS visits_7d",
@@ -139,6 +140,7 @@ func (s *Server) siteRoutes() {
 	s.public("POST /w/{public}/e", s.siteHear)
 	s.public("POST /w/{public}/b", s.boxHear)
 	s.boxRoutes()
+	s.couponRoutes()
 	h := s.handle
 	const see, edit = "outreach.view", "outreach.edit"
 	h("POST /api/sites/{id}/secret", edit, func(r *http.Request, id *Ident) (any, error) {
@@ -263,6 +265,7 @@ type siteEvent struct {
 	Total *float64        `json:"total"`
 	URL   string          `json:"url"`
 	Data  json.RawMessage `json:"d"`
+	Codes []string        `json:"codes"`
 }
 
 type siteItem struct {
@@ -532,7 +535,7 @@ func (s *Server) siteEvent(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent
 		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM site_events WHERE visit_id=$1 AND kind='product' AND ref=$2)", visit, ref).Scan(&again); err != nil || again {
 			return nil, err
 		}
-		item, img, err := itemOf(ctx, tx, x.Company, ref, path)
+		item, img, err := itemOf(ctx, tx, x.Company, x.Domains, ref, path)
 		if err != nil {
 			return nil, err
 		}
@@ -570,11 +573,11 @@ func (s *Server) siteEvent(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent
 	return nil, nil
 }
 
-// itemOf finds a product of the connected shops by its number, its article number or its address.
-func itemOf(ctx context.Context, tx pgx.Tx, company int64, ref, path string) (*int64, string, error) {
+// itemOf finds a product of the connected shops by its number, its article number or its address. Two shops may use the same numbers: then the shop of this website counts.
+func itemOf(ctx context.Context, tx pgx.Tx, company int64, hosts []string, ref, path string) (*int64, string, error) {
 	var id int64
 	var img string
-	err := tx.QueryRow(ctx, "SELECT id,image FROM shop_items WHERE company_id=$1 AND NOT hidden AND ($2<>'' AND (external_id=$2 OR sku=$2 OR external_id LIKE '%/'||$2) OR $3<>'' AND length($3)>1 AND rtrim(regexp_replace(url,'^https?://[^/]+|[?#].*$','','g'),'/')=rtrim($3,'/')) ORDER BY external_id=$2 DESC,id LIMIT 1", company, strings.NewReplacer("%", "", "_", "").Replace(ref), path).Scan(&id, &img)
+	err := tx.QueryRow(ctx, "SELECT id,image FROM shop_items WHERE company_id=$1 AND NOT hidden AND ($2<>'' AND (external_id=$2 OR sku=$2 OR external_id LIKE '%/'||$2) OR $3<>'' AND length($3)>1 AND rtrim(regexp_replace(url,'^https?://[^/]+|[?#].*$','','g'),'/')=rtrim($3,'/')) ORDER BY regexp_replace(url,'^https?://([^/]+).*$','\\1')=ANY($4) DESC,$3<>'' AND rtrim(regexp_replace(url,'^https?://[^/]+|[?#].*$','','g'),'/')=rtrim($3,'/') DESC,external_id=$2 DESC,id LIMIT 1", company, strings.NewReplacer("%", "", "_", "").Replace(ref), path, hosts).Scan(&id, &img)
 	if db.NotFound(err) {
 		return nil, "", nil
 	}
@@ -590,7 +593,7 @@ func (s *Server) siteCart(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent,
 		if u, err := url.Parse(link); err == nil {
 			p = u.Path
 		}
-		item, img, err := itemOf(ctx, tx, x.Company, i.ID, p)
+		item, img, err := itemOf(ctx, tx, x.Company, x.Domains, i.ID, p)
 		if err != nil {
 			return err
 		}
@@ -654,7 +657,13 @@ func (s *Server) siteOrder(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent
 	} else if err != nil {
 		return nil, err
 	}
-	return emit("site.order", M{"number": number, "amount": amount, "currency": cur}), add("order", number, nil, amount)
+	tell := emit("site.order", M{"number": number, "amount": amount, "currency": cur})
+	return func() {
+		if tell != nil {
+			tell()
+		}
+		s.couponUsed(context.WithoutCancel(ctx), x.Company, e.Codes, contact, number, amount, cur)
+	}, add("order", number, nil, amount)
 }
 
 // siteWho believes a page about who somebody is. Without a signature it can only point at a contact or make a new one, never change one.

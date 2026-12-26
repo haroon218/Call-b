@@ -123,7 +123,7 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 - [x] 72 Consent: topics, a page for the choice, confirming the address, a record of every yes and no
 - [x] 73 Website visitors: pages, products, carts, where they came from
 - [x] 74 Pop-ups, bars and slide-ins with rules, forms, codes, countdown, free delivery and two versions
-- [ ] 75 Shop journeys and coupons
+- [x] 75 Shop journeys and coupons: own codes made in the shop, back in stock, cheaper, looked but not bought, ready examples
 - [ ] 76 Better emails
 - [ ] 77 Points and value of customers
 - [ ] 78 Marketing plan: budget, profit, calendar, approval, comparison group

@@ -276,6 +276,21 @@ Only addresses on the list of the website may report. Links, pictures and names 
 
 Tests: `tests/popups.py`, and `tests/popups.cjs` in call-f.
 
+### Coupons and shop journeys
+
+| Part | What it does |
+|---|---|
+| Coupons | Percent, a fixed amount or free delivery. A code of its own for each person, one code for everybody, or a list of codes from elsewhere. Smallest order, last day, days each code is good, once per person |
+| Made in the shop | Shopify, WooCommerce and your own shop make each code themselves, so the discount works at the till. Without a connection the code is taken by hand or over the API |
+| Where a code goes | Email and SMS campaigns, message series, automations, pop-ups, and by hand on the page of a contact when agents may. `{{coupon}}`, `{{coupon_gives}}` and `{{coupon_until}}` fill in the text |
+| No double codes | The same person keeps a code until it is used or too old. A test message never uses one up |
+| Results | Given, used, sales and average order, by day and by where the code came from |
+| Ready journeys | Cart left behind, looked but did not buy, back in stock, cheaper now, after the purchase, welcome with a coupon, win back. One click fills in the whole series |
+| Waiting for products | "Tell me when it is back" and "when it is cheaper" as a pop-up, a form or over the API. People who asked are told even when they get no other offers |
+| Products | Stock and prices come from the connected shops, also for companies that have only Marketing |
+
+A list of used codes is read from Shopify and WooCommerce every 30 minutes; orders over the shop's webhook count at once. Tests: `tests/coupons.py`, and `tests/coupons.cjs` in call-f.
+
 ## CRM structure
 | Feature | State |
 |---|---|

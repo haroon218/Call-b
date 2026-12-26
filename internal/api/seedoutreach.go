@@ -100,4 +100,34 @@ func seedSite(run func(string, ...any), ins func(string, ...any) int64, co int64
 			run("INSERT INTO site_box_people(company_id,box_id,visitor_id,version,at) SELECT $1::bigint,$2::bigint,id,1+id%2,first_at FROM visitors WHERE site_id=$3::bigint AND contact_id IS NOT NULL", co, n, id)
 		}
 	}
+	run("UPDATE visits SET told_at=last_at WHERE site_id=$1", id)
+	seedCoupons(run, ins, co)
+}
+
+func seedCoupons(run func(string, ...any), ins func(string, ...any) int64, co int64) {
+	hi := ins("INSERT INTO coupons(company_id,name,kind,prefix,worth,value,currency,min_amount,days,agents,created_at) VALUES($1,'Welcome','personal','HI','percent',10,'PKR',5000,14,true,now()-interval '40 days')", co)
+	back := ins("INSERT INTO coupons(company_id,name,kind,worth,value,currency,days,created_at) VALUES($1,'Cart reminder','personal','amount',1500,'PKR',3,now()-interval '40 days')", co)
+	eid := ins("INSERT INTO coupons(company_id,name,kind,code,worth,currency,ends_at,created_at) VALUES($1,'Free delivery week','shared','FREEWEEK','shipping','PKR',now()+interval '9 days',now()-interval '20 days')", co)
+	run(`INSERT INTO coupon_codes(company_id,coupon_id,code,shared,contact_id,source,given_at,until) SELECT $1::bigint,c.id,CASE WHEN c.id=$4::bigint THEN 'FREEWEEK' ELSE c.prefix||upper(substr(translate(md5(c.id::text||k.id::text||'x'),'01','QZ'),1,8)) END,c.id=$4,k.id,
+		(ARRAY['pop-up','series','campaign','by hand'])[1+(k.n+c.id)%4],now()-make_interval(days=>((k.n*5+c.id)%28)::int,mins=>(k.n*41)::int),CASE WHEN c.id=$4 THEN now()+interval '9 days' ELSE now()-make_interval(days=>((k.n*5+c.id)%28)::int-c.days) END
+		FROM (SELECT id,row_number() OVER (ORDER BY id) AS n FROM contacts WHERE company_id=$1) k JOIN coupons c ON c.id IN ($2::bigint,$3::bigint,$4) WHERE k.n<=60 AND (k.n+c.id)%3<>0 AND abs(hashtext(c.name||k.id::text))%10<4+(c.id-$2)*2`, co, hi, back, eid)
+	run(`INSERT INTO coupon_uses(company_id,coupon_id,code_id,contact_id,number,amount,currency,at) SELECT company_id,coupon_id,id,contact_id,(52000+id)::text,(ARRAY[12500,24900,38500,89000,7400])[1+abs(hashtext(code||id::text))%5],'PKR',least(given_at+interval '19 hours',now()-interval '20 minutes') FROM coupon_codes WHERE company_id=$1 AND abs(hashtext(id::text||code))%10<2+coupon_id%3*2`, co)
+	run("UPDATE coupon_codes c SET used_at=u.at FROM coupon_uses u WHERE u.code_id=c.id AND c.company_id=$1", co)
+	mail := func(wait int, unit, subject, text string, coupon int64) M {
+		m := M{"wait": wait, "unit": unit, "only": "", "type": "send_email", "to": "contact", "subject": subject, "text": text}
+		if coupon != 0 {
+			m["coupon_id"] = coupon
+		}
+		return m
+	}
+	for _, q := range []struct {
+		name, event string
+		steps       []M
+	}{
+		{"Cart left behind", "site.cart_left", []M{mail(1, "hours", "Your cart is still here", "Hello {{first_name}},\n\nyou left {{products}} in your cart. We kept everything for you:\n\n{{url}}", 0), mail(2, "days", "A little help with your cart", "Hello {{first_name}},\n\nwith the code **{{coupon}}** you get {{coupon_gives}}, until {{coupon_until}}.\n\n{{url}}", back)}},
+		{"Back in stock", "product.back", []M{mail(0, "minutes", "{{product}} is back", "Hello {{first_name}},\n\n{{product}} is in stock again, for {{currency}} {{price}}:\n\n{{url}}", 0)}},
+	} {
+		steps, _ := json.Marshal(q.steps)
+		run("INSERT INTO sequences(company_id,name,enabled,start_on,event,steps,stop_on_order,again_days) VALUES($1,$2,true,'event',$3,$4::text::jsonb,$5,30)", co, q.name, q.event, string(steps), q.event != "product.back")
+	}
 }

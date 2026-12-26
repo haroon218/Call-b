@@ -12,6 +12,7 @@ Every request has `Authorization: Bearer <key>`. Everything is JSON in UTF-8. Pr
 | `GET /orders/{id}` | How the order is getting on. |
 | `POST /orders/{id}/cancel` | Cancels it. Answer 409 when it is too late. |
 | `POST /orders/{id}/paid` | Optional. The customer paid everything after the order was made: `{"paid": 1300, "currency": "PKR"}`. Answer 404 when you do not need it. |
+| `POST /coupons` | Optional. Makes a code for a coupon. Answer 409 when the code exists, and 404 when you do not need it. |
 
 ## Products
 
@@ -25,6 +26,15 @@ Every request has `Authorization: Bearer <key>`. Everything is JSON in UTF-8. Pr
 ```
 
 Needed are `id`, `name` and `price`. Leave `stock` out when you do not count it. `next` is any text; we send it back as `cursor`. Leave it out, or send null, on the last page. `GET /products/{id}` answers with one such product, without the list around it.
+
+## Coupons
+
+```json
+{"code": "HI7KQ2MXPA", "type": "percent", "value": 10, "currency": "PKR", "min_amount": 5000,
+ "ends_at": "2026-01-31T18:59:00Z", "once": true, "combine": false}
+```
+
+`type` is `percent`, `amount` or `shipping` (free delivery). `ends_at` is null when the code never ends. `once` means that one order may use it. Answer with `{"id": "77"}`. Tell us which order used a code in one of two ways: `coupon` in `switchyard('order', …)` on your website, or `POST /v1/coupons/{code}/use` of our API.
 
 ## Orders
 

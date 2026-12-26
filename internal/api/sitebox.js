@@ -60,7 +60,7 @@
       if (!left && !o.preview) shut();
     }
     function code(to, text) { if (!text) return; var g = el('button', 'code', text); g.type = 'button'; g.title = c.copy || 'Copy'; g.onclick = function () { if (c.goal === 'code' && !g.told) { g.told = 1; o.say('clicked'); } if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { g.textContent = c.copied || '✓ ' + text; setTimeout(function () { g.textContent = text; }, 1600); }, function () {}); }; to.appendChild(g); }
-    function thanks(got) { var to = inner; to.textContent = ''; put(to, c.done_title, c.done_text || (c.done_title ? '' : '✓')); code(to, got || c.code); to.setAttribute('role', 'status'); }
+    function thanks(got, until) { var to = inner, day = function (t) { return (t || '').replace(/\{\{\s*coupon_until\s*\}\}/g, until || ''); }; to.textContent = ''; put(to, day(c.done_title), day(c.done_text) || (c.done_title ? '' : '✓')); code(to, got || c.code); to.setAttribute('role', 'status'); }
 
     var inner = bar ? box : el('div', 'in');
     if (b.kind === 'middle') { box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); } else box.setAttribute('role', 'region');
@@ -79,7 +79,7 @@
       var g = el('button', 'go', c.button || '→'); g.type = 'submit'; f.appendChild(g); f.appendChild(bad);
       f.onsubmit = function (e) {
         e.preventDefault(); bad.textContent = ''; var vals = {}; [].forEach.call(f.elements, function (n) { if (n.name && (n.type !== 'checkbox' || n.checked)) vals[n.name] = n.type === 'checkbox' ? '1' : n.value.trim(); });
-        g.disabled = true; o.send(vals, function (r) { thanks(r && r.code); if (r && r.next) W.location.href = r.next; }, function (m) { g.disabled = false; bad.textContent = m; });
+        g.disabled = true; o.send(vals, function (r) { thanks(r && r.code, r && r.until); if (r && r.next) W.location.href = r.next; }, function (m) { g.disabled = false; bad.textContent = m; });
       };
       inner.appendChild(f);
     } else {

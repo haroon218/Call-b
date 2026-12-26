@@ -423,6 +423,7 @@ func shortErr(err error) string {
 }
 
 func mailText(body, button, link string) string {
+	body = boldText.ReplaceAllString(body, "$1")
 	if link != "" {
 		body += "\n\n" + first(button, "Open") + ":\n" + link
 	}
@@ -432,6 +433,21 @@ func mailText(body, button, link string) string {
 // mailHTML sets the same words in a quiet frame that every mail program shows.
 func mailHTML(from, body, button, link string) string {
 	return mailFrame(from, "", "#1d4ed8", body, button, link)
+}
+
+// mailWords shows **bold** words and makes links clickable. Everything else stays text.
+func mailWords(p, accent string) string {
+	plain := func(t string) string {
+		return strings.ReplaceAll(boldText.ReplaceAllString(html.EscapeString(t), "<b>$1</b>"), "\n", "<br>")
+	}
+	var b strings.Builder
+	at := 0
+	for _, m := range webLink.FindAllStringIndex(p, -1) {
+		l := html.EscapeString(p[m[0]:m[1]])
+		b.WriteString(plain(p[at:m[0]]) + `<a href="` + l + `" style="color:` + accent + `">` + l + `</a>`)
+		at = m[1]
+	}
+	return b.String() + plain(p[at:])
 }
 
 // mailFrame wears the logo and the colour of a brand.
@@ -444,7 +460,7 @@ func mailFrame(from, logo, accent, body, button, link string) string {
 	b.WriteString(`<!doctype html><html><body style="margin:0;padding:28px 12px;background:#f3f5f9;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#16203a"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe4ee;border-radius:8px"><tr><td style="padding:22px 28px 0;font-size:15px;font-weight:600">` + head + `</td></tr><tr><td style="padding:10px 28px 26px;font-size:15px;line-height:1.55">`)
 	for _, p := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n\n") {
 		if p = strings.TrimSpace(p); p != "" {
-			b.WriteString(`<p style="margin:12px 0">` + strings.ReplaceAll(html.EscapeString(p), "\n", "<br>") + `</p>`)
+			b.WriteString(`<p style="margin:12px 0">` + mailWords(p, accent) + `</p>`)
 		}
 	}
 	if link != "" {

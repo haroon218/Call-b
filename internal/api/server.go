@@ -36,6 +36,7 @@ type Server struct {
 	Box                                                                           *secure.Box
 	Hub                                                                           *hub.Hub
 	jwtKey                                                                        []byte
+	couponLocks                                                                   [64]sync.Mutex
 	limits                                                                        *limiter
 	idents                                                                        sync.Map // user id -> cachedIdent
 	siteCache                                                                     sync.Map // public number -> website

@@ -53,7 +53,7 @@ func outreachResources() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("channel", "By", "enum").E("email", "sms", "call").R().O().L(), f("kind", "Kind", "enum").E("campaign", "reminder", "demand").D("campaign").O().L(), f("status", "Status", "enum").E("draft", "scheduled", "running", "paused", "finished").RO().L(),
 			f("segment_id", "Customer group", "ref").To("segments").L(), f("everyone", "All contacts", "bool").D(false), f("content", "Content", "json").D(map[string]any{}), f("send_at", "Starts", "ts").L(), f("repeat", "Again every", "enum").E("", "day", "week", "month").D(""),
 			f("from_hour", "From", "int").D(9).B(0, 23), f("to_hour", "Until", "int").D(20).B(0, 24), f("weekdays", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6, 7}), f("quiet_days", "Leave out people who got one in the last days", "int").D(0).B(0, 90), f("per_hour", "At most in an hour", "int").D(0).B(0, 100000),
-			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("past_limit", "Also to people who reached the limit or never open", "bool").D(false), f("test_share", "Test with (%)", "int").D(0).B(0, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("about", "Date", "text"), f("offset_n", "Distance", "int").D(1).B(0, 1000), f("offset_unit", "Unit", "enum").E("minutes", "hours", "days").D("days"), f("offset_side", "Side", "enum").E("before", "after").D("before"), f("at_hour", "At", "int").D(10).B(0, 23), f("yearly", "Every year", "bool").D(false), f("created_at", "Created", "ts").RO().L()},
+			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("coupon_id", "Coupon", "ref").To("coupons").H("Write {{coupon}} where the code belongs."), f("past_limit", "Also to people who reached the limit or never open", "bool").D(false), f("test_share", "Test with (%)", "int").D(0).B(0, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("about", "Date", "text"), f("offset_n", "Distance", "int").D(1).B(0, 1000), f("offset_unit", "Unit", "enum").E("minutes", "hours", "days").D("days"), f("offset_side", "Side", "enum").E("before", "after").D("before"), f("at_hour", "At", "int").D(10).B(0, 23), f("yearly", "Every year", "bool").D(false), f("created_at", "Created", "ts").RO().L()},
 		Before: outreachBefore})
 	define(&Resource{Name: "outreach_people", Module: smsMod, Label: "People", One: "person", Table: "outreach_people", View: "outreach.view", Edit: "outreach.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "address"}, Order: "t.id DESC", Where: "t.turn NOT LIKE 'test%'", Empty: "Nobody is in this campaign yet.",
 		Extra: "t.tries,t.next_at,t.turn",
@@ -127,6 +127,11 @@ var okLink = regexp.MustCompile(`^(https?://[^\s<>"]+|\{\{\s*link\s*\}\})$`)
 // ready says what is missing before a campaign may start.
 func (s *Server) outReady(ctx context.Context, o *outreach) error {
 	c := &o.C
+	if needs := couponWord.MatchString(o.words()); needs && o.Coupon == nil {
+		return badField("coupon_id", "Choose the coupon for {{coupon}}.")
+	} else if o.Coupon != nil && (!needs || o.Channel == "call") {
+		return badField("coupon_id", map[bool]string{true: "Calls cannot tell a code.", false: "Write {{coupon}} where the code belongs, or take the coupon away."}[o.Channel == "call"])
+	}
 	switch o.Channel {
 	case "email":
 		if strings.TrimSpace(c.Subject) == "" {
@@ -198,10 +203,11 @@ type outreach struct {
 	Zone, CompanyName     string
 	Past                  bool // in spite of the limits
 	Topic                 *int64
+	Coupon                *int64
 }
 
 func (s *Server) outreachBy(ctx context.Context, where string, args ...any) ([]*outreach, error) {
-	rows, err := s.DB.Sys.Query(ctx, `SELECT o.id,o.company_id,o.name,o.channel,o.kind,o.status,o.segment_id,o.everyone,o.content,o.send_at,o.repeat,o.from_hour,o.to_hour,o.weekdays,o.quiet_days,o.per_hour,o.test_share,o.test_hours,o.test_until,o.winner,o.about,o.offset_n,o.offset_unit,o.offset_side,o.at_hour,o.yearly,o.started_at,c.timezone,c.name,o.past_limit,o.topic_id
+	rows, err := s.DB.Sys.Query(ctx, `SELECT o.id,o.company_id,o.name,o.channel,o.kind,o.status,o.segment_id,o.everyone,o.content,o.send_at,o.repeat,o.from_hour,o.to_hour,o.weekdays,o.quiet_days,o.per_hour,o.test_share,o.test_hours,o.test_until,o.winner,o.about,o.offset_n,o.offset_unit,o.offset_side,o.at_hour,o.yearly,o.started_at,c.timezone,c.name,o.past_limit,o.topic_id,o.coupon_id
 		FROM outreach o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules) WHERE `+where+" ORDER BY o.id", args...)
 	if err != nil {
 		return nil, err
@@ -209,7 +215,7 @@ func (s *Server) outreachBy(ctx context.Context, where string, args ...any) ([]*
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (*outreach, error) {
 		o := &outreach{}
 		var b []byte
-		err := r.Scan(&o.ID, &o.Company, &o.Name, &o.Channel, &o.Kind, &o.Status, &o.Segment, &o.Everyone, &b, &o.SendAt, &o.Repeat, &o.From, &o.To, &o.Days, &o.Quiet, &o.PerHour, &o.Share, &o.Hours, &o.Until, &o.Winner, &o.About, &o.N, &o.Unit, &o.Side, &o.AtHour, &o.Yearly, &o.Started, &o.Zone, &o.CompanyName, &o.Past, &o.Topic)
+		err := r.Scan(&o.ID, &o.Company, &o.Name, &o.Channel, &o.Kind, &o.Status, &o.Segment, &o.Everyone, &b, &o.SendAt, &o.Repeat, &o.From, &o.To, &o.Days, &o.Quiet, &o.PerHour, &o.Share, &o.Hours, &o.Until, &o.Winner, &o.About, &o.N, &o.Unit, &o.Side, &o.AtHour, &o.Yearly, &o.Started, &o.Zone, &o.CompanyName, &o.Past, &o.Topic, &o.Coupon)
 		json.Unmarshal(b, &o.C)
 		return o, err
 	})
@@ -443,8 +449,11 @@ func (s *Server) outSend(ctx context.Context, o *outreach) {
 			continue
 		}
 		err := s.outOne(ctx, o, &p, links)
+		var down *shopErr
 		switch {
 		case err == nil:
+		case errors.As(err, &down) && !down.final: // no code now, the shop does not answer
+			s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='pending',next_at=now()+interval '10 minutes',error=$2 WHERE id=$1", p.ID, asText(err))
 		case strings.Contains(err.Error(), "limit of emails"): // tomorrow, or over an own server
 			for _, q := range list[i:] {
 				s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='pending',next_at=now()+interval '30 minutes',error=$2 WHERE id=$1 AND status='working'", q.ID, asText(err))
@@ -475,12 +484,33 @@ func (p *outPerson) vars(o *outreach, choice string) map[string]string {
 	return v
 }
 
+// words is everything that a person may read.
+func (o *outreach) words() string {
+	c := &o.C
+	l := []string{c.Subject, c.SubjectB, c.Preview, c.Text, c.TextB}
+	for _, b := range c.Blocks {
+		l = append(l, b.Text, b.URL)
+	}
+	return strings.Join(l, "\n")
+}
+
 func (s *Server) outOne(ctx context.Context, o *outreach, p *outPerson, links *linkBook) error {
 	contact := int64(0)
 	if p.Contact != nil {
 		contact = *p.Contact
 	}
 	v := p.vars(o, s.choiceLink(o.Company, contact))
+	if o.Coupon != nil && strings.HasPrefix(p.Turn, "test") { // a test uses no real code
+		s.sampleCoupon(ctx, o.Company, *o.Coupon, v)
+	} else if o.Coupon != nil {
+		var err error
+		if v, err = s.fillCoupon(ctx, o.Company, *o.Coupon, contact, "campaign", v, o.words()); errors.Is(err, errUsedCode) {
+			s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='skipped',error='Has used this coupon already.' WHERE id=$1", p.ID)
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	if o.Channel == "sms" {
 		text := o.C.Text
 		if p.Variant == "b" {
@@ -993,6 +1023,7 @@ func (s *Server) outreachRoutes() {
 		var in struct {
 			Content outContent `json:"content"`
 			Channel string     `json:"channel"`
+			Coupon  int64      `json:"coupon_id"`
 		}
 		if err := body(r, &in); err != nil {
 			return nil, err
@@ -1001,6 +1032,7 @@ func (s *Server) outreachRoutes() {
 		s.DB.Sys.QueryRow(r.Context(), "SELECT name FROM companies WHERE id=$1", id.Company).Scan(&o.CompanyName)
 		p := outPerson{Name: "Ayesha Khan", City: "Lahore", Email: "ayesha@example.com", Phone: "923001234567", Organization: "Example Ltd", Vars: map[string]string{"title": "Example", "date": time.Now().AddDate(0, 0, 1).Format("2 Jan 2006"), "time": "10:00", "amount": "100", "link": s.site(id.Company)}}
 		v := p.vars(o, s.site(id.Company)+"/my-messages")
+		s.sampleCoupon(r.Context(), id.Company, in.Coupon, v)
 		if in.Channel == "sms" {
 			t := flow.Fill(in.Content.Text, v)
 			return M{"text": t, "parts": smsParts(t)}, nil

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -48,6 +49,8 @@ type boxContent struct {
 	Close     string  `json:"close,omitempty"` // for screen readers
 	Copy      string  `json:"copy,omitempty"`
 	Copied    string  `json:"copied,omitempty"`
+	Coupon    int64   `json:"coupon,omitempty"` // an own code for whoever fills in the form
+	Wait      string  `json:"wait,omitempty"`   // stock or price: tell them about the product of the page
 }
 
 type boxRules struct {
@@ -59,7 +62,8 @@ type boxRules struct {
 	Device   string   `json:"device,omitempty"`
 	Cart     string   `json:"cart,omitempty"` // has, empty
 	CartMin  float64  `json:"cart_min,omitempty"`
-	Again    int      `json:"again,omitempty"` // days; 0: once in a visit
+	Again    int      `json:"again,omitempty"`   // days; 0: once in a visit
+	Product  string   `json:"product,omitempty"` // any, in, out: only on pages of a product
 	Ways     []string `json:"ways,omitempty"`
 	Who      string   `json:"who,omitempty"` // new, back, unknown, known, not_bought, bought
 }
@@ -89,6 +93,9 @@ func (c *boxContent) check(field string) error {
 	if c.Accent != "" && !hexColor.MatchString(c.Accent) {
 		return badField(field, "Choose a colour.")
 	}
+	if c.Coupon != 0 && c.Goal != "form" || c.Wait != "" && (c.Goal != "form" || c.Wait != "stock" && c.Wait != "price") {
+		return badField(field, "Only a form can give an own code or tell people about a product.")
+	}
 	if len(c.Title) > 300 || len(c.Text) > 2000 || c.FreeFrom < 0 {
 		return badField(field, "This is too long.")
 	}
@@ -117,6 +124,12 @@ func boxResources() {
 					if err := c.check(k); err != nil {
 						return err
 					}
+					if c.Coupon != 0 {
+						var ok bool
+						if h.Tx.QueryRow(ctx, "SELECT true FROM coupons WHERE id=$1", c.Coupon).Scan(&ok) != nil {
+							return badField(k, "This coupon does not exist any more.")
+						}
+					}
 					b, _ := json.Marshal(c)
 					h.Vals[k] = string(b)
 					goals = append(goals, c.Goal)
@@ -127,7 +140,7 @@ func boxResources() {
 			if v, ok := h.Vals["rules"].(string); ok {
 				var r boxRules
 				if json.Unmarshal([]byte(v), &r) != nil || r.Scroll < 0 || r.Scroll > 100 || r.Again < 0 || r.Again > 365 || r.CartMin < 0 || r.After != nil && (*r.After < 0 || *r.After > 3600) || len(r.Pages)+len(r.NotPages) > 50 ||
-					!slices.Contains([]string{"", "phone", "computer"}, r.Device) || !slices.Contains([]string{"", "has", "empty"}, r.Cart) || !slices.Contains([]string{"", "new", "back", "unknown", "known", "bought", "not_bought"}, r.Who) || slices.ContainsFunc(r.Ways, func(w string) bool { return !slices.Contains(siteWays, w) }) {
+					!slices.Contains([]string{"", "phone", "computer"}, r.Device) || !slices.Contains([]string{"", "has", "empty"}, r.Cart) || !slices.Contains([]string{"", "any", "in", "out"}, r.Product) || !slices.Contains([]string{"", "new", "back", "unknown", "known", "bought", "not_bought"}, r.Who) || slices.ContainsFunc(r.Ways, func(w string) bool { return !slices.Contains(siteWays, w) }) {
 					return badField("rules", "One of the rules is not valid.")
 				}
 				b, _ := json.Marshal(r)
@@ -286,6 +299,7 @@ func (s *Server) boxHear(w http.ResponseWriter, r *http.Request) error {
 		Key     string            `json:"v"`
 		Act     string            `json:"a"`
 		Page    string            `json:"p"`
+		Product string            `json:"r"`
 		Values  map[string]string `json:"f"`
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -339,7 +353,7 @@ func (s *Server) boxHear(w http.ResponseWriter, r *http.Request) error {
 		if visitorKey.MatchString(in.Key) {
 			in.Values["_visitor"] = x.Public + "." + in.Key
 		}
-		next, err := s.formEntry(r, form, in.Values, "website", M{"popup": name, "popup_id": b.ID, "page": cutRunes(clean(in.Page), 300)})
+		who, next, err := s.formEntry(r, form, in.Values, "website", M{"popup": name, "popup_id": b.ID, "page": cutRunes(clean(in.Page), 300)})
 		if err != nil {
 			return err
 		}
@@ -349,6 +363,30 @@ func (s *Server) boxHear(w http.ResponseWriter, r *http.Request) error {
 		}
 		if next != "" {
 			out["next"] = next
+		}
+		if c.Wait != "" && who != 0 {
+			var item *int64
+			if err := s.DB.Tenant(ctx, x.Company, func(tx pgx.Tx) (err error) {
+				item, _, err = itemOf(ctx, tx, x.Company, x.Domains, cutRunes(clean(in.Product), 200), cutRunes(clean(in.Page), 300))
+				return
+			}); err == nil && item != nil {
+				err = s.waitFor(ctx, x.Company, who, *item, c.Wait, "pop-up")
+			}
+			if err != nil {
+				slog.Error("pop-up", "id", b.ID, "err", err)
+			}
+		}
+		if c.Coupon != 0 && who != 0 {
+			g, err := s.giveCode(ctx, x.Company, c.Coupon, who, "pop-up")
+			switch {
+			case err == nil:
+				out["code"], out["until"] = g.Code, s.dayWords(ctx, x.Company, g.Until)
+			case errors.Is(err, errUsedCode):
+				out["code"] = "" // the words afterwards are enough
+			default: // the entry counts all the same
+				slog.Error("pop-up", "id", b.ID, "err", err)
+				s.Hub.ToPerm(x.Company, "outreach.edit", "notice", M{"text": "A pop-up could not give a code: " + err.Error() + ".", "link": "/coupons/" + itoa(c.Coupon), "kind": "error"})
+			}
 		}
 	}
 	col := in.Act // one of four fixed words

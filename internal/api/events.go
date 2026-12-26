@@ -106,6 +106,9 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Minute, nil, s.domainTick)
 	go s.loop(ctx, time.Minute, nil, s.confirmTick)
 	go s.loop(ctx, 20*time.Second, nil, s.cartTick)
+	go s.loop(ctx, time.Minute, nil, s.lookTick)
+	go s.loop(ctx, 15*time.Second, nil, s.itemTick)
+	go s.loop(ctx, time.Minute, nil, s.couponTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
 	go s.loop(ctx, 30*time.Second, nil, s.remindTick)
@@ -318,6 +321,7 @@ type action struct {
 	Address  string   `json:"address"`
 	Subject  string   `json:"subject"`
 	Outreach int64    `json:"outreach_id"`
+	Coupon   int64    `json:"coupon_id"`
 }
 
 // flatten gives nested values a name with dots: customer.address.city.
@@ -355,11 +359,11 @@ func (s *Server) eventVars(ctx context.Context, company int64, data []byte) (map
 	if contact == 0 && vars["phone"] != "" {
 		s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", company, NormPhone(vars["phone"], s.countryOf(ctx, company))).Scan(&contact)
 	}
-	var name, phone, email, city, org, stage, source string
+	var name, phone, email, city, org, stage, source, own string
 	var tags []string
 	var score int
-	if s.DB.Sys.QueryRow(ctx, "SELECT name,phone_norm,email,city,organization,status,source,tags,score FROM contacts WHERE id=$1 AND company_id=$2", contact, company).Scan(&name, &phone, &email, &city, &org, &stage, &source, &tags, &score) == nil {
-		for k, v := range map[string]string{"name": name, "phone": phone, "email": email, "city": city, "organization": org, "stage": stage, "source": source, "tags": strings.Join(tags, ","), "score": strconv.Itoa(score)} {
+	if s.DB.Sys.QueryRow(ctx, "SELECT k.name,k.phone_norm,k.email,k.city,k.organization,k.status,k.source,k.tags,k.score,c.name FROM contacts k JOIN companies c ON c.id=k.company_id WHERE k.id=$1 AND k.company_id=$2", contact, company).Scan(&name, &phone, &email, &city, &org, &stage, &source, &tags, &score, &own) == nil {
+		for k, v := range map[string]string{"name": name, "first_name": firstName(name), "company": own, "phone": phone, "email": email, "city": city, "organization": org, "stage": stage, "source": source, "tags": strings.Join(tags, ","), "score": strconv.Itoa(score)} {
 			if vars[k] == "" {
 				vars[k] = v
 			}
@@ -373,6 +377,12 @@ func (s *Server) eventVars(ctx context.Context, company int64, data []byte) (map
 var errNoContact = errors.New("this event has no contact")
 
 func (s *Server) runAction(ctx context.Context, company, contact int64, a action, vars map[string]string) error {
+	if a.Coupon != 0 {
+		var err error
+		if vars, err = s.fillCoupon(ctx, company, a.Coupon, contact, "automation", vars, append([]string{a.Text, a.Subject}, a.Vars...)...); err != nil {
+			return err
+		}
+	}
 	text := flow.Fill(a.Text, vars)
 	var user, cid any
 	if a.User != 0 {

@@ -146,6 +146,7 @@ type OrderIn struct {
 	Template    int64          `json:"script_id"`
 	Variables   map[string]any `json:"variables"`
 	Email       string         `json:"email"`
+	Coupons     []string       `json:"coupons"` // codes that the buyer used
 }
 type OrderItem struct {
 	Name  string  `json:"name"`
@@ -225,6 +226,10 @@ func (s *Server) intake(ctx context.Context, company, store, client int64, o Ord
 		return err
 	})
 	if fresh && err == nil {
+		var who *int64
+		if len(o.Coupons) > 0 && s.DB.Sys.QueryRow(ctx, "SELECT contact_id FROM orders WHERE id=$1", id).Scan(&who) == nil {
+			s.couponUsed(ctx, company, o.Coupons, who, first(o.Number, o.ID), o.Amount, o.Currency)
+		}
 		s.Hub.ToPerm(company, "orders.view", "order", M{"id": id})
 		go s.judged(company, id, v)
 	}
@@ -373,7 +378,7 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 				vals[k] = r.PostForm.Get(k)
 			}
 		}
-		next, err := s.formEntry(r, r.PathValue("public"), vals, "api", nil)
+		_, next, err := s.formEntry(r, r.PathValue("public"), vals, "api", nil)
 		if err != nil {
 			return err
 		}
@@ -387,7 +392,7 @@ func (s *Server) formPost(cors func(http.ResponseWriter)) func(http.ResponseWrit
 }
 
 // formEntry makes a contact from what somebody wrote into a form. more says where it came from.
-func (s *Server) formEntry(r *http.Request, public string, vals map[string]string, source string, more M) (next string, err error) {
+func (s *Server) formEntry(r *http.Request, public string, vals map[string]string, source string, more M) (who int64, next string, err error) {
 	ctx := r.Context()
 	var form, company int64
 	var owner, camp, topic *int64
@@ -397,16 +402,16 @@ func (s *Server) formEntry(r *http.Request, public string, vals map[string]strin
 	var fields []string
 	var tag string
 	if err = s.DB.Sys.QueryRow(ctx, "SELECT f.id,f.company_id,f.owner_id,f.campaign_id,f.fields,f.tag,f.redirect_url,f.name,f.ask,f.ask_ways,f.topic_id,f.confirm FROM web_forms f JOIN companies c ON c.id=f.company_id AND c.status<>'suspended' WHERE f.public_id=$1 AND f.enabled", public).Scan(&form, &company, &owner, &camp, &fields, &tag, &next, &name, &ask, &ways, &topic, &confirm); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	if vals["_website"] != "" || vals["website"] != "" && !slices.Contains(fields, "website") { // a hidden field that only robots fill in
-		return "", nil
+		return 0, "", nil
 	}
 	in := leadIn{Custom: map[string]any{}, Owner: owner, Campaign: camp}
 	for _, f := range fields {
 		v := vals[f]
 		if len(v) > 2000 {
-			return "", badField(f, "This is too long.")
+			return 0, "", badField(f, "This is too long.")
 		}
 		switch f {
 		case "name":
@@ -416,7 +421,7 @@ func (s *Server) formEntry(r *http.Request, public string, vals map[string]strin
 		case "email":
 			if in.Email = strings.TrimSpace(v); in.Email != "" {
 				if a, err := mail.ParseAddress(in.Email); err != nil || a.Address != in.Email || !strings.Contains(in.Email[strings.LastIndex(in.Email, "@"):], ".") {
-					return "", badField(f, "This is not an email address.")
+					return 0, "", badField(f, "This is not an email address.")
 				}
 			}
 		case "city":
@@ -432,13 +437,14 @@ func (s *Server) formEntry(r *http.Request, public string, vals map[string]strin
 	if tag != "" {
 		in.Tags = []string{tag}
 	}
-	who, fresh, err := s.lead(ctx, company, source, in)
+	var fresh bool
+	who, fresh, err = s.lead(ctx, company, source, in)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 	s.visitorForm(ctx, company, who, vals["_visitor"])
 	if err := s.formConsent(r, company, who, fresh, name, ask, ways, topic, confirm, vals["_offers"] != ""); err != nil {
-		return "", err
+		return 0, "", err
 	}
 	said := M{"contact_id": who, "name": in.Name, "phone": in.Phone, "email": in.Email, "form_id": form}
 	for k, v := range more {
@@ -448,7 +454,7 @@ func (s *Server) formEntry(r *http.Request, public string, vals map[string]strin
 	}
 	s.Emit(company, "lead.received", said)
 	s.DB.Sys.Exec(ctx, "UPDATE web_forms SET submissions=submissions+1 WHERE id=$1", form)
-	return next, nil
+	return who, next, nil
 }
 
 type leadIn struct {
@@ -636,6 +642,7 @@ func shopifyOrder(b []byte) (o OrderIn, cod bool, err error) {
 			Qty   int    `json:"quantity"`
 			Price string `json:"price"`
 		} `json:"line_items"`
+		Codes []struct{ Code string } `json:"discount_codes"`
 	}
 	if json.Unmarshal(b, &in) != nil || in.ID == "" {
 		return o, false, bad("This is not a Shopify order.")
@@ -645,6 +652,9 @@ func shopifyOrder(b []byte) (o OrderIn, cod bool, err error) {
 		Address: strings.Join(slices.DeleteFunc([]string{in.Ship.Address1, in.Ship.Address2, in.Ship.City, in.Ship.Country}, func(v string) bool { return v == "" }), ", ")}
 	for _, l := range in.Lines {
 		o.Items = append(o.Items, OrderItem{l.Title, l.Qty, num(l.Price)})
+	}
+	for _, d := range in.Codes {
+		o.Coupons = append(o.Coupons, d.Code)
 	}
 	for _, g := range in.Gateways {
 		g = strings.ToLower(g)
@@ -672,6 +682,7 @@ func wooOrder(b []byte) (o OrderIn, cod, stop bool, err error) {
 			Qty   int    `json:"quantity"`
 			Total string `json:"total"`
 		} `json:"line_items"`
+		Coupons []struct{ Code string } `json:"coupon_lines"`
 	}
 	if json.Unmarshal(b, &in) != nil || in.ID == "" {
 		return o, false, false, bad("This is not a WooCommerce order.")
@@ -682,6 +693,9 @@ func wooOrder(b []byte) (o OrderIn, cod, stop bool, err error) {
 	}
 	o = OrderIn{ID: in.ID.String(), Number: in.Number, Email: in.Bill.Email, Amount: num(in.Total), Currency: in.Currency, City: a.City, Phone: first(in.Bill.Phone, in.Ship.Phone), Customer: first(in.Bill.First_name + " " + in.Bill.Last_name),
 		Address: strings.Join(slices.DeleteFunc([]string{a.Address_1, a.Address_2, a.City, a.Country}, func(v string) bool { return v == "" }), ", ")}
+	for _, d := range in.Coupons {
+		o.Coupons = append(o.Coupons, d.Code)
+	}
 	for _, l := range in.Lines {
 		o.Items = append(o.Items, OrderItem{l.Name, l.Qty, num(l.Total) / float64(max(l.Qty, 1))})
 	}

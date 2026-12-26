@@ -144,7 +144,7 @@
     var n = String(o.number || o.id || '').slice(0, 100);
     if (!n || temp('sy_o') === n) return;
     temp('sy_o', n); temp('sy_c', '');
-    add('order', { id: n, price: num(o.total), cur: o.currency, items: list(o.items).slice(0, 60).map(function (i) { return { id: String(i.id || i.sku || ''), name: String(i.name || '').slice(0, 200), qty: num(i.qty || i.quantity) || 1, price: num(i.price) }; }) });
+    add('order', { id: n, price: num(o.total), cur: o.currency, codes: list(o.coupons || o.coupon).map(String).join(',').split(',').filter(Boolean).slice(0, 10), items: list(o.items).slice(0, 60).map(function (i) { return { id: String(i.id || i.sku || ''), name: String(i.name || '').slice(0, 200), qty: num(i.qty || i.quantity) || 1, price: num(i.price) }; }) });
   }
 
   // What shops tell Google already is enough for us too.
@@ -154,7 +154,7 @@
     var old = x.purchase && x.purchase.actionField;
     if (old) return sold({ number: old.id, total: old.revenue, currency: x.currencyCode, items: x.purchase.products });
     var it = list(x.items).map(function (i) { return { id: i.item_id, name: i.item_name, qty: i.quantity || 1, price: num(i.price), url: '' }; });
-    if (n === 'purchase' && x.transaction_id) return sold({ number: x.transaction_id, total: x.value, currency: x.currency, items: it });
+    if (n === 'purchase' && x.transaction_id) return sold({ number: x.transaction_id, total: x.value, currency: x.currency, items: it, coupon: x.coupon });
     if (n === 'begin_checkout') { add('checkout'); }
     if (shopify() || woo() || !it.length) return;
     if (n === 'view_item' && !product()) add('product', { n: String(it[0].name || '').slice(0, 200), id: String(it[0].id || L.pathname), price: it[0].price, cur: x.currency });
@@ -222,6 +222,7 @@
     var r = b.rules, m = memory()[b.id] || {}, day = 86400000, w = worth();
     if (m.d || !wants(r.pages, true) || wants(r.not_pages, false)) return false;
     if (r.device && r.device !== (W.innerWidth < 700 ? 'phone' : 'computer')) return false;
+    if (r.product) { var g = product(); if (!g || r.product === 'out' && g.stock !== false || r.product === 'in' && g.stock === false) return false; }
     if (r.cart === 'has' && w < 0 || r.cart === 'empty' && w >= 0 || r.cart_min && w < r.cart_min) return false;
     return !(m.t && (r.again ? Date.now() - m.t < r.again * day : (temp('sy_s') || []).indexOf(b.id) >= 0));
   }
@@ -266,7 +267,7 @@
       var finish = function () { var m = memory(); m[b.id] = { t: Date.now(), d: 1 }; memory(m); };
       var shut = W.__sybox(x, { cart: Math.max(0, worth()), gone: function () { if (flat(b)) delete bars[b.id]; else big = null; },
         say: function (a) { if (again && a === 'shown') return; if (a === 'clicked') finish(); post({ a: a }).catch(function () {}); },
-        send: function (v, ok, no) { post({ a: 'done', f: v }).then(function (r) { return r.json().then(function (j) { if (r.ok) { finish(); ok(j); } else no(j.error && j.error.message || 'Please try again.'); }); }).catch(function () { no('Please try again.'); }); } });
+        send: function (v, ok, no) { post({ a: 'done', f: v, r: (product() || {}).id }).then(function (r) { return r.json().then(function (j) { if (r.ok) { finish(); ok(j); } else no(j.error && j.error.message || 'Please try again.'); }); }).catch(function () { no('Please try again.'); }); } });
       if (flat(b)) bars[b.id] = shut; else big = shut;
     }).catch(function () { loading = null; });
   }
