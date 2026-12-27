@@ -833,6 +833,9 @@ func (s *Server) about(ctx context.Context, a *metaAccount, g *agent, c *conv) s
 	if ad, ok := c.context["ad"].(map[string]any); ok {
 		t += fmt.Sprintf(" The chat began from the ad %q.", first(fmt.Sprint(ad["headline"]), fmt.Sprint(ad["body"])))
 	}
+	if c.contact != nil {
+		t += s.aboutRewards(ctx, a.Company, *c.contact)
+	}
 	return t + s.aboutSales(ctx, g, c)
 }
 

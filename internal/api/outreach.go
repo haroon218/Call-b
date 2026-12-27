@@ -572,9 +572,9 @@ func (s *Server) outOne(ctx context.Context, o *outreach, p *outPerson, links *l
 		}
 	}
 	if strings.HasPrefix(p.Turn, "test") {
-		v = s.fillSurveys(ctx, o.Company, 0, "campaign", v, o.words())
+		v = s.fillRewards(ctx, o.Company, 0, s.fillSurveys(ctx, o.Company, 0, "campaign", v, o.words()), o.words())
 	} else {
-		v = s.fillSurveys(ctx, o.Company, contact, "campaign", v, o.words())
+		v = s.fillRewards(ctx, o.Company, contact, s.fillSurveys(ctx, o.Company, contact, "campaign", v, o.words()), o.words())
 	}
 	if o.Channel == "sms" {
 		text := o.C.Text
@@ -651,6 +651,9 @@ func (s *Server) outClick(w http.ResponseWriter, r *http.Request) error {
 	}
 	if contact != nil && surveyWord.MatchString(to) {
 		vars = s.fillSurveys(ctx, company, *contact, "campaign", vars, to)
+	}
+	if contact != nil {
+		vars = s.fillRewards(ctx, company, *contact, vars, to)
 	}
 	to = strings.TrimSpace(flow.Fill(to, vars))
 	if !httpAddr.MatchString(to) {

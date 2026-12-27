@@ -354,6 +354,23 @@ Events for other systems: `plan.budget`, `marketing.check`. The right to approve
 
 Events for other systems: `survey.answered`, `review.received`, `mention.received`. What the networks do not give: mentions in stories, in posts of private accounts, and answers to tagged pictures.
 
+### Rewards and friends
+| What | Where |
+|---|---|
+| Points for every order. They wait until the order arrived and cannot come back any more, and they go again when it is cancelled or returned | Rewards program |
+| Points for joining, the first order, a birthday, a review (good or bad), a survey, the confirmed address, complete details. Anything else with the step "Give points" in automations and series, or over the API | Rewards program, Automations |
+| Gifts: a new code for the shop each time, or something your team hands over, with a list of what waits. Only from a level, or only so often, if you want | Gifts, Points history |
+| Levels by what somebody spent or by points, over the months you choose: more points for each order, points on getting there, other advantages | Levels |
+| Points that nobody uses end after the months you set, never without a warning before | Rewards program |
+| Every member has an own page without a password: points, gifts, levels, history, link for friends. Whoever lost it asks for it with the email address or phone number; the page never says who is a customer | Own page |
+| Friends: the friend gets a code by email, the customer gets points when the first order arrived and stayed. Same device, internet connection, name, address or email, or very many friends: a person decides | Friends |
+| Nobody brings themselves, a customer or a second spelling of an address that came before | Friends |
+| Points by hand need a reason and stand in the history with the name. There is a limit for a day, and nobody does it for their own account. The right is part of the role | Contact, Points history |
+| {{points}}, {{reward_level}}, {{rewards_link}} and {{friend_link}} in campaigns, series and automations; groups of customers by points, level and friends; the AI in the chat knows the points of who writes | Messages, Customer groups |
+| Report: members compared with others, points given, used and ended, gifts, levels, who brings friends, changes by hand | Reports |
+
+Events for other systems: `reward.joined`, `reward.earned`, `reward.level`, `reward.taken`, `reward.expiring`, `reward.changed`, `friend.joined`, `friend.ordered`. API: `/v1/points`.
+
 ## CRM structure
 | Feature | State |
 |---|---|

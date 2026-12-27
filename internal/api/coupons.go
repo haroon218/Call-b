@@ -148,6 +148,15 @@ var errUsedCode = errors.New("has used this coupon already")
 
 // giveCode gives somebody a code. The same person keeps a code until it is used or too old.
 func (s *Server) giveCode(ctx context.Context, company, id, contact int64, source string) (*givenCode, error) {
+	return s.makeCode(ctx, company, id, contact, source, false)
+}
+
+// freshCode gives a new code every time, also to somebody who has or used one: they paid for it with points.
+func (s *Server) freshCode(ctx context.Context, company, id, contact int64, source string) (*givenCode, error) {
+	return s.makeCode(ctx, company, id, contact, source, true)
+}
+
+func (s *Server) makeCode(ctx context.Context, company, id, contact int64, source string, fresh bool) (*givenCode, error) {
 	c, err := s.couponOf(ctx, company, id)
 	if err != nil {
 		return nil, err
@@ -159,6 +168,8 @@ func (s *Server) giveCode(ctx context.Context, company, id, contact int64, sourc
 	var who any
 	if contact != 0 {
 		who = contact
+	}
+	if contact != 0 && !fresh {
 		m := &s.couponLocks[contact%int64(len(s.couponLocks))] // two messages at the same moment get the same code
 		m.Lock()
 		defer m.Unlock()

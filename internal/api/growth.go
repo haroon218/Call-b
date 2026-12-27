@@ -81,7 +81,7 @@ type segRule struct {
 
 const (
 	// Every sale we know of: orders sent in chats, orders of the shops, and won deals.
-	salesSQL = `(SELECT company_id,contact_id,created_at AS at,amount,currency FROM chat_orders WHERE status<>'cancelled' AND kind='order' UNION ALL SELECT company_id,contact_id,created_at,amount,currency FROM orders WHERE kind='order' AND status<>'cancelled'
+	salesSQL = `(SELECT company_id,contact_id,created_at AS at,amount,currency FROM chat_orders WHERE status<>'cancelled' AND kind='order' UNION ALL SELECT o.company_id,o.contact_id,o.created_at,o.amount,o.currency FROM orders o WHERE kind='order' AND status<>'cancelled' AND NOT EXISTS (SELECT 1 FROM chat_orders c WHERE c.robo_id=o.id)
 		UNION ALL SELECT d.company_id,d.contact_id,coalesce(d.closed_at,d.created_at),d.amount,d.currency FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.kind='won' UNION ALL SELECT company_id,contact_id,at,amount,currency FROM site_sales WHERE order_id IS NULL)`
 	recipientHas = "EXISTS (SELECT 1 FROM wa_recipients x WHERE x.contact_id=k.id AND x.broadcast_id=%s AND %s)"
 )
@@ -202,6 +202,14 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			}
 			ok, not = cond != "", r.Op == "none"
 			sql = "coalesce((SELECT " + cond + " FROM survey_answers a WHERE a.contact_id=k.id AND a.done_at IS NOT NULL" + which + " ORDER BY a.done_at DESC LIMIT 1),false)"
+		case "reward_points", "reward_friends":
+			var n string
+			n, ok = num()
+			sql = "coalesce((SELECT " + map[string]string{"reward_points": "x.balance", "reward_friends": "(SELECT count(*) FROM reward_friends f WHERE f.contact_id=k.id AND f.state='good')"}[r.Field] + " FROM reward_members x WHERE x.contact_id=k.id),0)" + map[bool]string{true: "<", false: ">="}[r.Op == "less"] + n
+		case "reward_level":
+			var n string
+			n, ok = whole()
+			sql = "EXISTS (SELECT 1 FROM reward_members x WHERE x.contact_id=k.id AND x.level_id=" + n + ")"
 		case "review":
 			cond := map[string]string{"any": "true", "good": "x.stars>=4", "bad": "x.stars<=2", "none": "true"}[r.Op]
 			ok, not = cond != "", r.Op == "none"
@@ -1155,6 +1163,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		}
 		x.Coupon = 0
 		vars = s.fillSurveys(ctx, q.Company, contact, "series", vars, append([]string{x.Text, x.Subject}, x.Vars...)...)
+		vars = s.fillRewards(ctx, q.Company, contact, vars, append([]string{x.Text, x.Subject}, x.Vars...)...)
 		var down *shopErr
 		if errors.As(err, &down) && !down.final { // the shop does not answer now
 			later(15 * time.Minute)

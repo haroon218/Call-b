@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if eq .Page "friend"}}An invitation{{else}}{{.U.Name}}{{end}} · {{.Company}}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:680px;margin:0 auto;padding:28px 16px 48px}
+.card{background:#fff;border:1px solid #dbe1ec;border-radius:14px;overflow:hidden}
+.top{padding:22px 24px 24px;background:#101d38;color:#fff}.top p{margin:0;color:#b9c5de}
+h1{margin:4px 0 0;font-size:24px;line-height:1.3;letter-spacing:-.012em;font-weight:650;overflow-wrap:anywhere}
+.sum{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:14px;margin-top:18px}
+.sum b{display:block;font-size:46px;line-height:1.05;letter-spacing:-.03em;font-weight:660}.sum span{color:#dbe3f3}
+.sum .lv{text-align:right}.lv b{font-size:22px;letter-spacing:-.01em}
+.way{height:8px;border-radius:9px;background:#33425f;margin-top:16px;overflow:hidden}.way i{display:block;height:100%;border-radius:9px;background:#fff}
+section{padding:22px 24px;border-top:1px solid #e6eaf2}
+h2{margin:0 0 12px;font-size:18px;line-height:1.35;font-weight:640}
+p{margin:0}.soft{color:#475569;font-size:15px}.pre{white-space:pre-line}
+ul{list-style:none;margin:0;padding:0}
+.gift{display:grid;grid-template-columns:1fr auto;gap:4px 16px;align-items:center;padding:14px 0;border-top:1px solid #e6eaf2}.gift:first-child{border:0;padding-top:0}
+.gift strong{font-weight:620}.gift small{display:block;color:#475569;font-size:14px}.gift .need{grid-column:1/-1;height:6px;border-radius:9px;background:#e6eaf2;overflow:hidden}.need i{display:block;height:100%;background:var(--a,#1d4ed8);border-radius:9px}
+.gift .no{color:#475569;font-size:14px;text-align:right}
+.line{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-top:1px solid #e6eaf2}.line:first-child{border:0;padding-top:0}.line small{display:block;color:#475569;font-size:14px;overflow-wrap:anywhere}.line b{white-space:nowrap;font-weight:620}.line.gone b{text-decoration:line-through;color:#64748b}
+button,.go{display:inline-block;min-height:44px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-align:center;text-decoration:none}
+button:hover,.go:hover{background:var(--ah,#1a44bd)}.go.alt,button.alt{background:#fff;color:#0f172a;border:1px solid #94a3b8}.go.alt:hover,button.alt:hover{background:#f1f4fa}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+label{display:block;font-weight:600;font-size:15px;margin:14px 0 6px}label small{font-weight:400;color:#475569}
+input{width:100%;min-height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row input{flex:1 1 220px;width:auto}form.wide button{width:100%;margin-top:18px;min-height:50px}
+.bad{padding:14px 24px;background:#fdecec;color:#991b1b}.good{padding:14px 24px;background:var(--as,#e8eefc);color:#0f172a}
+.got{margin:0;padding:24px;text-align:center;background:var(--as,#e8eefc);border-top:1px solid #e6eaf2}.got b{display:block;font-size:28px;letter-spacing:2px;margin:6px 0;overflow-wrap:anywhere}
+.lvl{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.lvl li{border:1px solid #dbe1ec;border-radius:11px;padding:12px 14px}.lvl li.me{border:2px solid var(--a,#1d4ed8);padding:11px 13px}.lvl small{display:block;color:#475569;font-size:14px}
+.terms{padding:20px 24px 0;color:#475569;font-size:14px}.hp{position:absolute;left:-9999px}
+.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+.big{padding:30px 24px}.offer{margin:18px 0 0;padding:16px 18px;border:2px dashed var(--a,#1d4ed8);border-radius:11px;font-size:20px;font-weight:640}
+details summary{cursor:pointer;font-weight:620}
+@media(max-width:560px){section{padding:20px 16px}.top{padding:20px 16px}h1{font-size:21px}.sum .lv{text-align:left}.big,.got{padding:24px 16px}}
+</style>{{.Look.Head}}
+</head>
+<body><main><div class="card">
+{{if eq .Page "rest"}}<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.U.Name}}</h1></div>
+<div class="big"><p>{{if .Blocked}}Your account is stopped at the moment. Please ask us, we are glad to help.{{else}}Our program rests at the moment. Nothing is lost: what you collected is still there when it goes on.{{end}}</p></div>
+
+{{else if eq .Page "ask"}}<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.U.Name}}</h1></div>
+{{if .Bad}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}
+{{if .Done}}<div class="big" role="status"><h2>Look at your messages</h2><p>We sent you the link to your own page. If nothing arrives in a few minutes, look into the folder for spam, or try once more.</p></div>
+{{else}}<section style="border:0">{{if .U.Intro}}<p class="pre">{{.U.Intro}}</p>{{else}}<p>Collect {{.U.Unit}}{{if .Every}}: {{num .U.Points}} for every {{.Every}} that you spend with us{{end}}. We send you the link to your own page.</p>{{end}}
+<form method="post" class="wide"><div class="hp" aria-hidden="true"><input name="_website" tabindex="-1" autocomplete="off"></div>
+<label for="to">{{if .SMS}}Email address or phone number{{else}}Email address{{end}}</label><input id="to" name="to" value="{{.To}}" required maxlength="150" {{if .SMS}}autocomplete="on"{{else}}type="email" autocomplete="email"{{end}}>
+<label for="name">Name <small>(if you are new here)</small></label><input id="name" name="name" value="{{.Name}}" maxlength="150" autocomplete="name"><button>Send me my page</button></form></section>
+{{if .Gifts}}<section><h2>What you get</h2><ul>{{range .Gifts}}<li class="gift"><div><strong>{{.Name}}</strong>{{if .Note}}<small>{{.Note}}</small>{{end}}</div><span class="no">{{num .Points}} {{$.U.Unit}}</span></li>{{end}}</ul></section>{{end}}{{end}}
+
+{{else if eq .Page "friend"}}<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{if .By}}{{.By}} invites you{{else}}You are invited{{end}}</h1></div>
+{{if .Bad}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}
+{{if .Done}}<div class="big" role="status"><h2>Look at your emails</h2><p>We have written to you{{if .Gets}}, with your code{{end}}. If nothing arrives in a few minutes, look into the folder for spam.</p>{{if .U.Shop}}<p style="margin-top:20px"><a class="go" href="{{.U.Shop}}" rel="noopener">To the shop</a></p>{{end}}</div>
+{{else}}<section style="border:0">{{if .Gets}}<p>For your first order with us you get:</p><p class="offer">{{cap .Gets}}</p>{{else}}<p>Leave your email address, so that we know who brought you.</p>{{end}}
+<form method="post" class="wide"><div class="hp" aria-hidden="true"><input name="_website" tabindex="-1" autocomplete="off"></div>
+<label for="name">Name</label><input id="name" name="name" value="{{.Name}}" maxlength="150" autocomplete="name"><label for="email">Email address</label><input id="email" type="email" name="email" value="{{.To}}" required maxlength="150" autocomplete="email"><button>{{if .Gets}}Send me the code{{else}}I am here{{end}}</button></form></section>
+<section><p class="soft">For people who order here for the first time, once for each person.{{if .From}} {{.By}} gets a thank you from us when you order for {{.From}} or more and keep it.{{else}} {{.By}} gets a thank you from us when you order and keep it.{{end}}</p></section>{{end}}
+
+{{else}}<div class="top">{{.Look.Logo}}<p>{{.Company}} · {{.U.Name}}</p><h1>{{if .Name}}Hello {{.Name}}{{else}}Hello{{end}}</h1>
+<div class="sum"><div><b>{{num .Have}}</b><span>{{.U.Unit}}{{if .Wait}} · {{num .Wait}} more on the way{{end}}</span></div>{{if .Level}}<div class="lv"><span>Your level</span><b>{{.Level}}</b></div>{{end}}</div>
+{{if .Next}}<div class="way" aria-hidden="true"><i style="width:{{.Way}}%"></i></div><p style="margin-top:8px">{{.Left}} until {{.Next}}</p>{{end}}</div>
+{{if .Bad}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}{{if .Saved}}<p class="good" role="status">Saved. Thank you.</p>{{end}}
+{{with .Got}}<div class="got" role="status">{{.What}}{{if .Code}}<b>{{.Code}}</b><button class="alt" type="button" data-copy="{{.Code}}">Copy the code</button><p class="soft" style="margin-top:10px">{{.Extra}}</p>{{else}}<p style="margin-top:6px">It is yours. We contact you about it soon.</p>{{end}}</div>{{end}}
+{{if .Gifts}}<section><h2>What you get</h2><ul>{{range .Gifts}}<li class="gift"><div><strong>{{.Name}}</strong><small>{{num .Points}} {{$.U.Unit}}{{if .Note}} · {{.Note}}{{end}}</small></div>
+{{if .Can}}<form method="post"><input type="hidden" name="act" value="take"><input type="hidden" name="gift" value="{{.ID}}"><input type="hidden" name="once" value="{{$.Once}}-{{.ID}}"><button data-sure="Take “{{.Name}}” for {{num .Points}} {{$.U.Unit}}?">Take it</button></form>{{else}}<span class="no">{{.Why}}</span><div class="need" aria-hidden="true"><i style="width:{{.Share}}%"></i></div>{{end}}</li>{{end}}</ul></section>{{end}}
+{{if .Friend}}<section><h2>Bring a friend</h2><p>{{if .FriendGets}}Your friend gets {{.FriendGets}}. {{end}}{{if .U.FriendPoints}}You get {{num .U.FriendPoints}} {{.U.Unit}} when their first order{{if gt .U.FriendMin 0.0}} of {{.FriendFrom}} or more{{end}} has arrived and stays with them.{{end}}</p>
+<div class="row" style="margin:14px 0"><input readonly value="{{.Friend}}" aria-label="Your link"><button type="button" data-copy="{{.Friend}}">Copy</button></div>
+<div class="row"><a class="go alt" href="{{.Share}}" target="_blank" rel="noopener">WhatsApp</a><a class="go alt" href="{{.Mail}}">Email</a></div>
+{{if .Friends}}<p class="soft" style="margin-top:12px">{{.Friends}} came with your link, {{.FriendsGood}} of them brought you {{.U.Unit}}.</p>{{end}}</section>{{end}}
+{{if .Ways}}<section><h2>How to get {{.U.Unit}}</h2><ul>{{range .Ways}}<li class="line"><span>{{.What}}</span><b>{{.Get}}</b></li>{{end}}</ul></section>{{end}}
+{{if .AskBirthday}}<section><h2>When is your birthday?</h2><form method="post"><input type="hidden" name="act" value="birthday"><div class="row"><input type="date" name="birthday" required aria-label="Your birthday"><button>Save</button></div><p class="soft" style="margin-top:8px">You can only write it once.</p></form></section>{{end}}
+{{if .Levels}}<section><h2>Levels</h2><ul class="lvl">{{range .Levels}}<li{{if .Mine}} class="me" aria-current="true"{{end}}><strong>{{.Name}}</strong>{{if gt .Times 1.0}}<small>{{.Times}} times the {{$.U.Unit}}</small>{{end}}{{if .Bonus}}<small>{{num .Bonus}} {{$.U.Unit}} when you get there</small>{{end}}{{if .Perks}}<small>{{.Perks}}</small>{{end}}</li>{{end}}</ul></section>{{end}}
+{{if .Moves}}<section id="history"><h2>What happened</h2><ul>{{range .Moves}}<li class="line{{if eq .State "gone"}} gone{{end}}"><span>{{.What}}<small>{{.When}}{{if .Extra}} · {{.Extra}}{{end}}{{if and .Code (not .Used)}} · {{.Code}}{{end}}</small></span><b>{{if gt .Points 0}}+{{end}}{{num .Points}}</b></li>{{end}}</ul></section>{{end}}
+{{if .Ends}}<section><p class="soft">Your {{.U.Unit}} stay until {{.Ends}}. With every order they stay longer.</p></section>{{end}}{{end}}
+</div>
+{{if and .U.Terms (ne .Page "rest")}}<div class="terms pre">{{.U.Terms}}</div>{{end}}
+<script nonce="{{.Nonce}}">
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-copy]');
+  if (b) { var t = b.dataset.copy, was = b.textContent, done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = was; }, 1800); }; if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () {}); else { var i = document.createElement('input'); i.value = t; document.body.appendChild(i); i.select(); document.execCommand('copy'); i.remove(); done(); } }
+  var s = e.target.closest('[data-sure]');
+  if (s && !confirm(s.dataset.sure)) e.preventDefault();
+});
+</script>
+</main></body></html>

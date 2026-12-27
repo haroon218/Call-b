@@ -839,7 +839,7 @@ func (s *Server) autoStep(ctx context.Context, id *Ident, r *autoRun, o op) (nex
 	// The steps that call flows and message series have too.
 	text := flow.Fill(first(x.Text, x.Subject), vars)
 	switch x.Type {
-	case "add_score":
+	case "add_score", "give_points":
 		text = fmt.Sprintf("%+d", x.Points)
 	case "set_stage":
 		text = x.Stage

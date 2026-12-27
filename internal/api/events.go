@@ -38,6 +38,9 @@ func (s *Server) Emit(company int64, event string, data any) {
 			}
 		}()
 		s.touchEvent(company, event, b)
+		if rewardEvents.MatchString(event) {
+			s.touchRewards(ctx, company)
+		}
 		s.tellRaw(ctx, company, event, b)
 		if event == "call.started" {
 			go s.crmCaller(context.WithoutCancel(ctx), company, b)
@@ -113,6 +116,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, s.touch.wake, s.pointsTick)
 	go s.loop(ctx, time.Minute, nil, s.mktTick)
 	go s.loop(ctx, 20*time.Second, nil, s.surveyTick)
+	go s.loop(ctx, 15*time.Second, s.rewardWake, s.rewardsTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.mentionTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
@@ -389,6 +393,7 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		}
 	}
 	vars = s.fillSurveys(ctx, company, contact, "automation", vars, append([]string{a.Text, a.Subject}, a.Vars...)...)
+	vars = s.fillRewards(ctx, company, contact, vars, append([]string{a.Text, a.Subject}, a.Vars...)...)
 	text := flow.Fill(a.Text, vars)
 	var user, cid any
 	if a.User != 0 {
@@ -402,6 +407,21 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		if contact == 0 {
 			return errNoContact
 		}
+	case "give_points":
+		if contact == 0 {
+			return errNoContact
+		}
+		u, err := s.rewardsOf(ctx, "r.company_id=$1", company)
+		if err != nil || !u.On {
+			return errors.New("the program for rewards is off")
+		}
+		if a.Points == 0 {
+			return errors.New("say how many points")
+		}
+		if _, err = s.rewardJoin(ctx, u, contact, "automation"); err != nil {
+			return err
+		}
+		return s.rewardGive(ctx, u, contact, a.Points, "automation", first(text, "Thank you"), "")
 	case "start_sequence":
 		if contact == 0 {
 			return errNoContact
