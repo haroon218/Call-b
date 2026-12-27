@@ -84,14 +84,14 @@ def due(q): sql(f"UPDATE sequence_people SET next_at=now() WHERE sequence_id={q}
 def t_series():
     tp = template("s1", body="Hi {{1}}", examples=["Sana"], buttons=LINK); c, p = person(); d, pd = person()
     q = series([step("send_template", template_id=tp, vars=["{{name}}"]), step("add_tag", 2, "days", "clicked", text="hot" + U), step("text", 1, "hours", text="Still there, {{name}}?"), step("create_task", 1, "days", text="Call {{name}}")], stop_on_reply=False)
-    assert api("admin", "POST", f"/meta/sequences/{q}/people", {"contact_ids": [c, d]})["added"] == 2 and api("admin", "POST", f"/meta/sequences/{q}/people", {"contact_ids": [c]})["added"] == 0, "never twice"
+    assert api("admin", "POST", f"/sequences/{q}/people", {"contact_ids": [c, d]})["added"] == 2 and api("admin", "POST", f"/sequences/{q}/people", {"contact_ids": [c]})["added"] == 0, "never twice"
     wait("the first message", lambda: at(q, c, "step") == "1" and at(q, d, "step") == "1", 10); assert json.loads(sql(f"SELECT round(extract(epoch FROM next_at-now())/3600) FROM sequence_people WHERE sequence_id={q} AND contact_id={c}")) == 48
     click(p); due(q); wait("the second step", lambda: at(q, c, "step") == "2" and at(q, d, "step") == "2", 10); assert "hot" + U in sql(f"SELECT tags FROM contacts WHERE id={c}") and "hot" + U not in sql(f"SELECT tags FROM contacts WHERE id={d}"), "only who opened the link"
     cv = write(p, "Hello"); due(q); wait("the third step", lambda: at(q, c, "step") == "3" and at(q, d, "step") == "3", 10); assert any("Still there" in m["body"] for m in msgs(cv)), "a free text inside 24 hours"
     assert sql(f"SELECT count(*) FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE v.contact_id={d} AND m.body LIKE 'Still%'") == "0", "no free text without a window"
     due(q); wait("the end", lambda: at(q, c) == "done", 10); assert sql(f"SELECT count(*) FROM tasks WHERE contact_id={c} AND title LIKE 'Call Growth%'") == "1"
     r = api("admin", "GET", f"/r/sequences/{q}"); assert r["people"] == {"active": 0, "done": 2, "stopped": 0} and r["stats"]["sent"] == 2 and r["stats"]["clicked"] == 1, r
-    assert api("admin", "POST", f"/meta/sequences/{q}/people", {"contact_ids": [c]})["added"] == 0, "once per person"
+    assert api("admin", "POST", f"/sequences/{q}/people", {"contact_ids": [c]})["added"] == 0, "once per person"
     for bad in ([], [step("fly")], [step("send_template")], [step("text", text="")], [step("stop", 9999, "days")]): assert api("admin", "POST", "/r/sequences", {"name": U + "x", "account_id": W, "steps": bad}, ok=False)[0] == 400
 
 def t_starts():
@@ -102,7 +102,7 @@ def t_starts():
     wait("the start by group", lambda: all(at(q, x) == "active" for x in (d, e, f)), 70)
     write(pd, "Hi there"); wait("the stop by an answer", lambda: at(q, d, "status||why") == "stoppedThey answered", 8)
     ce = write(pe, "x"); sql(f"UPDATE sequence_people SET status='active',why='' WHERE sequence_id={q} AND contact_id={e}"); hook("whatsapp", wa({"messages": [{"from": pf, "id": ext(), "type": "text", "text": {"body": "STOP"}}]})); wait("the stop word", lambda: at(q, f) == "stopped", 8)
-    i = sql(f"SELECT id FROM sequence_people WHERE sequence_id={q} AND contact_id={e}"); api("admin", "POST", f"/meta/sequences/{q}/people/{i}/stop"); assert at(q, e, "why") == "Stopped by your team"
+    i = sql(f"SELECT id FROM sequence_people WHERE sequence_id={q} AND contact_id={e}"); api("admin", "POST", f"/sequences/{q}/people/{i}/stop"); assert at(q, e, "why") == "Stopped by your team"
     assert api("admin", "DELETE", f"/r/segments/{g}", ok=False)[0] in (400, 409), "a group in use cannot be deleted"
     h = series([say], name="by rule"); api("admin", "POST", "/r/automations", {"name": U, "event": "contact.created", "conditions": [{"field": "city", "op": "eq", "value": "Aa" + U}], "actions": [{"type": "start_sequence", "sequence_id": h}]}); k, _ = person(city="Aa" + U); wait("the start by an automation", lambda: at(h, k) == "active", 8)
 

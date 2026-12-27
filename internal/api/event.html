@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{{if eq .Page "all"}}<title>{{.Title}}, {{.Company}}</title><meta property="og:title" content="{{.Title}}, {{.Company}}">
+{{else}}<title>{{.E.Name}}, {{.Company}}</title>{{if eq .Page "event"}}<meta name="description" content="{{.When}}. {{.Where}}"><meta property="og:type" content="website"><meta property="og:title" content="{{.E.Name}}"><meta property="og:description" content="{{.When}}. {{.Where}}">{{if .Share}}<meta property="og:image" content="{{.Share}}">{{end}}{{end}}{{end}}
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:680px;margin:0 auto;padding:28px 16px 40px}
+.card{background:#fff;border:1px solid #dbe1ec;border-radius:14px;overflow:hidden}
+.top{padding:24px;background:#101d38;color:#fff}.top p{margin:0;color:#b9c5de}.top .intro{margin-top:8px;color:#dbe3f3;white-space:pre-line}
+.pic{display:block;width:100%;max-height:340px;object-fit:cover}
+h1{margin:2px 0 0;font-size:27px;line-height:1.25;letter-spacing:-.015em;font-weight:660;overflow-wrap:anywhere}
+h2{margin:0 0 12px;font-size:18px}
+section{padding:22px 24px;border-top:1px solid #e6eaf2}
+.facts{display:grid;gap:16px;padding:22px 24px}
+.fact{display:grid;grid-template-columns:54px 1fr;gap:14px;align-items:center}
+.fact b{display:block;font-weight:640}.fact small{display:block;color:#475569;font-size:14.5px}.fact a{color:var(--a,#1d4ed8)}
+.date,.mark{width:54px;height:54px;border-radius:11px;display:grid;place-items:center;align-content:center;background:var(--as,#eaf0ff);color:var(--a,#1d4ed8)}
+.date b{font-size:21px;line-height:1.1}.date small{color:inherit;font-size:12.5px;font-weight:600}
+.about{white-space:pre-line;overflow-wrap:anywhere;margin:0}
+label,legend,.q{display:block;font-weight:600;margin:16px 0 6px;font-size:15px;padding:0}
+form>label:first-of-type{margin-top:0}.free{font-weight:400;color:#475569}
+input[type=text],input[type=email],input[type=tel],textarea,select{width:100%;min-height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
+textarea{padding:12px 14px;min-height:88px;resize:vertical}
+fieldset{border:0;margin:16px 0 0;padding:0;min-width:0}fieldset legend{margin:0 0 8px}
+.scale{display:grid;grid-template-columns:repeat(var(--n),1fr);gap:6px}
+.scale label,.pick label{position:relative;cursor:pointer;margin:0;font-weight:500}
+.scale input,.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.scale span{display:grid;place-items:center;min-height:46px;border:1px solid #94a3b8;border-radius:9px;font-weight:620;background:#fff}
+.pick{display:flex;flex-wrap:wrap;gap:8px}.pick span{display:block;padding:10px 16px;border:1px solid #94a3b8;border-radius:22px;background:#fff}
+.scale label:hover span,.pick label:hover span{border-color:var(--a,#1d4ed8)}
+:checked+span{background:var(--a,#1d4ed8)!important;border-color:var(--a,#1d4ed8)!important;color:#fff!important}
+input:focus-visible+span,button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+.yes{display:flex;gap:11px;align-items:flex-start;font-weight:400;font-size:14.5px;line-height:1.5;margin-top:18px}.yes input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--a,#1d4ed8)}
+button,.btn{display:block;width:100%;min-height:50px;margin-top:20px;padding:12px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;cursor:pointer;text-align:center;text-decoration:none}
+button:hover,.btn:hover{background:var(--ah,#1a44bd)}
+.second{background:#fff;color:var(--a,#1d4ed8);border:1px solid var(--a,#1d4ed8)}.second:hover{background:var(--as,#eaf0ff)}
+.both{display:grid;grid-template-columns:1fr 1fr;gap:10px}.both>*{margin:0}
+.bad{margin:0 0 16px;padding:12px 14px;border-radius:10px;background:#fdecec;color:#991b1b}
+.state{padding:18px 24px;border-left:5px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}.state b{display:block;font-size:18px}.state.no{border-color:#b45309;background:#fff5e6}
+.ticket{text-align:center}.ticket img{width:236px;max-width:80%;height:auto;image-rendering:pixelated;border:1px solid #e6eaf2;border-radius:12px}.ticket b{display:block;font-size:20px;margin-top:10px}.ticket small{color:#475569;font-size:14.5px}
+.list{display:grid;gap:14px;margin-top:16px}.list a{display:grid;grid-template-columns:54px 1fr;gap:16px;align-items:center;padding:16px 18px;color:inherit;text-decoration:none;background:#fff;border:1px solid #dbe1ec;border-radius:14px}.list a:hover{border-color:var(--a,#1d4ed8)}.list b{display:block;font-size:17.5px;font-weight:640}.list small{display:block;color:#475569;font-size:14.5px}
+.tag{display:inline-block;padding:2px 10px;border-radius:12px;background:var(--as,#eaf0ff);color:var(--a,#1d4ed8);font-size:13.5px;font-weight:600;margin-top:4px}
+.hp{position:absolute;left:-9999px}.soft{color:#475569;margin:12px 0 0;font-size:14.5px}
+.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+@media(max-width:520px){.both{grid-template-columns:1fr}.top,section,.facts,.state{padding-left:18px;padding-right:18px}}
+@media print{body{background:#fff}main{padding:0}.no-print{display:none}.top{background:#fff;color:#000}.top p{color:#333}}
+</style>{{.Look.Head}}
+</head>
+<body><main>
+{{define "facts"}}<div class="facts"><div class="fact"><div class="date"><b>{{.Day}}</b><small>{{.Month}}</small></div><div><b>{{.When}}</b><small class="here" data-from="{{.From}}" data-to="{{.To}}" data-zone="{{.Zone}}" hidden></small></div></div>
+<div class="fact"><div class="mark"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{if eq .E.Kind "online"}}<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 21h6"/>{{else}}<path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>{{end}}</svg></div><div><b>{{if eq .E.Kind "online"}}Online{{else}}{{.E.Place}}{{end}}</b>{{if eq .E.Kind "online"}}<small>The link to the room is on your ticket.</small>{{else}}{{if .E.Address}}<small>{{.E.Address}}</small>{{end}}{{if .Map}}<small><a href="{{.Map}}" target="_blank" rel="noopener">Show it on the map</a></small>{{end}}{{if eq .E.Kind "both"}}<small>Or watch online with the link on your ticket.</small>{{end}}{{end}}</div></div>
+{{if .Price}}<div class="fact"><div class="mark"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V6h18v3a3 3 0 0 0 0 6v3H3v-3a3 3 0 0 0 0-6z"/><path d="M14 6v12"/></svg></div><div><b>{{.Price}}</b><small>for each person</small></div></div>{{end}}</div>{{end}}
+{{if eq .Page "all"}}
+<div class="card"><div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.Title}}</h1>{{if .Intro}}<p class="intro">{{.Intro}}</p>{{end}}</div>{{if not .All}}<section><p style="margin:0">There is nothing planned at the moment. Look in again soon.</p></section>{{end}}</div>
+<div class="list">{{range .All}}<a href="/event/{{.E.Code}}"><div class="date"><b>{{.Day}}</b><small>{{.Month}}</small></div><div><b>{{.E.Name}}</b><small>{{.When}}</small><small>{{.Where}}{{if .Price}}, {{.Price}}{{end}}</small>{{if .Full}}<span class="tag">{{if .E.Wait}}Waiting list{{else}}Full{{end}}</span>{{else if .Left}}<span class="tag">{{.Left}} {{if eq .Left 1}}place{{else}}places{{end}} left</span>{{end}}</div></a>{{end}}</div>
+{{else}}
+<div class="card"><div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.E.Name}}</h1></div>
+{{if eq .Page "pass"}}
+{{if eq .P.State "cancelled"}}<div class="state no" role="status"><b>{{if eq .E.State "cancelled"}}This event does not take place{{else}}You are not on the list any more{{end}}</b>{{if .E.Words}}{{.E.Words}}{{else}}{{.P.Why}}.{{end}}</div>
+{{else if .Over}}<div class="state" role="status"><b>This event is over</b>{{if .P.Came}}Thank you for being there.{{end}}</div>
+{{else if eq .P.State "waiting"}}<div class="state no" role="status"><b>You are on the waiting list</b>All places are taken at the moment. We write to you as soon as one is free.</div>
+{{else if eq .P.State "unpaid"}}<div class="state no" role="status"><b>Please pay {{.Sum}}</b>We keep your place until {{.Until}}.</div>
+{{else if .New}}<div class="state" role="status"><b>You are on the list</b>{{if .E.Thanks}}{{.E.Thanks}}{{else if .P.Email}}We have sent your ticket to {{.P.Email}} too.{{else}}Keep this page. It is your ticket.{{end}}</div>{{end}}
+{{if and (eq .P.State "coming") (not .Over)}}{{if ne .E.Kind "online"}}<section class="ticket"{{if not .New}} style="border-top:0"{{end}}><img src="{{if .Picture}}{{.Picture}}{{else}}/pass/{{.P.Code}}/code.png{{end}}" alt="QR code of your ticket" width="236" height="236"><b>{{.P.Name}}{{if .P.Guests}} and {{.P.Guests}} more{{end}}</b><small>{{if .P.Came}}You are checked in. Welcome!{{else}}Show this code at the door, printed or on your phone.{{end}}</small></section>{{end}}
+{{if .Room}}<section class="no-print">{{if .Open}}<form method="post" action="/pass/{{.P.Code}}/join"><button style="margin:0">Join now</button></form>{{else}}<p class="soft" style="margin:0">{{if .E.JoinURL}}The button to the room appears here 30 minutes before the start.{{else}}The link to the room comes here before the start.{{end}}</p>{{end}}</section>{{end}}{{end}}
+{{template "facts" .}}
+{{if and (ne .P.State "cancelled") (not .Over)}}<section class="no-print">{{if eq .P.State "unpaid"}}<a class="btn" href="/pass/{{.P.Code}}/pay" style="margin:0 0 10px">Pay {{.Sum}}</a>{{end}}{{if eq .P.State "coming"}}<div class="both"><a class="btn second" href="/pass/{{.P.Code}}/event.ics">Add to calendar</a><a class="btn second" href="{{.Google}}" target="_blank" rel="noopener">Google Calendar</a></div>{{end}}
+{{if .Can}}<form method="post" action="/pass/{{.P.Code}}/cancel"><button class="second"{{if ne .P.State "coming"}} style="margin:0"{{else}} style="margin-top:10px"{{end}}>I cannot come</button></form>{{end}}</section>
+{{else if and (eq .P.State "cancelled") (ne .E.State "cancelled") (not .Over)}}<section><a class="btn second" href="/event/{{.E.Code}}" style="margin:0">Open the event</a></section>{{end}}
+{{else}}
+{{if .Image}}<img class="pic" src="{{.Image}}" alt="">{{end}}
+{{if .Again}}<div class="state" role="status"><b>You are on the list already</b>We have sent the ticket to your address once more.</div>
+{{else if eq .Shut "cancelled"}}<div class="state no" role="status"><b>This event does not take place</b>{{.E.Words}}</div>
+{{else if eq .Shut "over"}}<div class="state no" role="status"><b>This event is over</b></div>
+{{else if eq .Shut "closed"}}<div class="state no" role="status"><b>Registration is closed</b>Write to {{.Company}} if you have a question.</div>
+{{else if and .Full (not .E.Wait)}}<div class="state no" role="status"><b>All places are taken</b></div>{{end}}
+{{template "facts" .}}
+{{if .E.About}}<section><p class="about">{{.E.About}}</p></section>{{end}}
+{{if and (not .Shut) (not .Again) (or (not .Full) .E.Wait)}}<section id="join"><h2>{{if .Full}}Join the waiting list{{else}}Register{{end}}{{if .Left}} <span class="tag" style="margin:0 0 0 6px;vertical-align:2px">{{.Left}} {{if eq .Left 1}}place{{else}}places{{end}} left</span>{{end}}</h2>
+{{if .Bad}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}{{if .Full}}<p class="soft" style="margin:-4px 0 14px">All places are taken. If somebody cannot come, the next one on the list gets the place.</p>{{end}}
+<form method="post" action="/event/{{.E.Code}}#join"><div class="hp" aria-hidden="true"><label>Website<input type="text" name="_website" tabindex="-1" autocomplete="off"></label></div>
+<label for="n">Your name</label><input id="n" type="text" name="name" maxlength="150" required autocomplete="name" value="{{.Form.Get "name"}}">
+<label for="e">Email address{{if eq .E.AskPhone "must"}} <span class="free">(if you like)</span>{{end}}</label><input id="e" type="email" name="email" maxlength="200"{{if ne .E.AskPhone "must"}} required{{end}} autocomplete="email" value="{{.Form.Get "email"}}">
+{{if ne .E.AskPhone "no"}}<label for="p">Phone number{{if ne .E.AskPhone "must"}} <span class="free">(if you like)</span>{{end}}</label><input id="p" type="tel" name="phone" maxlength="30"{{if eq .E.AskPhone "must"}} required{{end}} autocomplete="tel" value="{{.Form.Get "phone"}}">{{end}}
+{{if .E.Guests}}{{$g := .Form.Get "guests"}}<label for="g">Who comes?</label><select id="g" name="guests"><option value="0">Only me</option>{{range seq 1 .E.Guests}}<option value="{{.}}"{{if eq $g (printf "%d" .)}} selected{{end}}>Me and {{.}} more</option>{{end}}</select>{{end}}
+{{$f := .Form}}{{range .E.Questions}}{{$k := printf "q_%s" .ID}}{{$must := .Must}}{{$v := index $f $k}}
+{{if eq .Type "text"}}<label for="{{$k}}">{{.Label}}{{if not .Must}} <span class="free">(if you like)</span>{{end}}</label><textarea id="{{$k}}" name="{{$k}}" maxlength="4000"{{if .Must}} required{{end}}>{{$f.Get $k}}</textarea>
+{{else}}<fieldset><legend>{{.Label}}{{if not .Must}} <span class="free">(if you like)</span>{{end}}</legend>
+{{if eq .Type "stars"}}<div class="scale" style="--n:5">{{range seq 1 5}}<label><input type="radio" name="{{$k}}" value="{{.}}"{{if $must}} required{{end}}><span>{{.}} ★</span></label>{{end}}</div>
+{{else if eq .Type "recommend"}}<div class="scale" style="--n:11">{{range seq 0 10}}<label><input type="radio" name="{{$k}}" value="{{.}}"{{if $must}} required{{end}}><span>{{.}}</span></label>{{end}}</div>
+{{else if eq .Type "yes"}}<div class="pick"><label><input type="radio" name="{{$k}}" value="yes"{{if $must}} required{{end}}{{if eq ($f.Get $k) "yes"}} checked{{end}}><span>Yes</span></label><label><input type="radio" name="{{$k}}" value="no"{{if eq ($f.Get $k) "no"}} checked{{end}}><span>No</span></label></div>
+{{else}}{{$many := eq .Type "many"}}<div class="pick">{{range .Options}}{{$o := .}}<label><input type="{{if $many}}checkbox{{else}}radio{{end}}" name="{{$k}}" value="{{.}}"{{if and $must (not $many)}} required{{end}}{{range $v}}{{if eq . $o}} checked{{end}}{{end}}><span>{{.}}</span></label>{{end}}</div>{{end}}</fieldset>{{end}}{{end}}
+{{if .E.Ask}}<label class="yes"><input type="checkbox" name="_offers" value="1"{{if .Form.Get "_offers"}} checked{{end}}><span>{{.E.Ask}}</span></label>{{end}}
+<button>{{if .Full}}Join the waiting list{{else if .Price}}Register and pay{{else}}Register{{end}}</button></form></section>{{end}}
+{{end}}</div>
+{{end}}
+{{if .Schema}}<script type="application/ld+json">{{.Schema}}</script>{{end}}
+{{if ne .Page "all"}}<script nonce="{{.Nonce}}">(function(){try{var h=document.querySelector('.here'),z=Intl.DateTimeFormat().resolvedOptions().timeZone,f=function(t,o){return new Intl.DateTimeFormat([],o).format(new Date(t))},a={weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'},b=function(o){return f(h.dataset.from,Object.assign({timeZone:o},a))};if(z&&b(z)!==b(h.dataset.zone)){h.textContent='For you: '+b(z)+' ('+z.replace(/_/g,' ')+')';h.hidden=false}}catch(e){}})()</script>{{end}}
+</main></body></html>

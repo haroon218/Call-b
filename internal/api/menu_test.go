@@ -1,6 +1,7 @@
 package api
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -22,7 +23,7 @@ func TestMenuFor(t *testing.T) {
 		{"robocall", "trunks", "Orders/Lines"}, {"robocall", "numbers", "Orders/Lines"}, {"robocall", "extensions", ""}, {"robocall", "calls", "Orders/Calls"}, {"robocall", "r-lines", "Orders/Reports"},
 		{"crm", "trunks", ""}, {"crm", "hours", "Settings/Company"}, {"crm", "payments", "Orders/Payments"}, {"meta", "chat-orders", "Messages/Selling in chats"}, {"meta ai", "chat-orders", "AI/Selling in chats"},
 		{"meta calls telephony flows", "wa-calls", "Messages/WhatsApp calls"}, {"meta", "wa-calls", ""}, {"reports", "calls", "Call centre/Live"},
-		{"outreach", "robo-calls", "Marketing/Campaigns"}, {"outreach", "trunks", "Marketing/Lines"}, {"outreach", "contacts", "Marketing/People"}, {"outreach crm", "contacts", "Sales/"}, {"outreach", "segments", "Marketing/People"}, {"outreach", "points", "Marketing/People"}, {"crm", "points", "Sales/Setup"}, {"crm", "customer-value", "Sales/Customers"}, {"robocall", "customer-value", "Orders/Customers"}, {"robocall", "points", ""}, {"crm", "r-customer-value", "Sales/Reports"}, {"outreach crm", "points", "Marketing/People"}, {"outreach", "broadcasts", ""},
+		{"outreach", "robo-calls", "Marketing/Campaigns"}, {"outreach", "trunks", "Marketing/Lines"}, {"outreach", "contacts", "Marketing/People"}, {"outreach crm", "contacts", "Sales/"}, {"outreach", "segments", "Marketing/People"}, {"outreach", "points", "Marketing/People"}, {"crm", "points", "Sales/Setup"}, {"crm", "customer-value", "Sales/Customers"}, {"robocall", "customer-value", "Orders/Customers"}, {"robocall", "points", ""}, {"crm", "r-customer-value", "Sales/Reports"}, {"outreach crm", "points", "Marketing/People"}, {"outreach", "broadcasts", ""}, {"outreach", "events", "Marketing/Events"}, {"meta", "event-door", "Marketing/Events"}, {"crm", "events", ""}, {"outreach", "r-events", "Marketing/Reports"}, {"outreach", "payments", "Orders/Payments"},
 	} {
 		mods := map[string]bool{}
 		for _, m := range strings.Fields(c.mods) {
@@ -50,5 +51,29 @@ func TestMenuFor(t *testing.T) {
 	l := arrange([]MenuItem{{Key: "a", Group: "x"}, {Key: "b", Group: "x"}, {Key: "c", Group: "y"}, {Key: "new", Group: "x"}}, []string{"c", "b", "a"}, func(m MenuItem) bool { return true })
 	if l[0].Key != "b" || l[1].Key != "a" || l[2].Key != "new" || l[3].Key != "c" {
 		t.Errorf("order of the role: %v", l)
+	}
+}
+
+// Every report can go out as a file and by email.
+func TestReportShapes(t *testing.T) {
+	for _, m := range Menu {
+		if k, ok := strings.CutPrefix(m.Path, "/reports/"); ok && !strings.Contains(k, "/") && repShapes[k] == nil {
+			t.Errorf("the report %s (%s) has no shape", k, m.Label)
+		}
+		if k, ok := strings.CutPrefix(m.Path, "/reports/"); ok && !strings.Contains(k, "/") && reportModule[k] == "" {
+			t.Errorf("the report %s belongs to no module", k)
+		}
+	}
+}
+
+// A kind that nobody knows is not written and nobody hears of it: the text of an event was lost that way.
+func TestFieldKinds(t *testing.T) {
+	known := []string{"text", "long", "phone", "email", "enum", "secret", "ts", "date", "time", "int", "num", "ref", "bool", "json", "tags", "ints", "refs", "virtual"}
+	for k, r := range resources {
+		for _, f := range r.Fields {
+			if !slices.Contains(known, f.Kind) {
+				t.Errorf("%s.%s has the unknown kind %q", k, f.Name, f.Kind)
+			}
+		}
 	}
 }

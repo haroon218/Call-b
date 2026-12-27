@@ -149,6 +149,7 @@ func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
 			UNION ALL SELECT 'task',t.id,coalesce(t.done_at,t.due_at,t.created_at),t.kind,CASE WHEN t.done_at IS NULL THEN 'open' ELSE 'done' END,t.title,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tasks t WHERE t.contact_id=$1
 			UNION ALL SELECT 'order',o.id,o.created_at,o.status,o.currency,'Order '||o.number,'',o.amount FROM orders o WHERE o.kind='order' AND o.contact_id=$1
 			UNION ALL SELECT 'survey',a.id,a.done_at,a.mood,coalesce(a.score::text,''),(SELECT v.name FROM surveys v WHERE v.id=a.survey_id)||CASE WHEN a.words<>'' THEN ': '||a.words ELSE '' END,'',0 FROM survey_answers a WHERE a.contact_id=$1 AND a.done_at IS NOT NULL
+			UNION ALL SELECT 'event',e.id,CASE WHEN p.state='coming' THEN e.starts_at ELSE p.created_at END,CASE WHEN p.came_at IS NOT NULL THEN 'came' WHEN p.state='coming' AND e.ends_at<now() THEN 'missed' ELSE p.state END,'',e.name,'',p.guests FROM mkt_event_people p JOIN mkt_events e ON e.id=p.event_id WHERE p.contact_id=$1
 			UNION ALL SELECT 'reward',v.id,v.at,v.kind,'',CASE WHEN v.points>0 THEN '+' ELSE '' END||v.points||' points'||CASE WHEN v.note<>'' THEN ': '||v.note ELSE '' END,'',0 FROM reward_moves v WHERE v.contact_id=$1 AND v.state='good' AND v.kind IN ('gift','hand','level','friend')
 			UNION ALL SELECT 'message',m.id,m.created_at,m.direction,(SELECT channel FROM meta_accounts a WHERE a.id=v.account_id),m.body,'',v.id FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE v.contact_id=$1 AND m.direction<>'note' AND `+inbox+`
 		) x ORDER BY at DESC LIMIT 200`, n)
@@ -204,7 +205,7 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 		}
-		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "survey_answers", "reviews", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents", "coupon_codes", "coupon_uses", "product_waits"} {
+		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "survey_answers", "reviews", "chat_orders", "chat_form_answers", "calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents", "push_people", "pushes", "mkt_event_people", "coupon_codes", "coupon_uses", "product_waits"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}

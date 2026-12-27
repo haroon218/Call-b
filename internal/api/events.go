@@ -106,6 +106,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
 	go s.loop(ctx, 2*time.Second, s.smsWake, s.smsTick)
+	go s.loop(ctx, 2*time.Second, s.pushWake, s.browserTick)
 	go s.loop(ctx, 2*time.Second, nil, s.outreachTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.domainTick)
 	go s.loop(ctx, time.Minute, nil, s.confirmTick)
@@ -117,6 +118,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.mktTick)
 	go s.loop(ctx, 30*time.Second, nil, s.pageTestTick)
 	go s.loop(ctx, 20*time.Second, nil, s.surveyTick)
+	go s.loop(ctx, 20*time.Second, nil, s.evTick)
 	go s.loop(ctx, 15*time.Second, s.rewardWake, s.rewardsTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.mentionTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
@@ -335,6 +337,8 @@ type action struct {
 	Subject  string   `json:"subject"`
 	Outreach int64    `json:"outreach_id"`
 	Coupon   int64    `json:"coupon_id"`
+	URL      string   `json:"url,omitempty"` // of a notification
+	Image    string   `json:"image,omitempty"`
 }
 
 // flatten gives nested values a name with dots: customer.address.city.
@@ -474,6 +478,16 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 			return errNoContact
 		}
 		_, err := s.sendSMS(ctx, m)
+		return err
+	case "send_push":
+		if contact == 0 {
+			return errNoContact
+		}
+		source := "automation"
+		if vars["_series"] != "" {
+			source = "series"
+		}
+		_, err := s.sendPush(ctx, outPush{Company: company, Contact: contact, Source: source, Title: cutRunes(flow.Fill(a.Subject, vars), 120), Text: cutRunes(text, 500), URL: strings.TrimSpace(flow.Fill(a.URL, vars)), Image: a.Image})
 		return err
 	case "robo_call":
 		if contact == 0 {

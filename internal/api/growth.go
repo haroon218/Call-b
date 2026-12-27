@@ -66,8 +66,8 @@ func (s *Server) growthRoutes() {
 	h("GET /api/meta/broadcasts/{id}/estimate", "meta.edit", s.broadcastEstimate)
 	h("POST /api/meta/broadcasts/{id}/again", "meta.edit", s.broadcastAgain)
 	h("POST /api/meta/broadcasts/{id}/act/{act}", "meta.edit", s.broadcastAct)
-	h("POST /api/meta/sequences/{id}/people", "meta.edit", s.sequenceAdd)
-	h("POST /api/meta/sequences/{id}/people/{person}/stop", "meta.edit", s.sequenceDrop)
+	h("POST /api/sequences/{id}/people", "meta.edit|outreach.edit", s.sequenceAdd)
+	h("POST /api/sequences/{id}/people/{person}/stop", "meta.edit|outreach.edit", s.sequenceDrop)
 }
 
 // ── customer groups ──
@@ -164,7 +164,7 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			sql = map[string]string{"yes": "k.marketing_on_at IS NOT NULL", "off": "k.marketing_off_at IS NOT NULL", "open": "(k.marketing_on_at IS NULL AND k.marketing_off_at IS NULL)"}[text]
 			ok = sql != ""
 		case "said_yes":
-			sql = map[string]string{"email": "(k.email_on_at IS NOT NULL AND k.email_off_at IS NULL)", "sms": "(k.sms_on_at IS NOT NULL AND k.sms_off_at IS NULL)", "whatsapp": "(k.marketing_on_at IS NOT NULL AND k.marketing_off_at IS NULL)"}[text]
+			sql = map[string]string{"email": "(k.email_on_at IS NOT NULL AND k.email_off_at IS NULL)", "sms": "(k.sms_on_at IS NOT NULL AND k.sms_off_at IS NULL)", "whatsapp": "(k.marketing_on_at IS NOT NULL AND k.marketing_off_at IS NULL)", "push": "EXISTS (SELECT 1 FROM push_people x WHERE x.contact_id=k.id AND x.status='on')"}[text]
 			ok, not = sql != "", r.Op == "not"
 		case "topic":
 			var n string
@@ -202,6 +202,14 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			}
 			ok, not = cond != "", r.Op == "none"
 			sql = "coalesce((SELECT " + cond + " FROM survey_answers a WHERE a.contact_id=k.id AND a.done_at IS NOT NULL" + which + " ORDER BY a.done_at DESC LIMIT 1),false)"
+		case "event":
+			cond := map[string]string{"any": "x.state<>'cancelled'", "came": "x.came_at IS NOT NULL", "missed": "x.state='coming' AND x.came_at IS NULL AND e.ends_at<now()", "waits": "x.state='waiting'", "none": "x.state<>'cancelled'"}[r.Op]
+			which := ""
+			if n, err := strconv.ParseInt(text, 10, 64); err == nil && n > 0 {
+				which = " AND e.id=" + add(n) + "::bigint"
+			}
+			ok, not = cond != "", r.Op == "none"
+			sql = "EXISTS (SELECT 1 FROM mkt_event_people x JOIN mkt_events e ON e.id=x.event_id WHERE x.contact_id=k.id AND " + cond + which + ")"
 		case "reward_points", "reward_friends":
 			var n string
 			n, ok = num()
@@ -257,6 +265,7 @@ type segReach struct {
 	Email  int `json:"email"`
 	SMS    int `json:"sms"`
 	Call   int `json:"call"`
+	Push   int `json:"push"`
 }
 
 func (s *Server) segmentCount(ctx context.Context, tx pgx.Tx, g segment) (n segReach, err error) {
@@ -267,7 +276,7 @@ func (s *Server) segmentCount(ctx context.Context, tx pgx.Tx, g segment) (n segR
 	_, mails := addressOf("email")
 	_, texts := addressOf("sms")
 	_, calls := addressOf("call")
-	err = tx.QueryRow(ctx, "SELECT count(*),count(DISTINCT k.phone_norm) FILTER (WHERE "+reachable+"),count(DISTINCT lower(trim(k.email))) FILTER (WHERE "+mails+"),count(DISTINCT k.phone_norm) FILTER (WHERE "+texts+"),count(DISTINCT k.phone_norm) FILTER (WHERE "+calls+") FROM contacts k WHERE "+where, args...).Scan(&n.People, &n.Reach, &n.Email, &n.SMS, &n.Call)
+	err = tx.QueryRow(ctx, "SELECT count(*),count(DISTINCT k.phone_norm) FILTER (WHERE "+reachable+"),count(DISTINCT lower(trim(k.email))) FILTER (WHERE "+mails+"),count(DISTINCT k.phone_norm) FILTER (WHERE "+texts+"),count(DISTINCT k.phone_norm) FILTER (WHERE "+calls+"),count(*) FILTER (WHERE EXISTS (SELECT 1 FROM push_people x WHERE x.contact_id=k.id AND x.status='on')) FROM contacts k WHERE "+where, args...).Scan(&n.People, &n.Reach, &n.Email, &n.SMS, &n.Call, &n.Push)
 	return
 }
 
@@ -296,7 +305,7 @@ func (s *Server) segmentList(r *http.Request, id *Ident) (any, error) {
 			if err != nil {
 				return err
 			}
-			out = append(out, M{"id": g.ID, "name": g.Name, "about": g.about, "match": g.Match, "rules": g.Rules, "people": n.People, "reach": n.Reach, "email": n.Email, "sms": n.SMS, "call": n.Call, "campaigns": g.camps, "broadcasts": g.broadcasts, "sequences": g.uses})
+			out = append(out, M{"id": g.ID, "name": g.Name, "about": g.about, "match": g.Match, "rules": g.Rules, "people": n.People, "reach": n.Reach, "email": n.Email, "sms": n.SMS, "call": n.Call, "push": n.Push, "campaigns": g.camps, "broadcasts": g.broadcasts, "sequences": g.uses})
 		}
 		return nil
 	})
@@ -319,7 +328,7 @@ func (s *Server) segmentPreview(r *http.Request, id *Ident) (any, error) {
 		}
 		where, args, _ := segmentWhere(in.Match, in.Rules, 1)
 		rows, err := db.List(r.Context(), tx, "SELECT k.id,k.name,k.phone,k.city,"+reachable+" AS reachable FROM contacts k WHERE "+where+" ORDER BY k.id DESC LIMIT 100", args...)
-		out["people"], out["reach"], out["email"], out["sms"], out["call"], out["rows"] = n.People, n.Reach, n.Email, n.SMS, n.Call, rows
+		out["people"], out["reach"], out["email"], out["sms"], out["call"], out["push"], out["rows"] = n.People, n.Reach, n.Email, n.SMS, n.Call, n.Push, rows
 		return err
 	})
 }
@@ -869,8 +878,8 @@ func sequenceRules(h *hook) error {
 				return no("unknown condition.")
 			case (x.Type == "send_template" || x.Type == "text") && !h.ID.moduleOn("meta"):
 				return no("WhatsApp is not part of your plan.")
-			case (x.Type == "send_sms" || x.Type == "robo_call") && !h.ID.moduleOn(smsMod):
-				return no("SMS and robo calls are not part of your plan.")
+			case (x.Type == "send_sms" || x.Type == "send_push" || x.Type == "robo_call") && !h.ID.moduleOn(smsMod):
+				return no("SMS, notifications and robo calls are not part of your plan.")
 			case x.Type == "send_template" && x.Template == 0:
 				return no("choose a template.")
 			case x.mailProblem() != nil:
@@ -1111,7 +1120,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		return
 	}
 	x := q.Steps[p.Step]
-	writes := slices.Contains([]string{"send_template", "text", "send_sms", "send_email"}, x.Type)
+	writes := slices.Contains([]string{"send_template", "text", "send_sms", "send_push", "send_email"}, x.Type)
 	if zone, err := time.LoadLocation(q.Zone); writes && err == nil && !openHours(time.Now().In(zone), q.From, q.To) {
 		later(10 * time.Minute)
 		return
@@ -1126,7 +1135,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			return
 		}
 	}
-	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" && !asked {
+	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_push": "push", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" && !asked {
 		var wants, topic, waits, off bool
 		if s.DB.Sys.QueryRow(ctx, "SELECT wants(k,$2,q.topic_id),wants(k,'',q.topic_id) OR coalesce(k.paused_until>now(),false),(coalesce(k.paused_until>now(),false) OR $2=ANY(k.unsure)) AND p.started_at>now()-interval '100 days',CASE $2 WHEN 'email' THEN k.email_off_at IS NOT NULL WHEN 'sms' THEN k.sms_off_at IS NOT NULL ELSE false END FROM sequence_people p JOIN sequences q ON q.id=p.sequence_id JOIN contacts k ON k.id=p.contact_id WHERE p.id=$1", p.ID, way).Scan(&wants, &topic, &waits, &off) == nil && (!wants || off) {
 			switch {
@@ -1162,6 +1171,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			x.Type, err = "", nil // the next step may still fit
 		}
 		x.Coupon = 0
+		vars["_series"] = itoa(q.ID)
 		vars = s.fillSurveys(ctx, q.Company, contact, "series", vars, append([]string{x.Text, x.Subject}, x.Vars...)...)
 		vars = s.fillRewards(ctx, q.Company, contact, vars, append([]string{x.Text, x.Subject}, x.Vars...)...)
 		var down *shopErr
@@ -1188,6 +1198,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		case errors.As(err, &g) && g.limited():
 			later(5 * time.Minute)
 			return
+		case errors.Is(err, errNoPush): // the next step may use another way
 		case errors.Is(err, errOptedOut):
 			end("stopped", "They want no offers")
 			return
@@ -1195,7 +1206,9 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			end("stopped", fmt.Sprintf("Step %d: %s", p.Step+1, err))
 			return
 		}
-		s.touched(ctx, q.Company, contact, q.ID, x.Type)
+		if err == nil {
+			s.touched(ctx, q.Company, contact, q.ID, x.Type)
+		}
 	}
 	if p.Step++; p.Step >= len(q.Steps) {
 		end("done", "")

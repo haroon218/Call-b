@@ -69,7 +69,7 @@ type boxRules struct {
 }
 
 func (c *boxContent) check(field string) error {
-	if !slices.Contains([]string{"form", "link", "code", "note"}, c.Goal) {
+	if !slices.Contains([]string{"form", "link", "code", "note", "push"}, c.Goal) {
 		return badField(field, "Choose what it should bring.")
 	}
 	if c.Title == "" && c.Text == "" {
@@ -81,7 +81,7 @@ func (c *boxContent) check(field string) error {
 	if c.Goal == "code" && c.Code == "" {
 		return badField(field, "Write the code.")
 	}
-	if c.Goal == "form" && c.Button == "" {
+	if (c.Goal == "form" || c.Goal == "push") && c.Button == "" {
 		return badField(field, "Write the words on the button.")
 	}
 	if u := c.URL; u != "" && !httpAddr.MatchString(u) && !strings.HasPrefix(u, "tel:") && !strings.HasPrefix(u, "mailto:") && (!strings.HasPrefix(u, "/") || strings.HasPrefix(u, "//")) {

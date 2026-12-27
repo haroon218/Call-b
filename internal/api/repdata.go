@@ -78,13 +78,13 @@ var (
 		"contact_id": "Contact", "conversation_id": "Conversation", "call_id": "Call", "deal_id": "Deal", "organization_id": "Company", "post_id": "Post", "campaign_id": "Ad campaign", "order_id": "Order", "form_id": "Form", "from_ad": "Came from an ad",
 		"wait_seconds": "Waiting time", "talk_seconds": "Talk time", "hold_seconds": "Time on hold", "seconds": "Length", "agent_times.seconds": "Time", "customer_seconds": "Customer talks", "agent_seconds": "Agent talks", "silent_seconds": "Silence", "first_answer_seconds": "Time to the first answer", "solve_seconds": "Time to solve",
 		"open_seconds": "Time open", "on_the_way_seconds": "Time on the way", "pay_seconds": "Time to pay", "via": "Phone or WhatsApp", "in_time": "In time", "created_at": "Created", "updated_at": "Last change", "started_at": "Start", "ended_at": "End", "closed_at": "Closed", "solved_at": "Solved", "decided_at": "Decided", "delivered_at": "Delivered on", "paid_at": "Paid on", "last_at": "Last message",
-		"filled_at": "Filled in", "posted_at": "Posted", "starts_at": "Start", "ends_at": "End", "due_at": "Due", "done_at": "Done on", "changed_at": "Last news", "written_at": "Written down", "first_answer_at": "First answer", "price": "Price kind", "contacts.offers": "Wants offers", "organization": "Company", "orders.customer": "Customer company", "tickets.missed": "Missed targets", "words": "Last news",
+		"filled_at": "Filled in", "posted_at": "Posted", "starts_at": "Start", "guests": "Brings", "came": "Was there", "came_at": "Checked in on", "event": "Event", "ends_at": "End", "due_at": "Due", "done_at": "Done on", "changed_at": "Last news", "written_at": "Written down", "first_answer_at": "First answer", "price": "Price kind", "contacts.offers": "Wants offers", "organization": "Company", "orders.customer": "Customer company", "tickets.missed": "Missed targets", "words": "Last news",
 		"ai_calls.cost": "Price", "calls.cost": "Price", "calls.via": "Phone or WhatsApp", "calls.from": "From", "calls.to": "To", "people": "People", "reached": "Target reached", "fatal": "Failed at once",
 	}
 	// Whose records may be opened: the same right as for the page of the module.
 	repSee = map[string]string{
 		"contacts": "contacts.view", "organizations": "contacts.view", "meetings": "contacts.view", "tasks": "contacts.view", "deals": "deals.view", "tickets": "tickets.view", "conversations": "inbox.view", "messages": "inbox.view", "comments": "inbox.view", "chat_orders": "inbox.view", "form_answers": "inbox.view",
-		"leads": "ads.view|contacts.view", "ads": "ads.view", "posts": "meta.edit|ads.view", "broadcasts": "meta.edit", "payments": "payments.view", "parcels": "parcels.view", "orders": "orders.view", "calls": "calls.view", "call_texts": "calls.view", "ai_calls": "aicalls.view", "call_scores": "reports.view", "agent_times": "floor.view|users.view",
+		"leads": "ads.view|contacts.view", "ads": "ads.view", "posts": "meta.edit|ads.view", "broadcasts": "meta.edit", "payments": "payments.view", "event_people": evSee, "parcels": "parcels.view", "orders": "orders.view", "calls": "calls.view", "call_texts": "calls.view", "ai_calls": "aicalls.view", "call_scores": "reports.view", "agent_times": "floor.view|users.view",
 	}
 	repOff = &Err{409, "module", "This report needs a part of the system that your company does not have.", ""}
 )
@@ -1050,5 +1050,5 @@ func (s *Server) repSets(r *http.Request, id *Ident) (any, error) {
 
 var repGroup = map[string]string{
 	"calls": "Calls", "call_texts": "Calls", "call_scores": "Calls", "agent_times": "Team", "ai_calls": "AI calls", "contacts": "Sales", "organizations": "Sales", "deals": "Sales", "meetings": "Sales", "tasks": "Sales", "tickets": "Support", "orders": "Order confirmation",
-	"conversations": "Messages", "messages": "Messages", "comments": "Messages", "form_answers": "Messages", "chat_orders": "Messages", "broadcasts": "Marketing", "leads": "Marketing", "ads": "Marketing", "posts": "Marketing", "payments": "Payments", "parcels": "Parcels",
+	"conversations": "Messages", "messages": "Messages", "comments": "Messages", "form_answers": "Messages", "chat_orders": "Messages", "broadcasts": "Marketing", "leads": "Marketing", "ads": "Marketing", "posts": "Marketing", "event_people": "Marketing", "payments": "Payments", "parcels": "Parcels",
 }

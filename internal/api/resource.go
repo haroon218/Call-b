@@ -317,6 +317,8 @@ func (s *Server) where(r *http.Request, id *Ident, res *Resource) (where []strin
 			where = append(where, n+"="+arg(id.User))
 		case f.Kind == "enum" && v[0][0] == '!':
 			where = append(where, n+"::text <> "+arg(v[0][1:]))
+		case f.Kind == "enum" && strings.Contains(v[0], ","): // any of several
+			where = append(where, n+"::text = ANY(string_to_array("+arg(v[0])+",','))")
 		case f.Kind == "tags":
 			where = append(where, arg(v[0])+"::text = ANY("+n+")")
 		default:

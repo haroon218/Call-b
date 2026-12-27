@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/haroon218/call-b/internal/mail"
 	"github.com/haroon218/call-b/internal/secure"
@@ -731,6 +732,10 @@ func (a action) mailProblem() error {
 		return errors.New("choose what is sent")
 	case a.Type == "send_sms" && (strings.TrimSpace(a.Text) == "" || len(a.Text) > 5000):
 		return errors.New("write the text of the SMS")
+	case a.Type == "send_push" && (strings.TrimSpace(a.Subject) == "" || utf8.RuneCountInString(a.Subject) > 120 || utf8.RuneCountInString(a.Text) > 500):
+		return errors.New("write a title for the notification of at most 120 characters, and a text of at most 500")
+	case a.Type == "send_push" && a.URL != "" && !okLink.MatchString(strings.TrimSpace(a.URL)):
+		return errors.New("the address of the notification starts with https://")
 	case a.Type == "send_sms" && a.To == "address" && strings.TrimSpace(a.Address) == "":
 		return errors.New("enter the number that gets the SMS")
 	}

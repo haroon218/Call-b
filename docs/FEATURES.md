@@ -393,6 +393,22 @@ Marketing, Social media, Channels. A person signs in once for each network, and 
 | Then | The better one stays by itself, or somebody decides. After 60 days without a clear difference the first one stays. Earlier tests are kept with their numbers |
 | Safety | The content cannot be changed while a test runs, because the numbers would mix two pages |
 
+### Notifications in the browser
+Marketing, Notifications. Short messages on the phone or computer of people who allowed them on the website, also when it is closed. Many of them never gave a name or an address, so this reaches people whom no email can reach.
+| What | How |
+|---|---|
+| Asking | A pop-up asks first and the browser only after a yes, because browsers block websites that ask at once. Who said "not now" or whose browser cannot do it is left in peace |
+| Two ways | A small window of our address, which works on every website, or one file on the website itself. With the file the browser shows the name of the website |
+| Who it is | A browser joins the contact as soon as we know who it is. A person with several browsers gets a message once, and if one browser is gone, another one takes over |
+| Campaigns | Title, text, picture, link, until when it is worth showing, two versions with a winner, topics, groups, a limit per person, approval, comparison group. Everybody who allowed it, also without a name |
+| By themselves | A welcome, one reminder of a left cart, the step "Send a notification" in automations and series, and `POST /v1/notifications` |
+| Numbers | Sent, shown, clicked, and what people bought within 7 days. Reports, Notifications |
+| Test | It appears in the browser of whoever writes it |
+
+- Each company has its own pair of keys. Messages are sealed for one browser (RFC 8291) and signed (RFC 8292), so the services of Google, Apple, Mozilla and Microsoft cannot read them. We send only to addresses of these four.
+- Not possible: on iPhones and iPads only after somebody added the website to the home screen (iOS 16.4 or newer). Pictures do not appear in Safari.
+- Tested in a real Chrome, and against a stand-in that opens and checks every message as the services do. The services themselves cannot be reached from the test machine.
+
 ### Rewards and friends
 | What | Where |
 |---|---|
@@ -641,3 +657,23 @@ Desk phones: [FusionPBX templates](https://github.com/fusionpbx/fusionpbx/tree/m
 [Meta webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint)
 
 Planning, leaderboards and alerts: [Genesys workforce management](https://help.genesys.cloud/?p=60233) and [for agents](https://help.genesys.cloud/articles/about-workforce-management-for-agents/), [Dialpad WFM](https://www.dialpad.com/features/workforce-management-software/), [Erlang C, Grypp](https://grypp.io/tools/erlang-c-staffing-calculator/), [Erlang C, Lorikeet](https://www.lorikeetcx.ai/articles/call-center-staffing-erlang-c-2026), [Twilio Flex alerts](https://static0.twilio.com/docs/flex/admin-guide/setup/alerts/alerts-contact-center-metrics), [Vonage real time](https://vbctraining.vonage.com/contact-center-supervisors-and-admins-real-time/), [NICE real-time analytics](https://www.nice.com/glossary/real-time-analytics-for-contact-centers), [Plecto gamification](https://www.plecto.com/blog/customer-service/5-ways-call-center-gamification-improves-customer-service/), [Sariio](https://sariio.ai/insights/does-gamification-work-in-call-centres), [HiveDesk](https://www.hivedesk.com/blog/workforce-management/challenges-employee-shift-scheduling).
+
+### Events
+
+| What | Where |
+|---|---|
+| Openings, workshops, talks: at a place, online, or both. Each has its own page with picture, time (also in the time of the visitor), map and the places that are left, in the colours of the company | Events |
+| Registering with your own questions, guests, a phone number if you want one, and a box for offers that is never ticked beforehand. The contact is found or made, with source and tag | Event page |
+| The ticket: a code for the door, a file for every calendar, Google Calendar, and "I cannot come". The same address again only gets the ticket by email, so nobody sees whether somebody else comes | Ticket |
+| Places: never more people than places, also when many register in the same second. The waiting list moves up by itself, groups only when they fit | Events |
+| Paid places with every way to pay that the company has. A place is kept for the time you set. Money that comes too late still gets a place if there is one, otherwise the team is told to give it back | Events, Payments |
+| Up to six reminders by email, SMS, WhatsApp or notification. A new time or place: one button tells everybody. Words to all, to people with a place, or to the waiting list. Cancelling tells everybody at once | Events |
+| Online: the room opens 30 minutes before, only from the ticket. Whoever joins counts as there | Ticket |
+| Check-in at the door: the camera of a phone or computer, a hand scanner, or the name. It says who it is, and warns: used already, other event, other day, waiting list, not paid. People who are not on the list can be let in | Check-in |
+| A right of its own for people who only stand at the door | Roles |
+| The same event again: once, or every day, week or month | Events |
+| One page with all events, for the website and profiles | Page of all events |
+| Everything else knows events: a part for emails, a link in every text (`{{event_5}}`), customer groups (was at, did not come, waits), automations, a survey afterwards, the plan, the calendar, the contact, own reports | Marketing |
+| Who registered, who was there, how early people register, new contacts, money | Event report |
+
+For other systems: `GET /v1/marketing/events`, `POST /v1/marketing/events/{id}/people`, and `event.registered`, `event.waiting`, `event.cancelled`, `event.came`, `event.missed`. The check-in needs an internet connection. The online room is a link of your own (Zoom, Meet, Teams): the system does not show videos itself.

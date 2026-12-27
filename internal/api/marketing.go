@@ -26,13 +26,13 @@ const (
 )
 
 var (
-	partKinds = []string{"campaign", "broadcast", "series", "ad", "post", "link", "form", "coupon", "utm", "source"}
+	partKinds = []string{"campaign", "broadcast", "series", "ad", "post", "link", "form", "coupon", "utm", "source", "event"}
 	costKinds = []string{"ads", "agency", "people", "print", "event", "goods", "software", "other"}
 )
 
 func marketingResources() {
 	define(&Resource{Name: "mkt_plans", Module: mktMod, Label: "Marketing plans", One: "plan", Table: "mkt_plans", View: mktView, Edit: mktEdit, Search: []string{"name"}, Order: "t.starts DESC,t.id DESC", Empty: "A plan keeps together what belongs together, with its budget.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("about", "What it is about", "area"), f("goal", "Goal", "enum").E("sales", "orders", "leads").D("sales").L(), f("target", "Goal to reach", "num").D(0).B(0, 1e12), f("starts", "Starts", "date").R().L(), f("ends", "Ends", "date").R().L(),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("about", "What it is about", "long"), f("goal", "Goal", "enum").E("sales", "orders", "leads").D("sales").L(), f("target", "Goal to reach", "num").D(0).B(0, 1e12), f("starts", "Starts", "date").R().L(), f("ends", "Ends", "date").R().L(),
 			f("budget", "Budget", "num").D(0).B(0, 1e12).L(), f("stop_at_budget", "Pause everything when the budget is used up", "bool").D(false), f("owner_id", "Responsible", "ref").To("users").L(), f("color", "Colour", "int").D(1).B(1, 6)},
 		Before: func(h *hook) error {
 			if h.New && h.Vals["owner_id"] == nil && h.ID.User != 0 {
@@ -184,7 +184,7 @@ func (s *Server) mktSave(r *http.Request, id *Ident) (any, error) {
 // Each sale and each new contact is shared among the marketing that reached this person before. Whatever brought a new contact is written down a moment after it.
 // $1 from, $2 to, $3 currency, $4 days, $5 time zone, $6 a thousand emails, $7 currency of the bills, $8 a text, $9 a minute.
 const mktCredit = `got AS MATERIALIZED (SELECT 'sale' AS what,'s'||row_number() OVER () AS n,contact_id,at,amount FROM ` + salesSQL + ` y WHERE at>=$1 AND at<$2 AND currency IN ($3,'') UNION ALL SELECT 'lead','l'||id,id,created_at,0 FROM contacts WHERE created_at>=$1 AND created_at<$2),
-	seen AS (SELECT g.what,g.n,g.at,g.amount,t.kind,t.ref,min(t.at) AS a,max(t.at) AS z FROM got g JOIN mkt_touches t ON t.contact_id=g.contact_id AND t.at>g.at-make_interval(days=>$4::int) AND t.at<=g.at+CASE WHEN g.what='lead' AND t.kind IN ('ad','form','link','utm','source') THEN interval '1 hour' ELSE interval '0' END GROUP BY 1,2,3,4,5,6),
+	seen AS (SELECT g.what,g.n,g.at,g.amount,t.kind,t.ref,min(t.at) AS a,max(t.at) AS z FROM got g JOIN mkt_touches t ON t.contact_id=g.contact_id AND t.at>g.at-make_interval(days=>$4::int) AND t.at<=g.at+CASE WHEN g.what='lead' AND t.kind IN ('ad','form','link','utm','source','event') THEN interval '1 hour' ELSE interval '0' END GROUP BY 1,2,3,4,5,6),
 	ranked AS (SELECT *,(row_number() OVER (PARTITION BY n ORDER BY a,kind,ref)=1)::int AS f,(row_number() OVER (PARTITION BY n ORDER BY z DESC,kind,ref)=1)::int AS l,count(*) OVER (PARTITION BY n) AS c FROM seen),
 	credit AS MATERIALIZED (SELECT what,n,amount,kind,ref,a,(at AT TIME ZONE $5)::date AS day,f::float8 AS first,l::float8 AS last,1.0::float8/c AS equal,CASE WHEN m=0 THEN (f+l)*0.5 ELSE (f+l)*0.4+CASE WHEN f+l=0 THEN 0.2/m ELSE 0 END END::float8 AS ends FROM (SELECT *,sum(CASE WHEN f+l=0 THEN 1 ELSE 0 END) OVER (PARTITION BY n) AS m FROM ranked) x)`
 
@@ -200,11 +200,12 @@ const mktWork = `work AS MATERIALIZED (SELECT 'campaign' AS kind,p.outreach_id::
 		UNION ALL SELECT 'link',link_id::text,(link_at AT TIME ZONE $5)::date,count(*),0 FROM conversations WHERE link_id IS NOT NULL AND link_at>=$1 AND link_at<$2 GROUP BY 2,3
 		UNION ALL SELECT 'form',form_id::text,(at AT TIME ZONE $5)::date,count(*),0 FROM form_fills WHERE form_id IS NOT NULL AND at>=$1 AND at<$2 GROUP BY 2,3
 		UNION ALL SELECT 'coupon',coupon_id::text,(at AT TIME ZONE $5)::date,count(*),0 FROM coupon_uses WHERE at>=$1 AND at<$2 GROUP BY 2,3
-		UNION ALL SELECT CASE WHEN campaign<>'' THEN 'utm' ELSE 'source' END,coalesce(nullif(lower(campaign),''),nullif(lower(source),''),way),(started_at AT TIME ZONE $5)::date,count(DISTINCT visitor_id),0 FROM visits WHERE outreach_id IS NULL AND way NOT IN ('','direct') AND started_at>=$1 AND started_at<$2 GROUP BY 1,2,3)`
+		UNION ALL SELECT CASE WHEN campaign<>'' THEN 'utm' ELSE 'source' END,coalesce(nullif(lower(campaign),''),nullif(lower(source),''),way),(started_at AT TIME ZONE $5)::date,count(DISTINCT visitor_id),0 FROM visits WHERE outreach_id IS NULL AND way NOT IN ('','direct') AND started_at>=$1 AND started_at<$2 GROUP BY 1,2,3
+		UNION ALL SELECT 'event',event_id::text,(created_at AT TIME ZONE $5)::date,count(*),0 FROM mkt_event_people WHERE state<>'cancelled' AND created_at>=$1 AND created_at<$2 GROUP BY 2,3)`
 
 // partName is the name of a part, and nothing when it was deleted.
 const partName = `CASE x.kind WHEN 'campaign' THEN (SELECT name FROM outreach WHERE id::text=x.ref) WHEN 'broadcast' THEN (SELECT name FROM wa_broadcasts WHERE id::text=x.ref) WHEN 'series' THEN (SELECT name FROM sequences WHERE id::text=x.ref) WHEN 'ad' THEN CASE WHEN x.ref='?' THEN 'Another ad' ELSE (SELECT name FROM ad_campaigns WHERE id::text=x.ref) END
-	WHEN 'post' THEN (SELECT coalesce(nullif(left(body,90),''),'A '||kind) FROM posts WHERE id::text=x.ref) WHEN 'link' THEN (SELECT name FROM short_links WHERE id::text=x.ref) WHEN 'form' THEN (SELECT name FROM web_forms WHERE id::text=x.ref) WHEN 'coupon' THEN (SELECT name FROM coupons WHERE id::text=x.ref) ELSE x.ref END`
+	WHEN 'post' THEN (SELECT coalesce(nullif(left(body,90),''),'A '||kind) FROM posts WHERE id::text=x.ref) WHEN 'link' THEN (SELECT name FROM short_links WHERE id::text=x.ref) WHEN 'form' THEN (SELECT name FROM web_forms WHERE id::text=x.ref) WHEN 'coupon' THEN (SELECT name FROM coupons WHERE id::text=x.ref) WHEN 'event' THEN (SELECT name FROM mkt_events WHERE id::text=x.ref) ELSE x.ref END`
 
 // partWay tells emails, texts and robo calls apart.
 const partWay = `CASE WHEN x.kind='campaign' THEN coalesce((SELECT channel FROM outreach WHERE id::text=x.ref),'email') ELSE x.kind END`
@@ -305,7 +306,7 @@ func (s *Server) planShow(r *http.Request, id *Ident) (any, error) {
 const planThings = `SELECT 'campaign' AS kind,id::text AS ref,name,channel AS way,coalesce(started_at,send_at,created_at) AS at FROM outreach
 	UNION ALL SELECT 'broadcast',id::text,name,'broadcast',coalesce(started_at,send_at,created_at) FROM wa_broadcasts UNION ALL SELECT 'series',id::text,name,'series',created_at FROM sequences UNION ALL SELECT 'ad',id::text,name,'ad',synced_at FROM ad_campaigns
 	UNION ALL SELECT 'post',id::text,coalesce(nullif(left(body,90),''),'A '||kind),'post',coalesce(publish_at,created_at) FROM posts UNION ALL SELECT 'link',id::text,name,'link',created_at FROM short_links WHERE kind<>'message' UNION ALL SELECT 'form',id::text,name,'form',created_at FROM web_forms
-	UNION ALL SELECT 'coupon',id::text,name,'coupon',created_at FROM coupons
+	UNION ALL SELECT 'coupon',id::text,name,'coupon',created_at FROM coupons UNION ALL SELECT 'event',id::text,name,'event',starts_at FROM mkt_events
 	UNION ALL SELECT * FROM (SELECT CASE WHEN campaign<>'' THEN 'utm' ELSE 'source' END AS kind,coalesce(nullif(lower(campaign),''),nullif(lower(source),''),way) AS ref,max(coalesce(nullif(campaign,''),nullif(source,''),way)),CASE WHEN max(campaign)<>'' THEN 'utm' ELSE 'source' END,max(started_at) FROM visits WHERE outreach_id IS NULL AND way NOT IN ('','direct') AND started_at>now()-interval '400 days' GROUP BY 1,2) v`
 
 func (s *Server) planChoices(r *http.Request, id *Ident) (rows any, err error) {

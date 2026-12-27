@@ -37,9 +37,10 @@ type payment struct {
 	Created                                     time.Time
 	Robo                                        *int64 // an order that is confirmed by phone
 	Invoice                                     *int64 // an invoice of the platform; such a payment has no company
+	Event                                       *int64 // the registration for an event
 }
 
-const payCols = "SELECT p.id,coalesce(p.company_id,0),p.code,p.order_id,p.conversation_id,p.contact_id,p.method_id,p.about,p.name,p.phone,p.email,p.currency,p.status,p.amount::float8,p.method_ids::bigint[],p.reference,p.expires_at,p.created_at,p.robo_id,p.invoice_id FROM payments p WHERE "
+const payCols = "SELECT p.id,coalesce(p.company_id,0),p.code,p.order_id,p.conversation_id,p.contact_id,p.method_id,p.about,p.name,p.phone,p.email,p.currency,p.status,p.amount::float8,p.method_ids::bigint[],p.reference,p.expires_at,p.created_at,p.robo_id,p.invoice_id,p.event_person_id FROM payments p WHERE "
 
 func (s *Server) paymentBy(ctx context.Context, where string, args ...any) (*payment, error) {
 	rows, err := s.DB.Sys.Query(ctx, payCols+where, args...)
@@ -77,6 +78,7 @@ type payAsk struct {
 	Text     string  `json:"text"`
 	Robo     int64   `json:"-"`
 	Invoice  int64   `json:"-"`
+	Event    int64   `json:"-"` // a place at an event
 }
 
 var curCode = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -110,9 +112,9 @@ func (s *Server) newPayment(ctx context.Context, company, user int64, in payAsk)
 	}
 	code := shortCode() + shortCode()
 	var id int64
-	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO payments(company_id,code,order_id,conversation_id,contact_id,user_id,about,name,phone,email,amount,currency,method_ids,expires_at,remind_at,robo_id,invoice_id)
-		VALUES(nullif($1::bigint,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $14>0 THEN now()+make_interval(mins=>$14) END,CASE WHEN $15>0 THEN now()+make_interval(mins=>$15) END,$16,$17) RETURNING id`,
-		company, code, null(in.Order), null(in.Conv), null(in.Contact), null(user), cutRunes(strings.TrimSpace(in.About), 200), cutRunes(in.Name, 120), cutRunes(in.Phone, 40), cutRunes(strings.TrimSpace(in.Email), 200), in.Amount, in.Currency, in.Methods, in.Minutes, in.Remind, null(in.Robo), null(in.Invoice)).Scan(&id)
+	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO payments(company_id,code,order_id,conversation_id,contact_id,user_id,about,name,phone,email,amount,currency,method_ids,expires_at,remind_at,robo_id,invoice_id,event_person_id)
+		VALUES(nullif($1::bigint,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $14>0 THEN now()+make_interval(mins=>$14) END,CASE WHEN $15>0 THEN now()+make_interval(mins=>$15) END,$16,$17,$18) RETURNING id`,
+		company, code, null(in.Order), null(in.Conv), null(in.Contact), null(user), cutRunes(strings.TrimSpace(in.About), 200), cutRunes(in.Name, 120), cutRunes(in.Phone, 40), cutRunes(strings.TrimSpace(in.Email), 200), in.Amount, in.Currency, in.Methods, in.Minutes, in.Remind, null(in.Robo), null(in.Invoice), null(in.Event)).Scan(&id)
 	if err != nil {
 		return nil, err
 	}
@@ -338,6 +340,10 @@ func (s *Server) paid(ctx context.Context, id, method int64, by, ref string, use
 		s.orderPaid(ctx, *p.Robo, p)
 		return nil
 	}
+	if p.Event != nil {
+		s.evPaid(ctx, *p.Event, p)
+		return nil
+	}
 	var o *madeOrder
 	var svc *service
 	if p.Order != nil {
@@ -528,6 +534,11 @@ func (s *Server) payShow(w http.ResponseWriter, r *http.Request, p *payment, not
 		d["Until"] = p.Expires.In(loc).Format("2 January 2006, 15:04 MST")
 	}
 	d["Company"] = company
+	if p.Event != nil {
+		if x, err := s.evPerson(ctx, "p.id=$1", *p.Event); err == nil {
+			d["Ticket"] = "/pass/" + x.Code
+		}
+	}
 	if p.Order != nil {
 		if o, err := s.chatOrderByID(ctx, *p.Order); err == nil {
 			l := []M{}
@@ -755,6 +766,10 @@ func (s *Server) paymentRoutes() {
 				s.DB.Sys.Exec(ctx, "UPDATE chat_orders SET paid=greatest(0,paid-$2) WHERE id=$1", *p.Order, p.Amount)
 				s.changed("chat_orders", p.Company)
 			}
+			if err == nil && p.Event != nil {
+				s.DB.Sys.Exec(ctx, "UPDATE mkt_event_people SET paid=greatest(0,paid-$2) WHERE id=$1", *p.Event, p.Amount)
+				s.changed("mkt_event_people", p.Company)
+			}
 		default:
 			return nil, notFound()
 		}
@@ -796,7 +811,7 @@ func (s *Server) ownPayment(r *http.Request, id *Ident) (*payment, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !id.moduleOn("meta|crm|robocall") {
+	if !id.moduleOn(payMod) {
 		return nil, forbidden()
 	}
 	return s.paymentBy(r.Context(), "p.id=$1 AND p.company_id=$2", n, id.Company)

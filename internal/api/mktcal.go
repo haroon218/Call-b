@@ -28,7 +28,8 @@ func (s *Server) mktCalendar(r *http.Request, id *Ident) (any, error) {
 	const plan = ",(SELECT x.plan_id FROM mkt_parts x WHERE x.kind=y.kind AND x.ref=y.id::text) AS plan_id,EXISTS(SELECT 1 FROM mkt_checks c WHERE c.kind=y.kind AND c.ref=y.id AND c.state='waiting') AS asked"
 	const all = `SELECT 'campaign' AS kind,id,channel AS way,name,coalesce(started_at,send_at) AS at,CASE WHEN status IN ('draft','scheduled') OR status='paused' AND started_at IS NULL THEN status ELSE 'sent' END AS state FROM outreach WHERE kind='campaign'
 		UNION ALL SELECT 'broadcast',id,'whatsapp',name,coalesce(started_at,send_at),CASE WHEN started_at IS NULL AND status IN ('draft','scheduled','paused') THEN status ELSE 'sent' END FROM wa_broadcasts
-		UNION ALL SELECT 'post',p.id,'post',coalesce(nullif(left(body,90),''),'A '||kind),publish_at,CASE WHEN draft THEN 'draft' WHEN EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.state<>'waiting') THEN 'sent' ELSE 'scheduled' END FROM posts p`
+		UNION ALL SELECT 'post',p.id,'post',coalesce(nullif(left(body,90),''),'A '||kind),publish_at,CASE WHEN draft THEN 'draft' WHEN EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.state<>'waiting') THEN 'sent' ELSE 'scheduled' END FROM posts p
+		UNION ALL SELECT 'event',id,'event',name,starts_at,CASE WHEN state='draft' THEN 'draft' WHEN ends_at<now() THEN 'sent' ELSE 'scheduled' END FROM mkt_events WHERE state<>'cancelled'`
 	return out, s.tenant(r, id, func(tx pgx.Tx) error {
 		// A plain day in the time zone of the company, so that every browser shows the same one.
 		if out["items"], err = db.List(ctx, tx, "SELECT y.*,to_char(y.at AT TIME ZONE $3,'YYYY-MM-DD') AS day,to_char(y.at AT TIME ZONE $3,'HH24:MI') AS time"+plan+" FROM ("+all+") y WHERE y.at>=$1 AND y.at<$2 ORDER BY y.at", a, b, m.zone); err != nil {
@@ -75,6 +76,8 @@ func (s *Server) mktMove(r *http.Request, id *Ident) (any, error) {
 		table, may = "wa_broadcasts", "meta.edit"
 	case "post":
 		table, col, may = "posts", "publish_at", postEdit
+	case "event":
+		table, col, may = "mkt_events", "starts_at", evEdit
 	default:
 		return nil, notFound()
 	}
@@ -86,10 +89,23 @@ func (s *Server) mktMove(r *http.Request, id *Ident) (any, error) {
 		if in.Kind == "post" {
 			free = "(draft OR NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=x.id AND t.state<>'waiting'))"
 		}
+		if in.Kind == "event" {
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM mkt_event_people WHERE event_id=$1 AND state<>'cancelled'", in.ID).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				return conflict("People registered already. Change the time in the event itself, so that they hear about it.")
+			}
+			free = "state<>'cancelled' AND ends_at>now()"
+		}
 		var was *time.Time
 		var ok bool
 		if err := tx.QueryRow(ctx, "SELECT "+col+","+free+" FROM "+table+" x WHERE id=$1 FOR UPDATE", in.ID).Scan(&was, &ok); err != nil {
 			return err
+		}
+		if !ok && in.Kind == "event" {
+			return conflict("This event is over or cancelled.")
 		}
 		if !ok {
 			return conflict("This went out already.")
@@ -101,6 +117,10 @@ func (s *Server) mktMove(r *http.Request, id *Ident) (any, error) {
 		}
 		if at.Before(time.Now()) {
 			return badField("day", "This time is over already. Choose a later day.")
+		}
+		if in.Kind == "event" {
+			_, err := tx.Exec(ctx, "UPDATE mkt_events SET starts_at=$2::timestamptz,ends_at=$2::timestamptz+(ends_at-starts_at) WHERE id=$1", in.ID, at)
+			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE "+table+" SET "+col+"=$2 WHERE id=$1", in.ID, at); err != nil {
 			return err

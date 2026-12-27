@@ -128,6 +128,13 @@ func Token(bytes int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// Hex is random too, with only 0-9 and a-f.
+func Hex(bytes int) string {
+	b := make([]byte, bytes)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
 func SHA(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
 
 func HMACHex(key string, body []byte) string {

@@ -27,7 +27,7 @@ import (
 // Emails of campaigns: their parts, products that are looked up at the moment of sending, parts only for some people, designs,
 // help by the AI, a check before sending, where people click, and once more to those who did not open.
 
-var mailParts = []string{"heading", "text", "image", "button", "line", "products", "columns", "coupon", "links", "survey"}
+var mailParts = []string{"heading", "text", "image", "button", "line", "products", "columns", "coupon", "links", "survey", "event"}
 var productsFrom = []string{"chosen", "new", "best", "cheaper", "looked", "like", "cart"}
 var colorCode = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
@@ -76,6 +76,8 @@ func (b *block) empty() bool {
 		return false
 	case "survey":
 		return b.Survey == 0
+	case "event":
+		return b.Event == 0
 	case "products":
 		return b.From == "chosen" && len(b.IDs) == 0
 	case "image":
@@ -108,6 +110,11 @@ func (s *Server) mailReady(ctx context.Context, o *outreach) error {
 			var ok bool
 			if s.DB.Sys.QueryRow(ctx, "SELECT enabled FROM surveys WHERE id=$1 AND company_id=$2", b.Survey, o.Company).Scan(&ok) != nil || !ok {
 				return badField("blocks", fmt.Sprintf("Choose a survey for part %d that is switched on.", n))
+			}
+		}
+		if b.Type == "event" {
+			if e, err := s.evBy(ctx, "e.id=$1 AND e.company_id=$2", b.Event, o.Company); err != nil || e.State != "open" || e.over() {
+				return badField("blocks", fmt.Sprintf("Choose an event for part %d that is open and still to come.", n))
 			}
 		}
 		if b.empty() {
@@ -420,6 +427,17 @@ func (s *Server) outHTML(ctx context.Context, o *outreach, v map[string]string, 
 			a, words := s.scaleHTML(one, to, accent)
 			p.WriteString(a)
 			t.WriteString(words)
+		case "event":
+			e, err := s.evBy(ctx, "e.id=$1 AND e.company_id=$2", x.Event, o.Company)
+			if err != nil {
+				continue
+			}
+			to := home + "/event/" + e.Code
+			if e.Image != "" {
+				p.WriteString(`<div style="margin:16px 0 0">` + picture(e.Image, e.Name, to, 0) + `</div>`)
+			}
+			p.WriteString(`<div style="margin:16px 0 6px;font-size:19px;font-weight:650">` + html.EscapeString(e.Name) + `</div><div style="color:#3b4763">` + html.EscapeString(e.span()) + `<br>` + html.EscapeString(e.where()) + `</div><p style="margin:16px 0 22px">` + button(first(x.Text, "Register"), to, false) + `</p>`)
+			t.WriteString(e.Name + "\n" + e.span() + "\n" + e.where() + "\n" + flow.Fill(first(x.Text, "Register"), v) + ": " + link(to) + "\n\n")
 		case "coupon":
 			p.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:18px 0"><tr><td align="center" style="border:2px dashed ` + accent + `;border-radius:8px;padding:18px 14px"><div style="font-size:14px">` + bold(first(x.Text, "Your code")) + `</div><div style="font:700 25px/1.5 Consolas,Menlo,monospace;letter-spacing:.06em">` + fill("{{coupon}}") + `</div><div style="font-size:13.5px;color:#5b6784">` + couponLine(v) + `</div></td></tr></table>`)
 			t.WriteString(flow.Fill(first(x.Text, "Your code"), v) + ": " + v["coupon"] + "\n" + html.UnescapeString(couponLine(v)) + "\n\n")
@@ -533,7 +551,11 @@ func (s *Server) outHTML(ctx context.Context, o *outreach, v map[string]string, 
 	if o.C.Preview != "" {
 		pre = `<div style="display:none;max-height:0;overflow:hidden">` + fill(o.C.Preview) + `</div>`
 	}
-	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><style>@media(max-width:480px){.st{display:block!important;width:auto!important}}</style></head><body style="margin:0;padding:28px 12px;background:` + back + `;font-family:` + font + `;color:#16203a">` + pre + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe4ee;border-radius:8px">` + head + `<tr><td style="padding:6px 28px 26px;font-size:15px;line-height:1.55">` + h.String() + `</td></tr></table><p style="margin:16px 0 0;font-size:12.5px;color:` + first(map[bool]string{true: "#e6eaf4"}[dark(back)], "#5b6784") + `">You get this email because you are a customer of ` + html.EscapeString(name) + `.` + foot + `<br><a href="` + html.EscapeString(choice) + `" style="color:inherit">Choose what you get</a> &middot; <a href="` + html.EscapeString(stop) + `" style="color:inherit">No more emails like this</a>` + strings.Replace(web, "color:#5b6784", "color:inherit", 1) + `</p>` + eye + `</td></tr></table></body></html>`, strings.TrimSpace(t.String())
+	end := `You get this email because you are a customer of ` + html.EscapeString(name) + `.` + foot + `<br><a href="` + html.EscapeString(choice) + `" style="color:inherit">Choose what you get</a> &middot; <a href="` + html.EscapeString(stop) + `" style="color:inherit">No more emails like this</a>` + strings.Replace(web, "color:#5b6784", "color:inherit", 1)
+	if o.Kind == "service" { // no offer: somebody asked for it
+		end = `You get this email because you registered for ` + html.EscapeString(o.About) + `.` + foot
+	}
+	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><style>@media(max-width:480px){.st{display:block!important;width:auto!important}}</style></head><body style="margin:0;padding:28px 12px;background:` + back + `;font-family:` + font + `;color:#16203a">` + pre + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border:1px solid #dfe4ee;border-radius:8px">` + head + `<tr><td style="padding:6px 28px 26px;font-size:15px;line-height:1.55">` + h.String() + `</td></tr></table><p style="margin:16px 0 0;font-size:12.5px;color:` + first(map[bool]string{true: "#e6eaf4"}[dark(back)], "#5b6784") + `">` + end + `</p>` + eye + `</td></tr></table></body></html>`, strings.TrimSpace(t.String())
 }
 
 func couponLine(v map[string]string) string {
@@ -671,6 +693,10 @@ func (s *Server) emailRoutes(mine func(*http.Request, *Ident) (*outreach, error)
 		v, l, err := s.outSample(r.Context(), o, in.Contact)
 		if err != nil {
 			return nil, err
+		}
+		if in.Channel == "push" {
+			t, x := o.C.Subject, o.C.Text
+			return M{"title": flow.Fill(t, v), "text": flow.Fill(x, v), "title_b": flow.Fill(first(o.C.SubjectB, t), v), "text_b": flow.Fill(first(o.C.TextB, x), v)}, nil
 		}
 		if in.Channel == "sms" {
 			t := flow.Fill(o.C.Text, v)
@@ -1053,6 +1079,9 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 	case "sms":
 		q.System = system + "\nWrite one text message of at most 300 letters, without a subject." + map[bool]string{true: " It must contain {{coupon}}.", false: ""}[coupon]
 		q.Schema = obj(M{"text": str("The message")})
+	case "push":
+		q.System = system + "\nWrite one notification that appears on a phone or computer. The title has at most 45 letters, the text at most 110. Say the most important thing first. No values for the name of the person." + map[bool]string{true: " The text must contain {{coupon}}.", false: ""}[coupon]
+		q.Schema = obj(M{"subject": str("The title"), "text": str("The text")})
 	case "subjects":
 		q.System = system + "\nThe request is an email. Write five different subjects for it, each of at most 45 letters."
 		q.Schema = obj(M{"subjects": M{"type": "array", "items": M{"type": "string"}}})
@@ -1081,6 +1110,8 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 		return nil, &Err{502, "ai", "The AI did not answer in the right form. Try it again.", ""}
 	}
 	switch in.Do {
+	case "push":
+		return M{"subject": strings.TrimSpace(got.Subject), "text": strings.TrimSpace(got.Text)}, nil
 	case "sms", "text":
 		return M{"text": strings.TrimSpace(got.Text)}, nil
 	case "subjects":

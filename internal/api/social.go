@@ -66,7 +66,7 @@ type postIn struct {
 
 // postMeta stops a person without rights for Facebook and Instagram from touching posts that go there.
 func (s *Server) postMeta(ctx context.Context, id *Ident, post int64, meta bool) error {
-	if id.system || id.moduleOn("meta") && id.Can("meta.edit") {
+	if id.system || id.key || id.moduleOn("meta") && id.Can("meta.edit") { // a key may what its scopes say
 		return nil
 	}
 	if !meta && post != 0 {

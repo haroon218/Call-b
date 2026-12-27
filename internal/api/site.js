@@ -220,6 +220,7 @@
   function worth() { var c = temp('sy_c'); return c && c.items && c.items.length ? c.total || 0 : -1; }
   function fits(b) {
     var r = b.rules, m = memory()[b.id] || {}, day = 86400000, w = worth();
+    if ((half(b) === 2 ? b.other : b.content).goal === 'push' && !askable()) return false;
     if (m.d || !wants(r.pages, true) || wants(r.not_pages, false)) return false;
     if (r.device && r.device !== (W.innerWidth < 700 ? 'phone' : 'computer')) return false;
     if (r.product) { var g = product(); if (!g || r.product === 'out' && g.stock !== false || r.product === 'in' && g.stock === false) return false; }
@@ -267,6 +268,7 @@
       var finish = function () { var m = memory(); m[b.id] = { t: Date.now(), d: 1 }; memory(m); };
       var shut = W.__sybox(x, { cart: Math.max(0, worth()), gone: function () { if (flat(b)) delete bars[b.id]; else big = null; },
         say: function (a) { if (again && a === 'shown') return; if (a === 'clicked') finish(); post({ a: a }).catch(function () {}); },
+        push: function (ok, no) { allow(ok, no); },
         send: function (v, ok, no) { post({ a: 'done', f: v, r: (product() || {}).id }).then(function (r) { return r.json().then(function (j) { if (r.ok) { finish(); ok(j); } else no(j.error && j.error.message || 'Please try again.'); }); }).catch(function () { no('Please try again.'); }); } });
       if (flat(b)) bars[b.id] = shut; else big = shut;
     }).catch(function () { loading = null; });
@@ -277,6 +279,50 @@
     l.forEach(function (b) { if (bars[b.id] && /\{\{missing\}\}/.test(JSON.stringify([b.content, b.other]))) { bars[b.id](); open(b, true); } });
   }
 
+  // ── notifications ──
+  function told() { try { return JSON.parse(localStorage.getItem('sy_p') || 'null'); } catch (e) { return null; } }
+  function keep(x) { try { x ? localStorage.setItem('sy_p', JSON.stringify(x)) : localStorage.removeItem('sy_p'); } catch (e) { /* closed */ } }
+  function ours() { return new URL(C.push.url).origin === L.origin; } // a page on our own address needs no window
+  function direct() { return C.push.file || ours(); }
+  function askable() { // can this browser show notifications, and was nothing decided yet
+    return !!(C.push && W.isSecureContext && N.serviceWorker && W.PushManager && W.Notification) && !told() && !(direct() && Notification.permission === 'denied');
+  }
+  function tellPush(act, x) { return fetch(C.push.url + (act ? '/' + act : ''), { method: 'POST', body: JSON.stringify(x), keepalive: true, credentials: 'omit' }); }
+  function allow(ok, no) { // only after a click, browsers want it so
+    ok = ok || function () {}; no = no || function () {};
+    var had = told();
+    if (had && had.c) return ok();
+    if (!C.push || !W.isSecureContext || !N.serviceWorker || !W.PushManager || !W.Notification) return no('');
+    var v = key();
+    if (!direct()) {
+      var w = W.open(C.push.url + '?v=' + v + '&p=' + encodeURIComponent(L.pathname) + '&o=' + encodeURIComponent(L.origin), 'sy_push', 'width=460,height=560');
+      if (!w) return no('');
+      var hear = function (e) {
+        if (e.origin !== new URL(C.push.url).origin || !e.data || e.data.sy !== 'push') return;
+        W.removeEventListener('message', hear); clearInterval(watch);
+        if (e.data.code) { keep({ c: e.data.code, v: v }); ok(); } else { keep({ no: 1 }); no(''); }
+      }, watch = setInterval(function () { if (w.closed) { clearInterval(watch); setTimeout(function () { W.removeEventListener('message', hear); if (!told()) no(''); }, 500); } }, 700);
+      W.addEventListener('message', hear);
+      return;
+    }
+    Notification.requestPermission().then(function (p) {
+      if (p !== 'granted') return no('');
+      var at = new URL(C.push.url).pathname;
+      return (ours() ? N.serviceWorker.register(at + '/sw.js', { scope: at + '/' }) : N.serviceWorker.register(C.push.file, { scope: '/sy-push/' })).then(function (r) { // a scope of its own: the shop may have such a program already
+        return new Promise(function (go) { var x = r.active || r.waiting || r.installing; if (x.state === 'activated') return go(r); x.addEventListener('statechange', function () { if (x.state === 'activated') go(r); }); });
+      }).then(function (r) { return r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: C.push.key }); }).then(function (x) {
+        var j = x.toJSON(); j.v = v; j.p = L.pathname; j.l = N.language; j.own = !ours();
+        return tellPush('', j);
+      }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error && j.error.message); keep({ c: j.code, v: v, d: 1 }); ok(); }); });
+    }).catch(function (e) { no(e && e.message || ''); });
+  }
+  function same() { // tell when somebody else uses this browser now, or when the permission was taken back
+    var x = told(), v = key();
+    if (!C.push || !x || !x.c) return;
+    if (x.d && W.Notification && Notification.permission !== 'granted') { keep(null); tellPush('off', { c: x.c }).catch(function () {}); return; }
+    if (v && x.v !== v) tellPush('who', { c: x.c, v: v }).then(function () { x.v = v; keep(x); }).catch(function () {});
+  }
+
   function api(what, a, b) {
     if (what === 'who') { if (may() && a) { clearTimeout(timer); send({ who: a }); } }
     else if (what === 'product') add('product', { n: String(a.name || '').slice(0, 200), id: String(a.id || a.sku || L.pathname), price: num(a.price), cur: a.currency, img: a.image, stock: a.available !== false });
@@ -285,6 +331,7 @@
     else if (what === 'event') add('own', { n: String(a || '').slice(0, 100), d: b });
     else if (what === 'agree') { var x = D.getElementById('sy-ask'); if (x) x.remove(); agree(a !== false); }
     else if (what === 'forget') { put(KEY, '', 0); if (may()) fresh(); }
+    else if (what === 'push') { if (a === 'off') { var p = told(); keep(null); if (p && p.c) tellPush('off', { c: p.c }).catch(function () {}); } else allow(typeof a === 'function' ? a : null, typeof b === 'function' ? b : null); }
     else if (what === 'on') hooks.push(a);
   }
   function reviews() { // the reviews of the shop, where its page has a place for them
@@ -300,7 +347,7 @@
     if (h === '#sy-off' || h === '#sy-on') { put(OFF, h === '#sy-off' ? '1' : '', 3650); alert(h === '#sy-off' ? C.offText : C.onText); }
     if (m) { var u = new URL(L.href); u.searchParams.delete('sy'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); }
     if (D.visibilityState !== 'hidden') since = Date.now();
-    page(); listen(); bar(); reviews();
+    page(); listen(); bar(); reviews(); same();
     if (m && may()) send({ c: m[1] });
     var old = W.switchyard && W.switchyard.q || [];
     W.switchyard = api; for (var i = 0; i < old.length; i++) api.apply(null, old[i]);

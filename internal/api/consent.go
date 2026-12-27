@@ -82,6 +82,13 @@ func (id *Ident) because(detail string) because {
 
 // setWay writes a yes or a no for one way of a contact.
 func setWay(ctx context.Context, tx pgx.Tx, contact int64, way string, yes bool, by, from string) error {
+	if way == "push" { // the browser keeps its permission, so a no can be taken back here
+		t, err := tx.Exec(ctx, "UPDATE push_people SET status=CASE WHEN $2 THEN 'on' ELSE 'off' END,ended_at=CASE WHEN NOT $2 THEN now() END WHERE contact_id=$1 AND status=CASE WHEN $2 THEN 'off' ELSE 'on' END", contact, yes)
+		if err == nil && t.RowsAffected() == 0 {
+			return conflict("Only the person can allow notifications, in the browser.")
+		}
+		return err
+	}
 	sql := map[string]string{
 		"email true": "email_off_at=NULL,email_on_at=now()", "email false": "email_off_at=coalesce(email_off_at,now()),email_on_at=NULL",
 		"sms true": "sms_off_at=NULL,sms_on_at=now()", "sms false": "sms_off_at=coalesce(sms_off_at,now()),sms_on_at=NULL",
@@ -156,6 +163,15 @@ func (s *Server) choices(ctx context.Context, tx pgx.Tx, contact int64) (*person
 		}
 		x.Name, x.About = map[string]string{"email": "Email", "sms": "SMS", "whatsapp": "WhatsApp"}[w], map[string]string{"email": mail}[w]
 		c.Ways = append(c.Ways, x)
+	}
+	if slices.Contains(mods, "outreach") {
+		var on, off int
+		if err = tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE status='on'),count(*) FILTER (WHERE status='off') FROM push_people WHERE contact_id=$1", contact).Scan(&on, &off); err != nil {
+			return nil, err
+		}
+		if on+off > 0 {
+			c.Ways = append(c.Ways, personWay{Key: "push", Has: true, On: on > 0, Said: true, Name: "Notifications", About: "On your phone or computer"})
+		}
 	}
 	rows, err := tx.Query(ctx, "SELECT t.id,t.name,t.about,coalesce(c.yes,NOT t.chosen_only),c.yes IS NOT NULL FROM topics t LEFT JOIN topic_choices c ON c.topic_id=t.id AND c.contact_id=$1 WHERE t.enabled ORDER BY t.position,t.id", contact)
 	if err != nil {

@@ -42,6 +42,7 @@ type Ident struct {
 	Dialer              bool   // signed in through an embedded dialer
 	Closed              string // why the company is closed: only its plan and its invoices are open
 	system              bool   // automations and the API: every record of the company
+	key                 bool   // a key of the public API: its scopes say what it may do
 	hops                int    // how deep automations started each other
 	at                  time.Time
 	out                 int64 // milliseconds; tokens from before have ended

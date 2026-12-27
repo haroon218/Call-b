@@ -553,7 +553,7 @@ func (s *Server) riskTick(ctx context.Context) {
 
 // touched notes an offer that a message series sent by another way than WhatsApp.
 func (s *Server) touched(ctx context.Context, company, contact, series int64, step string) {
-	if way := map[string]string{"send_email": "email", "send_sms": "sms", "robo_call": "call", "text": "whatsapp"}[step]; way != "" {
+	if way := map[string]string{"send_email": "email", "send_sms": "sms", "send_push": "push", "robo_call": "call", "text": "whatsapp"}[step]; way != "" {
 		s.DB.Sys.Exec(ctx, "INSERT INTO touches(company_id,contact_id,way,source,source_id) VALUES($1,$2,$3,'series',$4)", company, contact, way, series)
 	}
 }

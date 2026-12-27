@@ -39,7 +39,7 @@ footer{text-align:center;color:#475569;font-size:14px;margin-top:18px}
 <body><main><div class="card">
 <div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.Sum}}</h1><p>{{if .P.About}}{{.P.About}}{{else}}Payment {{.No}}{{end}}</p></div>
 {{if .Items}}<section>{{range .Items}}<div class="line"><span>{{.Qty}} × {{.Name}}</span><span>{{.Sum}}</span></div>{{end}}{{if .Delivery}}<div class="line"><span>Delivery</span><span>{{.Delivery}}</span></div>{{end}}<div class="line sum"><span>Total</span><span>{{.Total}}</span></div>{{if .Part}}<div class="line"><span>To pay now</span><span>{{.Sum}}</span></div>{{end}}</section>{{end}}
-{{if eq .P.Status "paid"}}<div class="state" role="status"><b>Paid. Thank you!</b>You can close this page.{{if .P.Conv}} We also write to you in the chat.{{end}}</div>
+{{if eq .P.Status "paid"}}<div class="state" role="status"><b>Paid. Thank you!</b>{{if not .Ticket}}You can close this page.{{end}}{{if .P.Conv}} We also write to you in the chat.{{end}}</div>{{if .Ticket}}<section><form method="get" action="{{.Ticket}}"><button>Open your ticket</button></form></section>{{end}}
 {{else if eq .P.Status "check"}}<div class="state" role="status"><b>We are checking your payment</b>You do not need to do anything. {{if .P.Conv}}We tell you when it is confirmed.{{else}}This page shows it when it is confirmed.{{end}}</div>
 {{else if eq .P.Status "expired"}}<div class="state no" role="status"><b>The time to pay is over</b>Please do not pay any more. Write to {{.Company}} if you still want it.</div>
 {{else if eq .P.Status "cancelled"}}<div class="state no" role="status"><b>This payment was cancelled</b>Please do not pay any more.</div>

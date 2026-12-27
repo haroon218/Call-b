@@ -78,7 +78,7 @@ func surveyResources() {
 		Extra: sums + " AS results,t.code",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Kind", "enum").E("recommend", "happy", "easy", "own", "review").D("recommend").O().L(), f("question", "Main question", "text"), f("intro", "Words before it", "long"), f("questions", "More questions", "json").D([]any{}),
 			f("thanks", "Thank you", "long"), f("thanks_mid", "Thank you, if so-so", "long"), f("thanks_bad", "Thank you, if unhappy", "long"), f("link_text", "Button at the end", "text"), f("link_url", "Where it leads", "text"), f("coupon_id", "Coupon as a thank you", "ref").To("coupons"),
-			f("ask_who", "Ask for name and phone when we do not know them", "bool").D(false), f("enabled", "On", "bool").D(true).L(), f("after", "Asks after", "enum").E("", "bought", "delivered", "ticket", "call", "meeting").D("").L(), f("wait_hours", "Hours later", "int").D(24).B(0, 2160),
+			f("ask_who", "Ask for name and phone when we do not know them", "bool").D(false), f("enabled", "On", "bool").D(true).L(), f("after", "Asks after", "enum").E("", "bought", "delivered", "ticket", "call", "meeting", "event").D("").L(), f("wait_hours", "Hours later", "int").D(24).B(0, 2160),
 			f("way", "By", "enum").E("email", "sms", "whatsapp").D("email").L(), f("subject", "Subject", "text"), f("message", "Message", "long"), f("template_id", "WhatsApp template", "ref").To("wa_templates"), f("vars", "Values", "json").D([]any{}), f("rest_days", "Ask a person once in days", "int").D(90).B(0, 730),
 			f("share", "Ask so many of 100", "int").D(100).B(1, 100), f("remind_days", "Remind after days", "int").D(0).B(0, 30), f("from_hour", "From", "int").D(9).B(0, 23), f("to_hour", "Until", "int").D(20).B(0, 24), f("tell_id", "Tell about unhappy customers", "ref").To("users"),
 			f("make_task", "Make a task for each unhappy customer", "bool").D(false), f("auto_show", "Show new reviews at once", "bool").D(false)},
@@ -94,31 +94,11 @@ func surveyBefore(h *hook) error {
 	h.together("surveys", "kind", "after", "way", "template_id", "enabled")
 	kind := h.str("kind")
 	if v, ok := h.Vals["questions"].(string); ok {
-		var l []surveyItem
-		if json.Unmarshal([]byte(v), &l) != nil || len(l) > 20 {
-			return badField("questions", "Ask at most 20 questions.")
+		l, err := cleanQuestions(v, kind != "own")
+		if err != nil {
+			return err
 		}
-		seen := map[string]bool{}
-		for i := range l {
-			q := &l[i]
-			q.Label = strings.TrimSpace(q.Label)
-			if q.Label == "" || len(q.Label) > 500 || !slices.Contains(questionTypes, q.Type) || q.For != "" && !slices.Contains(feelings, q.For) {
-				return badField("questions", fmt.Sprintf("Question %d is not complete.", i+1))
-			}
-			q.Options = slices.DeleteFunc(q.Options, func(o string) bool { return strings.TrimSpace(o) == "" })
-			if (q.Type == "choice" || q.Type == "many") && (len(q.Options) < 2 || len(q.Options) > 20) {
-				return badField("questions", fmt.Sprintf("Question %d needs 2 to 20 answers to choose from.", i+1))
-			}
-			if !regexp.MustCompile(`^[a-z0-9]{1,12}$`).MatchString(q.ID) || seen[q.ID] {
-				q.ID = strings.ToLower(secure.Token(4))
-			}
-			if seen[q.ID] = true; kind == "own" {
-				q.For = ""
-			}
-		}
-		b, _ := json.Marshal(l)
-		h.Vals["questions"] = string(b)
-		if kind == "own" && len(l) == 0 {
+		if h.Vals["questions"] = l; kind == "own" && l == "[]" {
 			return badField("questions", "Write at least one question.")
 		}
 	} else if h.New && kind == "own" {
@@ -133,6 +113,47 @@ func surveyBefore(h *hook) error {
 		return badField("template_id", "WhatsApp needs a template to write to somebody first.")
 	}
 	return nil
+}
+
+var shortWord = regexp.MustCompile(`^[a-z0-9]{1,12}$`)
+
+// cleanQuestions checks own questions. With a main question before them, some may be only for happy or unhappy people.
+func cleanQuestions(v string, moods bool) (string, error) {
+	var l []surveyItem
+	if json.Unmarshal([]byte(v), &l) != nil || len(l) > 20 {
+		return "", badField("questions", "Ask at most 20 questions.")
+	}
+	if l == nil {
+		l = []surveyItem{}
+	}
+	seen := map[string]bool{}
+	for i := range l {
+		q := &l[i]
+		q.Label = strings.TrimSpace(q.Label)
+		if q.Label == "" || len(q.Label) > 500 || !slices.Contains(questionTypes, q.Type) || q.For != "" && !slices.Contains(feelings, q.For) {
+			return "", badField("questions", fmt.Sprintf("Question %d is not complete.", i+1))
+		}
+		q.Options = slices.DeleteFunc(q.Options, func(o string) bool { return strings.TrimSpace(o) == "" })
+		if (q.Type == "choice" || q.Type == "many") && (len(q.Options) < 2 || len(q.Options) > 20) {
+			return "", badField("questions", fmt.Sprintf("Question %d needs 2 to 20 answers to choose from.", i+1))
+		}
+		if !shortWord.MatchString(q.ID) || seen[q.ID] {
+			q.ID = secure.Hex(4)
+		}
+		if seen[q.ID] = true; !moods {
+			q.For = ""
+		}
+	}
+	b, err := json.Marshal(l)
+	return string(b), err
+}
+
+// noScripts is a page for the frame of the panel, which runs no scripts.
+func noScripts(page string) string {
+	if i, j := strings.Index(page, "<script"), strings.LastIndex(page, "</script>"); i > 0 && j > i {
+		return page[:i] + page[j+len("</script>"):]
+	}
+	return page
 }
 
 type survey struct {
@@ -184,12 +205,24 @@ func (s *Server) invite(ctx context.Context, v *survey, contact int64, source st
 	return s.surveyLink(v.Company, code), err
 }
 
+var eventWord = regexp.MustCompile(`\{\{\s*event_([0-9]{1,18})\s*\}\}`)
 var surveyWord = regexp.MustCompile(`\{\{\s*survey_([0-9]{1,18})\s*\}\}`)
 
-// fillSurveys puts the link of each survey that the words name into the values.
+// fillSurveys puts the link of each survey and each event that the words name into the values.
 func (s *Server) fillSurveys(ctx context.Context, company, contact int64, source string, vars map[string]string, texts ...string) map[string]string {
 	var out map[string]string
 	for _, t := range texts {
+		for _, m := range eventWord.FindAllStringSubmatch(t, -1) { // the page of an event
+			var code string
+			if key := "event_" + m[1]; vars[key] == "" && s.DB.Sys.QueryRow(ctx, "SELECT code FROM mkt_events WHERE id=$1 AND company_id=$2", atoi(m[1]), company).Scan(&code) == nil {
+				if out == nil {
+					if out = std.Clone(vars); out == nil {
+						out = map[string]string{}
+					}
+				}
+				out[key] = s.site(company) + "/event/" + code
+			}
+		}
 		for _, m := range surveyWord.FindAllStringSubmatch(t, -1) {
 			key := "survey_" + m[1]
 			if out[key] != "" || vars[key] != "" { // a step of a series was filled already
@@ -251,6 +284,7 @@ var happened = map[string]string{
 		UNION ALL SELECT contact_id,'parcel',id,delivered_at,NULL FROM parcels WHERE state='delivered' AND order_id IS NULL AND company_id=$2`,
 	"ticket":  "SELECT contact_id,'ticket' AS about,id,resolved_at AS at,assignee_id AS user_id FROM tickets WHERE status='resolved' AND merged_into IS NULL AND company_id=$2",
 	"call":    "SELECT contact_id,'call' AS about,id,ended_at AS at,agent_id AS user_id FROM calls WHERE talk_seconds>=30 AND ended_at IS NOT NULL AND company_id=$2",
+	"event":   "SELECT p.contact_id,'event' AS about,p.id,e.ends_at AS at,NULL::bigint AS user_id FROM mkt_event_people p JOIN mkt_events e ON e.id=p.event_id WHERE p.came_at IS NOT NULL AND p.company_id=$2",
 	"meeting": "SELECT contact_id,'meeting' AS about,id,ends_at AS at,user_id FROM meetings WHERE status='held' AND company_id=$2",
 }
 
@@ -738,11 +772,7 @@ func (s *Server) surveyRoutes() {
 		}
 		var b strings.Builder
 		err := surveyTmpl.Execute(&b, d)
-		html := b.String() // the frame of the panel runs no scripts
-		if i, j := strings.Index(html, "<script"), strings.LastIndex(html, "</script>"); i > 0 && j > i {
-			html = html[:i] + html[j+len("</script>"):]
-		}
-		return M{"html": html}, err
+		return M{"html": noScripts(b.String())}, err
 	})
 	h("POST /api/surveys/{id}/sum-up", edit, s.surveySumUp)
 	h("POST /api/surveys/{id}/ask", edit, s.surveyAsk)

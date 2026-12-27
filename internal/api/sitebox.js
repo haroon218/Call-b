@@ -82,6 +82,14 @@
         g.disabled = true; o.send(vals, function (r) { thanks(r && r.code, r && r.until); if (r && r.next) W.location.href = r.next; }, function (m) { g.disabled = false; bad.textContent = m; });
       };
       inner.appendChild(f);
+    } else if (c.goal === 'push') {
+      var ask = el('button', 'go', c.button || '→'), why = el('p', 'bad'); ask.type = 'button'; why.setAttribute('role', 'alert');
+      ask.onclick = function () {
+        if (o.preview) return thanks();
+        ask.disabled = true; why.textContent = '';
+        o.push(function () { o.say('clicked'); thanks(); }, function (m) { ask.disabled = false; if (m) why.textContent = m; else shut('closed'); });
+      };
+      inner.appendChild(ask); inner.appendChild(why);
     } else {
       code(inner, c.goal === 'code' ? c.code : '');
       if (c.button && c.url) { var a = el('a', 'go', c.button); a.href = c.url; if (/^https?:/.test(c.url) && c.url.indexOf(W.location.origin) !== 0) { a.target = '_blank'; a.rel = 'noopener'; } a.onclick = function (e) { if (o.preview) return e.preventDefault(); o.say('clicked'); setTimeout(shut, 50); }; inner.appendChild(a); }

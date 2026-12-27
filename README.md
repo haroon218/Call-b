@@ -36,6 +36,8 @@ scripts/restart.sh           # builds and starts the server on http://localhost:
 | `tests/crmmock.py &`, `tests/crmlinks.py` | Connections to HubSpot, Salesforce, Zoho, Pipedrive and an own system, against a stand-in |
 | `tests/netmock.py &`, `tests/networks.py`, `tests/netsales.py` | Leads from and results for Google, LinkedIn and TikTok, against a stand-in |
 | `tests/channels.py` | Posts on LinkedIn, TikTok, YouTube and Google Business, and Google reviews, against the same stand-in |
+| `tests/push.py` | Notifications in the browser. The stand-in `tests/pushbox.py` (part of netmock) opens every message as the browser makers do |
+| `tests/events.py` | Events: page, tickets, places when many register at once, waiting list, paid places and late money, the door, reminders, changes, series, API, rights |
 | `tests/smsmock.py &`, `tests/outreach.py` | Email, SMS and robo call campaigns, reminders, landing pages, with real calls |
 | `tests/nocode.py` | Own record types and automations. Needs `tests/aimock.py` |
 | `tests/native.py` | The native queues, their actions and the hold music |

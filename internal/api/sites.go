@@ -90,12 +90,12 @@ func siteResources() {
 		Fields: []Field{f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("status", "State", "enum").E("open", "left", "ordered", "empty").RO().L(), f("total", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO().L(), f("pieces", "Pieces", "int").RO().L(), f("checkout", "Reached the checkout", "bool").RO().L(), f("updated_at", "Last change", "ts").RO().L(), f("site_id", "Website", "ref").To("sites").RO(), f("visitor_id", "Visitor", "int").RO(), f("created_at", "Started", "ts").RO()}})
 }
 
-var siteWays = []string{"direct", "search", "ads", "social", "email", "sms", "whatsapp", "ai", "link", "campaign"}
+var siteWays = []string{"direct", "search", "ads", "social", "email", "sms", "push", "whatsapp", "ai", "link", "campaign"}
 
 type site struct {
 	ID, Company                                        int64
 	Name, Public, Secret, Currency                     string
-	AskText, AskYes, AskNo, AskLink                    string
+	AskText, AskYes, AskNo, AskLink, PushFile          string
 	Domains, SkipIPs                                   []string
 	Landing, Ask, Respect, Carts, MakeContacts, Signed bool
 	Days                                               int
@@ -109,9 +109,9 @@ func (s *Server) siteOf(ctx context.Context, public string) (*site, error) {
 	}
 	x := &site{Public: public, at: time.Now()}
 	var enc string
-	err := s.DB.Sys.QueryRow(ctx, `SELECT t.id,t.company_id,t.name,t.secret_enc,coalesce(nullif(t.currency,''),c.settings->>'currency','USD'),t.ask_text,t.ask_yes,t.ask_no,t.ask_link,t.domains,t.skip_ips,t.landing,t.ask,t.respect,t.carts,t.make_contacts,t.only_signed,t.keep_days
+	err := s.DB.Sys.QueryRow(ctx, `SELECT t.id,t.company_id,t.name,t.secret_enc,coalesce(nullif(t.currency,''),c.settings->>'currency','USD'),t.ask_text,t.ask_yes,t.ask_no,t.ask_link,t.push_file,t.domains,t.skip_ips,t.landing,t.ask,t.respect,t.carts,t.make_contacts,t.only_signed,t.keep_days
 		FROM sites t JOIN companies c ON c.id=t.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules) WHERE t.public_id=$1 AND t.enabled`, public).
-		Scan(&x.ID, &x.Company, &x.Name, &enc, &x.Currency, &x.AskText, &x.AskYes, &x.AskNo, &x.AskLink, &x.Domains, &x.SkipIPs, &x.Landing, &x.Ask, &x.Respect, &x.Carts, &x.MakeContacts, &x.Signed, &x.Days)
+		Scan(&x.ID, &x.Company, &x.Name, &enc, &x.Currency, &x.AskText, &x.AskYes, &x.AskNo, &x.AskLink, &x.PushFile, &x.Domains, &x.SkipIPs, &x.Landing, &x.Ask, &x.Respect, &x.Carts, &x.MakeContacts, &x.Signed, &x.Days)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +202,9 @@ func (s *Server) visitorShown(r *http.Request, id *Ident, where string, n int64)
 		if out["carts"], err = db.List(ctx, tx, "SELECT c.id,c.status,c.items,c.total::float8,c.currency,c.updated_at,c.checkout,c.url FROM carts c JOIN visitors v ON v.id=c.visitor_id WHERE "+where+" AND c.pieces>0 ORDER BY c.updated_at DESC LIMIT 5", n); err != nil {
 			return err
 		}
+		if out["push"], err = db.List(ctx, tx, "SELECT p.id,p.browser,p.device,p.status,p.created_at,p.last_at FROM push_people p JOIN visitors v ON "+map[bool]string{true: "p.contact_id=v.contact_id", false: "p.visitor_id=v.id"}[strings.Contains(where, "contact_id")]+" WHERE "+where+" AND p.user_id IS NULL GROUP BY p.id ORDER BY p.last_at DESC LIMIT 10", n); err != nil {
+			return err
+		}
 		out["sales"], err = db.List(ctx, tx, "SELECT o.number,o.amount::float8,o.currency,o.at FROM site_sales o JOIN visitors v ON v.id=o.visitor_id WHERE "+where+" ORDER BY o.at DESC LIMIT 10", n)
 		return err
 	})
@@ -227,7 +230,11 @@ func (s *Server) siteFile(w http.ResponseWriter, r *http.Request) error {
 	}
 	b := s.brand(r.Context(), x.Company)
 	accent := b.onLight()
-	c := M{"id": x.Public, "url": s.Cfg.PublicURL + "/w/" + x.Public, "origin": s.Cfg.PublicURL, "days": x.Days, "ask": x.Ask, "respect": x.Respect, "carts": x.Carts, "text": first(x.AskText, "May we remember your visit, to show you what fits and to remind you of your cart?"), "yes": first(x.AskYes, "Yes"), "no": first(x.AskNo, "No"), "more": x.AskLink, "moreText": "More about it",
+	u, err := s.pushOf(r.Context(), x.Company)
+	if err != nil {
+		return err
+	}
+	c := M{"id": x.Public, "url": s.Cfg.PublicURL + "/w/" + x.Public, "origin": s.Cfg.PublicURL, "days": x.Days, "ask": x.Ask, "respect": x.Respect, "carts": x.Carts, "text": first(x.AskText, "May we remember your visit, to show you what fits and to remind you of your cart?"), "yes": first(x.AskYes, "Yes"), "no": first(x.AskNo, "No"), "more": x.AskLink, "moreText": "More about it", "push": M{"url": s.site(x.Company) + "/push/" + x.Public, "key": u.Public, "file": x.PushFile},
 		"accent": accent, "on": "#ffffff", "offText": "This browser is not counted any more.", "onText": "This browser is counted again."}
 	j, _ := json.Marshal(c)
 	_, err = io.WriteString(w, strings.Replace(siteScript, "__CONFIG__", string(j), 1))
@@ -392,7 +399,7 @@ func (s *Server) siteWrite(r *http.Request, x *site, in *heard, u *url.URL) (M, 
 		if s.DB.Sys.QueryRow(ctx, "SELECT o.id,o.channel,p.contact_id FROM outreach_people p JOIN outreach o ON o.id=p.outreach_id WHERE p.code=$1 AND p.company_id=$2 AND p.sent_at>now()-interval '60 days'", in.Code, x.Company).Scan(&by, &mail, &c) == nil {
 			sent, contact = &by, c
 			if came.way == "direct" || came.way == "link" {
-				came.way = map[string]string{"email": "email", "sms": "sms"}[mail]
+				came.way = map[string]string{"email": "email", "sms": "sms", "push": "push"}[mail]
 			}
 		}
 	}
@@ -485,7 +492,7 @@ func (s *Server) siteWrite(r *http.Request, x *site, in *heard, u *url.URL) (M, 
 
 // knowVisitor joins what a browser did with a contact.
 func knowVisitor(ctx context.Context, tx pgx.Tx, visitor, contact int64, by string) error {
-	for _, q := range []string{"UPDATE visitors SET contact_id=$2,known_at=coalesce(known_at,now()),known_by=$3 WHERE id=$1 AND contact_id IS NULL", "UPDATE carts SET contact_id=$2 WHERE visitor_id=$1 AND contact_id IS NULL AND $3<>''", "UPDATE site_sales SET contact_id=$2 WHERE visitor_id=$1 AND contact_id IS NULL AND $3<>''"} {
+	for _, q := range []string{"UPDATE visitors SET contact_id=$2,known_at=coalesce(known_at,now()),known_by=$3 WHERE id=$1 AND contact_id IS NULL", "UPDATE carts SET contact_id=$2 WHERE visitor_id=$1 AND contact_id IS NULL AND $3<>''", "UPDATE push_people SET contact_id=$2 WHERE visitor_id=$1 AND contact_id IS NULL AND user_id IS NULL AND $3<>''", "UPDATE site_sales SET contact_id=$2 WHERE visitor_id=$1 AND contact_id IS NULL AND $3<>''"} {
 		if _, err := tx.Exec(ctx, q, visitor, contact, by); err != nil {
 			return err
 		}
@@ -626,7 +633,7 @@ func (s *Server) siteCart(ctx context.Context, tx pgx.Tx, x *site, e *siteEvent,
 		total = math.Round(sum*100) / 100
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO carts(company_id,site_id,visitor_id,contact_id,items,pieces,total,currency,url) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-		ON CONFLICT (visitor_id) WHERE status IN ('open','left') DO UPDATE SET items=$5,pieces=$6,total=$7,currency=$8,url=$9,contact_id=coalesce(carts.contact_id,$4),status='open',told_at=CASE WHEN carts.told_at>now()-interval '1 day' THEN carts.told_at END,updated_at=now()`,
+		ON CONFLICT (visitor_id) WHERE status IN ('open','left') DO UPDATE SET items=$5,pieces=$6,total=$7,currency=$8,url=$9,contact_id=coalesce(carts.contact_id,$4),status='open',told_at=CASE WHEN carts.told_at>now()-interval '1 day' THEN carts.told_at END,push_at=CASE WHEN carts.push_at>now()-interval '1 day' THEN carts.push_at END,updated_at=now()`,
 		x.Company, x.ID, visitor, contact, b, pieces, total, cur, x.ourLink(e.URL)); err != nil {
 		return err
 	}
@@ -783,6 +790,8 @@ func whence(q map[string]string, from string, x *site) origin {
 		o.way = "email"
 	case o.medium == "sms" || said == "sms":
 		o.way = "sms"
+	case o.medium == "push" || said == "push":
+		o.way = "push"
 	case strings.Contains(said, "whatsapp") || o.medium == "whatsapp" || strings.HasSuffix(host, "whatsapp.com") || host == "wa.me":
 		o.way, o.source = "whatsapp", first(o.source, "WhatsApp")
 	case ai != "" || hostIn(said, aiHosts) != "":
@@ -831,6 +840,7 @@ func (s *Server) cartTick(ctx context.Context) {
 		checkout             bool
 		items                []siteItem
 	}
+	s.pushCarts(ctx)
 	// Somebody who becomes known within two days is told as well.
 	rows, err := s.DB.Sys.Query(ctx, `UPDATE carts c SET told_at=now() FROM sites t JOIN companies m ON m.id=t.company_id AND m.status<>'suspended' WHERE t.id=c.site_id AND c.status='left' AND c.told_at IS NULL AND c.contact_id IS NOT NULL AND c.left_at>now()-interval '2 days'
 		RETURNING c.id,c.company_id,c.contact_id,t.name,c.currency,coalesce(nullif(c.url,''),'https://'||ltrim(t.domains[1],'*.')||'/'),c.total::float8,c.pieces,c.checkout,c.items`)
