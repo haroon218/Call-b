@@ -28,7 +28,7 @@ var hideWhy = map[string]string{"spam": "Advertising or not real", "insult": "In
 func reviewResources() {
 	const see, edit = "outreach.view|meta.edit", "outreach.edit|meta.edit"
 	define(&Resource{Name: "reviews", Module: mktMod, Label: "Reviews", One: "review", Table: "reviews", View: see, Edit: edit, NoCreate: true, NoDelete: true, Search: []string{"product", "name", "text"}, Order: "t.at DESC,t.id DESC", Empty: "No reviews yet. A survey of the kind Review asks customers after their order arrived.",
-		Extra: "t.files,(SELECT i.image FROM shop_items i WHERE i.id=t.item_id) AS image,(SELECT i.url FROM shop_items i WHERE i.id=t.item_id) AS url,(SELECT u.name FROM users u WHERE u.id=t.replied_by) AS replied_name",
+		Extra: "t.files,(SELECT c.name FROM net_channels c WHERE c.id=t.channel_id) AS place,(SELECT i.image FROM shop_items i WHERE i.id=t.item_id) AS image,(SELECT i.url FROM shop_items i WHERE i.id=t.item_id) AS url,(SELECT u.name FROM users u WHERE u.id=t.replied_by) AS replied_name",
 		Marks: map[string]string{"new": "t.status='waiting'", "bad": "t.stars<=2 AND t.reply=''", "silent": "t.reply='' AND t.text<>''"}, Flags: [][2]string{{"new", "Nobody looked yet"}, {"bad", "One or two stars without an answer"}, {"silent", "Without an answer"}},
 		Fields: []Field{f("at", "When", "ts").RO().L(), f("product", "Product", "text").RO().L(), f("stars", "Stars", "int").RO().L(), f("text", "Words", "text").RO().L(), f("name", "Name", "text").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO(), f("status", "Status", "enum").E("waiting", "shown", "hidden").RO().L(),
 			f("why", "Hidden because", "text").RO(), f("source", "From", "enum").E("ours", "facebook", "google").RO().L(), f("bought", "Has bought it", "bool").RO(), f("reply", "Our answer", "text").RO(), f("replied_at", "Answered", "ts").RO(), f("item_id", "Shop product", "ref").To("shop_items").RO()}})
@@ -203,6 +203,22 @@ func (s *Server) reviewRoutes() {
 		default:
 			return nil, notFound()
 		}
+		if act == "reply" { // a review on Google is answered there
+			var channel *int64
+			var ext string
+			if err = s.tenant(r, id, func(tx pgx.Tx) error {
+				return tx.QueryRow(r.Context(), "SELECT channel_id,external_id FROM reviews WHERE id=$1", n).Scan(&channel, &ext)
+			}); db.NotFound(err) {
+				return nil, notFound()
+			} else if err != nil {
+				return nil, err
+			}
+			if channel != nil {
+				if err = s.googleAnswer(r.Context(), id.Company, *channel, ext, arg); err != nil {
+					return nil, err
+				}
+			}
+		}
 		if err = s.tenant(r, id, func(tx pgx.Tx) error {
 			t, err := tx.Exec(r.Context(), sql, n, arg)
 			if err == nil && t.RowsAffected() == 0 {
@@ -247,7 +263,7 @@ func (s *Server) siteReviews(w http.ResponseWriter, r *http.Request) error {
 		} else if item, _, err = itemOf(ctx, tx, x.Company, x.Domains, ref, path); err != nil {
 			return err
 		}
-		const these = "status='shown' AND ($1::text='all' OR $1='shop' AND product='' OR $1='item' AND (item_id=$2::bigint OR $2::bigint IS NULL AND ($3::text<>'' AND ref=$3 OR $4::text<>'' AND lower(product)=lower($4))))"
+		const these = "status='shown' AND source<>'google' AND ($1::text='all' OR $1='shop' AND product='' OR $1='item' AND (item_id=$2::bigint OR $2::bigint IS NULL AND ($3::text<>'' AND ref=$3 OR $4::text<>'' AND lower(product)=lower($4))))"
 		if out["totals"], err = db.One(ctx, tx, "SELECT count(*) AS n,coalesce(round(avg(stars),1),0)::float8 AS stars,ARRAY[count(*) FILTER (WHERE stars=1),count(*) FILTER (WHERE stars=2),count(*) FILTER (WHERE stars=3),count(*) FILTER (WHERE stars=4),count(*) FILTER (WHERE stars=5)] AS spread FROM reviews WHERE "+these, mode, item, ref, name); err != nil {
 			return err
 		}

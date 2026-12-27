@@ -373,6 +373,16 @@ Marketing, Ads, Results for networks. The networks learn which clicks and leads 
 - Goals at LinkedIn can be made from the panel. At Google they are made in Google Ads and their number is entered.
 - Tested against `tests/netmock.py`, a stand-in written from the public documentation. No real account was used. Google and LinkedIn must approve an app before other companies can sign in with it.
 
+### Posts on LinkedIn, TikTok, YouTube and Google Business, and Google reviews
+Marketing, Social media, Channels. A person signs in once for each network, and its pages, accounts and places stand in the post calendar next to Facebook and Instagram. A company with only the marketing module can use them without Meta.
+- One post goes to all chosen channels. Each can have its own text and its own choices: title, who can see it, button, made for children, comments, paid partnership. The preview shows each channel.
+- What a network does not take is said while writing, not at publishing time: length, number and kind of files, a missing title.
+- LinkedIn: text, a link with a title, up to 20 pictures, or a video. TikTok: a video or up to 35 pictures; who can see it must be chosen by hand for every post, as TikTok demands. YouTube: one video. Google Business: a text with a picture and a button.
+- Each target is published by itself. If one fails, the reason is shown and “Try again” touches only that one. A network that asks us to wait gets another try later. If we do not know whether a post went out, a person is asked to look, so that nothing appears twice.
+- Reviews of places on Google come to the page Reviews every 15 minutes. An answer is written here and stands at Google at once. They are not shown by our website widget, because Google does not want that.
+- Numbers (reach, likes) come only for Facebook and Instagram so far.
+- Tested against `tests/netmock.py`, no real account was used. Before others can use an app, LinkedIn must approve the Community Management API, TikTok must check the app (until then only the owner sees the posts, and TikTok does not approve tools that a company makes for its own accounts), and Google must give access to its Business Profile APIs.
+
 ### Two versions of a landing page
 
 | What | How |

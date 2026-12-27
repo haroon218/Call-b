@@ -186,7 +186,7 @@ func (s *Server) adsRoutes() {
 	h("POST /api/ads/accounts/{id}/audiences", "ads.edit", s.audienceSync)
 	h("POST /api/ads/audiences/{id}/send", "ads.edit", s.audienceSend)
 	h("POST /api/ads/campaigns/{id}/items/{item}", "ads.edit", s.adItemSet)
-	h("POST /api/ads/write", "ads.edit|meta.edit", s.adWrite)
+	h("POST /api/ads/write", "ads.edit|meta.edit|outreach.edit", s.adWrite)
 	h("POST /api/ads/forms/{id}/publish", "ads.edit", s.leadFormPublish)
 	h("POST /api/ads/forms/{id}/close", "ads.edit", s.leadFormClose)
 	h("POST /api/ads/pages/{id}/forms", "ads.edit", s.leadFormSync)

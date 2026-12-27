@@ -74,7 +74,7 @@ func (s *Server) mktMove(r *http.Request, id *Ident) (any, error) {
 	case "broadcast":
 		table, may = "wa_broadcasts", "meta.edit"
 	case "post":
-		table, col, may = "posts", "publish_at", "meta.edit"
+		table, col, may = "posts", "publish_at", postEdit
 	default:
 		return nil, notFound()
 	}

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Stand-in for Google, LinkedIn and TikTok on :9900 for development and tests: sign-in pages, tokens, the Data Manager API, the Conversions API and the Events API.
+"""Stand-in for Google, LinkedIn and TikTok on :9900 for development and tests: sign-in pages, tokens, the Data Manager API, the Conversions API, the Events API,
+and for posts: LinkedIn pages, TikTok, YouTube, Google Business with its reviews.
 It checks what it gets as their public documentation says: unknown fields, hashes, accounts, headers. No real account was used.
 GET /_state, POST /_reset, POST /_set {key: value}, POST /_next {at, status, times, body} breaks the next requests to an address that contains at."""
 import base64, datetime, http.server, json, re, threading, time, uuid
 from urllib.parse import parse_qs, urlencode, urlparse
 lock = threading.RLock(); S = {}
-APPS = {"g": {"g-client": "g-secret", "g-own": "g-own-secret"}, "li": {"li-client": "li-secret"}}
-def reset(): S.clear(); S.update({"log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "less": False, "norenew": False, "partner": False, "lives": 3600, "seq": 900})
+APPS = {"g": {"g-client": "g-secret", "g-own": "g-own-secret"}, "li": {"li-client": "li-secret", "li-pages": "li-pages-secret"}, "tt": {"tt-client": "tt-secret"}}
+def reset(): S.clear(); S.update({"log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
+    "creator": {"creator_username": "northwind", "creator_nickname": "Northwind Shop", "privacy_level_options": ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"], "comment_disabled": False, "duet_disabled": False, "stitch_disabled": True, "max_video_post_duration_sec": 300},
+    "places": {"locations/701": ["Northwind Lahore", "Lahore"], "locations/702": ["Northwind Karachi", "Karachi"]}, "reviews": {}, "less": False, "norenew": False, "partner": False, "lives": 3600, "seq": 900})
 reset()
 class Stop(Exception):
     def __init__(s, code, body): s.code, s.body = code, body
+HOST = "http://127.0.0.1:9900"
 def google(field, text, reason): return Stop(400, {"error": {"code": 400, "message": "There was a problem with the request.", "status": "INVALID_ARGUMENT", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "INVALID_ARGUMENT", "domain": "datamanager.googleapis.com"}, {"@type": "type.googleapis.com/google.rpc.BadRequest", "fieldViolations": [{"field": field, "description": text, "reason": reason}]}]}})
 def only(d, keys, where):
     for k in d:
@@ -19,6 +23,7 @@ def jwt(email): return ".".join(base64.urlsafe_b64encode(json.dumps(x).encode())
 
 def token(kind, q):
     """Changes a code or a refresh token into a token, as RFC 6749 says."""
+    if kind == "tt": q = {**q, "client_id": q.get("client_key")}
     if APPS[kind].get(q.get("client_id")) != q.get("client_secret") or not q.get("client_id"): raise Stop(401, {"error": "invalid_client", "error_description": "Unauthorized"})
     if q.get("grant_type") == "authorization_code":
         c = S["codes"].pop(q.get("code"), None)
@@ -28,18 +33,20 @@ def token(kind, q):
         t = S["renew"].get(q.get("refresh_token"))
         if not t or t["client"] != q["client_id"]: raise Stop(400, {"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
     else: raise Stop(400, {"error": "unsupported_grant_type"})
+    if kind == "tt": S["renew"].pop(q.get("refresh_token"), None)  # each one works a single time
     S["seq"] += 1; a = f"{kind}-token-{S['seq']}"; S["tokens"][a] = {**t, "until": time.time() + S["lives"]}; out = {"access_token": a, "expires_in": S["lives"] if kind == "g" else 5184000, "scope": t["scope"], "token_type": "Bearer"}
     if kind == "li": S["tokens"][a]["until"] = time.time() + 5184000
     if q["grant_type"] == "authorization_code":
         if kind == "g": out["id_token"] = jwt("ads@shop.test")
         if not S["norenew"] and (kind == "g" or S["partner"]): S["renew"]["r-" + a] = t; out["refresh_token"] = "r-" + a; out.update({"refresh_token_expires_in": 31536000} if kind == "li" else {})
+    if kind == "tt": S["renew"]["r-" + a] = t; out.update({"refresh_token": "r-" + a, "refresh_expires_in": 15552000, "open_id": "tt-open-1", "expires_in": S["lives"]})
     return 200, out
 
 def bearer(h, kind, scope):
     t = S["tokens"].get((h.get("Authorization") or "").removeprefix("Bearer "))
     if not t or t["kind"] != kind or t["until"] < time.time():
         raise Stop(401, {"error": {"code": 401, "message": "Request had invalid authentication credentials.", "status": "UNAUTHENTICATED"}} if kind == "g" else {"status": 401, "serviceErrorCode": 65600, "code": "INVALID_ACCESS_TOKEN", "message": "Invalid access token"})
-    if scope not in t["scope"].split(): raise Stop(403, {"message": "Not enough permissions to access", "status": 403})
+    if scope not in t["scope"].replace(",", " ").split(): raise Stop(403, {"message": "Not enough permissions to access", "status": 403})
 
 def ingest(h, d):
     bearer(h, "g", "https://www.googleapis.com/auth/datamanager"); only(d, ("destinations", "events", "consent", "validateOnly", "encoding", "encryptionInfo"), "request")
@@ -76,6 +83,7 @@ def status(h, q):
 
 def linkedin(h, method, path, q, d):
     if h.get("Linkedin-Version") != "202611" or h.get("X-Restli-Protocol-Version") != "2.0.0": raise Stop(400, {"status": 400, "code": "VERSION_MISSING", "message": "A version must be present. Please specify a version by adding the Linkedin-Version header."})
+    if not path.startswith("/rest/conversion"): return pages(h, method, path, q, d)
     bearer(h, "li", "rw_conversions"); bad = lambda t: Stop(400, {"status": 400, "code": "ILLEGAL_ARGUMENT", "message": t})
     if path == "/rest/conversions" and method == "GET":
         if q.get("q") != "account": raise bad("Unknown finder")
@@ -97,6 +105,121 @@ def linkedin(h, method, path, q, d):
         return 201, None
     raise Stop(404, {"status": 404, "message": "Not found"})
 
+def pages(h, method, path, q, d):
+    """Pages on LinkedIn: who manages them, pictures, videos, posts."""
+    bad = lambda t: Stop(400, {"status": 400, "code": "INVALID_ARGUMENT", "message": t}); ours = lambda o: o.removeprefix("urn:li:organization:") in S["pages"]
+    if path == "/rest/organizationAcls":
+        bearer(h, "li", "rw_organization_admin")
+        if (q.get("q"), q.get("role"), q.get("state")) != ("roleAssignee", "ADMINISTRATOR", "APPROVED"): raise bad("Unknown finder")
+        return 200, {"elements": [{"organization": "urn:li:organization:" + n, "role": "ADMINISTRATOR", "state": "APPROVED"} for n in S["pages"]]}
+    if path == "/rest/organizations":
+        bearer(h, "li", "rw_organization_admin"); m = re.fullmatch(r"List\(([\d,]+)\)", q.get("ids", ""))
+        if not m: raise bad("Invalid ids")
+        return 200, {"results": {n: {"id": int(n), "localizedName": S["pages"][n]} for n in m[1].split(",")}, "statuses": {}, "errors": {}}
+    bearer(h, "li", "w_organization_social"); a = q.get("action")
+    if path in ("/rest/images", "/rest/videos") and a == "initializeUpload":
+        i = d["initializeUploadRequest"]; S["seq"] += 1; n = S["seq"]
+        if not ours(i["owner"]): raise Stop(403, {"status": 403, "message": "Organization permissions must be used when using organization as owner"})
+        if path.endswith("images"): u = f"urn:li:image:{n}"; S["up"][f"li-{n}-0"] = {"urn": u, "size": None}; return 200, {"value": {"uploadUrl": f"{HOST}/li-up/li-{n}-0", "image": u, "uploadUrlExpiresAt": 1}}
+        u, size, step, l = f"urn:li:video:{n}", i["fileSizeBytes"], 4194304 if i["fileSizeBytes"] > 9e6 else max(1, i["fileSizeBytes"] // 2 + 1), []
+        for k, a in enumerate(range(0, size, step)): S["up"][f"li-{n}-{k}"] = {"urn": u, "size": min(size, a + step) - a}; l.append({"uploadUrl": f"{HOST}/li-up/li-{n}-{k}", "firstByte": a, "lastByte": min(size, a + step) - 1})
+        return 200, {"value": {"video": u, "uploadInstructions": l, "uploadToken": "", "uploadUrlsExpireAt": 1}}
+    if path == "/rest/videos" and a == "finalizeUpload":
+        f = d["finalizeUploadRequest"]; want = [k for k, x in S["up"].items() if x.get("urn") == f["video"]]
+        if f["uploadedPartIds"] != ["etag-" + k for k in want]: raise bad("The uploaded parts do not match")
+        S["files"][f["video"]] = {"parts": len(want), "asked": 0}; return 200, None
+    if path.startswith("/rest/videos/"):
+        x = S["files"][path.rsplit("/", 1)[1].replace("%3A", ":")]; x["asked"] += 1
+        if S["fate"].get("video"): return 200, {"status": "PROCESSING_FAILED", "processingFailureReason": S["fate"]["video"]}
+        return 200, {"status": "AVAILABLE" if x["asked"] > S["slow"] else "PROCESSING"}
+    if path == "/rest/posts" and method == "POST":
+        for k in ("author", "commentary", "visibility", "distribution", "lifecycleState"):
+            if k not in d: raise bad(f"/{k} :: field is required but not found")
+        if not ours(d["author"]): raise Stop(403, {"status": 403, "message": "The page is not yours"})
+        if re.search(r"[|{}@\[\]()<>*_~]", re.sub(r"\\.", "", d["commentary"])): raise bad("commentary has a sign that is not masked")
+        c = d.get("content", {}); ids = [c["media"]["id"]] if "media" in c else [i["id"] for i in c.get("multiImage", {}).get("images", [])]
+        if any(i not in S["files"] for i in ids) or "multiImage" in c and len(ids) < 2: raise bad("/content :: the file is not there")
+        if "article" in c and not c["article"].get("title"): raise bad("/content/article/title :: field is required")
+        S["seq"] += 1; u = f"urn:li:share:{S['seq']}"; S["posts"].append({"on": "linkedin", "id": u, **d}); return 201, None, {"x-restli-id": u}
+    raise Stop(404, {"status": 404, "message": "Not found"})
+
+def content(h, method, path, q, d):
+    """The Content Posting API of TikTok."""
+    ok = lambda x: (200, {"data": x, "error": {"code": "ok", "message": "", "log_id": "1"}}); no = lambda c, t="", code=400: Stop(code, {"error": {"code": c, "message": t or c, "log_id": "1"}})
+    try: bearer(h, "tt", "user.info.basic" if "user" in path else "video.publish")
+    except Stop: raise no("access_token_invalid", "The access token is invalid or not found in the request.", 401)
+    if path == "/v2/user/info/": return ok({"user": {"open_id": "tt-open-1", "display_name": "Northwind Shop", "avatar_url": ""}})
+    if path == "/v2/post/publish/creator_info/query/": return ok(S["creator"])
+    if path == "/v2/post/publish/status/fetch/":
+        x = S["files"].get(d.get("publish_id"))
+        if not x: raise no("invalid_publish_id")
+        x["asked"] += 1
+        if S["fate"].get("tiktok"): return ok({"status": "FAILED", "fail_reason": S["fate"]["tiktok"]})
+        if x["asked"] <= S["slow"]: return ok({"status": "PROCESSING_UPLOAD", "uploaded_bytes": 1})
+        if not x.get("done"): x["done"] = True; S["posts"].append({"on": "tiktok", "id": d["publish_id"], **x["post"]})
+        return ok({"status": "PUBLISH_COMPLETE", **({"publicaly_available_post_id": [7300000000000 + S["seq"]]} if x["post"]["post_info"]["privacy_level"] == "PUBLIC_TO_EVERYONE" else {})})
+    i, src = d.get("post_info", {}), d.get("source_info", {})
+    if i.get("privacy_level") not in S["creator"]["privacy_level_options"]: raise no("privacy_level_option_mismatch")
+    if S["fate"].get("audit") and i["privacy_level"] != "SELF_ONLY": raise no("unaudited_client_can_only_post_to_private_accounts", code=403)
+    if i.get("brand_content_toggle") and i["privacy_level"] == "SELF_ONLY": raise no("invalid_param")
+    S["seq"] += 1; n = f"v_pub~{S['seq']}"
+    if path == "/v2/post/publish/video/init/":
+        size, step, k = src["video_size"], src["chunk_size"], src["total_chunk_count"]
+        if src["source"] != "FILE_UPLOAD" or k != max(1, size // step) or k > 1 and not 5 << 20 <= step <= 64 << 20 or k == 1 and step != size: raise no("invalid_param", "The total chunk count is invalid")
+        S["files"][n] = {"asked": 0, "post": d}; S["up"][n] = {"size": size, "at": 0, "tt": True}; return ok({"publish_id": n, "upload_url": f"{HOST}/tt-up/{n}"})
+    if path == "/v2/post/publish/content/init/":
+        if d.get("media_type") != "PHOTO" or d.get("post_mode") != "DIRECT_POST" or src.get("source") != "PULL_FROM_URL" or not 1 <= len(src["photo_images"]) <= 35 or len(i.get("title", "")) > 90: raise no("invalid_param")
+        if S["fate"].get("domain"): raise no("url_ownership_unverified", code=403)
+        S["files"][n] = {"asked": 0, "post": d}; return ok({"publish_id": n})
+    raise no("not_found", code=404)
+
+STAR = ["ONE", "TWO", "THREE", "FOUR", "FIVE"]
+def youtube(h, method, path, q, d):
+    if path == "/youtube/v3/channels": bearer(h, "g", "https://www.googleapis.com/auth/youtube.readonly"); return 200, {"items": [{"id": "UCnorth", "snippet": {"title": "Northwind TV", "thumbnails": {"default": {"url": ""}}}}]}
+    bearer(h, "g", "https://www.googleapis.com/auth/youtube.upload"); n, t = d["snippet"], d["snippet"]["title"]
+    if path != "/upload/youtube/v3/videos" or q.get("uploadType") != "resumable" or q.get("part") != "snippet,status" or not h.get("X-Upload-Content-Length"): raise Stop(400, {"error": {"code": 400, "message": "Bad request"}})
+    if S["fate"].get("quota"): raise Stop(403, {"error": {"code": 403, "message": "The request cannot be completed because you have exceeded your quota.", "errors": [{"message": "You have exceeded your quota.", "reason": "quotaExceeded"}]}})
+    if not 1 <= len(t) <= 100 or "<" in t + n["description"] or d["status"]["privacyStatus"] not in ("public", "unlisted", "private") or "selfDeclaredMadeForKids" not in d["status"]: raise Stop(400, {"error": {"code": 400, "errors": [{"message": "The request metadata specifies an invalid video title.", "reason": "invalidTitle"}]}})
+    S["seq"] += 1; n = f"yt-{S['seq']}"; S["up"][n] = {"size": int(h["X-Upload-Content-Length"]), "video": d}; return 200, None, {"Location": f"{HOST}/yt-up/{n}?upload_id=1"}
+
+def business(h, method, host, path, q, d):
+    """Google Business Profile: accounts, places, posts and reviews."""
+    bearer(h, "g", "https://www.googleapis.com/auth/business.manage"); path = path.replace("/v1/", "/").replace("/v4/", "/"); acc = "accounts/42"
+    if S["fate"].get("access"): raise Stop(429, {"error": {"code": 429, "message": "Quota exceeded for quota metric 'Requests' and limit 'Requests per minute' of service", "status": "RESOURCE_EXHAUSTED"}})
+    if host == "gbacc" and path == "/accounts": return 200, {"accounts": [{"name": acc, "accountName": "Northwind", "type": "PERSONAL"}]}
+    if host == "gbinfo" and path == f"/{acc}/locations":
+        if "readMask" not in q: raise Stop(400, {"error": {"code": 400, "message": "read_mask is required"}})
+        return 200, {"locations": [{"name": n, "title": x[0], "storefrontAddress": {"locality": x[1]}} for n, x in S["places"].items()]}
+    m = re.fullmatch(rf"/{acc}/(locations/\d+)/(localPosts|reviews)(?:/([^/]+)/reply)?", path)
+    if host != "gbiz" or not m or m[1] not in S["places"]: raise Stop(404, {"error": {"code": 404, "message": "Requested entity was not found.", "status": "NOT_FOUND"}})
+    if m[2] == "localPosts":
+        a = d.get("callToAction", {})
+        if d.get("topicType") != "STANDARD" or not d.get("summary") or len(d["summary"]) > 1500 or a and a["actionType"] != "CALL" and not a.get("url") or a.get("actionType") == "CALL" and "url" in a: raise Stop(400, {"error": {"code": 400, "message": "Request contains an invalid argument.", "status": "INVALID_ARGUMENT", "details": [{"errorDetails": [{"code": 1, "field": "summary", "message": "The post is not valid"}]}]}})
+        S["seq"] += 1; n = f"{acc}/{m[1]}/localPosts/{S['seq']}"; S["posts"].append({"on": "business", "id": n, **d}); return 200, {"name": n, "state": "REJECTED" if S["fate"].get("business") else "LIVE", **d}
+    l = S["reviews"].setdefault(m[1], [])
+    if m[3]:
+        x = next((x for x in l if x["reviewId"] == m[3]), None)
+        if not x or method == "DELETE" and "reviewReply" not in x: raise Stop(404, {"error": {"code": 404, "message": "Requested entity was not found."}})
+        if method == "DELETE": del x["reviewReply"]; return 200, {}
+        x["reviewReply"] = {"comment": d["comment"], "updateTime": now()}; x["updateTime"] = now(); return 200, x["reviewReply"]
+    l = sorted(l, key=lambda x: x["updateTime"], reverse=True); a = int(q.get("pageToken") or 0); n = int(q["pageSize"])
+    if q.get("orderBy") != "updateTime desc" or n > 50: raise Stop(400, {"error": {"code": 400, "message": "bad order"}})
+    return 200, {"reviews": l[a:a + n], "totalReviewCount": len(l), "averageRating": 4.2, **({"nextPageToken": str(a + n)} if len(l) > a + n else {})}
+def now(): return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+def upload(h, p, raw):
+    """Takes a file, or a part of it, at the address that was given out."""
+    x = S["up"].get(p.split("/", 2)[2])
+    if not x: raise Stop(404, {"message": "unknown upload"})
+    if p.startswith("/li-up"):
+        if "Bearer li-" not in (h.get("Authorization") or "") or x["size"] not in (None, len(raw)): raise Stop(400, {"message": "wrong part"})
+        S["files"].setdefault(x["urn"], {"asked": 0})["size"] = len(raw); return 201, None, {"ETag": '"etag-' + p.split("/", 2)[2] + '"'}
+    if p.startswith("/yt-up"):
+        if len(raw) != x["size"]: raise Stop(400, {"error": {"message": "wrong size"}})
+        n = p.split("/", 2)[2]; S["posts"].append({"on": "youtube", "id": n, **x["video"]}); return 200, {"id": n, "status": {"uploadStatus": "uploaded"}}
+    if h.get("Content-Range") != f"bytes {x['at']}-{x['at'] + len(raw) - 1}/{x['size']}" or h.get("Authorization"): raise Stop(416, {"message": "wrong range"})
+    x["at"] += len(raw); return 201 if x["at"] == x["size"] else 206, None
+
 def tiktok(h, d):
     no = lambda code, t: (200, {"code": code, "message": t, "request_id": "2026", "data": {}})
     if h.get("Access-Token") != "tt-key": return no(40105, "Access token is incorrect or has been revoked.")
@@ -112,33 +235,38 @@ def tiktok(h, d):
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s, *a): pass
-    def out(s, code, body, kind="application/json"):
-        b = b"" if body is None else body.encode() if isinstance(body, str) else json.dumps(body).encode(); s.send_response(code); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+    def out(s, code, body, more=None, kind="application/json"):
+        b = b"" if body is None else body.encode() if isinstance(body, str) else json.dumps(body).encode(); s.send_response(code); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(b))); [s.send_header(k, v) for k, v in (more or {}).items()]; s.end_headers(); s.wfile.write(b)
     def go(s, method):
         u = urlparse(s.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; raw = s.rfile.read(int(s.headers.get("Content-Length") or 0)); p = u.path
-        d = {k: v[0] for k, v in parse_qs(raw.decode()).items()} if "form" in (s.headers.get("Content-Type") or "") else json.loads(raw or b"{}")
+        up = p.startswith(("/li-up/", "/yt-up/", "/tt-up/")); d = {"bytes": len(raw)} if up else {k: v[0] for k, v in parse_qs(raw.decode()).items()} if "form" in (s.headers.get("Content-Type") or "") else json.loads(raw or b"{}")
         with lock:
             if p == "/_state": return s.out(200, S)
             if p == "/_reset": reset(); return s.out(200, {})
             if p == "/_set": S.update(d); return s.out(200, {})
             if p == "/_put": S[d["in"]].update(d["vals"]); return s.out(200, {})
             if p == "/_next": S["next"].append(d); return s.out(200, {})
-            if p in ("/gauth", "/liauth"):  # the page where a person allows it
-                kind = {"/gauth": "g", "/liauth": "li"}[p]
-                if q.get("client_id") not in APPS[kind] or q.get("response_type") != "code": return s.out(400, "<h1>Error 401: invalid_client</h1>", "text/html")
-                if kind == "g" and (q.get("access_type"), q.get("prompt")) != ("offline", "consent"): return s.out(400, "<h1>no refresh token</h1>", "text/html")
+            if p in ("/gauth", "/liauth", "/ttauth"):  # the page where a person allows it
+                kind = {"/gauth": "g", "/liauth": "li", "/ttauth": "tt"}[p]
+                if kind == "tt": q["client_id"] = q.get("client_key")
+                if q.get("client_id") not in APPS[kind] or q.get("response_type") != "code": return s.out(400, "<h1>Error 401: invalid_client</h1>", None, "text/html")
+                if kind == "g" and (q.get("access_type"), q.get("prompt")) != ("offline", "consent"): return s.out(400, "<h1>no refresh token</h1>", None, "text/html")
                 S["seq"] += 1; code = f"code-{S['seq']}"; S["codes"][code] = {"kind": kind, "client": q["client_id"], "back": q["redirect_uri"], "scope": "openid email" if S["less"] else q["scope"]}
                 a = q["redirect_uri"] + "?" + urlencode({"code": code, "state": q["state"]}); n = q["redirect_uri"] + "?" + urlencode({"error": "access_denied", "state": q["state"]})
                 if q.get("now"): return s.out(200, {"code": code, "back": a, "stop": n})
-                return s.out(200, f"<body style='font:16px sans-serif;padding:60px'><h1>{'Google' if kind == 'g' else 'LinkedIn'} (stand-in)</h1><p>Switchyard wants to send conversions.</p><a href='{a}'>Allow</a> <a href='{n}'>Cancel</a></body>", "text/html")
-            S["log"].append({"at": p, "method": method, "q": q, "body": d if "token" not in p else {**d, "client_secret": "-"}, "t": time.time()})
+                return s.out(200, f"<body style='font:16px sans-serif;padding:60px'><h1>{dict(g='Google', li='LinkedIn', tt='TikTok')[kind]} (stand-in)</h1><p>Switchyard wants to use your account.</p><a href='{a}'>Allow</a> <a href='{n}'>Cancel</a></body>", None, "text/html")
+            S["log"].append({"at": p, "method": method, "q": q, "body": d if "token" not in p else {**d, "client_secret": "-"}, "head": {k: s.headers[k] for k in ("Content-Range",) if s.headers.get(k)}, "t": time.time()})
             for n in S["next"]:
                 if n["at"] in p and (not n.get("has") or n["has"] in json.dumps(d)):
                     n["times"] = n.get("times", 1) - 1
                     if n["times"] <= 0: S["next"].remove(n)
                     return s.out(n["status"], n.get("body", {"message": "Please try again later"}))
             try:
-                if p in ("/gtoken", "/litoken"): r = token({"/gtoken": "g", "/litoken": "li"}[p], d)
+                if p in ("/gtoken", "/litoken", "/tttoken"): r = token({"/gtoken": "g", "/litoken": "li", "/tttoken": "tt"}[p], d)
+                elif up: r = upload(s.headers, p, raw)
+                elif p.startswith("/ttopen/"): r = content(s.headers, method, p[7:], q, d)
+                elif p.startswith("/gapi/"): r = youtube(s.headers, method, p[5:], q, d)
+                elif p.startswith(("/gbacc/", "/gbinfo/", "/gbiz/")): r = business(s.headers, method, p.split("/")[1], "/" + p.split("/", 2)[2], q, d)
                 elif p == "/gdm/v1/events:ingest": r = ingest(s.headers, d)
                 elif p == "/gdm/v1/requestStatus:retrieve": r = status(s.headers, q)
                 elif p.startswith("/li/"): r = linkedin(s.headers, method, p[3:], q, d)
@@ -148,5 +276,7 @@ class H(http.server.BaseHTTPRequestHandler):
             s.out(*r)
     def do_GET(s): s.go("GET")
     def do_POST(s): s.go("POST")
+    def do_PUT(s): s.go("PUT")
+    def do_DELETE(s): s.go("DELETE")
 
 if __name__ == "__main__": http.server.ThreadingHTTPServer(("127.0.0.1", 9900), H).serve_forever()

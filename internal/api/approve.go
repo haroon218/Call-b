@@ -19,7 +19,7 @@ import (
 var checkSQL = map[string]string{
 	"campaign":  `SELECT name,0,md5(concat_ws('|',channel,content::text,segment_id,everyone,topic_id,coupon_id,past_limit,again_of,repeat)) FROM outreach WHERE id=$1 AND company_id=$2`,
 	"broadcast": `SELECT name,(SELECT count(*)::int FROM wa_recipients r WHERE r.broadcast_id=b.id),md5(concat_ws('|',account_id,template_id,variables::text,template_b_id,variables_b::text,segment_id,topic_id)) FROM wa_broadcasts b WHERE id=$1 AND company_id=$2`,
-	"post":      `SELECT coalesce(nullif(left(body,90),''),'A '||kind),0,md5(concat_ws('|',kind,body,link,files::text,first_comment,(SELECT string_agg(t.account_id||coalesce(t.body,''),'|' ORDER BY t.account_id) FROM post_targets t WHERE t.post_id=p.id))) FROM posts p WHERE id=$1 AND company_id=$2`,
+	"post":      `SELECT coalesce(nullif(left(body,90),''),'A '||kind),0,md5(concat_ws('|',kind,body,link,files::text,first_comment,(SELECT string_agg(coalesce(t.account_id::text,'c'||t.channel_id||t.options::text)||coalesce(t.body,''),'|' ORDER BY t.account_id,t.channel_id) FROM post_targets t WHERE t.post_id=p.id))) FROM posts p WHERE id=$1 AND company_id=$2`,
 }
 
 func (s *Server) printOf(ctx context.Context, company int64, kind string, ref int64) (name string, people int, print string, err error) {

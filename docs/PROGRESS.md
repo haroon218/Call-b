@@ -129,7 +129,7 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 - [x] 78 Marketing plan: budget that can stop messages and ads, costs, profit, four ways to share the credit, calendar, approval, people left out to compare, report
 - [x] 79 Surveys, reviews and mentions: asked by itself after an order, ticket, call or meeting; one tap in the email; unhappy customers become a task; product reviews with pictures on the website; mentions on Instagram and Facebook; report
 - [x] 80 Rewards and friends: points that wait until an order stays, gifts, levels, own page of each customer, friends with protection against cheating, points by hand with reason and limit, API, report
-- [ ] 81 Google, TikTok, LinkedIn and others: leads (done), sales told back (done), posts, Google reviews
+- [x] 81 Google, TikTok, LinkedIn and others: leads, sales told back, posts on LinkedIn, TikTok, YouTube and Google Business, Google reviews with answers
 - [ ] 82 Tests of landing pages (done), web push, events
 - [ ] 83 Final check of round 9
 

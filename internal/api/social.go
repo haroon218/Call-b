@@ -28,13 +28,13 @@ import (
 
 func (s *Server) socialRoutes() {
 	h := s.handle
-	h("GET /api/social/calendar", "meta.edit", s.socialCalendar)
+	h("GET /api/social/calendar", postEdit, s.socialCalendar)
 	h("GET /api/social/feed", "meta.edit", s.socialFeed)
-	h("GET /api/social/times", "meta.edit", s.socialTimes)
-	h("POST /api/social/posts", "meta.edit", s.postSave)
-	h("PUT /api/social/posts/{id}", "meta.edit", s.postSave)
-	h("DELETE /api/social/posts/{id}", "meta.edit", s.postDrop)
-	h("POST /api/social/posts/{id}/again", "meta.edit", s.postAgain)
+	h("GET /api/social/times", postEdit, s.socialTimes)
+	h("POST /api/social/posts", postEdit, s.postSave)
+	h("PUT /api/social/posts/{id}", postEdit, s.postSave)
+	h("DELETE /api/social/posts/{id}", postEdit, s.postDrop)
+	h("POST /api/social/posts/{id}/again", postEdit, s.postAgain)
 	h("DELETE /api/social/feed/{id}", "meta.edit", s.feedDrop)
 	h("POST /api/social/accounts/{id}/sync", "meta.edit", s.socialSync)
 	h("GET /api/social/comments", "inbox.view", s.comments)
@@ -50,15 +50,34 @@ func (f *mediaFile) film() bool { return strings.HasPrefix(f.Mime, "video/") }
 // ── planning ──
 
 type postIn struct {
-	Kind     string           `json:"kind"`
-	Text     string           `json:"text"`
-	Link     string           `json:"link"`
-	Files    []int64          `json:"files"`
-	First    string           `json:"first_comment"`
-	Accounts []int64          `json:"accounts"`
-	Texts    map[int64]string `json:"texts"`
-	At       *time.Time       `json:"at"`
-	Draft    bool             `json:"draft"`
+	Kind     string                    `json:"kind"`
+	Text     string                    `json:"text"`
+	Link     string                    `json:"link"`
+	Files    []int64                   `json:"files"`
+	First    string                    `json:"first_comment"`
+	Accounts []int64                   `json:"accounts"`
+	Texts    map[int64]string          `json:"texts"`
+	Channels []int64                   `json:"channels"` // LinkedIn, TikTok, YouTube, Google Business
+	Words    map[int64]string          `json:"channel_texts"`
+	Options  map[int64]json.RawMessage `json:"options"`
+	At       *time.Time                `json:"at"`
+	Draft    bool                      `json:"draft"`
+}
+
+// postMeta stops a person without rights for Facebook and Instagram from touching posts that go there.
+func (s *Server) postMeta(ctx context.Context, id *Ident, post int64, meta bool) error {
+	if id.system || id.moduleOn("meta") && id.Can("meta.edit") {
+		return nil
+	}
+	if !meta && post != 0 {
+		if err := s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM post_targets WHERE post_id=$1 AND company_id=$2 AND account_id IS NOT NULL)", post, id.Company).Scan(&meta); err != nil {
+			return err
+		}
+	}
+	if meta {
+		return &Err{403, "forbidden", "This post also goes to Facebook or Instagram. Your role does not allow that.", ""}
+	}
+	return nil
 }
 
 // fits says whether Meta will take this post on this channel, before anyone waits for the publishing time.
@@ -130,6 +149,9 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 			return nil, err
 		}
 	}
+	if err := s.postMeta(ctx, id, n, len(in.Accounts) > 0); err != nil {
+		return nil, err
+	}
 	in.Text, in.Link, in.First = strings.TrimSpace(in.Text), strings.TrimSpace(in.Link), strings.TrimSpace(in.First)
 	if !slices.Contains([]string{"post", "reel", "story"}, in.Kind) {
 		return nil, badField("kind", "Choose post, reel or story.")
@@ -147,7 +169,9 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 	}
 	slices.Sort(in.Accounts)
 	in.Accounts = slices.Compact(in.Accounts)
-	if len(in.Accounts) == 0 || len(in.Accounts) > 30 {
+	slices.Sort(in.Channels)
+	in.Channels = slices.Compact(in.Channels)
+	if n := len(in.Accounts) + len(in.Channels); n == 0 || n > 30 {
 		return nil, badField("accounts", "Choose where to publish.")
 	}
 	files := []*mediaFile{}
@@ -179,6 +203,26 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 				return nil, err
 			}
 		}
+	}
+	words, options := map[int64]*string{}, map[int64]string{}
+	for _, x := range in.Channels {
+		c, err := s.channel(ctx, id.Company, x)
+		if err != nil {
+			return nil, badField("channels", "Choose channels that are switched on.")
+		}
+		text := in.Text
+		if t := strings.TrimSpace(in.Words[x]); t != "" && t != in.Text {
+			text, words[x] = t, &t
+		}
+		o, err := optionsOf(in.Options[x])
+		if err == nil && !in.Draft {
+			err = s.fitsNet(&in, c.Kind, text, o, files)
+		}
+		if err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(o)
+		options[x] = string(b)
 	}
 	at := &when
 	if in.Draft {
@@ -215,6 +259,11 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 		}
+		for _, x := range in.Channels {
+			if _, err := tx.Exec(ctx, "INSERT INTO post_targets(company_id,post_id,channel_id,body,options,next_at) VALUES($1,$2,$3,$4,$5,$6)", id.Company, n, x, words[x], options[x], when); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -240,6 +289,9 @@ func (s *Server) postSave(r *http.Request, id *Ident) (any, error) {
 func (s *Server) postDrop(r *http.Request, id *Ident) (any, error) {
 	n, err := pathID(r, "id")
 	if err != nil {
+		return nil, err
+	}
+	if err = s.postMeta(r.Context(), id, n, false); err != nil {
 		return nil, err
 	}
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
@@ -268,6 +320,9 @@ func (s *Server) postAgain(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = s.postMeta(r.Context(), id, n, false); err != nil {
+		return nil, err
+	}
 	return nil, s.tenant(r, id, func(tx pgx.Tx) error {
 		t, err := tx.Exec(r.Context(), "UPDATE post_targets SET state='waiting',tries=0,next_at=now(),problem='',container='' WHERE post_id=$1 AND state='failed'", n)
 		if err == nil && t.RowsAffected() == 0 {
@@ -277,7 +332,7 @@ func (s *Server) postAgain(r *http.Request, id *Ident) (any, error) {
 	})
 }
 
-const targetList = `(SELECT coalesce(json_agg(json_build_object('account_id',t.account_id,'name',a.name,'channel',a.channel,'state',t.state,'problem',t.problem,'text',t.body) ORDER BY a.channel,a.name),'[]') FROM post_targets t JOIN meta_accounts a ON a.id=t.account_id WHERE t.post_id=p.id) AS targets`
+const targetList = `(SELECT coalesce(json_agg(json_build_object('account_id',t.account_id,'channel_id',t.channel_id,'name',coalesce(a.name,c.name),'channel',coalesce(a.channel,c.kind),'state',t.state,'problem',t.problem,'external_id',t.external_id,'text',t.body,'options',t.options) ORDER BY t.channel_id IS NOT NULL,coalesce(a.channel,c.kind),coalesce(a.name,c.name)),'[]') FROM post_targets t LEFT JOIN meta_accounts a ON a.id=t.account_id LEFT JOIN net_channels c ON c.id=t.channel_id WHERE t.post_id=p.id) AS targets`
 const fileList = `(SELECT coalesce(json_agg(json_build_object('id',m.id,'token',m.token,'mime',m.mime,'name',m.name) ORDER BY array_position(p.files,m.id)),'[]') FROM media_files m WHERE m.id=ANY(p.files)) AS media`
 
 func (s *Server) socialCalendar(r *http.Request, id *Ident) (any, error) {
@@ -336,16 +391,18 @@ type postJob struct {
 	Files                       []int64
 	First, State, Container     string
 	Tries                       int
+	Net                         int64 // the channel, if it is not one of Meta
+	Options                     json.RawMessage
 }
 
 const postLease = 12 * time.Minute
 
 // postTick publishes what is due. A target is claimed first, so that it can never go out twice.
 func (s *Server) postTick(ctx context.Context) {
-	rows, err := s.DB.Sys.Query(ctx, `WITH due AS (SELECT t.id,t.state FROM post_targets t JOIN posts p ON p.id=t.post_id JOIN meta_accounts a ON a.id=t.account_id
-			WHERE t.state IN ('waiting','working') AND t.next_at<=now() AND NOT p.draft AND a.enabled ORDER BY t.next_at LIMIT 8 FOR UPDATE OF t SKIP LOCKED)
-		UPDATE post_targets t SET state='working',tries=t.tries+1,next_at=now()+$1::interval FROM due,posts p,meta_accounts a WHERE t.id=due.id AND p.id=t.post_id AND a.id=t.account_id
-		RETURNING t.id,p.id,t.account_id,t.company_id,a.channel,p.kind,coalesce(t.body,p.body),p.link,p.files,p.first_comment,due.state,t.container,t.tries`, postLease)
+	rows, err := s.DB.Sys.Query(ctx, `WITH due AS (SELECT t.id,t.state,t.post_id,t.account_id,t.channel_id FROM post_targets t JOIN posts p ON p.id=t.post_id LEFT JOIN meta_accounts a ON a.id=t.account_id LEFT JOIN net_channels c ON c.id=t.channel_id
+			WHERE t.state IN ('waiting','working') AND t.next_at<=now() AND NOT p.draft AND coalesce(a.enabled,c.enabled) ORDER BY t.next_at LIMIT 8 FOR UPDATE OF t SKIP LOCKED)
+		UPDATE post_targets t SET state='working',tries=t.tries+1,next_at=now()+$1::interval FROM due JOIN posts p ON p.id=due.post_id LEFT JOIN meta_accounts a ON a.id=due.account_id LEFT JOIN net_channels c ON c.id=due.channel_id WHERE t.id=due.id
+		RETURNING t.id,p.id,coalesce(t.account_id,0),t.company_id,coalesce(a.channel,c.kind),p.kind,coalesce(t.body,p.body),p.link,p.files,p.first_comment,due.state,t.container,t.tries,coalesce(t.channel_id,0),t.options`, postLease)
 	if err != nil {
 		slog.Warn("posts", "err", err)
 		return
@@ -363,13 +420,19 @@ func (s *Server) postTick(ctx context.Context) {
 func (s *Server) publish(ctx context.Context, j postJob) {
 	ctx, cancel := context.WithTimeout(ctx, postLease-time.Minute)
 	defer cancel()
-	a, err := s.account(ctx, "a.id=$1", j.Account)
+	var a *metaAccount
+	var err error
+	if j.Net == 0 {
+		a, err = s.account(ctx, "a.id=$1", j.Account)
+	}
 	var ext string
 	if err == nil {
 		switch {
 		case j.State == "working" && j.Container == "":
 			// The server stopped in the middle. Posting twice is worse than asking a person to look.
-			err = errors.New("We do not know if Meta took this post. Look at the page before you try again.")
+			err = errors.New("We do not know if " + map[bool]string{true: "Meta", false: j.who()}[j.Net == 0] + " took this post. Look at the page before you try again.")
+		case j.Net != 0:
+			ext, err = s.toChannel(ctx, &j)
 		case j.Channel == "instagram":
 			ext, err = s.toInstagram(ctx, a, &j)
 		default:
@@ -379,26 +442,51 @@ func (s *Server) publish(ctx context.Context, j postJob) {
 	bg, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer done()
 	var g *graphErr
+	if errors.Is(err, errStill) && j.Tries < 40 {
+		s.DB.Sys.Exec(bg, "UPDATE post_targets SET next_at=now()+interval '1 minute' WHERE id=$1", j.Row)
+		return
+	}
+	if j.Net != 0 {
+		var e *crmErr
+		if errors.As(err, &e) && e.Code == 429 && j.Tries < 5 {
+			s.DB.Sys.Exec(bg, "UPDATE post_targets SET state='waiting',container='',next_at=now()+make_interval(mins=>$2),problem=$3 WHERE id=$1", j.Row, 5*j.Tries, j.who()+" asked us to wait. We try again.")
+			return
+		}
+		if errors.Is(err, errSignIn) {
+			err = errors.New("The sign-in has ended. Sign in again under Channels, then try again.")
+		}
+	}
+	m := j.target()
+	m["post_id"], m["channel"] = j.Post, j.Channel
 	if err != nil {
 		if errors.As(err, &g) && g.limited() && g.status < 500 && j.Tries < 5 {
 			s.DB.Sys.Exec(bg, "UPDATE post_targets SET state='waiting',container='',next_at=now()+make_interval(mins=>$2),problem=$3 WHERE id=$1", j.Row, 5*j.Tries, "Meta asked us to wait. We try again.")
 			return
 		}
 		s.DB.Sys.Exec(bg, "UPDATE post_targets SET state='failed',problem=$2 WHERE id=$1", j.Row, cutRunes(err.Error(), 500))
-		s.Hub.ToPerm(j.Company, "meta.edit", "notice", M{"text": "A post for " + a.name(ctx, s) + " could not be published."})
-		s.Emit(j.Company, "post.failed", M{"post_id": j.Post, "account_id": j.Account, "channel": j.Channel, "problem": err.Error()})
+		name := j.who()
+		if a != nil {
+			name = a.name(ctx, s)
+		}
+		s.Hub.ToPerm(j.Company, postEdit, "notice", M{"text": "A post for " + name + " could not be published."})
+		m["problem"] = err.Error()
+		s.Emit(j.Company, "post.failed", m)
 	} else {
 		// From here on the post is out, whatever else goes wrong.
 		s.DB.Sys.Exec(bg, "UPDATE post_targets SET state='done',external_id=$2,problem='',done_at=now() WHERE id=$1", j.Row, ext)
-		if j.First != "" && j.Kind != "story" {
+		if j.Net == 0 && j.First != "" && j.Kind != "story" {
 			if err = s.g(bg, a.Token, "POST", ext+"/comments", nil, M{"message": j.First}, nil); err != nil {
 				s.DB.Sys.Exec(bg, "UPDATE post_targets SET problem=$2 WHERE id=$1", j.Row, "Published, but without the first comment. "+cutRunes(err.Error(), 300))
 			}
 		}
-		s.Emit(j.Company, "post.published", M{"post_id": j.Post, "account_id": j.Account, "channel": j.Channel, "kind": j.Kind, "external_id": ext, "text": j.Text})
-		s.syncSocial(bg, a, 5)
+		m["kind"], m["external_id"], m["text"] = j.Kind, ext, j.Text
+		s.Emit(j.Company, "post.published", m)
+		if a != nil {
+			s.syncSocial(bg, a, 5)
+		}
 	}
-	s.Hub.ToPerm(j.Company, "meta.edit", "post", M{"id": j.Post})
+	s.Hub.ToPerm(j.Company, postEdit, "post", M{"id": j.Post})
+	s.changed("posts", j.Company)
 }
 
 func (a *metaAccount) name(ctx context.Context, s *Server) (n string) {
@@ -533,7 +621,7 @@ func (s *Server) toInstagram(ctx context.Context, a *metaAccount, j *postJob) (s
 				return M{"video_url": f.URL}, nil
 			}
 			if f.Mime == "image/png" { // Instagram takes JPEG only
-				if f, err = s.jpegOf(ctx, j.Company, f); err != nil {
+				if f, err = s.jpegOf(ctx, j.Company, f, 0); err != nil {
 					return nil, err
 				}
 			}
@@ -616,9 +704,12 @@ func (s *Server) ready(ctx context.Context, a *metaAccount, box string) (string,
 	}
 }
 
-// jpegOf makes a JPEG of a PNG, on white where it was see-through.
-func (s *Server) jpegOf(ctx context.Context, company int64, f *mediaFile) (*mediaFile, error) {
+// jpegOf makes a JPEG of a picture, on white where it was see-through. With most, its shorter side has that many dots at most.
+func (s *Server) jpegOf(ctx context.Context, company int64, f *mediaFile, most int) (*mediaFile, error) {
 	name := fmt.Sprintf("jpeg of %d", f.ID)
+	if most > 0 {
+		name += fmt.Sprintf(" in %d", most)
+	}
 	var old int64
 	if s.DB.Sys.QueryRow(ctx, "SELECT id FROM media_files WHERE company_id=$1 AND name=$2 AND NOT library", company, name).Scan(&old) == nil {
 		return s.fileOf(ctx, company, old)
@@ -639,6 +730,7 @@ func (s *Server) jpegOf(ctx context.Context, company int64, f *mediaFile) (*medi
 	flat := image.NewRGBA(pic.Bounds())
 	draw.Draw(flat, flat.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(flat, flat.Bounds(), pic, pic.Bounds().Min, draw.Over)
+	flat = smaller(flat, most)
 	var b bytes.Buffer
 	if err = jpeg.Encode(&b, flat, &jpeg.Options{Quality: 92}); err != nil {
 		return nil, err
@@ -649,6 +741,33 @@ func (s *Server) jpegOf(ctx context.Context, company int64, f *mediaFile) (*medi
 	}
 	out.URL = s.fileURL(out.Token)
 	return out, os.WriteFile(s.mediaPath(out.Token), b.Bytes(), 0o640)
+}
+
+// smaller shrinks a picture until its shorter side fits. Each new dot is the average of the old ones below it.
+func smaller(p *image.RGBA, most int) *image.RGBA {
+	w, h := p.Rect.Dx(), p.Rect.Dy()
+	if most <= 0 || min(w, h) <= most {
+		return p
+	}
+	nw, nh := max(1, w*most/min(w, h)), max(1, h*most/min(w, h))
+	out := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	for y := range nh {
+		y0, y1 := y*h/nh, max((y+1)*h/nh, y*h/nh+1)
+		for x := range nw {
+			x0, x1 := x*w/nw, max((x+1)*w/nw, x*w/nw+1)
+			var sum [4]int
+			for yy := y0; yy < y1; yy++ {
+				for i := yy*p.Stride + x0*4; i < yy*p.Stride+x1*4; i++ {
+					sum[(i-yy*p.Stride)%4] += int(p.Pix[i])
+				}
+			}
+			n, at := (y1-y0)*(x1-x0), y*out.Stride+x*4
+			for k := range 4 {
+				out.Pix[at+k] = uint8(sum[k] / n)
+			}
+		}
+	}
+	return out
 }
 
 // ── what is on the pages ──

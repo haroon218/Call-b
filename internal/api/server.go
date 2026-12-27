@@ -149,6 +149,9 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 func metaOnly(pattern string) bool {
 	_, path, _ := strings.Cut(pattern, " /api/")
 	first, _, _ := strings.Cut(path, "/")
+	if strings.HasPrefix(path, "social/posts") || path == "social/calendar" || path == "social/times" || path == "ads/write" {
+		return false // posts also go to LinkedIn, TikTok, YouTube and Google
+	}
 	return slices.Contains([]string{"inbox", "meta", "social", "ads", "wa-calls", "wa-chat"}, first)
 }
 

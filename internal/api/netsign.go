@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,22 +22,39 @@ import (
 // and a company may use its own. The person comes back to /hooks/signin, which leads on to the panel of the
 // company. Only the person who started can finish there, so nobody can hand a sign-in to somebody else.
 
+const signEdit = netEdit + "|meta.edit"
+
 type netMaker struct {
 	Name, Auth, Token string
 	Scopes            map[string]string // what we ask for, by goal
 	Extra             url.Values
+	Client, Sep       string // how it calls the client ID, and what stands between the scopes
 }
+
+func (m *netMaker) scope(goal string) string {
+	if m.Sep == "" {
+		return m.Scopes[goal]
+	}
+	return strings.ReplaceAll(m.Scopes[goal], " ", m.Sep)
+}
+
+func (m *netMaker) client() string { return first(m.Client, "client_id") }
 
 var netMakers = map[string]*netMaker{
 	"google": {Name: "Google", Auth: "gauth", Token: "gtoken", Extra: url.Values{"access_type": {"offline"}, "prompt": {"consent"}},
-		Scopes: map[string]string{"sales": "openid email https://www.googleapis.com/auth/datamanager"}},
+		Scopes: map[string]string{"sales": "openid email https://www.googleapis.com/auth/datamanager", "business": "openid email https://www.googleapis.com/auth/business.manage",
+			"youtube": "openid email https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"}},
 	"linkedin": {Name: "LinkedIn", Auth: "liauth", Token: "litoken", Scopes: map[string]string{"sales": "r_ads rw_conversions"}},
+	// LinkedIn gives the right to post on pages only to an app that has no other product.
+	"linkedin_pages": {Name: "LinkedIn", Auth: "liauth", Token: "litoken", Scopes: map[string]string{"pages": "rw_organization_admin w_organization_social"}},
+	"tiktok":         {Name: "TikTok", Auth: "ttauth", Token: "tttoken", Client: "client_key", Sep: ",", Scopes: map[string]string{"posts": "user.info.basic video.publish"}},
 }
 
 var netHosts = map[string]string{
 	"gauth": "https://accounts.google.com/o/oauth2/v2/auth", "gtoken": "https://oauth2.googleapis.com/token", "gdm": "https://datamanager.googleapis.com",
 	"liauth": "https://www.linkedin.com/oauth/v2/authorization", "litoken": "https://www.linkedin.com/oauth/v2/accessToken", "li": "https://api.linkedin.com",
-	"ttbiz": "https://business-api.tiktok.com",
+	"ttbiz": "https://business-api.tiktok.com", "ttopen": "https://open.tiktokapis.com", "ttauth": "https://www.tiktok.com/v2/auth/authorize/", "tttoken": "https://open.tiktokapis.com/v2/oauth/token/",
+	"gapi": "https://www.googleapis.com", "gbacc": "https://mybusinessaccountmanagement.googleapis.com", "gbinfo": "https://mybusinessbusinessinformation.googleapis.com", "gbiz": "https://mybusiness.googleapis.com",
 }
 
 func (s *Server) netAt(name string) string {
@@ -59,7 +77,7 @@ func (s *Server) signBack() string { return s.Cfg.PublicURL + "/hooks/signin" }
 func (s *Server) netSignRoutes() {
 	h := s.handle
 	// The apps. $1 is the company, or nothing for the platform.
-	for _, x := range []struct{ at, perm string }{{"/api/platform/net-apps", "super"}, {"/api/net/apps", netEdit}} {
+	for _, x := range []struct{ at, perm string }{{"/api/platform/net-apps", "super"}, {"/api/net/apps", signEdit}} {
 		of := func(id *Ident) any {
 			if x.perm == "super" {
 				return nil
@@ -68,7 +86,7 @@ func (s *Server) netSignRoutes() {
 		}
 		h("GET "+x.at, x.perm, func(r *http.Request, id *Ident) (any, error) {
 			rows, err := db.List(r.Context(), s.DB.Sys, `SELECT p AS provider,a.client_id,a.id IS NOT NULL AS set,(SELECT count(*) FROM net_logins l WHERE l.app_id=a.id) AS logins,
-				$1::bigint IS NOT NULL AND EXISTS (SELECT 1 FROM net_apps o WHERE o.provider=p AND o.company_id IS NULL) AS shared FROM unnest($2::text[]) WITH ORDINALITY u(p,n) LEFT JOIN net_apps a ON a.provider=p AND a.company_id IS NOT DISTINCT FROM $1::bigint ORDER BY n`, of(id), []string{"google", "linkedin"})
+				$1::bigint IS NOT NULL AND EXISTS (SELECT 1 FROM net_apps o WHERE o.provider=p AND o.company_id IS NULL) AS shared FROM unnest($2::text[]) WITH ORDINALITY u(p,n) LEFT JOIN net_apps a ON a.provider=p AND a.company_id IS NOT DISTINCT FROM $1::bigint ORDER BY n`, of(id), []string{"google", "linkedin", "linkedin_pages", "tiktok"})
 			return M{"rows": rows, "back": s.signBack()}, err
 		})
 		h("PUT "+x.at+"/{provider}", x.perm, func(r *http.Request, id *Ident) (any, error) {
@@ -122,9 +140,9 @@ func (s *Server) netSignRoutes() {
 			return M{"ok": true}, err
 		})
 	}
-	h("POST /api/net/signin", netEdit, s.signStart)
-	h("POST /api/net/signin/finish", netEdit, s.signFinish)
-	h("DELETE /api/net/logins/{id}", netEdit, func(r *http.Request, id *Ident) (any, error) {
+	h("POST /api/net/signin", signEdit, s.signStart)
+	h("POST /api/net/signin/finish", signEdit, s.signFinish)
+	h("DELETE /api/net/logins/{id}", signEdit, func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
@@ -205,7 +223,7 @@ func (s *Server) signStart(r *http.Request, id *Ident) (any, error) {
 	if _, err = s.DB.Sys.Exec(ctx, "WITH old AS (DELETE FROM net_states WHERE at<now()-interval '1 hour') INSERT INTO net_states(state,company_id,user_id,app_id,provider,goal,ref,site) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", state, id.Company, id.User, app, in.Provider, in.Goal, in.Ref, site); err != nil {
 		return nil, err
 	}
-	q := url.Values{"response_type": {"code"}, "client_id": {client}, "redirect_uri": {s.signBack()}, "scope": {m.Scopes[in.Goal]}, "state": {state}}
+	q := url.Values{"response_type": {"code"}, m.client(): {client}, "redirect_uri": {s.signBack()}, "scope": {m.scope(in.Goal)}, "state": {state}}
 	for k, v := range m.Extra {
 		q[k] = v
 	}
@@ -241,7 +259,7 @@ func (s *Server) signFinish(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, bad("The secret of the app could not be read. Enter it again.")
 	}
-	x, err := s.netWeb(m.Name, m.Token, "").do(ctx, "POST", s.netAt(m.Token), url.Values{"grant_type": {"authorization_code"}, "code": {in.Code}, "client_id": {client}, "client_secret": {secret}, "redirect_uri": {s.signBack()}})
+	x, err := s.netWeb(m.Name, m.Token, "").do(ctx, "POST", s.netAt(m.Token), url.Values{"grant_type": {"authorization_code"}, "code": {in.Code}, m.client(): {client}, "client_secret": {secret}, "redirect_uri": {s.signBack()}})
 	if err != nil {
 		return nil, bad(err.Error())
 	}
@@ -258,10 +276,34 @@ func (s *Server) signFinish(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	name := first(netWhose(flow.Pick(x, "id_token")), id.Name)
+	kind, chans := "", []found(nil)
+	for k, x := range channelLogin {
+		if x == [2]string{provider, goal} {
+			kind = k
+		}
+	}
+	if kind != "" {
+		if chans, err = s.netFind(ctx, kind, t.token); err != nil {
+			return nil, netSay(err)
+		}
+		if len(chans) == 0 {
+			return nil, bad("Nothing was found under this sign-in that you may post to. Sign in as somebody who manages it.")
+		}
+		if name == id.Name {
+			name = map[bool]string{true: chans[0].Name, false: name}[kind == "tiktok"]
+		}
+	}
 	var login int64
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "INSERT INTO net_logins(company_id,app_id,provider,goal,name,scopes,token_enc,token_until,refresh_enc,refresh_until,user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
 			id.Company, app, provider, goal, name, t.scopes, s.Box.Seal(t.token), t.until, s.netSeal(t.refresh), t.refreshUntil, id.User).Scan(&login); err != nil {
+			return err
+		}
+		if kind != "" {
+			if err := s.channelsCame(ctx, tx, id.Company, login, kind, chans); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, "DELETE FROM net_logins l WHERE provider=$1 AND goal=$2 AND id<>$3 AND NOT EXISTS (SELECT 1 FROM net_channels n WHERE n.login_id=l.id)", provider, goal, login)
 			return err
 		}
 		if goal != "sales" || ref == nil {
@@ -282,7 +324,8 @@ func (s *Server) signFinish(r *http.Request, id *Ident) (any, error) {
 	}
 	s.audit(r, id, "signed in", "net_logins", login, M{"network": m.Name, "as": name})
 	s.changed("networks", id.Company)
-	return M{"id": login, "goal": goal, "ref": ref, "name": name, "network": m.Name}, nil
+	s.changed("net_channels", id.Company)
+	return M{"id": login, "goal": goal, "ref": ref, "name": name, "network": m.Name, "found": len(chans)}, nil
 }
 
 func (s *Server) netSeal(t string) string {
@@ -308,7 +351,7 @@ func (s *Server) netTokens(x any) (t netTokens) {
 	}
 	t.token, t.refresh, t.scopes = flow.Pick(x, "access_token"), flow.Pick(x, "refresh_token"), flow.Pick(x, "scope")
 	t.until = time.Now().Add(secs("expires_in", 3000))
-	if n := secs("refresh_token_expires_in", 0); n > 0 {
+	if n := max(secs("refresh_token_expires_in", 0), secs("refresh_expires_in", 0)); n > 0 {
 		at := time.Now().Add(n)
 		t.refreshUntil = &at
 	}
@@ -332,8 +375,14 @@ func netWhose(jwt string) string {
 // errSignIn means that a person has to sign in again. Nothing gets lost until then.
 var errSignIn = errors.New("sign in again")
 
+// netGates keep two from renewing the same sign-in at once: TikTok takes each refresh token only one time.
+var netGates sync.Map
+
 // netToken gives a token that works.
 func (s *Server) netToken(ctx context.Context, login int64) (string, error) {
+	g, _ := netGates.LoadOrStore(login, &sync.Mutex{})
+	g.(*sync.Mutex).Lock()
+	defer g.(*sync.Mutex).Unlock()
 	var co int64
 	var user *int64
 	var provider, enc, renew, client, secret, problem string
@@ -359,7 +408,7 @@ func (s *Server) netToken(ctx context.Context, login int64) (string, error) {
 		return "", err
 	}
 	m := netMakers[provider]
-	x, err := s.netWeb(m.Name, m.Token, "").do(ctx, "POST", s.netAt(m.Token), url.Values{"grant_type": {"refresh_token"}, "refresh_token": {renew}, "client_id": {client}, "client_secret": {secret}})
+	x, err := s.netWeb(m.Name, m.Token, "").do(ctx, "POST", s.netAt(m.Token), url.Values{"grant_type": {"refresh_token"}, "refresh_token": {renew}, m.client(): {client}, "client_secret": {secret}})
 	var e *crmErr
 	if errors.As(err, &e) && (e.Code == 400 || e.Code == 401) {
 		s.netLost(ctx, login, co, user, provider)
@@ -368,6 +417,10 @@ func (s *Server) netToken(ctx context.Context, login int64) (string, error) {
 		return "", err
 	}
 	t := s.netTokens(x)
+	if t.token == "" && flow.Pick(x, "error") == "invalid_grant" { // TikTok says no with 200
+		s.netLost(ctx, login, co, user, provider)
+		return "", errSignIn
+	}
 	if t.token == "" {
 		return "", errors.New(m.Name + " answered without a token")
 	}
@@ -377,28 +430,37 @@ func (s *Server) netToken(ctx context.Context, login int64) (string, error) {
 
 // netLost marks a sign-in that ended and tells the person who made it, once.
 func (s *Server) netLost(ctx context.Context, login, co int64, user *int64, provider string) {
-	t, err := s.DB.Sys.Exec(ctx, "UPDATE net_logins SET problem='The sign-in has ended. Sign in again.' WHERE id=$1 AND problem=''", login)
-	if err != nil || t.RowsAffected() == 0 {
+	var goal string
+	if s.DB.Sys.QueryRow(ctx, "UPDATE net_logins SET problem='The sign-in has ended. Sign in again.' WHERE id=$1 AND problem='' RETURNING goal", login).Scan(&goal) != nil {
 		return
 	}
 	s.changed("networks", co)
+	s.changed("net_channels", co)
 	if user != nil {
-		s.tellPeople(ctx, co, []int64{*user}, "plan", "The sign-in at "+netMakers[provider].Name+" has ended. Sign in again, so that results are sent", "Sign in again", "/ad-results")
+		s.tellPeople(ctx, co, []int64{*user}, "plan", "The sign-in at "+netMakers[provider].Name+" has ended. Sign in again", "Sign in again", netPath(goal))
 	}
 }
 
 // signTick warns a week before a sign-in ends that cannot be renewed.
 func (s *Server) signTick(ctx context.Context) {
-	rows, err := s.DB.Sys.Query(ctx, "UPDATE net_logins SET warned_at=now() WHERE warned_at IS NULL AND problem='' AND user_id IS NOT NULL AND CASE WHEN refresh_enc='' THEN token_until ELSE refresh_until END<now()+interval '7 days' AND created_at<now()-interval '1 day' RETURNING company_id,user_id,provider")
+	rows, err := s.DB.Sys.Query(ctx, "UPDATE net_logins SET warned_at=now() WHERE warned_at IS NULL AND problem='' AND user_id IS NOT NULL AND CASE WHEN refresh_enc='' THEN token_until ELSE refresh_until END<now()+interval '7 days' AND created_at<now()-interval '1 day' RETURNING company_id,user_id,provider,goal")
 	if err != nil {
 		return
 	}
 	type gone struct {
-		Company, User int64
-		Provider      string
+		Company, User  int64
+		Provider, Goal string
 	}
 	l, _ := pgx.CollectRows(rows, pgx.RowToStructByPos[gone])
 	for _, x := range l {
-		s.tellPeople(ctx, x.Company, []int64{x.User}, "plan", "The sign-in at "+netMakers[x.Provider].Name+" ends within a week. Sign in again, so that results are sent", "Sign in again", "/ad-results")
+		s.tellPeople(ctx, x.Company, []int64{x.User}, "plan", "The sign-in at "+netMakers[x.Provider].Name+" ends within a week. Sign in again", "Sign in again", netPath(x.Goal))
 	}
+}
+
+// netPath is the page where a sign-in can be renewed.
+func netPath(goal string) string {
+	if goal == "sales" {
+		return "/ad-results"
+	}
+	return "/channels"
 }

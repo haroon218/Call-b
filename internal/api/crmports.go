@@ -130,6 +130,7 @@ type crmWeb struct {
 	gap  time.Duration
 	last time.Time
 	why  func(x any) string
+	got  http.Header // of the last answer
 }
 
 func (w *crmWeb) do(ctx context.Context, method, path string, in any) (any, error) {
@@ -171,6 +172,7 @@ func (w *crmWeb) do(ctx context.Context, method, path string, in any) (any, erro
 		return nil, errors.New(w.who + " could not be reached")
 	}
 	defer res.Body.Close()
+	w.got = res.Header
 	b, err := io.ReadAll(io.LimitReader(res.Body, 12<<20))
 	if err != nil {
 		return nil, errors.New(w.who + " could not be reached")

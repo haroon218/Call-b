@@ -729,6 +729,7 @@ func init() {
 	surveyResources()
 	rewardResources()
 	networkResources()
+	channelResources()
 	reviewResources()
 	mentionResources()
 	crmResources()

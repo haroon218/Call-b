@@ -170,7 +170,14 @@ func (s *Server) openRoutes() {
 
 	// ── messages ──
 	s.v1("GET /v1/accounts", "messages|posts", func(r *http.Request, k *apiKey) (any, error) {
-		return s.v1List(r, k, "accounts", "SELECT id,channel,name,external_id,enabled FROM meta_accounts ORDER BY id")
+		out, err := s.v1List(r, k, "accounts", "SELECT id,channel,name,external_id,enabled FROM meta_accounts ORDER BY id")
+		if err == nil { // LinkedIn, TikTok, YouTube and Google Business have numbers of their own
+			var more M
+			if more, err = s.v1List(r, k, "channels", "SELECT id,kind AS channel,name,remote AS external_id,enabled FROM net_channels ORDER BY id"); err == nil {
+				out["channels"] = more["channels"]
+			}
+		}
+		return out, err
 	})
 	s.v1("GET /v1/templates", "messages", func(r *http.Request, k *apiKey) (any, error) {
 		return s.v1List(r, k, "templates", "SELECT id,account_id,name,language,category,header,body,footer,buttons,status FROM wa_templates WHERE $1='' OR status=upper($1) ORDER BY name,language LIMIT 1000", r.URL.Query().Get("status"))
@@ -296,7 +303,7 @@ func (s *Server) openRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		return s.v1One(r, k, "post", "SELECT p.id,p.kind,p.body AS text,p.draft,p.publish_at,(SELECT json_agg(json_build_object('account_id',t.account_id,'state',t.state,'post_id',t.external_id,'problem',t.problem,'done_at',t.done_at) ORDER BY t.id) FROM post_targets t WHERE t.post_id=p.id) AS targets FROM posts p WHERE p.id=$1", n)
+		return s.v1One(r, k, "post", "SELECT p.id,p.kind,p.body AS text,p.draft,p.publish_at,(SELECT json_agg(json_build_object('account_id',t.account_id,'channel_id',t.channel_id,'state',t.state,'post_id',t.external_id,'problem',t.problem,'done_at',t.done_at) ORDER BY t.id) FROM post_targets t WHERE t.post_id=p.id) AS targets FROM posts p WHERE p.id=$1", n)
 	})
 	s.v1("DELETE /v1/posts/{id}", "posts", as(s.postDrop))
 
