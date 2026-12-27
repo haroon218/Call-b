@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
 	"math"
@@ -684,6 +685,8 @@ func (s *Server) hearAll(ctx context.Context, t *callText, all []*utter, secs fl
 		next := make(chan *utter)
 		for range 4 {
 			wg.Go(func() {
+				defer safe.Catch()
+
 				for x := range next {
 					var h *ai.Heard
 					wav, err := readPiece(x.file, x)

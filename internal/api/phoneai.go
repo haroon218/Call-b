@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"math"
 	"slices"
@@ -235,7 +236,7 @@ func (s *Server) AICall(ctx context.Context, x *pbx.AICall) pbx.AIEnd {
 	if end.How == "person" && end.Summary == "" {
 		end.Summary = t.lastWords()
 	}
-	go t.close(context.WithoutCancel(ctx), end)
+	go func() { defer safe.Catch(); t.close(context.WithoutCancel(ctx), end) }()
 	return end
 }
 
@@ -366,7 +367,7 @@ func (t *phoneTalk) run(ctx context.Context) pbx.AIEnd {
 				t.keyAt = time.Time{}
 			}
 		case <-minute.C:
-			go t.pay(ctx, int(time.Since(t.begin).Minutes()))
+			go func() { defer safe.Catch(); t.pay(ctx, int(time.Since(t.begin).Minutes())) }()
 		case e := <-t.ev:
 			if end := t.event(ctx, ear, e); end != nil {
 				return *end
@@ -427,6 +428,8 @@ func (t *phoneTalk) listen(ctx context.Context, ear *voice.Ear, f []int16) {
 		t.order = done
 		t.tasks++
 		go func() {
+			defer safe.Catch()
+
 			defer close(done)
 			text, err := t.s.hear(ctx, t.job(), voice.WAV(voice.Double(pcm), voiceRate))
 			<-before
@@ -702,6 +705,8 @@ func (t *phoneTalk) fixed(ctx context.Context, text string) {
 	r := &reply{stop: stop, fixed: true, since: time.Now()}
 	t.r = r
 	go func() {
+		defer safe.Catch()
+
 		if pcm := t.s.phrase(t.g, text); pcm != nil {
 			t.send(ctx, evPiece{r, text, pcm})
 			t.send(ctx, evMade{r, nil})
@@ -716,6 +721,8 @@ func (t *phoneTalk) fixed(ctx context.Context, text string) {
 	}()
 	if t.g.Filler != "" { // the next pause may need it at once
 		go func() {
+			defer safe.Catch()
+
 			if f := t.fill(t.g.Filler); t.s.phrase(t.g, f) == nil {
 				if pcm, err := t.speak(ctx, f); err == nil {
 					t.s.keepPhrase(t.g, f, pcm)
@@ -822,6 +829,7 @@ func (t *phoneTalk) think(ctx context.Context, since time.Time) {
 	}
 	made := make(chan error, 1)
 	go func() { // the voice is one sentence ahead of the sound
+		defer safe.Catch()
 		var broke error
 		for x := range say {
 			mu.Lock()
@@ -840,6 +848,8 @@ func (t *phoneTalk) think(ctx context.Context, since time.Time) {
 		t.send(ctx, evMade{r, cmp.Or(<-made, broke)})
 	}()
 	go func() {
+		defer safe.Catch()
+
 		defer close(say)
 		err := func() error {
 			turns, err := t.s.ground(ctx, t.g, turns, t.now(ctx))

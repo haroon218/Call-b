@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"net/http"
 	"os"
@@ -49,6 +50,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 	s.Hub.Add(c)
 	defer s.Hub.Remove(c)
 	go func() { // the browser sends nothing but new tokens to stay signed in
+		defer safe.Catch()
 		defer cancel()
 		for {
 			if _, _, err := conn.Read(ctx); err != nil {
@@ -121,7 +123,7 @@ func (s *Server) sipWS(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	go pipe(out, in)
+	go func() { defer safe.Catch(); pipe(out, in) }()
 	pipe(in, out)
 	return nil
 }

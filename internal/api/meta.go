@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
 	"math"
@@ -1270,6 +1271,8 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 		var all bool
 		if s.DB.Sys.QueryRow(ctx, "SELECT hear_all FROM meta_accounts WHERE id=$1", a.ID).Scan(&all); all {
 			go func() {
+				defer safe.Catch()
+
 				ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 				defer stop()
 				s.writeOut(ctx, a, aiJob{company: a.Company, conv: conv}, msg)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"maps"
 	"regexp"
@@ -75,10 +76,11 @@ func (e *Engine) dropLeg(l *Leg, cause int) {
 	l.cause.CompareAndSwap(0, int32(cause))
 	l.cancel()
 	if l.bill != nil {
-		go e.closed(l.bill)
+		b := l.bill
+		go func() { defer safe.Catch(); e.closed(b) }()
 	}
 	if l.sound.Load() != nil {
-		go e.keepQuality(l)
+		go func() { defer safe.Catch(); e.keepQuality(l) }()
 	}
 }
 
@@ -123,6 +125,8 @@ func (e *Engine) originate(o origin) *Leg {
 		vars["PJSIP_HEADER(add,"+k+")"] = v
 	}
 	go func() {
+		defer safe.Catch()
+
 		err := e.ARI.Do(e.ctx, "POST", "/channels", Q{"endpoint": o.endpoint, "app": "switchyard", "appArgs": "leg", "callerId": o.callerID, "timeout": fmt.Sprint(o.timeout), "channelId": l.ID},
 			map[string]any{"variables": vars}, nil)
 		if err != nil {
@@ -478,6 +482,7 @@ func (e *Engine) finish(c *Call, by string) {
 	res, hb, talk, hold := c.result, c.hangupBy, int(c.talk.Seconds()), int(c.hold.Seconds())
 	c.mu.Unlock()
 	time.AfterFunc(8*time.Second, func() { // the recordings are stored by then
+		defer safe.Catch()
 		c.mu.Lock()
 		taps := c.taps
 		c.taps = nil

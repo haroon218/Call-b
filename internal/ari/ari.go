@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
 	"net/http"
@@ -147,7 +148,7 @@ func (c *Client) Listen(ctx context.Context, onUp func(), onDown func(error), on
 		if err == nil {
 			wait = time.Second
 			conn.SetReadLimit(16 << 20)
-			go onUp()
+			go func() { defer safe.Catch(); onUp() }()
 			for {
 				var b []byte
 				if _, b, err = conn.Read(ctx); err != nil {

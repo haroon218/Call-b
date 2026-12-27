@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -710,6 +711,8 @@ func (s *Server) WAEnded(call int64, w *pbx.WACall, dir, result string, talk int
 		return
 	}
 	go func() {
+		defer safe.Catch()
+
 		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 		defer stop()
 		a, err := s.account(ctx, "a.id=$1", w.Account)

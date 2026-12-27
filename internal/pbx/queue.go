@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/haroon218/call-b/internal/ari"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"slices"
 	"strings"
@@ -130,6 +131,7 @@ func (e *Engine) reloadQueues(company int64) {
 		}
 	}
 	go func() {
+		defer safe.Catch()
 		e.refresh(names, rules)
 		select { // new members do not have the state of the person yet
 		case e.mirrorAll <- struct{}{}:
@@ -258,6 +260,7 @@ func (e *Engine) ring(ctx context.Context, c *Call, ps []*party, secs int) *part
 			p.leg = e.originate(origin{endpoint: "PJSIP/" + cmp.Or(p.at, p.ext.Endpoint), callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
 		}
 		go func() {
+			defer safe.Catch()
 			select {
 			case <-p.leg.up:
 				ch <- res{i, p.out == nil || e.accepts(ctx, c, p.leg)}

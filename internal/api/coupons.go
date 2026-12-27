@@ -256,7 +256,7 @@ func (s *Server) fillCoupon(ctx context.Context, company, id, contact int64, sou
 	}
 	g, err := s.giveCode(ctx, company, id, contact, source)
 	if err != nil {
-		return nil, err
+		return vars, err // the caller may go on without a code
 	}
 	out := std.Clone(vars)
 	if out == nil {

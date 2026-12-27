@@ -2,6 +2,7 @@ package pbx
 
 import (
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"net/url"
 	"strings"
 	"time"
@@ -196,6 +197,7 @@ func (e *Engine) ReloadLamps() {
 		return
 	}
 	time.AfterFunc(time.Second, func() {
+		defer safe.Catch()
 		e.lampsDue.Store(false)
 		e.ReloadModule(e.ctx, "pbx_config.so")
 	})

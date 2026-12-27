@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/http"
 	"os"
@@ -187,7 +188,7 @@ func (s *Server) deskPhoneSaved(ctx context.Context, company, phone int64, fresh
 		s.PBX.ReloadLamps()
 		s.PBX.Changed("extensions", company)
 		if !fresh {
-			go s.PBX.Resync(provision.DeskEndpoint(company, phone), false)
+			go func() { defer safe.Catch(); s.PBX.Resync(provision.DeskEndpoint(company, phone), false) }()
 		}
 	}
 	return nil
@@ -447,7 +448,7 @@ func (s *Server) deskSetupPut(r *http.Request, id *Ident) (any, error) {
 	}
 	s.audit(r, id, "changed", "desk_setup", nil, M{"server": in.Server, "new_url": in.NewURL})
 	if s.PBX != nil {
-		go s.PBX.ResyncAll(id.Company)
+		go func() { defer safe.Catch(); s.PBX.ResyncAll(id.Company) }()
 	}
 	return s.deskSetupGet(r, id)
 }
@@ -695,6 +696,7 @@ func (s *Server) pageSay(r *http.Request, id *Ident) (any, error) {
 	s.DB.Sys.QueryRow(r.Context(), "SELECT name FROM users WHERE id=$1", id.User).Scan(&by)
 	s.audit(r, id, "paged", "page_groups", n, M{"text": cutRunes(in.Text, 200)})
 	go func() { // it takes as long as the text
+		defer safe.Catch()
 		reached, err := s.PBX.PageSay(id.Company, n, id.User, by, in.Lang, in.Text, in.Audio)
 		msg := fmt.Sprintf("%d phones played your announcement.", reached)
 		if reached == 1 {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"html"
 	"log/slog"
 	"net/http"
@@ -441,7 +442,7 @@ func (s *Server) freshen(ctx context.Context, l []shopItem) (live bool) {
 	var wg sync.WaitGroup
 	ok := make([]bool, len(l))
 	for k := range l {
-		wg.Go(func() { ok[k] = s.fresh(ctx, &l[k]) })
+		wg.Go(func() { defer safe.Catch(); ok[k] = s.fresh(ctx, &l[k]) })
 	}
 	wg.Wait()
 	return !slices.Contains(ok, false)

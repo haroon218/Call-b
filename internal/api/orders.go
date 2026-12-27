@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"math"
 	"net/http"
@@ -156,7 +157,7 @@ func orderResources() {
 				h.S.OrderDecided(h.Row, "agent")
 			}
 			if _, ok := h.Vals["address"]; ok {
-				go h.S.orderChanged(h.Row, "address")
+				go func() { defer safe.Catch(); h.S.orderChanged(h.Row, "address") }()
 			}
 			return nil
 		}})
@@ -436,7 +437,7 @@ func (s *Server) newAddress(ctx context.Context, order int64, address, city stri
 	l := u.lacks(address, city)
 	_, err = s.DB.Sys.Exec(ctx, "UPDATE orders SET old_address=CASE WHEN old_address='' THEN address ELSE old_address END,address=$2,city=$3,address_ok=$4,address_lacks=$5 WHERE id=$1", order, address, city, len(l) == 0, l)
 	if err == nil {
-		go s.orderChanged(order, "address")
+		go func() { defer safe.Catch(); s.orderChanged(order, "address") }()
 	}
 	return err
 }
@@ -446,7 +447,7 @@ func (s *Server) takeOffer(ctx context.Context, order int64) error {
 	t, err := s.DB.Sys.Exec(ctx, `UPDATE orders o SET offer_state='taken',offer_amount=f.price,amount=o.amount+f.price,items=o.items||jsonb_build_array(jsonb_build_object('name',f.item,'qty',1,'price',f.price))
 		FROM order_offers f WHERE o.id=$1 AND f.id=o.offer_id AND o.offer_state<>'taken'`, order)
 	if err == nil && t.RowsAffected() > 0 {
-		go s.orderChanged(order, "offer")
+		go func() { defer safe.Catch(); s.orderChanged(order, "offer") }()
 	}
 	return err
 }
@@ -555,7 +556,7 @@ func (s *Server) askAgain(ctx context.Context, company, order int64) error {
 		return err
 	})
 	if err == nil && v != nil {
-		go s.judged(company, id, v)
+		go func() { defer safe.Catch(); s.judged(company, id, v) }()
 	}
 	return err
 }

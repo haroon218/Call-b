@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log"
 	"log/slog"
 	"net/http"
@@ -86,6 +87,7 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 	srv.Start(ctx)
 	hs := &http.Server{Addr: cfg.Addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {
+		defer safe.Catch()
 		<-ctx.Done()
 		c, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()

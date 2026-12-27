@@ -2,6 +2,7 @@ package voice
 
 import (
 	"encoding/binary"
+	"github.com/haroon218/call-b/internal/safe"
 	"math/rand/v2"
 	"net"
 	"sync"
@@ -39,8 +40,8 @@ func Open(host string, rate int) (*Stream, error) {
 	}
 	c.SetReadBuffer(1 << 19)
 	s := &Stream{Rate: rate, In: make(chan []int16, 50), Quiet: make(chan struct{}, 1), conn: c, got: make(chan []int16, 100), typ: 11, stop: make(chan struct{})}
-	go s.read()
-	go s.run()
+	go func() { defer safe.Catch(); s.read() }()
+	go func() { defer safe.Catch(); s.run() }()
 	return s, nil
 }
 

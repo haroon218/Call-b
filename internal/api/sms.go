@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
 	"net/http"
@@ -200,7 +201,7 @@ func (s *Server) smsTick(ctx context.Context) {
 	}
 	var wg sync.WaitGroup
 	for _, v := range services {
-		wg.Go(func() { s.smsOut(ctx, v.ID, min(v.Left, 60)) })
+		wg.Go(func() { defer safe.Catch(); s.smsOut(ctx, v.ID, min(v.Left, 60)) })
 	}
 	wg.Wait()
 }
@@ -227,7 +228,7 @@ func (s *Server) smsOut(ctx context.Context, service int64, n int) {
 	for _, m := range list {
 		seen[m.Company] = true
 		sem <- struct{}{}
-		go func() { defer func() { <-sem }(); s.oneSMS(ctx, m, &r, enc, hook, ours) }()
+		go func() { defer safe.Catch(); defer func() { <-sem }(); s.oneSMS(ctx, m, &r, enc, hook, ours) }()
 	}
 	for range cap(sem) {
 		sem <- struct{}{}

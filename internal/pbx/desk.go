@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/url"
 	"os"
@@ -218,7 +219,7 @@ func (e *Engine) Sit(company, phone, ext int64) error {
 	}
 	e.reloadAgents(company)
 	for _, ep := range changed { // the name on the display and the own keys
-		go e.Resync(ep, false)
+		go func() { defer safe.Catch(); e.Resync(ep, false) }()
 	}
 	e.touch(company)
 	if e.OnDesk != nil {
@@ -510,6 +511,8 @@ func (e *Engine) page(c *Call, g *pageGroup, by string, skip string, speak func(
 		l := e.originate(origin{endpoint: "PJSIP/" + p.endpoint, callerID: fmt.Sprintf(`"%s" <%s>`, safeName(g.name+": "+by), cmp.Or(g.number, "0")), account: c.Company, timeout: 12, headers: with(e.auto(p.endpoint), "X-Page", "1")})
 		legs = append(legs, l)
 		go func() {
+			defer safe.Catch()
+
 			select {
 			case <-l.up:
 				if !g.back {

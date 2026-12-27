@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"maps"
 	"net"
@@ -173,6 +174,8 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	defer stop()
 	over := make(chan AIEnd, 1)
 	go func() {
+		defer safe.Catch()
+
 		end := AIEnd{How: "fail", Reason: "the AI broke off"}
 		defer func() { over <- end }()
 		e.guard(func() { end = e.AI(ctx, x) })

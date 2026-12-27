@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
 	"net/http"
@@ -231,7 +232,7 @@ func (s *Server) intake(ctx context.Context, company, store, client int64, o Ord
 			s.couponUsed(ctx, company, o.Coupons, who, first(o.Number, o.ID), o.Amount, o.Currency)
 		}
 		s.Hub.ToPerm(company, "orders.view", "order", M{"id": id})
-		go s.judged(company, id, v)
+		go func() { defer safe.Catch(); s.judged(company, id, v) }()
 	}
 	return
 }

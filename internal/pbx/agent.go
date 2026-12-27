@@ -2,6 +2,7 @@ package pbx
 
 import (
 	"errors"
+	"github.com/haroon218/call-b/internal/safe"
 	"github.com/jackc/pgx/v5"
 	"slices"
 	"strings"
@@ -122,6 +123,8 @@ func (e *Engine) settle(a *Agent) {
 			reason = ""
 		}
 		go func() {
+			defer safe.Catch()
+
 			e.DB.Sys.Exec(e.ctx, "WITH x AS (UPDATE agent_state_log SET ended_at=$4 WHERE user_id=$2 AND ended_at IS NULL) INSERT INTO agent_state_log(company_id,user_id,state,started_at,reason) VALUES($1,$2,$3,$4,$5)", company, user, s, now, reason)
 		}()
 	}
@@ -423,7 +426,7 @@ func (e *Engine) doneTalking(user int64, c *Call) {
 	}
 	if secs > 0 {
 		a.State, a.wrapEnd = "wrapup", time.Now().Add(time.Duration(secs)*time.Second)
-		a.wrap = time.AfterFunc(time.Duration(secs)*time.Second, func() { e.EndWrap(user) })
+		a.wrap = time.AfterFunc(time.Duration(secs)*time.Second, func() { defer safe.Catch(); e.EndWrap(user) })
 	} else if a.next != "" {
 		a.State, a.Reason, a.next = a.next, a.nextWhy, ""
 	}
@@ -468,6 +471,7 @@ func (e *Engine) OnlineChanged(company, user int64, online bool) {
 		return
 	}
 	time.AfterFunc(25*time.Second, func() {
+		defer safe.Catch()
 		e.mu.Lock()
 		a := e.agents[user]
 		e.mu.Unlock()

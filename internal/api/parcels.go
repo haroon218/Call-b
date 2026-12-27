@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
 	"net/http"
@@ -406,7 +407,7 @@ func (s *Server) moveParcel(ctx context.Context, p *parcel, v sighting, by strin
 	}
 	s.changed("parcels", p.Company)
 	moved := *p
-	go s.parcelOrder(context.WithoutCancel(ctx), &moved)
+	go func() { defer safe.Catch(); s.parcelOrder(context.WithoutCancel(ctx), &moved) }()
 	s.Emit(p.Company, "parcel.moved", M{"parcel_id": p.ID, "number": p.Number, "courier": p.CourierName, "state": p.State, "before": was, "words": p.Words, "place": p.Place, "expected": p.Expected, "url": s.parcelPage(ctx, p), "order_id": p.Order, "order_number": p.OrderNo, "conversation_id": p.Conv, "contact_id": p.Contact, "name": p.Name, "phone": p.Phone})
 	if p.State == "failed" || p.State == "returned" {
 		s.Hub.ToPerm(p.Company, "parcels.view", "notice", M{"text": "Parcel " + p.Number + " of " + first(p.Name, p.Phone, "a customer") + map[string]string{"failed": " could not be delivered.", "returned": " comes back."}[p.State] + map[bool]string{true: " " + p.Words}[p.Words != ""], "conversation_id": p.Conv, "parcel_id": p.ID})
@@ -509,6 +510,8 @@ func (s *Server) parcelTick(ctx context.Context) {
 	for _, id := range due {
 		slots <- true
 		go func() {
+			defer safe.Catch()
+
 			defer func() { <-slots }()
 			if p, err := s.parcelBy(ctx, "p.id=$1", id); err == nil {
 				if err = s.lookParcel(ctx, p); err != nil {
@@ -840,6 +843,8 @@ func (s *Server) parcelRoutes() {
 		if err == nil {
 			ctx := context.WithoutCancel(r.Context())
 			go func() {
+				defer safe.Catch()
+
 				ctx, stop := context.WithTimeout(ctx, time.Minute)
 				defer stop()
 				if c.Recipe.URL != "" { // the message is a hint, the courier is asked

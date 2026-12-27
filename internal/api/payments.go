@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"html/template"
 	"io"
 	"log/slog"
@@ -669,6 +670,8 @@ func (s *Server) paymentRoutes() {
 		}
 		b, _ := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<18))
 		go func() {
+			defer safe.Catch()
+
 			ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 			defer stop()
 			s.lookAt(ctx, "method_id=$1 AND strpos($2,external_id)>0 AND looks<200", m[0].ID, strings.ToValidUTF8(strings.ReplaceAll(string(b), "\x00", ""), ""))

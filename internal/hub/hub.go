@@ -3,6 +3,7 @@ package hub
 
 import (
 	"encoding/json"
+	"github.com/haroon218/call-b/internal/safe"
 	"sync"
 )
 
@@ -73,7 +74,7 @@ func (h *Hub) send(match func(*Client) bool, e Event) {
 		select {
 		case c.Out <- b:
 		default: // too slow: drop the connection, the browser reconnects and reloads
-			go c.Close()
+			go func() { defer safe.Catch(); c.Close() }()
 		}
 	}
 }

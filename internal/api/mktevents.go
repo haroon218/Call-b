@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"html/template"
 	"log/slog"
 	"math"
@@ -1300,6 +1301,8 @@ func (s *Server) evOff(r *http.Request, id *Ident) (any, error) {
 	}
 	ctx := context.WithoutCancel(r.Context())
 	go func() {
+		defer safe.Catch()
+
 		for i := range l {
 			if err := s.evLeave(ctx, e, &l[i], "event", "The event was cancelled"); err != nil {
 				slog.Error("cancelled event", "err", err)
@@ -1355,6 +1358,8 @@ func (s *Server) evTell(r *http.Request, id *Ident) (any, error) {
 	}
 	ctx := context.WithoutCancel(r.Context())
 	go func() {
+		defer safe.Catch()
+
 		for i := range l {
 			if in.Moved {
 				s.evLetter(ctx, e, &l[i], "moved", in.Text)

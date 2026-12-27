@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -109,35 +110,37 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 	e.settleOld()
 	first := true
-	go e.ARI.Listen(ctx, func() {
-		if first {
-			first = false
-			e.cleanAsterisk()
-		} else {
-			e.reconcile()
-		}
-		e.online.Store(true)
-		e.clearStates()
-		select {
-		case e.mirrorAll <- struct{}{}:
-		default:
-		}
-		slog.Info("Asterisk connected")
-	}, func(error) { e.online.Store(false) }, e.onEvent)
-	go e.dispatchLoop()
-	go e.mirrorLoop()
-	go e.queueDayLoop()
-	go e.dialerLoop()
-	go e.orderLoop()
-	go e.roboLoop()
-	go e.callbackLoop()
-	go e.pushLoop()
-	go e.billingLoop()
-	go e.phoneLoop()
-	go e.qualityLoop()
-	go e.healthLoop()
-	go e.deskLoop()
-	go e.lampLoop()
+	go safe.Loop(ctx, func() {
+		e.ARI.Listen(ctx, func() {
+			if first {
+				first = false
+				e.cleanAsterisk()
+			} else {
+				e.reconcile()
+			}
+			e.online.Store(true)
+			e.clearStates()
+			select {
+			case e.mirrorAll <- struct{}{}:
+			default:
+			}
+			slog.Info("Asterisk connected")
+		}, func(error) { e.online.Store(false) }, e.onEvent)
+	})
+	go safe.Loop(ctx, e.dispatchLoop)
+	go safe.Loop(ctx, e.mirrorLoop)
+	go safe.Loop(ctx, e.queueDayLoop)
+	go safe.Loop(ctx, e.dialerLoop)
+	go safe.Loop(ctx, e.orderLoop)
+	go safe.Loop(ctx, e.roboLoop)
+	go safe.Loop(ctx, e.callbackLoop)
+	go safe.Loop(ctx, e.pushLoop)
+	go safe.Loop(ctx, e.billingLoop)
+	go safe.Loop(ctx, e.phoneLoop)
+	go safe.Loop(ctx, e.qualityLoop)
+	go safe.Loop(ctx, e.healthLoop)
+	go safe.Loop(ctx, e.deskLoop)
+	go safe.Loop(ctx, e.lampLoop)
 	return nil
 }
 
@@ -254,9 +257,9 @@ func (e *Engine) onEvent(ev ari.Event) {
 		}
 	case "ContactStatusChange", "EndpointStateChange":
 		if ev.Endpoint != nil && strings.HasPrefix(ev.Endpoint.Resource, "c") {
-			go e.refreshPhone(ev.Endpoint.Resource)
+			go func() { defer safe.Catch(); e.refreshPhone(ev.Endpoint.Resource) }()
 			if co, n, ok := strings.Cut(ev.Endpoint.Resource[1:], "d"); ok && n != "" && e.OnDesk != nil { // the list shows who is connected
-				go e.OnDesk(atoi(co))
+				go func() { defer safe.Catch(); e.OnDesk(atoi(co)) }()
 			}
 		}
 	}
@@ -286,7 +289,7 @@ func (e *Engine) onStart(ev ari.Event) {
 		kind = "leg"
 	}
 	if strings.HasPrefix(ev.Channel.Name, "Local/_attended@") { // Asterisk's own link between two calls that a phone joined. We put the people together ourselves, see joined
-		time.AfterFunc(time.Second, func() { e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) })
+		time.AfterFunc(time.Second, func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) })
 		return
 	}
 	switch kind {
@@ -294,7 +297,7 @@ func (e *Engine) onStart(ev ari.Event) {
 		if l := e.leg(ev.Channel.ID); l != nil {
 			l.markUp()
 		} else {
-			go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)
+			go func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) }()
 		}
 	case "amd":
 		if l := e.leg(ev.Channel.ID); l != nil {
@@ -305,7 +308,7 @@ func (e *Engine) onStart(ev ari.Event) {
 		}
 	case "left": // the queue let the caller go
 		e.wake("left:"+ev.Channel.ID, ev)
-		go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)
+		go func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) }()
 	case "agent": // the queue chose somebody
 		call := int64(0)
 		if len(ev.Args) > 2 {
@@ -314,7 +317,7 @@ func (e *Engine) onStart(ev ari.Event) {
 		go e.guard(func() { e.chosen(ev.Channel.ID, atoi(strings.TrimPrefix(arg, "a")), call) })
 	case "transfer":
 		if e.leg(ev.Channel.ID) == nil { // Asterisk's own link to a conversation of several. We move the caller ourselves, see transferred
-			go e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil)
+			go func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) }()
 		}
 	case "trunk", "extension":
 		if e.leg(ev.Channel.ID) != nil { // a channel comes in once
@@ -410,6 +413,7 @@ func (e *Engine) Changed(resource string, company int64) {
 	case "trunks", "shared_trunks":
 		if e.Online() {
 			go func() {
+				defer safe.Catch()
 				e.ReloadModule(e.ctx, "res_pjsip_outbound_registration.so")
 				e.ReloadModule(e.ctx, "res_pjsip.so") // it watches only the carriers it knew when it was loaded
 				time.Sleep(time.Second)

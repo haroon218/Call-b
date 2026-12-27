@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -43,7 +44,7 @@ func (s *Server) Emit(company int64, event string, data any) {
 		}
 		s.tellRaw(ctx, company, event, b)
 		if event == "call.started" {
-			go s.crmCaller(context.WithoutCancel(ctx), company, b)
+			go func() { defer safe.Catch(); s.crmCaller(context.WithoutCancel(ctx), company, b) }()
 		}
 		if event == "call.ended" {
 			s.mailCall(ctx, company, b)
@@ -228,7 +229,7 @@ func (s *Server) deliver(ctx context.Context) {
 		sem := make(chan struct{}, 10)
 		for _, d := range list {
 			sem <- struct{}{}
-			go func() { defer func() { <-sem }(); s.send(ctx, d) }()
+			go func() { defer safe.Catch(); defer func() { <-sem }(); s.send(ctx, d) }()
 		}
 		for range cap(sem) {
 			sem <- struct{}{}

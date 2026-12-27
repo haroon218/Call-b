@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -796,6 +797,8 @@ func (s *Server) cast(ctx context.Context, j castJob) {
 			break
 		}
 		wg.Go(func() {
+			defer safe.Catch()
+
 			defer func() { <-sem }()
 			end := func(status, why string) {
 				s.DB.Sys.Exec(ctx, "UPDATE wa_recipients SET status=$2,error=$3,updated_at=now() WHERE id=$1", p.ID, status, why)
@@ -1098,7 +1101,7 @@ func (s *Server) sequenceTick(ctx context.Context) {
 			continue
 		}
 		sem <- struct{}{}
-		wg.Go(func() { defer func() { <-sem }(); s.stepOne(ctx, q, p) })
+		wg.Go(func() { defer safe.Catch(); defer func() { <-sem }(); s.stepOne(ctx, q, p) })
 	}
 	wg.Wait()
 	for _, q := range known {

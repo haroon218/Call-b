@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"image"
 	"image/draw"
 	"image/jpeg"
@@ -413,7 +414,7 @@ func (s *Server) postTick(ctx context.Context) {
 		return
 	}
 	for _, j := range jobs {
-		go s.publish(ctx, j)
+		go func() { defer safe.Catch(); s.publish(ctx, j) }()
 	}
 }
 

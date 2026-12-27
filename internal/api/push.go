@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"html/template"
 	"io"
 	"log/slog"
@@ -181,7 +182,7 @@ func (s *Server) browserTick(ctx context.Context) {
 				setups[m.Company] = u
 			}
 			sem <- struct{}{}
-			go func() { defer func() { <-sem }(); s.onePush(ctx, &m, u) }()
+			go func() { defer safe.Catch(); defer func() { <-sem }(); s.onePush(ctx, &m, u) }()
 		}
 		for range cap(sem) {
 			sem <- struct{}{}

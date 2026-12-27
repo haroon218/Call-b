@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -53,7 +54,7 @@ func newsResources() {
 		},
 		Done: func(h *hook) error {
 			h.S.Hub.ToAll("news", M{}) // a change of an old one is shown at once too
-			go h.S.newsTick(context.WithoutCancel(h.R.Context()))
+			go func() { defer safe.Catch(); h.S.newsTick(context.WithoutCancel(h.R.Context())) }()
 			return nil
 		}})
 }

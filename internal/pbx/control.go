@@ -2,6 +2,7 @@ package pbx
 
 import (
 	"errors"
+	"github.com/haroon218/call-b/internal/safe"
 	"slices"
 	"sort"
 	"time"
@@ -104,7 +105,7 @@ func (e *Engine) QueueCall(company, call, by int64, op string, priority int, use
 	if op == "give" || op == "release" {
 		n.nudge()
 	} else if n.priority != was || op == "up" || op == "down" {
-		go e.reorder(q)
+		go func() { defer safe.Catch(); e.reorder(q) }()
 	}
 	e.Kick()
 	return nil

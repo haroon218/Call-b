@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"net/url"
 	"slices"
@@ -125,6 +126,7 @@ func (e *Engine) withdraw(x *native, c *Call, why string) {
 		return
 	}
 	go func() { // the caller is out already, only their place may still be in the middle of an announcement
+		defer safe.Catch()
 		select {
 		case <-x.left:
 		case <-x.leg.Done():

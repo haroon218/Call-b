@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"log/slog"
 	"math"
 	"math/big"
@@ -77,7 +78,7 @@ func (s *Server) newCode(ctx context.Context, company, client int64, in codeAsk)
 		}
 	}
 	if way == "call" {
-		go s.codeCall(company, client, id, u, phone, code, in.Lang)
+		go func() { defer safe.Catch(); s.codeCall(company, client, id, u, phone, code, in.Lang) }()
 	}
 	return M{"id": public, "way": way, "digits": u.Digits, "expires_in": u.Minutes * 60}, nil
 }

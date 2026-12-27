@@ -3,6 +3,7 @@ package pbx
 import (
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -219,7 +220,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		case <-gone:
 			if p.leg.referred.Swap(false) { // the other side comes back in a moment with the number that was dialed
 				lost = make(chan struct{})
-				time.AfterFunc(5*time.Second, func() { close(lost) })
+				time.AfterFunc(5*time.Second, func() { defer safe.Catch(); close(lost) })
 				continue
 			}
 			switch {
@@ -428,6 +429,7 @@ func (e *Engine) record(c *Call, bridge string) string {
 	q, user := c.queue, c.user
 	c.mu.Unlock()
 	go func() {
+		defer safe.Catch()
 		defer e.unexpect("rec:" + name)
 		select {
 		case ev := <-ch:
@@ -476,6 +478,7 @@ func (e *Engine) tape(c *Call) *tape {
 	q, user := c.queue, c.user
 	c.mu.Unlock()
 	go func() {
+		defer safe.Catch()
 		all := e.side(c, name, "both", now)
 		if all == nil {
 			c.log(e, "recording_failed", map[string]any{"error": "the phone system refused it"})

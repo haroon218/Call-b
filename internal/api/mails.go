@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"html"
 	"log/slog"
 	"net/http"
@@ -971,6 +972,8 @@ func (s *Server) mailCheck(r *http.Request, id *Ident, o *outreach, contact int6
 	var wait sync.WaitGroup
 	for i, u := range todo {
 		wait.Go(func() {
+			defer safe.Catch()
+
 			ctx, stop := context.WithTimeout(ctx, 6*time.Second)
 			defer stop()
 			n, _, err := s.Out.Get(ctx, u, 2<<20)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/haroon218/call-b/internal/safe"
 	"html"
 	"log/slog"
 	"net/http"
@@ -292,7 +293,7 @@ func (s *Server) mailTick(ctx context.Context) {
 		sem := make(chan struct{}, 5)
 		for _, m := range list {
 			sem <- struct{}{}
-			go func() { defer func() { <-sem }(); s.mailOut(ctx, m) }()
+			go func() { defer safe.Catch(); defer func() { <-sem }(); s.mailOut(ctx, m) }()
 		}
 		for range cap(sem) {
 			sem <- struct{}{}
@@ -516,6 +517,8 @@ func (s *Server) forgot(w http.ResponseWriter, r *http.Request) error {
 	// The answer and its time are the same whether the address is known or not.
 	if _, err := mail.Address(email); err == nil && s.limits.ok("forgot:"+email, 3, time.Hour) {
 		go func() {
+			defer safe.Catch()
+
 			ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 			defer stop()
 			var user int64
