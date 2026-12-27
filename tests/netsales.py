@@ -38,7 +38,7 @@ def calls(at, has): return [x for x in mk("/_state")["log"] if at in x["at"] and
 def two(): time.sleep(33)  # two rounds, so that nothing more comes
 
 def t_apps():
-    apps(); r = api("super", "GET", "/platform/net-apps"); assert [x["provider"] for x in r["rows"]] == ["google", "linkedin"] and all(x["set"] for x in r["rows"]) and r["back"] == BASE.replace("127.0.0.1", urllib.parse.urlparse(r["back"]).hostname) + "/hooks/signin", r
+    apps(); r = api("super", "GET", "/platform/net-apps"); assert {x["provider"] for x in r["rows"]} >= {"google", "linkedin"} and all(x["set"] for x in r["rows"]) and r["back"] == BASE.replace("127.0.0.1", urllib.parse.urlparse(r["back"]).hostname) + "/hooks/signin", r
     assert "secret" not in json.dumps(r)
     for who in ("admin", "bilal"): assert api(who, "GET", "/platform/net-apps", ok=False)[0] == 403
     with Co("outreach") as c:

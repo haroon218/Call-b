@@ -673,6 +673,7 @@ Planning, leaderboards and alerts: [Genesys workforce management](https://help.g
 | A right of its own for people who only stand at the door | Roles |
 | The same event again: once, or every day, week or month | Events |
 | One page with all events, for the website and profiles | Page of all events |
+| A QR code of every link for posters, flyers and receipts, as a picture or for printing. The same for surveys, landing pages and booking pages | Events, Surveys, Landing pages |
 | Everything else knows events: a part for emails, a link in every text (`{{event_5}}`), customer groups (was at, did not come, waits), automations, a survey afterwards, the plan, the calendar, the contact, own reports | Marketing |
 | Who registered, who was there, how early people register, new contacts, money | Event report |
 
