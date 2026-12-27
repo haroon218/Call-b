@@ -12,7 +12,9 @@ def q(s): r = sql(s); return json.loads(r) if r else None
 def ai_call(n): return q(f"SELECT row_to_json(x) FROM ai_calls x WHERE call_id={n} ORDER BY id DESC LIMIT 1")
 def lines(n): return q(f"SELECT coalesce(json_agg(l ORDER BY l.id),'[]') FROM ai_call_lines l JOIN ai_calls c ON c.id=l.ai_call_id WHERE c.call_id={n}") or []
 def said(n, who="ai"): return [l["text"] for l in lines(n) if l["who"] == who]
-def hears(n, text, k=1, secs=25): return wait(f"the AI to say '{text}' in {said(n)}", lambda: len(l := [x for x in said(n) if text.lower() in x.lower()]) >= k and l[-1], secs)
+def hears(n, text, k=1, secs=25):
+    try: return wait(text, lambda: len(l := [x for x in said(n) if text.lower() in x.lower()]) >= k and l[-1], secs)
+    except AssertionError: raise AssertionError(f"the AI did not say '{text}': {[(l['who'], l['text']) for l in lines(n)]}") from None
 
 class Caller:
     """Somebody on the outside phone network. They say what the test tells them."""
@@ -38,6 +40,7 @@ class Caller:
 def agent(**k): return api("admin", "POST" if "id" not in k else "PATCH", "/r/phone_agents" + (f"/{k.pop('id')}" if "id" in k else ""), k)
 
 def t_setup():
+    sql("DELETE FROM kb_sources WHERE company_id=1 AND title='Delivery and returns'") # of tests/ai.py, the stand-in would answer from it
     sql("UPDATE companies SET balance=5000,ai_phone_price=NULL WHERE id=1; DELETE FROM ai_providers WHERE kind='custom' AND base_url LIKE 'http://127.0.0.1%'; DELETE FROM numbers WHERE number='" + NUM + "'; DELETE FROM ai_agents WHERE company_id=1 AND name NOT IN ('Noor','Zoya'); DELETE FROM kb_sources WHERE company_id=1 AND title='Return time'"); ai_ready()
     p = api("super", "POST", P("providers"), {"name": "Phone voices " + U, "kind": "custom", "base_url": B, "key": OKEY})["id"]; g["p"] = p
     ear, say = speech(p, "ear-dev", "hear", input=2, output=4), speech(p, "say-dev", "speak", voice="coral", unit=15)
