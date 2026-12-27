@@ -768,6 +768,7 @@ func (s *Server) surveyRoutes() {
 		})
 	})
 	s.reviewRoutes()
+	s.networkRoutes()
 	s.mentionRoutes()
 }
 

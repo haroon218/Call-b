@@ -354,6 +354,26 @@ Events for other systems: `plan.budget`, `marketing.check`. The right to approve
 
 Events for other systems: `survey.answered`, `review.received`, `mention.received`. What the networks do not give: mentions in stories, in posts of private accounts, and answers to tagged pictures.
 
+### Leads from other networks
+
+| What | How |
+|---|---|
+| Google Ads | Its lead forms call an address of ours for every lead. Address and key are copied from the panel into Google. The test of Google shows up on the page and makes no contact |
+| TikTok, LinkedIn and others | Through Make, Zapier or any tool that can send a web request. JSON of any shape and simple forms are understood, with the usual names of fields |
+| Names we do not know | They are listed with an example, and somebody says once what they mean |
+| Then | The same path as for Meta: a contact without doubles, tags, an owner, a call campaign, lead rules, automations, the list with the time until somebody answered |
+| Safety | A key for each connection that can be changed, the same lead only once, a limit for each minute, a wrong key and a lead without phone and email are shown on the page |
+
+### Two versions of a landing page
+
+| What | How |
+|---|---|
+| Second version | A copy of the page where one thing is changed. From 10 to 70 of 100 visitors see it, and the same person always sees the same one, without a cookie |
+| What counts | How many visitors fill in the form. Robots and whoever sends the form twice are left out |
+| When it is over | After a whole week, at least 100 visits for each version, and 95% certainty. The page says in plain words what is still missing, and how likely it is that the second one is better |
+| Then | The better one stays by itself, or somebody decides. After 60 days without a clear difference the first one stays. Earlier tests are kept with their numbers |
+| Safety | The content cannot be changed while a test runs, because the numbers would mix two pages |
+
 ### Rewards and friends
 | What | Where |
 |---|---|

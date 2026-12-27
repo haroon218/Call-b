@@ -287,6 +287,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedPlan(ctx, d, co); err != nil {
 		return err
 	}
+	if err = seedNetworks(ctx, d, co); err != nil {
+		return err
+	}
 	if err = seedRewards(ctx, d, co); err != nil {
 		return fmt.Errorf("demo rewards: %w", err)
 	}

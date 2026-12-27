@@ -159,9 +159,9 @@ func adsResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "ad_leads", Module: "meta", Label: "Leads from ads", One: "lead", Table: "ad_leads", View: "ads.view", Edit: "ads.edit", NoCreate: true, NoDelete: true, Search: []string{"name", "phone", "email", "campaign"}, Order: "t.filled_at DESC", Empty: "People who fill in a lead form appear here.",
-		Extra:  "t.answers,(SELECT name FROM lead_forms x WHERE x.account_id=t.account_id AND x.external_id=t.form) AS form_name,(SELECT status FROM contacts k WHERE k.id=t.contact_id) AS stage,(SELECT min(at) FROM (SELECT started_at AS at FROM calls c WHERE c.contact_id=t.contact_id AND c.started_at>=t.filled_at UNION ALL SELECT m.created_at FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE v.contact_id=t.contact_id AND m.direction='out' AND m.created_at>=t.filled_at) z) AS answered_at",
-		Fields: []Field{f("filled_at", "When", "ts").RO().L(), f("name", "Name", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("email", "Email", "email").RO(), f("campaign", "Campaign", "text").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO(), f("form", "Form", "text").RO(), f("problem", "Problem", "text").RO()}})
+	define(&Resource{Name: "ad_leads", Module: mktMod, Label: "Leads from ads", One: "lead", Table: "ad_leads", View: netSee, Edit: netEdit, NoCreate: true, NoDelete: true, Search: []string{"name", "phone", "email", "campaign"}, Order: "t.filled_at DESC", Empty: "People who fill in a lead form appear here.",
+		Extra:  "t.answers,t.network_id,coalesce((SELECT n.kind FROM networks n WHERE n.id=t.network_id),'meta') AS network,(SELECT name FROM lead_forms x WHERE x.account_id=t.account_id AND x.external_id=t.form) AS form_name,(SELECT status FROM contacts k WHERE k.id=t.contact_id) AS stage,(SELECT min(at) FROM (SELECT started_at AS at FROM calls c WHERE c.contact_id=t.contact_id AND c.started_at>=t.filled_at UNION ALL SELECT m.created_at FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE v.contact_id=t.contact_id AND m.direction='out' AND m.created_at>=t.filled_at) z) AS answered_at",
+		Fields: []Field{f("filled_at", "When", "ts").RO().L(), f("name", "Name", "text").RO().L(), f("phone", "Phone", "phone").RO().L(), f("email", "Email", "email").RO(), f("campaign", "Campaign", "text").RO().L(), f("origin", "From", "text").RO().L().X("coalesce((SELECT n.name FROM networks n WHERE n.id=t.network_id),(SELECT a.name FROM meta_accounts a WHERE a.id=t.account_id))"), f("contact_id", "Contact", "ref").To("contacts").RO(), f("form", "Form", "text").RO(), f("problem", "Problem", "text").RO()}})
 	define(&Resource{Name: "ad_rules", Module: "meta", Label: "Ad rules", One: "rule", Table: "ad_rules", View: "ads.view", Edit: "ads.edit", Search: []string{"name"}, Order: "t.name", Empty: "Rules look at your campaigns every hour and act when a number gets too high or too low.",
 		Extra: "(SELECT json_agg(x) FROM (SELECT r.text,r.ok,r.at,c.name AS campaign FROM ad_rule_runs r JOIN ad_campaigns c ON c.id=r.ad_campaign_id WHERE r.rule_id=t.id ORDER BY r.at DESC LIMIT 10) x) AS runs",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("enabled", "On", "bool").D(true).L(), f("ad_campaign_id", "Campaign", "ref").To("ad_campaigns").L(), f("metric", "When", "enum").E("cost", "spend", "results", "ctr").R(), f("op", "is", "enum").E("more", "less").R(), f("value", "Value", "num").R().B(0, 1e10), f("days", "Days", "int").D(3).B(1, 30), f("min_spend", "Only after spending", "num").D(0).B(0, 1e10),
@@ -1059,6 +1059,15 @@ type leadAdData struct {
 	Form     string `json:"form_id"`
 	Ad       string `json:"ad_id"`
 	Created  string `json:"created_time"`
+	Click    string `json:"-"`
+}
+
+// leadFrom is where a lead comes from: an account of Meta, or another network.
+type leadFrom struct {
+	Company          int64
+	Account, Network *int64
+	Tags             []string
+	Owner, Campaign  *int64
 }
 
 func (s *Server) leadAd(ctx context.Context, a *metaAccount, lead string) error {
@@ -1071,8 +1080,12 @@ func (s *Server) leadAd(ctx context.Context, a *metaAccount, lead string) error 
 	return err
 }
 
-// keepLead makes a contact out of a lead, once.
 func (s *Server) keepLead(ctx context.Context, a *metaAccount, v leadAdData) (bool, error) {
+	return s.storeLead(ctx, leadFrom{Company: a.Company, Account: &a.ID, Campaign: a.LeadCampaign}, v)
+}
+
+// storeLead makes a contact out of a lead, once.
+func (s *Server) storeLead(ctx context.Context, a leadFrom, v leadAdData) (bool, error) {
 	at := time.Now()
 	for _, l := range []string{"2006-01-02T15:04:05-0700", time.RFC3339} {
 		if t, err := time.Parse(l, v.Created); err == nil {
@@ -1080,17 +1093,17 @@ func (s *Server) keepLead(ctx context.Context, a *metaAccount, v leadAdData) (bo
 		}
 	}
 	var row int64
-	if err := s.DB.Sys.QueryRow(ctx, "INSERT INTO ad_leads(company_id,account_id,external_id,form,ad,campaign,filled_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id", a.Company, a.ID, v.ID, v.Form, v.Ad, v.Campaign, at).Scan(&row); err != nil {
+	if err := s.DB.Sys.QueryRow(ctx, "INSERT INTO ad_leads(company_id,account_id,external_id,form,ad,campaign,filled_at,network_id,click) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING id", a.Company, a.Account, v.ID, v.Form, v.Ad, v.Campaign, at, a.Network, v.Click).Scan(&row); err != nil {
 		if db.NotFound(err) {
-			return false, nil // Meta tells us more than once
+			return false, nil // the networks tell us more than once
 		}
 		return false, err
 	}
-	in := leadIn{Tags: []string{"lead-ad"}, Custom: map[string]any{}, Campaign: a.LeadCampaign}
+	in := leadIn{Tags: append([]string{"lead-ad"}, a.Tags...), Custom: map[string]any{}, Campaign: a.Campaign, Owner: a.Owner}
 	var tags []string
 	var owner, camp *int64
 	var qb []byte
-	if s.DB.Sys.QueryRow(ctx, "SELECT tags,owner_id,campaign_id,questions FROM lead_forms WHERE account_id=$1 AND external_id=$2 AND external_id<>''", a.ID, v.Form).Scan(&tags, &owner, &camp, &qb) == nil {
+	if a.Account != nil && s.DB.Sys.QueryRow(ctx, "SELECT tags,owner_id,campaign_id,questions FROM lead_forms WHERE account_id=$1 AND external_id=$2 AND external_id<>''", a.Account, v.Form).Scan(&tags, &owner, &camp, &qb) == nil {
 		in.Tags, in.Owner = append(in.Tags, tags...), owner
 		if camp != nil {
 			in.Campaign = camp
@@ -1140,7 +1153,7 @@ func (s *Server) keepLead(ctx context.Context, a *metaAccount, v leadAdData) (bo
 		slog.Warn("lead skipped", "lead", v.ID, "why", e.Message)
 		why, err = e.Message, nil
 	}
-	if err != nil { // Meta tries again, so the next try must not find this row
+	if err != nil { // the network tries again, so the next try must not find this row
 		s.DB.Sys.Exec(context.WithoutCancel(ctx), "DELETE FROM ad_leads WHERE id=$1", row)
 		return false, err
 	}
@@ -1151,6 +1164,7 @@ func (s *Server) keepLead(ctx context.Context, a *metaAccount, v leadAdData) (bo
 		s.Emit(a.Company, "lead.received", M{"contact_id": id, "name": in.Name, "phone": in.Phone, "email": in.Email, "campaign": v.Campaign, "form_id": v.Form, "answers": in.Custom})
 		s.Hub.ToPerm(a.Company, "contacts.view", "notice", M{"text": "New lead: " + in.Name, "contact_id": id})
 		s.Hub.ToPerm(a.Company, "ads.view", "lead", M{"id": row})
+		s.Hub.ToPerm(a.Company, "outreach.view", "lead", M{"id": row})
 	}
 	return true, nil
 }

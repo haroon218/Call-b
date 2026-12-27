@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	std "maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -43,7 +44,7 @@ var landTypes = []string{"hero", "heading", "text", "image", "button", "points",
 
 func landingResources() {
 	define(&Resource{Name: "landing_pages", Module: smsMod, Label: "Landing pages", One: "landing page", Table: "landing_pages", View: "outreach.view", Edit: "outreach.edit", Search: []string{"name", "title"}, Order: "t.name", Empty: "Make a page for one offer, and send people there from an email, a text or an ad.",
-		Extra:  "t.visits,t.leads,t.updated_at",
+		Extra:  "t.visits,t.leads,t.updated_at,EXISTS (SELECT 1 FROM landing_tests x WHERE x.page_id=t.id AND x.ended_at IS NULL) AS testing",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("slug", "Address", "text").R().L(), f("title", "Title", "text"), f("summary", "Summary", "text"), f("enabled", "Online", "bool").D(false).L(), f("accent", "Colour", "text"), f("form_id", "Form", "ref").To("web_forms").L(), f("blocks", "Content", "json").D([]any{})},
 		Before: func(h *hook) error {
 			if !h.New {
@@ -62,14 +63,14 @@ func landingResources() {
 				if json.Unmarshal([]byte(v), &l) != nil || len(l) > 40 {
 					return badField("blocks", "The content is not valid.")
 				}
-				for _, b := range l {
-					if !slices.Contains(landTypes, b.Type) || len(b.Items) > 20 {
-						return badField("blocks", "One of the parts is not valid.")
-					}
-					for _, u := range []string{b.Image, b.URL} {
-						if u != "" && !httpAddr.MatchString(u) && !strings.HasPrefix(u, "tel:") && !strings.HasPrefix(u, "#") && !strings.HasPrefix(u, "/m/") {
-							return badField("blocks", "Addresses start with https://")
-						}
+				if err := checkBlocks(l); err != nil {
+					return err
+				}
+				if !h.New {
+					var busy bool
+					h.Tx.QueryRow(h.R.Context(), "SELECT EXISTS (SELECT 1 FROM landing_tests t JOIN landing_pages p ON p.id=t.page_id WHERE p.id=$1 AND t.ended_at IS NULL AND p.blocks<>$2::jsonb)", h.Row, v).Scan(&busy)
+					if busy { // the numbers would mix two pages
+						return &Err{409, "conflict", "A test runs on this page. End it before you change the content.", "blocks"}
 					}
 				}
 			}
@@ -77,9 +78,24 @@ func landingResources() {
 		}})
 }
 
+func checkBlocks(l []landBlock) error {
+	for _, b := range l {
+		if !slices.Contains(landTypes, b.Type) || len(b.Items) > 20 {
+			return badField("blocks", "One of the parts is not valid.")
+		}
+		for _, u := range []string{b.Image, b.URL} {
+			if u != "" && !httpAddr.MatchString(u) && !strings.HasPrefix(u, "tel:") && !strings.HasPrefix(u, "#") && !strings.HasPrefix(u, "/m/") {
+				return badField("blocks", "Addresses start with https://")
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) landingRoutes() {
 	s.public("GET /lp/{slug}", s.landing)
 	s.public("POST /lp/{slug}", s.landing)
+	s.pageTestRoutes()
 	s.handle("POST /api/landing-pages/preview", "outreach.view", func(r *http.Request, id *Ident) (any, error) {
 		var in struct {
 			Title  string      `json:"title"`
@@ -178,6 +194,19 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
+	var test int64
+	var share int
+	var second []byte
+	version := ""
+	if s.DB.Sys.QueryRow(ctx, "SELECT id,share,blocks_b FROM landing_tests WHERE page_id=$1 AND ended_at IS NULL", id).Scan(&test, &share, &second) == nil {
+		version = versionFor(test, share, s.ip(r), r.UserAgent())
+		if v := r.URL.Query().Get("v"); r.Method == http.MethodPost && (v == "a" || v == "b") {
+			version = v // the one that the form was on
+		}
+		if version == "b" {
+			raw = second
+		}
+	}
 	var blocks []landBlock
 	json.Unmarshal(raw, &blocks)
 	d, err := s.landData(r, company, title, about, accent, blocks, fields, ask)
@@ -191,7 +220,12 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	d["Count"] = count
-	d["Query"] = template.URL(from.Encode())
+	q := url.Values{}
+	std.Copy(q, from)
+	if version != "" {
+		q.Set("v", version)
+	}
+	d["Query"] = template.URL(q.Encode())
 	code := 200
 	if r.Method == http.MethodPost {
 		if !s.limits.ok("form:"+s.ip(r), 10, time.Minute) {
@@ -218,6 +252,9 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 		default:
 			if vals["_website"] == "" {
 				s.DB.Sys.Exec(ctx, "WITH p AS (UPDATE landing_pages SET leads=leads+1 WHERE id=$1) INSERT INTO landing_days(company_id,page_id,day,leads) SELECT $2,$1,(now() AT TIME ZONE timezone)::date,1 FROM companies WHERE id=$2 ON CONFLICT (page_id,day) DO UPDATE SET leads=landing_days.leads+1", id, company)
+				if s.limits.ok("testlead:"+itoa(test)+":"+s.ip(r), 1, 24*time.Hour) { // whoever sends the form again is one person
+					s.countTest(ctx, test, version, "leads")
+				}
 			}
 			if next != "" {
 				http.Redirect(w, r, next, http.StatusSeeOther)
@@ -227,6 +264,9 @@ func (s *Server) landing(w http.ResponseWriter, r *http.Request) error {
 		}
 	} else if s.limits.ok("visit:"+s.ip(r)+":"+itoa(id), 1, 30*time.Minute) {
 		s.DB.Sys.Exec(ctx, "WITH p AS (UPDATE landing_pages SET visits=visits+1 WHERE id=$1) INSERT INTO landing_days(company_id,page_id,day,visits) SELECT $2,$1,(now() AT TIME ZONE timezone)::date,1 FROM companies WHERE id=$2 ON CONFLICT (page_id,day) DO UPDATE SET visits=landing_days.visits+1", id, company)
+		if !robotAgent.MatchString(r.UserAgent()) {
+			s.countTest(ctx, test, version, "visits")
+		}
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
