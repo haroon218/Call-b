@@ -174,8 +174,8 @@ func adsResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "ad_results", Module: "meta", Label: "Results sent to Meta", One: "result", Table: "ad_results", View: "ads.view", Edit: "ads.edit", NoCreate: true, NoDelete: true, Order: "t.at DESC", Empty: "Nothing was sent yet.",
-		Fields: []Field{f("at", "When", "ts").RO().L(), f("event", "Result", "text").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("account_id", "Account", "ref").To("meta_accounts").RO().L(), f("status", "Status", "enum").E("waiting", "sent", "failed").RO().L(), f("problem", "Problem", "text").RO().L()}})
+	define(&Resource{Name: "ad_results", Module: mktMod, Label: "Results sent to ad networks", One: "result", Table: "ad_results", View: netSee, Edit: netEdit, NoCreate: true, NoDelete: true, Order: "t.at DESC", Empty: "Nothing was sent yet.",
+		Fields: []Field{f("at", "When", "ts").RO().L(), f("event", "Result", "text").RO().L().X("CASE t.event WHEN 'sale' THEN 'Sale' WHEN 'lead' THEN 'Good lead' ELSE t.event END"), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("amount", "Amount", "num").RO().L(), f("currency", "Currency", "text").RO(), f("origin", "Sent to", "text").X("coalesce((SELECT a.name FROM meta_accounts a WHERE a.id=t.account_id),(SELECT n.name FROM networks n WHERE n.id=t.network_id))").L(), f("status", "Status", "enum").E("waiting", "sent", "failed").RO().L(), f("problem", "Problem", "text").RO().L()}})
 }
 
 func (s *Server) adsRoutes() {
@@ -1317,7 +1317,7 @@ func (s *Server) resultTick(ctx context.Context) {
 		Currency, Key string
 		At            time.Time
 	}
-	rows, err := s.DB.Sys.Query(ctx, "SELECT id,account_id,event,who,amount::float8,currency,key,at FROM ad_results WHERE status='waiting' AND next_at<=now() ORDER BY account_id,id LIMIT 200")
+	rows, err := s.DB.Sys.Query(ctx, "SELECT id,account_id,event,who,amount::float8,currency,key,at FROM ad_results WHERE status='waiting' AND account_id IS NOT NULL AND next_at<=now() ORDER BY account_id,id LIMIT 200")
 	if err != nil {
 		return
 	}

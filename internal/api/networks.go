@@ -327,7 +327,16 @@ func (s *Server) networkHook(w http.ResponseWriter, r *http.Request) error {
 	if top == nil {
 		return bad("Send one lead as a JSON object.")
 	}
-	text := func(k string) string { t, _ := netText(top[k]); return t }
+	// Google writes google_key in real leads and Google_key in its test data.
+	text := func(k string) string {
+		for n, x := range top {
+			if strings.EqualFold(n, k) {
+				t, _ := netText(x)
+				return t
+			}
+		}
+		return ""
+	}
 	key, err := s.Box.Open(enc)
 	given := first(text("google_key"), r.Header.Get("X-Key"), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), text("key"))
 	if err != nil || key == "" || subtle.ConstantTimeCompare([]byte(given), []byte(key)) != 1 {

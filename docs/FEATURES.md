@@ -364,6 +364,15 @@ Events for other systems: `survey.answered`, `review.received`, `mention.receive
 | Then | The same path as for Meta: a contact without doubles, tags, an owner, a call campaign, lead rules, automations, the list with the time until somebody answered |
 | Safety | A key for each connection that can be changed, the same lead only once, a limit for each minute, a wrong key and a lead without phone and email are shown on the page |
 
+### Results for Google, LinkedIn and TikTok
+Marketing, Ads, Results for networks. The networks learn which clicks and leads became good leads and sales, so that they look for more people like those. Meta was there before; now Google Ads, LinkedIn and TikTok are on the same page.
+- Google and LinkedIn: a person presses “Sign in”. The app behind it is entered once by the super admin (Marketing, Network apps), or a company uses its own. Only the person who started a sign-in can finish it. TikTok: the ID and the access token of the pixel.
+- Told are won deals, orders and purchases on the website, and contacts that became qualified, each once. The last click before the sale counts, for 90 days (TikTok 28). A sale can wait up to 5 days, so that cancelled orders are never told.
+- Usually only the number that the network gave the click goes out. Email address and phone number go out only if the company switches it on, and only hashed.
+- Trouble at a network is tried again, a refusal is shown with its reason. Google checks sales later: after 30 minutes we ask what became of them. When a sign-in ends, its owner gets a notice and results wait up to a week.
+- Goals at LinkedIn can be made from the panel. At Google they are made in Google Ads and their number is entered.
+- Tested against `tests/netmock.py`, a stand-in written from the public documentation. No real account was used. Google and LinkedIn must approve an app before other companies can sign in with it.
+
 ### Two versions of a landing page
 
 | What | How |

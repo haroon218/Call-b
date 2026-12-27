@@ -34,6 +34,7 @@ scripts/restart.sh           # builds and starts the server on http://localhost:
 | `tests/metamock.py &`, `tests/meta.py`, `tests/hooks.py` | WhatsApp, Messenger, Instagram, ads, web forms, webhooks, against a stand-in for Meta |
 | `tests/mailmock.py &`, `tests/mail.py` | Mail servers, invitations, forgotten passwords, voicemail and reminders by email, against a small mail server |
 | `tests/crmmock.py &`, `tests/crmlinks.py` | Connections to HubSpot, Salesforce, Zoho, Pipedrive and an own system, against a stand-in |
+| `tests/netmock.py &`, `tests/networks.py`, `tests/netsales.py` | Leads from and results for Google, LinkedIn and TikTok, against a stand-in |
 | `tests/smsmock.py &`, `tests/outreach.py` | Email, SMS and robo call campaigns, reminders, landing pages, with real calls |
 | `tests/nocode.py` | Own record types and automations. Needs `tests/aimock.py` |
 | `tests/native.py` | The native queues, their actions and the hold music |

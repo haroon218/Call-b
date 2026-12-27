@@ -26,6 +26,7 @@ SEED_PASSWORD=$(r)Aa1
 META_GRAPH_URL=http://127.0.0.1:9100
 AI_BASE_URL=http://127.0.0.1:9200
 CRM_TEST_HOST=http://127.0.0.1:9800
+NET_TEST_HOST=http://127.0.0.1:9900
 STATIC_DIR=$root/../call-f/dist/call-f/browser
 # The stand-in for Meta that calls over an encrypted line (tests/world/up.sh)
 SIP_DOMAIN=phone.switchyard.test

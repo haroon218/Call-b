@@ -769,6 +769,8 @@ func (s *Server) surveyRoutes() {
 	})
 	s.reviewRoutes()
 	s.networkRoutes()
+	s.netSignRoutes()
+	s.netSalesRoutes()
 	s.mentionRoutes()
 }
 

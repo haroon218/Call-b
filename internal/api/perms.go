@@ -267,7 +267,7 @@ var Menu = []MenuItem{
 	{"lead-forms", "Lead forms", "form", "/lead-forms", "Marketing", "Ads", "meta", "ads.view"},
 	{"audiences", "Audiences", "users", "/audiences", "Marketing", "Ads", "meta", "ads.view"},
 	{"ad-rules", "Ad rules", "bolt", "/ad-rules", "Marketing", "Ads", "meta", "ads.view"},
-	{"ad-results", "Results for Meta", "send", "/ad-results", "Marketing", "Ads", "meta", "ads.view"},
+	{"ad-results", "Results for networks", "send", "/ad-results", "Marketing", "Ads", mktMod, netSee},
 	{"r-credit", "What marketing brings", "chart", "/reports/credit", "Marketing", "Reports", mktMod, "reports.view"},
 	{"r-rewards", "Rewards and friends", "chart", "/reports/rewards", "Marketing", "Reports", mktMod, "reports.view"},
 	{"r-feedback", "What customers say", "chart", "/reports/feedback", "Marketing", "Reports", mktMod, "reports.view"},

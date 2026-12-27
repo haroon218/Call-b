@@ -45,6 +45,7 @@ def t_google():
 def t_test():
     with Net("outreach") as c:
         n = c.net(); s, b = c.send(google(c.key, is_test=True)); assert s == 200 and "No contact" in b["note"], b
+        s, b = c.send({("Google_key" if k == "google_key" else k): v for k, v in google(c.key, is_test=True).items()}); assert s == 200 and "No contact" in b["note"], ("the samples of Google write it this way", b)
         assert c.leads(n) == [] and sql(f"SELECT count(*) FROM contacts WHERE company_id={c.id}") == "0"; assert c.do("GET", "/r/networks")["rows"][0]["tested_at"]
 
 def t_keys():
