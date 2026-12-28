@@ -81,7 +81,7 @@ func (s *Server) blogBase(ctx context.Context, set *blogSetup, lang string) M {
 	look := s.brand(ctx, set.company)
 	w := blogWords[lang]
 	_, host, _ := strings.Cut(strings.TrimRight(set.Home, "/"), "://")
-	return M{"HomeHost": host, "Set": set, "W": w, "Lang": lang, "Dir": first(w["dir"], "ltr"), "Look": look.page(), "Company": look.Customer, "Title": first(set.Title, w["blog"]), "Base": s.blogAt(set), "Home": set.Home, "Index": set.Found, "Site": s.site(set.company), "Feed": s.blogAt(set) + "/feed"}
+	return M{"GoogleCode": set.google, "BingCode": set.bing, "HomeHost": host, "Set": set, "W": w, "Lang": lang, "Dir": first(w["dir"], "ltr"), "Look": look.page(), "Company": look.Customer, "Title": first(set.Title, w["blog"]), "Base": s.blogAt(set), "Home": set.Home, "Index": set.Found, "Site": s.site(set.company), "Feed": s.blogAt(set) + "/feed"}
 }
 
 func (s *Server) absolute(company int64, u string) string {
@@ -165,6 +165,9 @@ func (s *Server) blogServe(w http.ResponseWriter, r *http.Request) error {
 	if err = s.DB.Sys.QueryRow(ctx, "SELECT status<>'suspended' AND modules && '{meta,outreach}'::text[] FROM companies WHERE id=$1", set.company).Scan(&there); err != nil || !there {
 		return gone()
 	}
+	if r.Method == http.MethodGet {
+		s.seoReader(ctx, set.company, r.UserAgent())
+	}
 	at := s.blogAt(set)
 	move := func(to string, code int) error {
 		if r.URL.RawQuery != "" && !strings.Contains(to, "?") {
@@ -188,6 +191,10 @@ func (s *Server) blogServe(w http.ResponseWriter, r *http.Request) error {
 		return s.blogList(w, r, set, path, "")
 	case (head == "topic" || head == "author") && deep && blogSlug.MatchString(rest):
 		return s.blogList(w, r, set, head, rest)
+	case set.key != "" && path == set.key+".txt": // Bing and others look here whether our word is really from this blog
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, err = w.Write([]byte(set.key))
+		return err
 	case path == "feed" || path == "feed.xml":
 		return s.blogFeed(w, r, set)
 	case path == "sitemap.xml":

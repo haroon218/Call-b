@@ -234,15 +234,16 @@ type blogSetup struct {
 	GroupName  *string `json:"mail_segment_id_label"`
 	TopicName  *string `json:"mail_topic_id_label"`
 
-	company int64
+	company           int64
+	google, bing, key string // the words with which search engines see whose blog it is
 }
 
 const blogSetupSQL = `SELECT b.company_id,b.code,b.title,b.intro,b.lang,b.per_page,b.show_author,b.show_date,b.show_share,b.form_id,b.form_title,b.form_text,b.form_button,b.home_url,b.found,b.ai_read,b.mail_new,b.mail_when,b.mail_day,b.mail_hour,b.mail_segment_id,b.mail_topic_id,b.mail_note,
-	(SELECT name FROM web_forms WHERE id=b.form_id),(SELECT name FROM segments WHERE id=b.mail_segment_id),(SELECT name FROM topics WHERE id=b.mail_topic_id) FROM blog_setup b `
+	(SELECT name FROM web_forms WHERE id=b.form_id),(SELECT name FROM segments WHERE id=b.mail_segment_id),(SELECT name FROM topics WHERE id=b.mail_topic_id),coalesce(q.google_code,''),coalesce(q.bing_code,''),coalesce(q.tell_key,'') FROM blog_setup b LEFT JOIN seo_setup q ON q.company_id=b.company_id `
 
 func (s *Server) blogWhere(ctx context.Context, where string, args ...any) (*blogSetup, error) {
 	b := &blogSetup{}
-	err := s.DB.Sys.QueryRow(ctx, blogSetupSQL+where, args...).Scan(&b.company, &b.Code, &b.Title, &b.Intro, &b.Lang, &b.PerPage, &b.Author, &b.Date, &b.Share, &b.Form, &b.FormTitle, &b.FormText, &b.FormButton, &b.Home, &b.Found, &b.AI, &b.MailNew, &b.MailWhen, &b.MailDay, &b.MailHour, &b.MailGroup, &b.MailTopic, &b.MailNote, &b.FormName, &b.GroupName, &b.TopicName)
+	err := s.DB.Sys.QueryRow(ctx, blogSetupSQL+where, args...).Scan(&b.company, &b.Code, &b.Title, &b.Intro, &b.Lang, &b.PerPage, &b.Author, &b.Date, &b.Share, &b.Form, &b.FormTitle, &b.FormText, &b.FormButton, &b.Home, &b.Found, &b.AI, &b.MailNew, &b.MailWhen, &b.MailDay, &b.MailHour, &b.MailGroup, &b.MailTopic, &b.MailNote, &b.FormName, &b.GroupName, &b.TopicName, &b.google, &b.bing, &b.key)
 	return b, err
 }
 
@@ -684,6 +685,9 @@ func (s *Server) blogAct(r *http.Request, id *Ident) (any, error) {
 	default:
 		return nil, notFound()
 	}
+	if act == "offline" && state == "live" {
+		s.tellEngines(ctx, id.Company, b.Slug)
+	}
 	s.audit(r, id, act, "blog_posts", n, M{"name": b.Name})
 	s.changed("blog_posts", id.Company)
 	return out, nil
@@ -718,6 +722,8 @@ func (s *Server) blogGo(ctx context.Context, company, n int64) error {
 	}
 	if live && first {
 		s.blogTold(ctx, company, n, name, slug)
+	} else if live {
+		s.tellEngines(ctx, company, slug)
 	}
 	s.changed("blog_posts", company)
 	return nil
@@ -725,6 +731,7 @@ func (s *Server) blogGo(ctx context.Context, company, n int64) error {
 
 func (s *Server) blogTold(ctx context.Context, company, n int64, name, slug string) {
 	if b, err := s.blogOf(ctx, company); err == nil {
+		s.tellEngines(ctx, company, slug)
 		s.Emit(company, "article.published", M{"article_id": n, "title": name, "url": s.blogAt(b) + "/" + slug})
 	}
 }

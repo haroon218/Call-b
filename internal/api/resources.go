@@ -598,7 +598,7 @@ func init() {
 			return httpURL("base_url", h.str("base_url"))
 		}})
 	define(&Resource{Name: "api_keys", Label: "API keys", One: "API key", Table: "api_keys", View: "api.edit", Edit: "api.edit", Empty: "Create a key to send orders, start calls or embed the dialer.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Starts with", "text").RO().L(), f("scopes", "Can", "tags").R().L().H("messages: read and send messages. contacts: read and write contacts. posts: plan posts. knowledge: fill and ask the knowledge base. data: read lists and reports. events: subscribe to events. orders: send orders. calls: start calls. dialer: sign agents in to the embedded dialer."), f("allowed_origins", "Allowed websites", "tags").D([]string{}).H("Sites that may embed the dialer, for example https://crm.example.com"), f("last_used_at", "Last used", "ts").RO().L(), f("revoked_at", "Revoked", "ts")},
+		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Starts with", "text").RO().L(), f("scopes", "Can", "tags").R().L().H("messages: read and send messages. contacts: read and write contacts. posts: plan posts. knowledge: fill and ask the knowledge base. data: read lists and reports. events: subscribe to events. articles: read and write articles of the blog. search: read the numbers of Google search. orders: send orders. calls: start calls. dialer: sign agents in to the embedded dialer."), f("allowed_origins", "Allowed websites", "tags").D([]string{}).H("Sites that may embed the dialer, for example https://crm.example.com"), f("last_used_at", "Last used", "ts").RO().L(), f("revoked_at", "Revoked", "ts")},
 		Before: func(h *hook) error {
 			if v, ok := h.Vals["scopes"].(string); ok {
 				var sc []string
@@ -768,6 +768,6 @@ var WebhookEvents = []string{"call.started", "call.answered", "call.ended", "cal
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}
 
-var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "outreach", "records", "articles"}
+var scopeNames = []string{"messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "outreach", "records", "articles", "search"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

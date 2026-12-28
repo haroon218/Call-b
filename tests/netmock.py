@@ -4,11 +4,11 @@ and for posts: LinkedIn pages, TikTok, YouTube, Google Business with its reviews
 It checks what it gets as their public documentation says: unknown fields, hashes, accounts, headers. No real account was used.
 GET /_state, POST /_reset, POST /_set {key: value}, POST /_next {at, status, times, body} breaks the next requests to an address that contains at."""
 import base64, datetime, http.server, json, re, threading, time, uuid
-import oldblog, pushbox
+import oldblog, pushbox, searchmock
 from urllib.parse import parse_qs, urlencode, urlparse
 lock = threading.RLock(); S = {}
 APPS = {"g": {"g-client": "g-secret", "g-own": "g-own-secret"}, "li": {"li-client": "li-secret", "li-pages": "li-pages-secret"}, "tt": {"tt-client": "tt-secret"}}
-def reset(): S.clear(); S.update({"log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
+def reset(): S.clear(); S.update({"search": searchmock.fresh(), "log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
     "creator": {"creator_username": "northwind", "creator_nickname": "Northwind Shop", "privacy_level_options": ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"], "comment_disabled": False, "duet_disabled": False, "stitch_disabled": True, "max_video_post_duration_sec": 300},
     "places": {"locations/701": ["Northwind Lahore", "Lahore"], "locations/702": ["Northwind Karachi", "Karachi"]}, "reviews": {}, "less": False, "norenew": False, "partner": False, "lives": 3600, "seq": 900})
 reset()
@@ -244,6 +244,7 @@ class H(http.server.BaseHTTPRequestHandler):
             with lock: c, b, more = pushbox.serve(method, p[6:], q, s.headers, raw)
             return s.out(c, b, more)
         if p.startswith("/old"): c, b, kind = oldblog.serve(p, q); return s.out(c, b, None, kind)
+        if p == "/robots.txt" or p.startswith(("/shopsite", "/goodsite", "/out-gone")): c, b, kind, more = searchmock.web(p, S["search"], s.headers.get("User-Agent")); return s.out(c, b, more, kind)
         if p == "/sy-push.js": return s.out(200, S["file"], None, "text/javascript") if S.get("file") else s.out(404, {})  # the website of a customer
         up = p.startswith(("/li-up/", "/yt-up/", "/tt-up/")); d = {"bytes": len(raw)} if up else {k: v[0] for k, v in parse_qs(raw.decode()).items()} if "form" in (s.headers.get("Content-Type") or "") else json.loads(raw or b"{}")
         with lock:
@@ -271,6 +272,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 if p in ("/gtoken", "/litoken", "/tttoken"): r = token({"/gtoken": "g", "/litoken": "li", "/tttoken": "tt"}[p], d)
                 elif up: r = upload(s.headers, p, raw)
                 elif p.startswith("/ttopen/"): r = content(s.headers, method, p[7:], q, d)
+                elif p.startswith("/gapi/webmasters/"): bearer(s.headers, "g", "https://www.googleapis.com/auth/webmasters"); r = searchmock.serve(method, p[5:], d, S["search"], lambda c, t: Stop(c, {"error": {"code": c, "message": t}}))
+                elif p.startswith("/gsc/v1/urlInspection/index:inspect"): bearer(s.headers, "g", "https://www.googleapis.com/auth/webmasters"); r = searchmock.inspect(d, S["search"], lambda c, t: Stop(c, {"error": {"code": c, "message": t}}))
+                elif p == "/indexnow/indexnow": S["search"]["told"].append(d); r = S["search"].get("tellcode", 202), None
                 elif p.startswith("/gapi/"): r = youtube(s.headers, method, p[5:], q, d)
                 elif p.startswith(("/gbacc/", "/gbinfo/", "/gbiz/")): r = business(s.headers, method, p.split("/")[1], "/" + p.split("/", 2)[2], q, d)
                 elif p == "/gdm/v1/events:ingest": r = ingest(s.headers, d)

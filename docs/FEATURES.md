@@ -426,6 +426,24 @@ Marketing, Notifications. Short messages on the phone or computer of people who 
 
 Events for other systems: `reward.joined`, `reward.earned`, `reward.level`, `reward.taken`, `reward.expiring`, `reward.changed`, `friend.joined`, `friend.ordered`. API: `/v1/points`.
 
+## Being found
+
+Marketing, group Being found. For companies with marketing or Meta. The numbers come from Google Search Console, which is free. Somebody signs in once with the Google account that sees the website there.
+
+| What | How it works |
+| --- | --- |
+| Google search | Clicks, times shown and average place for 7 days up to 12 months, against the time before; words and pages that win and lose; devices and countries. “Worth a look” counts what can be improved and leads to the list |
+| Search words | Close to the top (place 8 to 20), few clicks for their place, two of your pages for one word, new, watched. A word leads to its article, or starts a new one |
+| Pages at Google | Whether Google shows a page, what it says if not, and what to do about it. Articles are asked about first, because Google allows 2,000 questions a day for a website |
+| Answers of AI | How often Google’s AI showed your pages, visitors from assistants such as ChatGPT, and which programs read the blog |
+| Website check | Reads up to 1,000 pages of any website and finds 35 kinds of mistakes and remarks: dead links, slow pages, missing titles, hidden pages, wrong site maps and more. It obeys robots.txt, reads slowly and changes nothing. Every week or month by itself, with a notice about new mistakes |
+| Search setup | Sign-in, websites, site maps, telling Bing and others at once (IndexNow), tags of Google and Bing, who gets notices |
+| In the editor of an article | Whether it is in Google, its clicks, and the words people search that are not in the text yet |
+
+The numbers of the last two or three days still grow, so comparisons leave them out. Google keeps 16 months; they are fetched in steps, and stay here after that. The report, the report by email and the API (`GET /v1/search`, right `search`) use the same numbers.
+
+For the platform owner: the Google app (Marketing, Network apps) needs the Search Console API and the right `webmasters`. Google checks apps with this right before anybody may use them.
+
 ## CRM structure
 | Feature | State |
 |---|---|
@@ -620,7 +638,7 @@ Where the others are ahead:
 - Certificates such as SOC 2 and ISO 27001. This platform has none; big customers may ask for them.
 - Apps in the phone stores. Here the web app works on a phone, but there is no store app.
 - Very large installations. The load test (`tests/load.py`) sends 60 calls while 24 connections use the panel; 56 were up at the same moment, and the panel answered 540 requests a second without an error. Thousands of agents were not tested.
-- Page builders, blogs and search engine tools of a full marketing suite. Here there are landing pages, forms, campaigns and ads.
+- A builder for whole websites, and data about competitors in searches. Here there are landing pages, a blog, and the numbers of your own website from Google.
 - Programming inside the product (Salesforce Apex). Here a web request step or the API does that job in another system.
 
 ## Sources

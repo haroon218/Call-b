@@ -42,7 +42,7 @@ func (m *netMaker) client() string { return first(m.Client, "client_id") }
 
 var netMakers = map[string]*netMaker{
 	"google": {Name: "Google", Auth: "gauth", Token: "gtoken", Extra: url.Values{"access_type": {"offline"}, "prompt": {"consent"}},
-		Scopes: map[string]string{"sales": "openid email https://www.googleapis.com/auth/datamanager", "business": "openid email https://www.googleapis.com/auth/business.manage",
+		Scopes: map[string]string{"sales": "openid email https://www.googleapis.com/auth/datamanager", "search": "openid email https://www.googleapis.com/auth/webmasters", "business": "openid email https://www.googleapis.com/auth/business.manage",
 			"youtube": "openid email https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"}},
 	"linkedin": {Name: "LinkedIn", Auth: "liauth", Token: "litoken", Scopes: map[string]string{"sales": "r_ads rw_conversions"}},
 	// LinkedIn gives the right to post on pages only to an app that has no other product.
@@ -54,7 +54,7 @@ var netHosts = map[string]string{
 	"gauth": "https://accounts.google.com/o/oauth2/v2/auth", "gtoken": "https://oauth2.googleapis.com/token", "gdm": "https://datamanager.googleapis.com",
 	"liauth": "https://www.linkedin.com/oauth/v2/authorization", "litoken": "https://www.linkedin.com/oauth/v2/accessToken", "li": "https://api.linkedin.com",
 	"ttbiz": "https://business-api.tiktok.com", "ttopen": "https://open.tiktokapis.com", "ttauth": "https://www.tiktok.com/v2/auth/authorize/", "tttoken": "https://open.tiktokapis.com/v2/oauth/token/",
-	"gapi": "https://www.googleapis.com", "gbacc": "https://mybusinessaccountmanagement.googleapis.com", "gbinfo": "https://mybusinessbusinessinformation.googleapis.com", "gbiz": "https://mybusiness.googleapis.com",
+	"gapi": "https://www.googleapis.com", "gsc": "https://searchconsole.googleapis.com", "indexnow": "https://api.indexnow.org", "gbacc": "https://mybusinessaccountmanagement.googleapis.com", "gbinfo": "https://mybusinessbusinessinformation.googleapis.com", "gbiz": "https://mybusiness.googleapis.com",
 }
 
 func (s *Server) netAt(name string) string {
@@ -306,6 +306,10 @@ func (s *Server) signFinish(r *http.Request, id *Ident) (any, error) {
 			_, err := tx.Exec(ctx, "DELETE FROM net_logins l WHERE provider=$1 AND goal=$2 AND id<>$3 AND NOT EXISTS (SELECT 1 FROM net_channels n WHERE n.login_id=l.id)", provider, goal, login)
 			return err
 		}
+		if goal == "search" { // one sign-in for the numbers of Google; the new one takes the place of the old
+			_, err := tx.Exec(ctx, "DELETE FROM net_logins WHERE provider=$1 AND goal=$2 AND id<>$3", provider, goal, login)
+			return err
+		}
 		if goal != "sales" || ref == nil {
 			return nil
 		}
@@ -321,6 +325,17 @@ func (s *Server) signFinish(r *http.Request, id *Ident) (any, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if goal == "search" {
+		if _, err = s.seoSetupOf(ctx, id.Company); err == nil {
+			s.DB.Sys.Exec(ctx, "UPDATE seo_setup SET warn_ids=ARRAY[$2::bigint] WHERE company_id=$1 AND warn_ids='{}'", id.Company, id.User)
+		}
+		n, err := s.seoList(ctx, id.Company, login)
+		if err != nil {
+			return nil, netSay(err)
+		}
+		chans = make([]found, n)
+		wake(s.seoWake)
 	}
 	s.audit(r, id, "signed in", "net_logins", login, M{"network": m.Name, "as": name})
 	s.changed("networks", id.Company)
@@ -436,6 +451,7 @@ func (s *Server) netLost(ctx context.Context, login, co int64, user *int64, prov
 	}
 	s.changed("networks", co)
 	s.changed("net_channels", co)
+	s.changed("seo", co)
 	if user != nil {
 		s.tellPeople(ctx, co, []int64{*user}, "plan", "The sign-in at "+netMakers[provider].Name+" has ended. Sign in again", "Sign in again", netPath(goal))
 	}
@@ -461,6 +477,9 @@ func (s *Server) signTick(ctx context.Context) {
 func netPath(goal string) string {
 	if goal == "sales" {
 		return "/ad-results"
+	}
+	if goal == "search" {
+		return "/search-setup"
 	}
 	return "/channels"
 }

@@ -21,12 +21,16 @@ Email, SMS and robo call campaigns with a test of two texts, reminders, campaign
 | 81 | Other networks | Ayrshare, Buffer | Google and TikTok leads and sales sent back, posts for LinkedIn, TikTok, YouTube and Google |
 | 82 | Web push, events, tests of pages | WebEngage | Messages in the browser, events with places and tickets, two versions of a landing page |
 | 83 | Final check | | All of it from super admin to customer, marketing alone, docs |
+| 84 | Blog | HubSpot Content Hub | Articles with a check while writing, topics, authors, planning, approval, own address, feed, import from WordPress |
+| 85 | Being found | HubSpot, Search Console | Words, places and pages from Google Search Console, answers of Google’s AI, which pages Google leaves out, a check of any website, telling Bing at once |
 
 ## What it does not do
 
 | Not included | What that means |
 | --- | --- |
-| Blog, SEO tools and Search Console | Landing pages exist, a blog with articles does not. How the site ranks in Google, or how AI assistants name the brand, is not measured |
+| Ranks of competitors, search volume, links from other websites | Search Console only knows your own website. Tools such as Ahrefs and Semrush sell the rest |
+| What ChatGPT, Gemini or Perplexity answer | We count the visits that come from them and how often their programs read the blog, and how often Google’s own AI showed your pages. We do not ask the assistants questions |
+| Pages of a website | The blog and landing pages are here. The website itself, with a menu and any page, is built elsewhere |
 | RCS messages | WhatsApp, SMS, email, browser notifications and robo calls are there. RCS needs an approved sender per country |
 | Notifications inside a mobile app | Browser notifications work. An app of the customer would need its own SDK |
 | Account-based marketing | Companies and their people exist in the CRM, campaigns aim at people |
@@ -44,3 +48,5 @@ Before the first real use the networks want their own approval of the app: Linke
 **Notifications (82).** [asking first](https://www.plotline.so/blog/web-push-notification-best-practices) · [SendPulse](https://sendpulse.com/blog/push-notification-best-practices) · [MoEngage](https://www.moengage.com/learn/push-notification-best-practices/) · [OneSignal](https://onesignal.com/blog/onesignal-guide-push-notification-best-practices-2026) · [sealing, RFC 8291](https://www.rfc-editor.org/info/rfc8291) · [signing, RFC 8292](https://www.rfc-editor.org/rfc/rfc8292) · [iPhones, WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/) · [Apple](https://developer.apple.com/documentation/usernotifications/sending-web-push-notifications-in-web-apps-and-browsers)
 
 **Events (82).** [codes at the door, walk-ins](https://www.eventcreate.com/features/attendees-management) · [follow-up after an event](https://www.goldcast.io/use-case/field-events) · [what registration needs](https://learn.g2.com/event-registration-and-ticketing-software) · [Eventbrite guide](https://www.eventbrite.com/blog/event-registration-software/)
+
+**Being found (84 and 85).** Google Search Console: [numbers](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) · [limits](https://developers.google.com/webmaster-tools/limits) · [signing in](https://developers.google.com/webmaster-tools/v1/how-tos/authorizing) · [one page](https://developers.google.com/search/blog/2022/01/url-inspection-api) · [websites](https://developers.google.com/webmaster-tools/v1/sites) · [site maps](https://developers.google.com/webmaster-tools/v1/sitemaps/submit) · [IndexNow](https://www.indexnow.org/documentation) · [IndexNow at Yandex](https://yandex.com/support/webmaster/indexnow/reference.html) · [HubSpot plans](https://hubspot.com/plans)

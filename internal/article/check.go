@@ -27,7 +27,19 @@ type Page struct {
 	F                                              *Facts
 }
 
-func has(text, word string) bool { return strings.Contains(flat(text), flat(word)) }
+// Has says whether every word of a search stands somewhere in a text.
+func Has(text, search string) bool {
+	t := whole(text)
+	for _, w := range strings.Fields(whole(search)) {
+		if !strings.Contains(t, " "+w) {
+			return false
+		}
+	}
+	return true
+}
+
+// has is Has for texts that may be empty. The words do not need to stand side by side: Google does not ask for that either.
+func has(text, word string) bool { return text != "" && Has(text, word) }
 
 // flat compares words without looking at signs, marks and capital letters.
 func flat(s string) string {

@@ -12,7 +12,7 @@
 <title>{{.Head}}</title>
 {{with .About}}<meta name="description" content="{{.}}">{{end}}
 <meta name="robots" content="{{if .Index}}index,follow,max-image-preview:large,max-snippet:-1{{else}}noindex,follow{{end}}">
-{{if ne .Kind "gone"}}<link rel="canonical" href="{{if .Canonical}}{{.Canonical}}{{else}}{{.Self}}{{end}}">{{end}}{{if .Newer}}<link rel="prev" href="{{.Newer}}">{{end}}{{if .Older}}<link rel="next" href="{{.Older}}">{{end}}
+{{with .GoogleCode}}<meta name="google-site-verification" content="{{.}}">{{end}}{{with .BingCode}}<meta name="msvalidate.01" content="{{.}}">{{end}}{{if ne .Kind "gone"}}<link rel="canonical" href="{{if .Canonical}}{{.Canonical}}{{else}}{{.Self}}{{end}}">{{end}}{{if .Newer}}<link rel="prev" href="{{.Newer}}">{{end}}{{if .Older}}<link rel="next" href="{{.Older}}">{{end}}
 {{if .Others}}<link rel="alternate" hreflang="{{.Lang}}" href="{{.Self}}">{{range .Others}}<link rel="alternate" hreflang="{{.Lang}}" href="{{.URL}}">{{end}}{{end}}<link rel="alternate" type="application/rss+xml" title="{{.Title}}" href="{{.Feed}}">
 <meta property="og:site_name" content="{{.Company}}"><meta property="og:type" content="{{if eq .Kind "article"}}article{{else}}website{{end}}"><meta property="og:title" content="{{.Name}}">{{with .About}}<meta property="og:description" content="{{.}}">{{end}}{{with .Self}}<meta property="og:url" content="{{.}}">{{end}}{{with .Share}}<meta property="og:image" content="{{.}}">{{end}}<meta name="twitter:card" content="{{if .Share}}summary_large_image{{else}}summary{{end}}">
 {{if eq .Kind "article"}}<meta property="article:published_time" content="{{.ISO}}">{{with .FreshISO}}<meta property="article:modified_time" content="{{.}}">{{end}}{{end}}

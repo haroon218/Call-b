@@ -135,13 +135,14 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 
 Round 10: being found
 - [x] 84 Blog: an editor with pictures, tables, questions, products, forms and films; a check while writing; planning, approval, earlier versions, changes that wait; topics, authors, 12 languages; own address, feed, site map, data for search engines; forms and visits; emails about new articles; import from WordPress and feeds; AI; API; report
-- [ ] 85 Searches: Google Search Console, words, pages, a check of the website
+- [x] 85 Being found: Google Search Console with words, places, pages and answers of Google’s AI; which pages Google leaves out and why; site maps; Bing and others told at once; a check of any website; a card in the editor; notices, report, API
 - [ ] 86 Final check of round 10
 
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
+- Google Search Console and IndexNow ran only against stand-ins that follow the public documentation. Google has to approve the app for the right `webmasters` before customers can sign in.
 - SMS services (Twilio, Vonage, Plivo, Telnyx, MessageBird): the requests follow their public documentation, but no real account was used. The page SMS services has a test for each.
 - Couriers: no real courier was asked. The form for the request was tried with a stand-in for JSON over GET and POST.
 - WhatsApp calls were not tried with Meta itself. That needs a public domain, port 5061 and a number that Meta allows to take calls.
