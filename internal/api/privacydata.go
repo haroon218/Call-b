@@ -31,7 +31,7 @@ func by(where string) string {
 
 const (
 	callsOf   = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (t.direction='inbound' AND t.from_number=ANY(:ph) OR t.direction='outbound' AND t.to_number=ANY(:ph)))"
-	chatsOf   = "c.company_id=:co AND (c.contact_id=ANY(:ids) OR c.contact_id IS NULL AND (c.peer_id=ANY(:ph)))"
+	chatsOf   = "c.company_id=:co AND (c.contact_id=ANY(:ids) OR c.contact_id IS NULL AND (c.peer_id=ANY(:ph) OR EXISTS (SELECT 1 FROM web_people w WHERE w.conversation_id=c.id AND (lower(w.email)=ANY(:em) OR w.phone=ANY(:ph)))))"
 	ticketsOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND lower(t.email)=ANY(:em))"
 	stranger  = "'Deleted person'"
 )
@@ -62,7 +62,7 @@ var dataParts = []dataPart{
 	{Key: "callbacks", Label: "Callbacks they asked for", Group: "Calls", From: "callbacks t WHERE " + by("t.phone=ANY(:ph)"), Cols: "t.phone,t.status,t.note,t.due_at,t.created_at", Order: "t.id", How: "gone", Tables: "callbacks", Erase: []string{"DELETE FROM callbacks t WHERE " + by("t.phone=ANY(:ph)")}},
 	{Key: "phonebook", Label: "Company phone book", Group: "Calls", From: "phonebook t WHERE t.company_id=:co AND t.phone=ANY(:ph)", Cols: "t.name,t.phone,t.note", Order: "t.id", How: "gone", Erase: []string{"DELETE FROM phonebook t WHERE t.company_id=:co AND t.phone=ANY(:ph)"}},
 
-	{Key: "chats", Label: "Chat messages and comments", Group: "Messages", From: "messages t JOIN conversations c ON c.id=t.conversation_id WHERE " + chatsOf, Cols: "t.created_at,c.kind AS place,(SELECT a.channel FROM meta_accounts a WHERE a.id=c.account_id) AS channel,CASE t.direction WHEN 'in' THEN 'You' ELSE 'We' END AS who,t.body AS text,nullif(t.heard,'') AS voice_message_as_text,CASE WHEN t.media->>'file'<>'' THEN 'files/chat-'||t.id||'-'||coalesce(t.media->>'name','file') END AS file", Order: "t.id", How: "gone", Tables: "conversations chat_form_answers",
+	{Key: "chats", Label: "Chat messages and comments", Group: "Messages", From: "messages t JOIN conversations c ON c.id=t.conversation_id WHERE " + chatsOf, Cols: "t.created_at,c.kind AS place,(SELECT a.channel FROM meta_accounts a WHERE a.id=c.account_id) AS channel,CASE t.direction WHEN 'in' THEN 'You' ELSE 'We' END AS who,t.body AS text,nullif(t.heard,'') AS voice_message_as_text,CASE WHEN t.media->>'file'<>'' THEN 'files/chat-'||t.id||'-'||coalesce(t.media->>'name','file') END AS file", Order: "t.id", How: "gone", Tables: "conversations web_people chat_form_answers",
 		Erase: []string{"DELETE FROM ai_questions l USING conversations c WHERE l.conversation_id=c.id AND " + chatsOf, "DELETE FROM chat_form_answers l USING conversations c WHERE l.conversation_id=c.id AND " + chatsOf, "DELETE FROM chat_form_answers t WHERE " + theirs,
 			"DELETE FROM conversations c WHERE " + chatsOf, "DELETE FROM wa_permissions t WHERE t.company_id=:co AND t.peer=ANY(:ph)"}},
 	{Key: "emails", Label: "Emails", Group: "Messages", From: "emails t WHERE t.user_id IS NULL AND " + by("lower(t.to_email)=ANY(:em)"), Cols: "t.created_at,t.to_email AS to,t.subject,t.body AS text,t.status", Order: "t.id", How: "gone", Tables: "emails", Erase: []string{"DELETE FROM emails t WHERE t.user_id IS NULL AND " + by("lower(t.to_email)=ANY(:em)")}},

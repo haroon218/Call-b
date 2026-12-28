@@ -36,7 +36,7 @@ var alertWhats = []alertWhat{
 	{"wrapup", "Work after a call is longer than", "minutes", "calls|dialer", false, 1, 1440, 10, ""},
 	{"call", "A call is longer than", "minutes", "calls|dialer", false, 1, 1440, 45, ""},
 	{"busy", "More calls than usual", "% of a usual half hour", "calls", true, 101, 5000, 200, "The calls of the last 30 minutes, compared to the forecast."},
-	{"chats", "A chat waits for an answer longer than", "minutes", "meta", false, 1, 10080, 60, ""},
+	{"chats", "A chat waits for an answer longer than", "minutes", chatMod, false, 1, 10080, 60, ""},
 	{"phone", "The phone system has a problem", "", "telephony|calls|dialer", false, 0, 0, 0, "A line that does not work, a carrier that refuses the sign-in, and everything else that is red on the page Phone health."},
 }
 

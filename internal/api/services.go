@@ -795,7 +795,7 @@ func (s *Server) known(ctx context.Context, a *metaAccount, c *conv, svc *servic
 		var taken bool // a number that someone only types never opens the data of an existing customer
 		s.DB.Sys.QueryRow(ctx, "SELECT true FROM contacts WHERE company_id=$1 AND ($2<>'' AND phone_norm=$2 OR $3<>'' AND lower(email)=lower($3)) LIMIT 1", a.Company, d.Data["phone"], d.Data["email"]).Scan(&taken)
 		if !taken {
-			if id, _, err := s.lead(ctx, a.Company, a.Channel, leadIn{Name: first(d.Data["name"], c.name), Phone: d.Data["phone"], Email: d.Data["email"], City: d.Data["city"], Address: d.Data["address"]}); err == nil {
+			if id, _, err := s.lead(ctx, a.Company, leadSource(a.Channel), leadIn{Name: first(d.Data["name"], c.name), Phone: d.Data["phone"], Email: d.Data["email"], City: d.Data["city"], Address: d.Data["address"]}); err == nil {
 				c.contact = &id
 				s.DB.Sys.Exec(ctx, "UPDATE conversations SET contact_id=$2 WHERE id=$1", c.id, id)
 				s.DB.Sys.Exec(ctx, "UPDATE chat_orders SET contact_id=$2 WHERE conversation_id=$1 AND contact_id IS NULL", c.id, id)
@@ -1399,8 +1399,8 @@ func (s *Server) serviceRoutes() {
 			return e
 		})
 		known := M{"name": c.name}
-		if a.Channel == "whatsapp" && !waUser.MatchString(c.peer) {
-			known["phone"] = c.peer
+		if p := waPhone(a, c); p != "" {
+			known["phone"] = p
 		}
 		for k, v := range s.lastAnswers(ctx, id.Company, c) {
 			known[k] = v

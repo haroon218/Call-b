@@ -466,7 +466,7 @@ var readyBoards = []readyBoard{
 	{"sales", "Sales", "Money won, the pipeline and new contacts.", "crm", "won_total:2,open_deals:2,won_month:4,win_rate:4,new_contacts:4"},
 	{"support", "Support", "New tickets, speed and ratings.", "crm", "in_time:2,ticket_kinds:2,tickets_week:4,ticket_people:4"},
 	{"orders", "Order confirmation", "Decisions, shops and returns.", "robocall", "confirmed_value:2,returns_city:2,order_state:4,order_shops:4"},
-	{"messages", "Messages", "Volume, who answers, and what is sold in chats.", "meta", "written_by:2,chat_sales:2,messages_day:4,chats_agent:4"},
+	{"messages", "Messages", "Volume, who answers, and what is sold in chats.", chatMod, "written_by:2,chat_sales:2,messages_day:4,chats_agent:4"},
 	{"ads", "Ads", "What the ads cost and bring.", "meta", "ad_days:4,ad_costs:4"},
 }
 

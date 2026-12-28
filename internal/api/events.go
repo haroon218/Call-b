@@ -113,6 +113,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Minute, nil, s.trunkTick)
 	go s.loop(ctx, time.Minute, nil, s.confirmTick)
 	go s.loop(ctx, 20*time.Second, nil, s.cartTick)
+	go s.loop(ctx, 15*time.Second, nil, s.webTick)
 	go s.loop(ctx, time.Minute, nil, s.lookTick)
 	go s.loop(ctx, 15*time.Second, nil, s.itemTick)
 	go s.loop(ctx, time.Minute, nil, s.couponTick)

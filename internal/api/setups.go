@@ -64,7 +64,7 @@ func (s *Server) setupRoutes() {
 	h("GET /api/ai/setups", "ai.edit", func(r *http.Request, id *Ident) (any, error) {
 		out := []M{}
 		for _, x := range setups {
-			if x.Kind == "" && x.Needs == "" || id.moduleOn("meta") {
+			if x.Kind == "" && x.Needs == "" || id.moduleOn(talkMod) {
 				out = append(out, M{"key": x.Key, "name": x.Name, "about": x.About, "icon": x.Icon, "kind": x.Kind, "needs": x.Needs})
 			}
 		}
@@ -97,7 +97,7 @@ func (s *Server) setupMake(r *http.Request, id *Ident) (any, error) {
 	if in.Name = strings.TrimSpace(in.Name); in.Name == "" {
 		return nil, badField("name", "Give the agent a name. Customers see it.")
 	}
-	if (x.Kind != "" || x.Needs != "") && (!id.moduleOn("meta") || !id.Can("meta.edit")) {
+	if (x.Kind != "" || x.Needs != "") && (!id.moduleOn(talkMod) || !id.Can("meta.edit")) {
 		return nil, forbidden()
 	}
 	if in.Accounts == nil {
@@ -231,7 +231,7 @@ func (s *Server) agentCheck(r *http.Request, id *Ident) (any, error) {
 		(SELECT count(*) FROM kb_sources k WHERE k.company_id=a.company_id AND k.enabled AND k.status='ready' AND (a.folders='{}' OR k.folder=ANY(a.folders))) FROM ai_agents a WHERE a.id=$1`, n).Scan(&on, &accounts, &know); err != nil {
 		return nil, err
 	}
-	if id.moduleOn("meta") {
+	if id.moduleOn(talkMod) {
 		add(accounts > 0, "Answers on "+count(accounts, "account"), "No WhatsApp, Messenger or Instagram account is connected", "/accounts")
 	}
 	add(know > 0, "Knows "+count(know, "article"), "The knowledge base has nothing for this agent", "/ai/knowledge")

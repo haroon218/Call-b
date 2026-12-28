@@ -52,7 +52,7 @@ var pointActs = []pointAct{
 	{"wa_read", "Reads a broadcast", "", "Messages", "meta", "SELECT x.contact_id,x.read_at AS at " + byOffer + "x.read_at IS NOT NULL"},
 	{"wa_click", "Opens the link of a broadcast", "", "Messages", "meta", "SELECT x.contact_id,x.clicked_at AS at " + byOffer + "x.clicked_at IS NOT NULL"},
 	{"wa_reply", "Answers a broadcast", "", "Messages", "meta", "SELECT x.contact_id,x.replied_at AS at " + byOffer + "x.replied_at IS NOT NULL"},
-	{"message", "Writes to us, once a day", "", "Messages", "meta", "SELECT v.contact_id,max(m.created_at) AS at FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE m.company_id=$co AND m.direction='in' AND v.contact_id IS NOT NULL GROUP BY v.contact_id,m.created_at::date"},
+	{"message", "Writes to us, once a day", "", "Messages", chatMod, "SELECT v.contact_id,max(m.created_at) AS at FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE m.company_id=$co AND m.direction='in' AND v.contact_id IS NOT NULL GROUP BY v.contact_id,m.created_at::date"},
 	{"ad_lead", "Leaves the details in an ad", "", "Messages", "meta", "SELECT contact_id,filled_at AS at FROM ad_leads WHERE company_id=$co AND contact_id IS NOT NULL"},
 	{"call", "Talks to us for 30 seconds or more", "", "Calls and meetings", "calls|telephony|dialer", "SELECT contact_id,started_at AS at FROM calls WHERE company_id=$co AND contact_id IS NOT NULL AND talk_seconds>=30"},
 	{"called", "Calls us", "", "Calls and meetings", "calls|telephony|dialer", "SELECT contact_id,started_at AS at FROM calls WHERE company_id=$co AND contact_id IS NOT NULL AND direction='inbound'"},

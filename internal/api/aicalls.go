@@ -14,7 +14,7 @@ import (
 const phoneMod = "ai+calls|ai+telephony|ai+flows|ai+dialer|ai+robocall"
 
 // sellMod: products, orders and bookings, in the chats of Meta or on the phone.
-const sellMod = "meta|" + phoneMod
+const sellMod = talkMod + "|" + phoneMod
 
 func aiCallResources() {
 	base := resources["ai_agents"]

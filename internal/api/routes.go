@@ -121,6 +121,7 @@ func (s *Server) routes() {
 	s.consentRoutes()
 	s.privacyRoutes()
 	s.siteRoutes()
+	s.webRoutes()
 	s.brandRoutes()
 	s.billRoutes()
 	s.signupRoutes()

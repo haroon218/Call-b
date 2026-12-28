@@ -7,7 +7,7 @@ import (
 )
 
 func metaResources() {
-	define(&Resource{Name: "meta_accounts", Module: "meta", Label: "Meta accounts", One: "account", Table: "meta_accounts", View: "inbox.view", Edit: "meta.edit", Order: "t.channel,t.name", Empty: "Connect a WhatsApp number, Facebook page, Instagram account or ad account.",
+	define(&Resource{Name: "meta_accounts", Module: "meta", Label: "Meta accounts", One: "account", Table: "meta_accounts", Where: "t.channel IN ('whatsapp','facebook','instagram','ads')", View: "inbox.view", Edit: "meta.edit", Order: "t.channel,t.name", Empty: "Connect a WhatsApp number, Facebook page, Instagram account or ad account.",
 		Extra: "t.public_id, t.last_event_at, CASE WHEN current_setting('app.show_verify',true)='1' THEN t.verify_token END AS verify_token",
 		Fields: []Field{f("channel", "Channel", "enum").E("whatsapp", "facebook", "instagram", "ads").R().O().L(), f("name", "Name", "text").R().L(),
 			f("external_id", "Account ID", "text").R().L().H("WhatsApp: phone number ID. Facebook: page ID. Instagram: professional account ID. Ads: ad account ID without act_."), f("waba_id", "WhatsApp Business account ID", "text").When("channel=whatsapp"),

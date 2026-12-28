@@ -18,7 +18,12 @@ import (
 
 // New contacts without an owner wait in lead_waiting. A rule of the company gives each of them to a person, and watches that somebody gets in touch in time.
 
-var leadSources = []string{"call", "whatsapp", "messenger", "instagram", "leadads", "order", "email", "api", "manual", "import"}
+var leadSources = []string{"call", "whatsapp", "messenger", "instagram", "webchat", "sms", "leadads", "order", "email", "api", "manual", "import"}
+
+// leadSource is where a contact comes from, by the channel of the chat.
+func leadSource(channel string) string {
+	return first(map[string]string{"facebook": "messenger", "web": "webchat"}[channel], channel)
+}
 
 type leadPerson struct {
 	User   int64 `json:"user_id"`

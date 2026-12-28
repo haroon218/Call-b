@@ -144,6 +144,23 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Alone | A plan with only messages, AI and CRM; no page about calls is shown | ✅ |
 | Social | Mentions and tags on Instagram, reviews on Facebook | built (page Reviews and mentions) |
 
+### Website chat and SMS in the Inbox
+
+| Part | What it does |
+|---|---|
+| The window | One line on any website. Own title, words, colour, side, dark look, five languages (English, Urdu, Arabic, Spanish, French, also from right to left). It lives in its own box, works with a strict content policy, with the keyboard, a screen reader and a phone. A live preview shows every change before it is saved |
+| Without a website | The same chat as a page of its own, with a link and a QR code |
+| Who answers | The team in the Inbox, with the assignment, labels, saved replies, notes and buttons of every other channel; automatic answers; or an AI agent with its own tasks, products and orders |
+| Live | Both sides see that somebody writes and what was read. The agent sees the page of the visitor, the pages before, where they came from, device, language and local time |
+| Who writes | Asked before the first message, only when nobody is there, or never. A name, address or number that was typed is only a hint for the team: the AI says nothing about orders on it. Your server can sign who is there (HMAC-SHA256), then it is proved and the talk follows the customer to other devices |
+| Left the page | An answer that was not read goes out by email, with a private link back into the talk |
+| Invitations | A word at the right moment: on some pages, after seconds or a part of the page, for new or returning people, on phones or computers, only while somebody is there. Shown, opened and answered are counted |
+| Hours | Outside the hours it takes messages or hides. An AI agent that answers by itself is always there |
+| Report | Chats, chats without an answer, time to the first answer, AI and people, ratings, orders, pages where chats begin, hours, devices, team and invitations |
+| SMS | Answers to texts come to the Inbox too, from any connected SMS service. Buttons become numbers, the parts of a text are counted while writing, stop words are respected. One switch turns it off |
+
+It is a module of its own: a company can have only the website chat. Tests: `tests/webchat.py`, and in call-f `tests/webchat.cjs` with a small shop in a real browser.
+
 ## Email, SMS and robo calls
 A module of its own, called `outreach`. It works without the CRM, without Meta and without the call centre; robo calls then use its own lines.
 

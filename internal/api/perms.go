@@ -42,6 +42,9 @@ var brings = map[string][]string{"calls": {"telephony", "flows"}, "telephony": {
 // speechMod: calls are written down by the AI, for companies that keep a call history.
 const speechMod = "ai+reports"
 
+// parcelMod: who sells sends parcels.
+const parcelMod = talkMod + "|crm|robocall"
+
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
 		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
@@ -61,6 +64,7 @@ var Catalog = []Module{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"},
 		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"},
 		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
+	{webMod, "Website chat", "A chat window for your website, answered in the Inbox by your team or the AI.", []Perm{{Key: "webchat.edit", Label: "Set up website chats and invitations"}}},
 	{"outreach", "Email, SMS and robo calls", "Campaigns, reminders and landing pages, with its own lines.", []Perm{{Key: "outreach.view", Label: "See campaigns by email, SMS and robo call"}, {Key: "outreach.edit", Label: "Send campaigns, set up SMS services and landing pages"}, {Key: "marketing.approve", Label: "Approve campaigns, broadcasts and posts"}, {Key: "rewards.give", Label: "Give points and gifts to customers"}, {Key: "events.door", Label: "Check people in at events"}}},
 	{"ai", "AI assistant", "Answers customers from your knowledge base: in Meta channels, on the phone and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}, {Key: "aicalls.view", Label: "See and read the calls of the AI"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
@@ -72,13 +76,13 @@ var Catalog = []Module{
 var shared = map[string]string{
 	"marketing.approve": mktMod, "rewards.give": mktMod, "events.door": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
-	"aicalls.view": phoneMod, "inbox.view": "meta|" + phoneMod, "inbox.reply": "meta|" + phoneMod, "meta.edit": "meta|" + phoneMod, // an AI on the phone sells with the same services and shops
+	"aicalls.view": phoneMod, "inbox.view": chatMod + "|" + phoneMod, "inbox.reply": chatMod + "|" + phoneMod, "meta.edit": chatMod + "|" + phoneMod, // an AI on the phone sells with the same services and shops
 	"payments.view": payMod, "payments.check": payMod, "payments.edit": payMod,
-	"parcels.view": "meta|crm|robocall", "parcels.edit": "meta|crm|robocall",
+	"parcels.view": parcelMod, "parcels.edit": parcelMod,
 	"telephony.view": "telephony|dialer|robocall|flows|outreach", "telephony.edit": "telephony|dialer|robocall|flows|outreach",
 	"calls.view": "reports|calls|dialer|robocall|outreach", "recordings.listen": "reports|calls|dialer|robocall|outreach", "recordings.delete": "reports|calls|dialer|robocall|outreach",
-	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai",
-	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai",
+	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai",
+	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai",
 }
 
 // Menu is the sidebar: one entry for every page, by group and part. A page is there once. Each group ends with its own reports.
@@ -90,7 +94,7 @@ var Menu = []MenuItem{
 	{"calendar", "Calendar", "calendar", "/calendar", "Work", "", "crm", "contacts.view"},
 	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", "", Core, ""},
 	{"boards", "Leaderboards", "star", "/leaderboards", "Work", "", Core, ""},
-	{"alerts", "Alerts", "bell", "/alerts", "Work", "", "calls|dialer|meta", "floor.view|meta.edit"},
+	{"alerts", "Alerts", "bell", "/alerts", "Work", "", "calls|dialer|" + chatMod, "floor.view|meta.edit"},
 
 	{"floor", "Live floor", "activity", "/floor", "Call centre", "Live", "calls|dialer", "floor.view"},
 	{"switchboard", "Switchboard", "swap", "/switchboard", "Call centre", "Live", "calls", "floor.view"},
@@ -162,15 +166,15 @@ var Menu = []MenuItem{
 	{"order-settings", "Order settings", "gear", "/order-settings", "Orders", "Setup", "robocall", "orders.edit"},
 	{"payments", "Payments", "card", "/payments", "Orders", "Payments", payMod, "payments.view"},
 	{"pay-methods", "Ways to pay", "gear", "/ways-to-pay", "Orders", "Payments", payMod, "payments.edit"},
-	{"parcels", "Parcels", "truck", "/parcels", "Orders", "Parcels", "meta|crm|robocall", "parcels.view"},
-	{"couriers", "Couriers", "gear", "/couriers", "Orders", "Parcels", "meta|crm|robocall", "parcels.edit"},
+	{"parcels", "Parcels", "truck", "/parcels", "Orders", "Parcels", parcelMod, "parcels.view"},
+	{"couriers", "Couriers", "gear", "/couriers", "Orders", "Parcels", parcelMod, "parcels.edit"},
 	{"parcel-texts", "Parcel messages", "chat", "/parcel-messages", "Orders", "Parcels", "meta", "parcels.edit"},
 	{"r-orders", "Order report", "chart", "/reports/orders", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-risk", "Returns report", "chart", "/reports/risk", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-offers", "Offer report", "chart", "/reports/offers", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-clients", "Client report", "chart", "/reports/customers", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-payments", "Payment report", "chart", "/reports/payments", "Orders", "Reports", payMod, "reports.view"},
-	{"r-parcels", "Parcel report", "chart", "/reports/parcels", "Orders", "Reports", "meta|crm|robocall", "reports.view"},
+	{"r-parcels", "Parcel report", "chart", "/reports/parcels", "Orders", "Reports", parcelMod, "reports.view"},
 
 	{"contacts", "Contacts", "users", "/contacts", "Sales", "", "crm|outreach", "contacts.view"},
 	{"orgs", "Companies", "building", "/companies", "Sales", "", "crm", "contacts.view"},
@@ -199,12 +203,14 @@ var Menu = []MenuItem{
 	{"ticket-setup", "Ticket settings", "gear", "/ticket-settings", "Support", "Setup", "crm", "settings.edit"},
 	{"r-tickets", "Ticket report", "chart", "/reports/tickets", "Support", "Reports", "crm", "reports.view"},
 
-	{"inbox", "Inbox", "inbox", "/inbox", "Messages", "", "meta", "inbox.view"},
-	{"rules", "Automatic answers", "bolt", "/automatic-answers", "Messages", "", "meta", "meta.edit"},
-	{"saved", "Saved replies", "book", "/saved-replies", "Messages", "", "meta", "inbox.reply"},
-	{"labels", "Labels", "tag", "/labels", "Messages", "", "meta", "meta.edit"},
-	{"chat-setup", "Chat setup", "gear", "/chat-setup", "Messages", "", "meta", "meta.edit"},
+	{"inbox", "Inbox", "inbox", "/inbox", "Messages", "", chatMod, "inbox.view"},
+	{"rules", "Automatic answers", "bolt", "/automatic-answers", "Messages", "", chatMod, "meta.edit"},
+	{"saved", "Saved replies", "book", "/saved-replies", "Messages", "", chatMod, "inbox.reply"},
+	{"labels", "Labels", "tag", "/labels", "Messages", "", chatMod, "meta.edit"},
+	{"chat-setup", "Chat setup", "gear", "/chat-setup", "Messages", "", chatMod, "meta.edit"},
 	{"accounts", "Connected accounts", "plug", "/accounts", "Messages", "", "meta", "meta.edit"},
+	{"web-chats", "Website chats", "globe", "/website-chats", "Messages", "Website", webMod, "webchat.edit"},
+	{"web-invites", "Chat invitations", "chat", "/chat-invitations", "Messages", "Website", webMod, "webchat.edit"},
 	{"wa-numbers", "WhatsApp numbers", "phone", "/whatsapp-numbers", "Messages", "WhatsApp", "meta", "meta.edit"},
 	{"chat-links", "Chat links", "globe", "/chat-links", "Messages", "WhatsApp", "meta", "meta.edit"},
 	{"chat-forms", "Customer forms", "form", "/customer-forms", "Messages", "WhatsApp", "meta", "meta.edit"},
@@ -212,7 +218,8 @@ var Menu = []MenuItem{
 	{"chat-products", "Meta catalogue", "tag", "/chat-products", "Messages", "WhatsApp", "meta", "inbox.view"},
 	{"wa-calls", "Call numbers", "phone", "/whatsapp-calls", "Messages", "WhatsApp calls", "meta+calls", "meta.edit"},
 	{"call-permissions", "Call permissions", "shield", "/call-permissions", "Messages", "WhatsApp calls", "meta+calls", "inbox.view"},
-	{"r-messages", "Message report", "chart", "/reports/messages", "Messages", "Reports", "meta", "reports.view"},
+	{"r-messages", "Message report", "chart", "/reports/messages", "Messages", "Reports", chatMod, "reports.view"},
+	{"r-webchat", "Website chat report", "chart", "/reports/website-chat", "Messages", "Reports", webMod, "reports.view"},
 	{"r-whatsapp", "WhatsApp report", "chart", "/reports/whatsapp", "Messages", "Reports", "meta", "reports.view"},
 	{"r-wa-calls", "WhatsApp call report", "chart", "/reports/whatsapp-calls", "Messages", "Reports", "meta+calls", "reports.view"},
 
@@ -343,9 +350,9 @@ var Menu = []MenuItem{
 	{"board-setup", "Leaderboard setup", "star", "/leaderboard-setup", "Team", "Planning", Core, "settings.edit"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "Reports", "calls|dialer", "reports.view"},
 
-	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.view"},
-	{"own-reports", "Own reports", "chart", "/own-reports", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.view"},
-	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|outreach|ai", "reports.mail"},
+	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.view"},
+	{"own-reports", "Own reports", "chart", "/own-reports", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.view"},
+	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.mail"},
 
 	{"settings", "Company settings", "gear", "/settings", "Settings", "Company", Core, "settings.edit"},
 	{"alert-rules", "Alert rules", "bell", "/alert-rules", "Settings", "Company", "calls|dialer|meta|telephony", "settings.edit"},

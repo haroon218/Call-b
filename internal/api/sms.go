@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"log/slog"
@@ -286,10 +287,12 @@ func (s *Server) oneSMS(ctx context.Context, m waitingSMS, r *smsRecipe, enc, ho
 			s.smsCharge(ctx, m)
 		}
 	case final || m.Tries >= 4:
+		err2 := err
 		slog.Warn("sms", "company", m.Company, "err", err)
 		s.DB.Sys.Exec(ctx, "UPDATE sms_services SET last_error=$2 WHERE id=$1", m.Service, shortErr(err))
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE sms SET status='failed',error=$2 WHERE id=$1", m.ID, shortErr(err))
 		s.Emit(m.Company, "sms.failed", M{"sms_id": m.ID, "phone": m.Phone})
+		s.messageStatus(ctx, m.Company, "sms-"+itoa(m.ID), "failed", shortErr(err2))
 	default:
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE sms SET error=$2,next_at=now()+make_interval(mins=>$3) WHERE id=$1", m.ID, shortErr(err), m.Tries*2)
 	}
@@ -385,6 +388,7 @@ func (s *Server) smsReport(w http.ResponseWriter, r *http.Request) error {
 			if s.DB.Sys.QueryRow(ctx, "UPDATE sms SET status=$3,delivered_at=CASE WHEN $3='delivered' THEN now() END,error=CASE WHEN $3='failed' THEN $4 ELSE '' END WHERE service_id=$1 AND external_id=$2 AND direction='out' AND status<>$3 AND status<>'delivered' RETURNING company_id,id,phone", service, pick(re.HookID), now, "The phone company says: "+cutRunes(state, 200)).Scan(&co, &id, &phone) == nil {
 				s.Hub.ToPerm(co, "outreach.view", "sms", M{})
 				s.Emit(co, "sms."+now, M{"sms_id": id, "phone": phone})
+				s.messageStatus(ctx, co, "sms-"+itoa(id), now, map[bool]string{true: "The phone company says: " + cutRunes(state, 200)}[now == "failed"])
 			}
 		}
 	} else if text, from := pick(re.Text), pick(re.From); text != "" && from != "" && (theirs || re.In == "") {
@@ -416,6 +420,7 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 		return
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET replied_at=coalesce(replied_at,now()) WHERE id=(SELECT person_id FROM sms WHERE company_id=$1 AND phone=$2 AND direction='out' AND person_id IS NOT NULL AND created_at>now()-interval '7 days' ORDER BY id DESC LIMIT 1)", company, phone)
+	conv, inbox := s.smsTalk(ctx, company, phone, name, id, text)
 	switch {
 	case stopWord.MatchString(text):
 		s.agree(ctx, company, because{Source: "customer", Detail: "SMS: " + cutRunes(text, 60)}, func(tx pgx.Tx) error {
@@ -431,6 +436,9 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 		})
 	default:
 		n := M{"text": "SMS from " + first(name, "+"+phone) + ": " + cutRunes(text, 120), "contact_id": contact}
+		if conv != 0 {
+			n["conversation_id"] = conv
+		}
 		if owner != nil {
 			s.Hub.ToUser(*owner, "notice", n)
 		} else {
@@ -439,6 +447,126 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 	}
 	s.Hub.ToPerm(company, "outreach.view", "sms", M{})
 	s.Emit(company, "sms.received", M{"sms_id": id, "contact_id": contact, "phone": phone, "name": name, "text": text})
+	if inbox != nil {
+		inbox()
+	}
+}
+
+// ── texts in the Inbox ──
+
+// smsAccount is the way into the Inbox for texts. It is there from the first text on; the company can switch it off.
+func (s *Server) smsAccount(ctx context.Context, company int64) (*metaAccount, error) {
+	if _, err := s.DB.Sys.Exec(ctx, "INSERT INTO meta_accounts(company_id,channel,name,external_id) SELECT id,'sms','SMS','sms' FROM companies WHERE id=$1 AND 'outreach'=ANY(modules) ON CONFLICT DO NOTHING", company); err != nil {
+		return nil, err
+	}
+	return s.account(ctx, "a.company_id=$1 AND a.channel='sms' AND a.enabled", company)
+}
+
+// smsTalk puts a text of a customer into the Inbox. The second part, the answers of rules and the AI, comes after the word
+// "stop" has done its work. Stop and start themselves are only shown.
+func (s *Server) smsTalk(ctx context.Context, company int64, phone, name string, id int64, text string) (int64, func()) {
+	if len(phone) < 7 {
+		return 0, nil // the name of a company, nobody can answer that
+	}
+	a, err := s.smsAccount(ctx, company)
+	if err != nil {
+		return 0, nil
+	}
+	conv, err := s.talk(ctx, a, "dm", phone, name)
+	if err != nil {
+		slog.Error("SMS in the Inbox", "err", err)
+		return 0, nil
+	}
+	s.smsFill(ctx, company, conv, phone, id)
+	ext, kind, media := "sms-"+itoa(id), "text", M{}
+	if stopWord.MatchString(text) || startWord.MatchString(text) {
+		s.addMessage(ctx, company, conv, "in", "text", text, ext, M{}, nil)
+		return conv, nil
+	}
+	if t, p := s.smsPick(ctx, conv, text); p != "" {
+		text, kind, media["payload"] = t, "button", p
+	}
+	return conv, func() {
+		if err := s.receive(ctx, a, "dm", phone, name, "in", kind, text, ext, media, nil); err != nil {
+			slog.Error("SMS in the Inbox", "err", err)
+		}
+	}
+}
+
+// smsFill adds the texts that went out another way since the last message: from a campaign, an automation or the page of a contact.
+func (s *Server) smsFill(ctx context.Context, company, conv int64, phone string, before int64) {
+	_, err := s.DB.Sys.Exec(ctx, `INSERT INTO messages(company_id,conversation_id,direction,kind,body,external_id,status,error,user_id,created_at)
+		SELECT * FROM (SELECT x.company_id,$2::bigint,'out','text',x.text,'sms-'||x.id,CASE x.status WHEN 'delivered' THEN 'delivered' WHEN 'failed' THEN 'failed' ELSE 'sent' END,x.error,x.user_id,x.created_at FROM sms x
+		WHERE x.company_id=$1 AND x.phone=$3 AND x.direction='out' AND x.created_at>now()-interval '60 days' AND ($4=0 OR x.id<$4)
+			AND x.created_at>coalesce((SELECT max(m.created_at) FROM messages m WHERE m.conversation_id=$2),'-infinity') ORDER BY x.id DESC LIMIT 30) y ORDER BY y.created_at ON CONFLICT DO NOTHING`, company, conv, phone, before)
+	if err != nil {
+		slog.Error("SMS in the Inbox", "err", err)
+	}
+}
+
+// smsPick finds the button that a customer means with "2" or with its words.
+func (s *Server) smsPick(ctx context.Context, conv int64, text string) (title, payload string) {
+	var wire M
+	if s.DB.Sys.QueryRow(ctx, "SELECT coalesce(c.wire,'{}') FROM messages m LEFT JOIN chat_sent c ON c.company_id=m.company_id AND c.external_id=m.external_id WHERE m.conversation_id=$1 AND m.direction='out' AND m.created_at>now()-interval '3 days' ORDER BY m.id DESC LIMIT 1", conv).Scan(&wire) != nil {
+		return
+	}
+	said := strings.Trim(strings.TrimSpace(text), ".)")
+	for i, b := range objs(wire["quick_replies"]) {
+		if t := txt(b["title"]); said == fmt.Sprint(i+1) || plainText(said) != "" && plainText(said) == plainText(t) {
+			return t, txt(b["payload"])
+		}
+	}
+	return
+}
+
+// saySMS sends a message of the Inbox as a text. Buttons become numbers, everything else an address.
+func (s *Server) saySMS(ctx context.Context, a *metaAccount, c *conv, m M) (string, error) {
+	var off bool
+	if s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM contacts WHERE company_id=$1 AND phone_norm=$2 AND sms_off_at IS NOT NULL)", a.Company, c.peer).Scan(&off); off {
+		return "", conflict("This person wrote STOP, so they get no more texts from you.")
+	}
+	s.smsFill(ctx, a.Company, c.id, c.peer, 0)
+	var service int64 // the number they know
+	s.DB.Sys.QueryRow(ctx, "SELECT coalesce(service_id,0) FROM sms WHERE company_id=$1 AND phone=$2 ORDER BY id DESC LIMIT 1", a.Company, c.peer).Scan(&service)
+	id, err := s.sendSMS(ctx, outSMS{Company: a.Company, Phone: "+" + c.peer, Text: flat(m), Source: "inbox", Contact: deref(c.contact), Service: service})
+	if err != nil {
+		var e *Err
+		if !errors.As(err, &e) {
+			err = conflict(upper(err.Error()) + ".")
+		}
+		return "", err
+	}
+	ext := "sms-" + itoa(id)
+	return ext, s.keepSent(ctx, a, ext, m)
+}
+
+// flat writes what a chat shows as buttons, cards and files in plain words.
+func flat(m M) string {
+	b, _ := json.Marshal(m)
+	var x M
+	json.Unmarshal(b, &x)
+	l := []string{txt(x["text"])}
+	for i, q := range objs(x["quick_replies"]) {
+		l = append(l, fmt.Sprintf("%d %s", i+1, txt(q["title"])))
+	}
+	if at, ok := x["attachment"].(map[string]any); ok {
+		p, _ := at["payload"].(map[string]any)
+		l = append(l, txt(p["text"]), txt(p["url"]))
+		for _, b := range objs(p["buttons"]) {
+			l = append(l, txt(b["title"])+": "+txt(b["url"]))
+		}
+		for i, e := range objs(p["elements"]) {
+			if i == 3 {
+				break
+			}
+			t := strings.Trim(txt(e["title"])+", "+strings.ReplaceAll(txt(e["subtitle"]), "\n", ", "), ", ")
+			if b := objs(e["buttons"]); len(b) > 0 {
+				t += " " + txt(b[0]["url"])
+			}
+			l = append(l, t)
+		}
+	}
+	return strings.Join(slices.DeleteFunc(l, func(t string) bool { return strings.TrimSpace(t) == "" }), "\n")
 }
 
 func (s *Server) smsRoutes() {

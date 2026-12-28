@@ -174,7 +174,7 @@ func (s *Server) aboutSales(ctx context.Context, g *agent, c *conv) string {
 func txt(v any) string { t, _ := v.(string); return t }
 
 func (s *Server) mine(ctx context.Context, c *conv) ([]madeOrder, error) {
-	return s.chatOrdersBy(ctx, "o.conversation_id IN (SELECT v.id FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.id=$1 OR a.channel IN ('whatsapp','phone') AND (v.company_id,v.peer_id)=(SELECT y.company_id,y.peer_id FROM conversations y JOIN meta_accounts b ON b.id=y.account_id AND b.channel IN ('whatsapp','phone') WHERE y.id=$1)) ORDER BY o.id DESC LIMIT 5", c.id)
+	return s.chatOrdersBy(ctx, "o.conversation_id IN (SELECT v.id FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.id=$1 OR a.channel IN ('whatsapp','phone','sms') AND (v.company_id,v.peer_id)=(SELECT y.company_id,y.peer_id FROM conversations y JOIN meta_accounts b ON b.id=y.account_id AND b.channel IN ('whatsapp','phone','sms') WHERE y.id=$1)) ORDER BY o.id DESC LIMIT 5", c.id)
 }
 
 func (o *madeOrder) tell() string {
@@ -266,8 +266,13 @@ func (s *Server) cartDraft(ctx context.Context, a *metaAccount, c *conv, media M
 	return err == nil
 }
 
+// waPhone is the number of a person when we know for sure that it is theirs: the one they write or call from, or one that the website vouches for.
 func waPhone(a *metaAccount, c *conv) string {
-	if a == nil || c == nil || a.Channel != "whatsapp" && a.Channel != "phone" || waUser.MatchString(c.peer) || strings.HasPrefix(c.peer, "call-") {
+	if a != nil && c != nil && a.Channel == "web" {
+		p, _ := c.context["proved"].(map[string]any)
+		return txt(p["phone"])
+	}
+	if a == nil || c == nil || a.Channel != "whatsapp" && a.Channel != "phone" && a.Channel != "sms" || waUser.MatchString(c.peer) || strings.HasPrefix(c.peer, "call-") {
 		return ""
 	}
 	return c.peer
@@ -276,7 +281,9 @@ func waPhone(a *metaAccount, c *conv) string {
 // ── the instructions ──
 
 // sells says whether products and orders are part of what the company has: in the chats of Meta and on the phone.
-func (g *agent) sells() bool { return g.Kind == "phone" || slices.Contains(g.Modules, "meta") }
+func (g *agent) sells() bool {
+	return g.Kind == "phone" || slices.Contains(g.Modules, "meta") || slices.Contains(g.Modules, webMod)
+}
 
 func (g *agent) steps() int {
 	if len(g.Services)+len(g.Shops) > 0 {

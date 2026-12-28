@@ -87,3 +87,7 @@ docker compose exec -T server tar -C /data -xf - < /backups/switchyard-…/media
 ## Own address of a company
 
 With a plan that has it, a company enters its own address under Company, Your brand, for example `crm.example.com`, and adds a CNAME record that points to your domain. Caddy makes the certificate at the first visit. It asks the panel first, so nobody else can make it fetch certificates. If you put another proxy in front, let it pass every host name on and keep the `Host` header.
+
+## Another proxy in front
+
+Caddy needs nothing more. With nginx or a content network in front, do not buffer `/c/*/live` (the open line of the website chat) and allow it to stay open for some minutes: `proxy_buffering off; proxy_read_timeout 600s;`. The address of the visitor has to arrive in `X-Forwarded-For`.

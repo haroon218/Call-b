@@ -549,7 +549,7 @@ func (p *parcel) tell(page string, loc *time.Location) string {
 func (w *agentWork) trackTool(ctx context.Context) []ai.Tool {
 	s, g := w.s, w.g
 	var has bool
-	if !g.Parcels || !slices.ContainsFunc(g.Modules, func(m string) bool { return m == "meta" || m == "crm" || m == "robocall" }) && g.Kind != "phone" || s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM couriers WHERE company_id=$1 AND enabled) OR EXISTS(SELECT 1 FROM parcels WHERE company_id=$1)", g.Company).Scan(&has) != nil || !has {
+	if !g.Parcels || !slices.ContainsFunc(g.Modules, func(m string) bool { return m == "meta" || m == webMod || m == "crm" || m == "robocall" }) && g.Kind != "phone" || s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM couriers WHERE company_id=$1 AND enabled) OR EXISTS(SELECT 1 FROM parcels WHERE company_id=$1)", g.Company).Scan(&has) != nil || !has {
 		return nil
 	}
 	return []ai.Tool{{Name: "track_parcel", About: "Tells where a parcel is now. Use it when the customer asks about a parcel, a delivery or a tracking number. Without a number it finds the parcels of this customer. Say only what it tells: never promise a day or an hour yourself.", Props: M{"number": str("the tracking number that the customer wrote, or empty")}, Run: func(ctx context.Context, in json.RawMessage) ([]ai.Part, error) {
@@ -636,7 +636,7 @@ func (w *agentWork) newParcel(ctx context.Context, number, key string) ([]parcel
 // ── the panel ──
 
 func parcelResources() {
-	define(&Resource{Name: "couriers", Module: "meta|crm|robocall", Label: "Couriers", One: "courier", Table: "couriers", View: "parcels.view", Edit: "parcels.edit", Order: "t.position,t.name", Empty: "Add the couriers that bring your parcels.",
+	define(&Resource{Name: "couriers", Module: parcelMod, Label: "Couriers", One: "courier", Table: "couriers", View: "parcels.view", Edit: "parcels.edit", Order: "t.position,t.name", Empty: "Add the couriers that bring your parcels.",
 		Extra:  "t.last_error,t.last_at,t.hook,t.unknown,(t.credentials_enc<>'') AS ready,(SELECT count(*) FROM parcels p WHERE p.courier_id=t.id AND p.created_at>now()-interval '30 days') AS parcels_30d",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("enabled", "On", "bool").D(true).L(), f("patterns", "How its numbers look", "tags").D([]string{}), f("link", "Public page", "text"), f("credentials", "Key", "secret"), f("recipe", "Request", "json").D(map[string]any{}), f("every_minutes", "Look every (minutes)", "int").D(120).B(15, 1440), f("position", "Order", "int").D(0)},
 		After: func(h *hook) error {
@@ -674,7 +674,7 @@ func parcelResources() {
 			return err
 		}
 	}(r.After)
-	define(&Resource{Name: "parcels", Module: "meta|crm|robocall", Label: "Parcels", One: "parcel", Table: "parcels", View: "parcels.view", Edit: "parcels.view", NoCreate: true, Search: []string{"number", "name", "phone", "order_number"}, Order: "t.id DESC", Empty: "Parcels appear here as soon as an order has a tracking number.",
+	define(&Resource{Name: "parcels", Module: parcelMod, Label: "Parcels", One: "parcel", Table: "parcels", View: "parcels.view", Edit: "parcels.view", NoCreate: true, Search: []string{"number", "name", "phone", "order_number"}, Order: "t.id DESC", Empty: "Parcels appear here as soon as an order has a tracking number.",
 		Extra:  "t.order_id,t.words,t.expected,t.seen_at,t.looked_at,t.history,t.problem,t.told,t.delivered_at,coalesce((SELECT coalesce(nullif(o.external_number,''),'C'||o.id) FROM chat_orders o WHERE o.id=t.order_id),t.order_number) AS order_no,(SELECT coalesce(nullif(t.url,''),replace(c.link,'{{number}}',t.number)) FROM (SELECT 1) one LEFT JOIN couriers c ON c.id=t.courier_id) AS page,(SELECT c.recipe->>'url'<>'' FROM couriers c WHERE c.id=t.courier_id) AS asks",
 		Fields: []Field{f("number", "Number", "text").RO().L(), f("courier_id", "Courier", "ref").To("couriers").L(), f("name", "Customer", "text").L(), f("phone", "Phone", "phone").L(), f("city", "City", "text").L(), f("order_number", "Order", "text"), f("state", "State", "enum").E(parcelStates...).RO().L(), f("place", "Last seen", "text").RO().L(), f("changed_at", "Since", "ts").RO().L(), f("created_at", "Added", "ts").RO(), f("conversation_id", "Chat", "int").RO(), f("contact_id", "Contact", "int").RO()}})
 	define(&Resource{Name: "parcel_texts", Module: "meta", Label: "Parcel messages", One: "message", Table: "parcel_texts", View: "parcels.view", Edit: "parcels.edit", Order: "array_position('{booked,on_way,out,failed,delivered,returned}',t.state)",
@@ -729,13 +729,13 @@ func (s *Server) parcelRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		if !id.moduleOn("meta|crm|robocall") {
+		if !id.moduleOn(parcelMod) {
 			return nil, forbidden()
 		}
 		return s.parcelBy(r.Context(), "p.id=$1 AND p.company_id=$2", n, id.Company)
 	}
 	h("POST /api/parcels", "parcels.view", func(r *http.Request, id *Ident) (any, error) {
-		if !id.moduleOn("meta|crm|robocall") {
+		if !id.moduleOn(parcelMod) {
 			return nil, forbidden()
 		}
 		var in struct{ Rows []parcelIn }

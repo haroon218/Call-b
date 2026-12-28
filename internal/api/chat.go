@@ -25,14 +25,14 @@ import (
 // Tools for the team in the inbox, and the answers that go out by themselves.
 
 func chatResources() {
-	define(&Resource{Name: "chat_labels", Module: "meta", Label: "Labels", One: "label", Table: "chat_labels", View: "inbox.view", Edit: "meta.edit", Order: "t.name", Empty: "Labels sort conversations, for example Complaint or Wants a quote.",
+	define(&Resource{Name: "chat_labels", Module: chatMod, Label: "Labels", One: "label", Table: "chat_labels", View: "inbox.view", Edit: "meta.edit", Order: "t.name", Empty: "Labels sort conversations, for example Complaint or Wants a quote.",
 		Extra:  "(SELECT count(*) FROM conversations v WHERE t.id=ANY(v.labels) AND v.status='open') AS open_chats",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("color", "Colour", "enum").E("blue", "purple", "pink", "orange", "red", "grey").D("blue").R().L()},
 		Remove: func(h *hook) error {
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE conversations SET labels=array_remove(labels,$1::int) WHERE $1::int=ANY(labels)", h.Row)
 			return err
 		}})
-	define(&Resource{Name: "saved_replies", Module: "meta", Label: "Saved replies", One: "saved reply", Table: "saved_replies", View: "inbox.view", Edit: "inbox.reply", Search: []string{"title", "shortcut", "body"}, Order: "t.title", Empty: "Texts that your team sends often. In the inbox, type / to find one.",
+	define(&Resource{Name: "saved_replies", Module: chatMod, Label: "Saved replies", One: "saved reply", Table: "saved_replies", View: "inbox.view", Edit: "inbox.reply", Search: []string{"title", "shortcut", "body"}, Order: "t.title", Empty: "Texts that your team sends often. In the inbox, type / to find one.",
 		Extra:  "t.used",
 		Fields: []Field{f("title", "Title", "text").R().L(), f("shortcut", "Shortcut", "text").L().H("Type / and this word in the inbox, for example price"), f("body", "Text", "long").R().L().H("{{name}} becomes the first name of the customer, {{agent}} your own name.")},
 		Before: func(h *hook) error {
@@ -44,11 +44,11 @@ func chatResources() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "media_files", Module: "meta", Label: "Files", One: "file", Table: "media_files", View: "inbox.view", Edit: "meta.edit", NoCreate: true, Search: []string{"name"}, Order: "t.id DESC", Where: "t.library", Empty: "Pictures and videos for answers, templates and posts.",
+	define(&Resource{Name: "media_files", Module: chatMod, Label: "Files", One: "file", Table: "media_files", View: "inbox.view", Edit: "meta.edit", NoCreate: true, Search: []string{"name"}, Order: "t.id DESC", Where: "t.library", Empty: "Pictures and videos for answers, templates and posts.",
 		Extra:  "t.token,t.mime,t.size,t.created_at",
 		Fields: []Field{f("name", "Name", "text").R().L()},
 		Done:   func(h *hook) error { return nil }})
-	define(&Resource{Name: "chat_rules", Module: "meta", Label: "Automatic answers", One: "automatic answer", Table: "chat_rules", View: "meta.edit", Edit: "meta.edit", Search: []string{"name", "answer"}, Order: "t.kind,t.position,t.id", Empty: "Answer greetings, common words and comments by themselves.",
+	define(&Resource{Name: "chat_rules", Module: chatMod, Label: "Automatic answers", One: "automatic answer", Table: "chat_rules", View: "meta.edit", Edit: "meta.edit", Search: []string{"name", "answer"}, Order: "t.kind,t.position,t.id", Empty: "Answer greetings, common words and comments by themselves.",
 		Extra: "t.runs,t.last_at,t.last_error,(SELECT count(*) FROM chat_rule_runs x WHERE x.rule_id=t.id AND x.at>now()-interval '30 days') AS runs_30d,(SELECT token FROM media_files m WHERE m.id=t.file_id) AS file_token",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "When", "enum").E("keyword", "welcome", "away", "comment").D("keyword").O().L(), f("enabled", "On", "bool").D(true).L(), f("position", "Order", "int").D(0), f("account_ids", "Accounts", "ints").D([]int{}),
 			f("words", "Words", "tags").D([]string{}).L(), f("match", "Fits when the message", "enum").E("contains", "exact", "starts").D("contains"), f("schedule_id", "Opening hours", "ref").To("schedules"), f("post_id", "Post", "text"),
@@ -825,6 +825,10 @@ func (s *Server) chatSetupSave(r *http.Request, id *Ident) (any, error) {
 
 // pushMenu puts the menus into the chat window at Meta.
 func (s *Server) pushMenu(ctx context.Context, a *metaAccount, m chatMenu) error {
+	if a.Channel == "web" || a.Channel == "sms" { // nothing to tell anybody
+		s.webCache.Clear()
+		return nil
+	}
 	if a.Channel == "whatsapp" {
 		p, c := []string{}, []M{}
 		for _, x := range m.Starters {

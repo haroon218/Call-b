@@ -197,7 +197,13 @@ func (s *Server) recording(ctx context.Context, a *metaAccount, m M) ([]byte, er
 	var in io.ReadCloser
 	mid, _ := m["id"].(string)
 	link, _ := m["url"].(string)
-	if a.Channel == "whatsapp" && regexp.MustCompile(`^[0-9]+$`).MatchString(mid) {
+	if a.Channel == "web" {
+		f, _, err := s.webFileOf(ctx, a.Company, m)
+		if err != nil {
+			return nil, err
+		}
+		in = f
+	} else if a.Channel == "whatsapp" && regexp.MustCompile(`^[0-9]+$`).MatchString(mid) {
 		b, _, err := s.mediaOpen(ctx, a, mid)
 		if err != nil {
 			return nil, err

@@ -42,7 +42,7 @@ const (
 	evSee  = "outreach.view|meta.edit"
 	evEdit = "outreach.edit|meta.edit"
 	evDoor = "events.door|" + evEdit
-	payMod = "meta|crm|robocall|" + smsMod
+	payMod = talkMod + "|crm|robocall|" + smsMod
 
 	joinEarly = 30 * time.Minute // the room of an online event opens so long before
 )
