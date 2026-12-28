@@ -71,6 +71,11 @@ def t_talks():
     t = api("admin", "GET", f"/calls/{c.id}/text")["lines"]; assert [x["who"] for x in t[:2]] == ["ai", "customer"], t
     assert max(c.loud()) > 500, "the caller hears the voice"; print("  answer after", x["wait_ms"], "ms;", r["result"], r["status"])
 
+def t_pause():
+    "The recording of a call with the AI can be paused as well"
+    c = Caller(); status(c.id, "ai"); hears(c.id, "Welcome to"); api("bilal", "POST", f"/calls/{c.id}/act", {"op": "rec_pause"}); time.sleep(2.5); api("bilal", "POST", f"/calls/{c.id}/act", {"op": "rec_resume"}); time.sleep(1); c.hangup(); ended(c.id)
+    r = wait("the recording", lambda: q(f"SELECT row_to_json(r) FROM recordings r WHERE call_id={c.id}")); assert len(r["gaps"]) == 1 and 2 <= r["gaps"][0][1] - r["gaps"][0][0] <= 4, r
+
 def t_interrupt():
     c = Caller(); hears(c.id, "Welcome to"); c.say("Please tell me a story."); wait("the story", lambda: said(c.id, "caller"))
     time.sleep(4.5); c.say("Stop. What is the return time of furniture?"); hears(c.id, "fourteen days"); s = next(l for l in lines(c.id) if "Once upon" in l["text"]); assert s["cut"] and "many years" not in s["text"], s

@@ -148,12 +148,15 @@ func UseCert(ctx context.Context, sys *pgxpool.Pool, c *config.Config, x *Cert) 
 			}
 		}
 	}
-	tag, err := sys.Exec(ctx, `INSERT INTO ps_transports(id,protocol,bind,cert_file,priv_key_file,ca_list_file,method,verify_server,verify_client,external_media_address,external_signaling_address,local_net,allow_reload)
-		VALUES('transport-tls','tls',$1,$2,$3,$4,'tlsv1_2','yes','no',nullif($5,''),nullif($5,''),nullif($6,''),'yes')
+	tag, err := sys.Exec(ctx, `INSERT INTO ps_transports(id,protocol,bind,cert_file,priv_key_file,ca_list_file,method,verify_server,verify_client,external_media_address,external_signaling_address,local_net,allow_reload,allow_wildcard_certs)
+		VALUES('transport-tls','tls',$1,$2,$3,$4,'tlsv1_2','yes','no',nullif($5,''),nullif($5,''),nullif($6,''),'yes','yes')
 		ON CONFLICT (id) DO UPDATE SET bind=excluded.bind,cert_file=excluded.cert_file,priv_key_file=excluded.priv_key_file,ca_list_file=excluded.ca_list_file,external_media_address=excluded.external_media_address,external_signaling_address=excluded.external_signaling_address,local_net=excluded.local_net
 		WHERE (ps_transports.bind,ps_transports.cert_file,ps_transports.ca_list_file,coalesce(ps_transports.external_media_address,''),coalesce(ps_transports.local_net,'')) IS DISTINCT FROM (excluded.bind,excluded.cert_file,excluded.ca_list_file,coalesce(excluded.external_media_address,''),coalesce(excluded.local_net,''))`,
 		c.SIPTLSBind, crt, key, c.SIPCAFile, c.ExternalIP, c.LocalNet)
 	if err != nil {
+		return false, err
+	}
+	if _, err = sys.Exec(ctx, "UPDATE ps_transports SET cert_file=$1,priv_key_file=$2 WHERE id LIKE 'transport-tls-%'", crt, key); err != nil { // the lines to carriers show the same one
 		return false, err
 	}
 	// Files of older certificates are not needed any more.

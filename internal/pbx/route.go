@@ -316,6 +316,7 @@ func (e *Engine) connectCaller(c *Call, l *Leg) bool {
 	c.answeredAt = time.Now()
 	c.mu.Unlock()
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
+	go e.noteSecure(c, c.cust)
 	e.Emit(c.Company, "call.answered", map[string]any{"id": c.ID, "from": c.From, "to": c.To})
 	return true
 }
@@ -865,6 +866,7 @@ func (e *Engine) dialCustomer(o outbound) (*Call, error) {
 	c.answeredAt, c.result = time.Now(), ""
 	c.mu.Unlock()
 	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
+	go e.noteSecure(c, l)
 	if o.amd && e.machine(c, l) {
 		c.mu.Lock()
 		c.result = "machine"

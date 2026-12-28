@@ -911,6 +911,7 @@ func (s *Server) lineTick(ctx context.Context) error {
 		}
 		if changed || loaded == nil {
 			s.DB.Sys.Exec(ctx, "UPDATE sip_tls SET loaded_at=now()")
+			s.trunksToLine(ctx)
 		}
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE sip_tls SET problem='',checked_at=now()")

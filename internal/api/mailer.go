@@ -172,7 +172,7 @@ func (s *Server) mailFor(ctx context.Context, company int64, kind string) (id in
 	if kind == "outreach" && company != 0 && s.DB.Sys.QueryRow(ctx, "SELECT id FROM mail_accounts WHERE company_id=$1 AND enabled AND user_id IS NULL AND for_campaigns LIMIT 1", company).Scan(&id) == nil {
 		return id, false, nil
 	}
-	return s.mailFrom(ctx, company, kind == "invite" || kind == "reset")
+	return s.mailFrom(ctx, company, kind == "invite" || kind == "reset" || kind == "security")
 }
 
 var errBlocked = errors.New("this address is blocked: emails came back, or the person called them spam")
@@ -183,7 +183,7 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if err != nil {
 		return err
 	}
-	signIn, shared := m.Kind == "invite" || m.Kind == "reset", false
+	signIn, shared := m.Kind == "invite" || m.Kind == "reset" || m.Kind == "security", false
 	if m.Account == 0 {
 		if m.Account, shared, err = s.mailFor(ctx, m.Company, m.Kind); err != nil {
 			return err

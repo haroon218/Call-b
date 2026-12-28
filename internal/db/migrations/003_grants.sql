@@ -52,3 +52,5 @@ GRANT UPDATE (contact_id) ON emails, ai_calls TO sy_app; -- when two contacts ar
 -- Invoices, plans and brands belong to the platform. A company reads its own invoices; the server writes them.
 REVOKE ALL ON platform_setup, signups, brands, news, news_seen, invoices FROM sy_app;
 GRANT SELECT ON invoices TO sy_app;
+-- How people sign in is decided and checked by the server only.
+REVOKE ALL ON signin_rules, signin_ways, signin_domains FROM sy_app;

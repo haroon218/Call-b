@@ -241,7 +241,7 @@ func (p *party) hard() bool {
 	return p.ext != nil && (!p.ext.Web || p.at != "" && p.at != p.ext.Endpoint)
 }
 
-// keypad understands what an agent presses during a call: ##number# transfers, *2number# asks a colleague first, *3 makes a conference, *0 goes back to the caller, *7 parks, *1 records.
+// keypad understands what an agent presses during a call: ##number# transfers, *2number# asks a colleague first, *3 makes a conference, *0 goes back to the caller, *7 parks, *1 records, *9 pauses the recording.
 type keypad struct {
 	buf  string
 	late <-chan time.Time
@@ -263,9 +263,9 @@ func (k *keypad) press(d string) (op, number string) {
 			return k.end()
 		}
 		return
-	case b == "*1", b == "*3", b == "*0", b == "*7":
+	case b == "*1", b == "*3", b == "*0", b == "*7", b == "*9":
 		k.clear()
-		return map[string]string{"*1": "record", "*3": "conference", "*0": "consult_cancel", "*7": "park"}[b], ""
+		return map[string]string{"*1": "record", "*3": "conference", "*0": "consult_cancel", "*7": "park", "*9": "rec_pause"}[b], ""
 	}
 	k.clear()
 	if d == "*" || d == "#" {
@@ -298,6 +298,14 @@ func (e *Engine) target(company int64, n string) Dest {
 func (e *Engine) phoneOp(c *Call, p party, op, number string) {
 	m := cmd{op: op, user: p.user}
 	var err error
+	if op == "rec_pause" { // the same keys end it
+		m.dest.How = "keys"
+		c.mu.Lock()
+		if !c.paused.IsZero() {
+			m.op = "rec_resume"
+		}
+		c.mu.Unlock()
+	}
 	if number != "" {
 		m.dest = e.target(c.Company, number)
 		if op == "consult" && m.dest.Type != "extension" && m.dest.Type != "number" {
@@ -720,7 +728,7 @@ func (e *Engine) switchHours(l *Leg, x *Ext, code string) {
 	if _, err := e.DB.Sys.Exec(e.ctx, "UPDATE schedules SET forced=$2,forced_until=NULL WHERE id=$1", id, to); err != nil {
 		say = "This did not work. Try again."
 	}
-	e.DB.Sys.Exec(e.ctx, "INSERT INTO audit_log(company_id,user_id,action,entity,entity_id,detail) VALUES($1,nullif($2,0),'switched_hours','schedules',$3::text,jsonb_build_object('to',$4::text,'phone',$5::text))", x.Company, x.User, fmt.Sprint(id), cmp.Or(to, "normal"), x.Number)
+	e.DB.Sys.Exec(e.ctx, "INSERT INTO audit_logs(company_id,user_id,action,entity,entity_id,detail) VALUES($1,nullif($2,0),'switched_hours','schedules',$3::text,jsonb_build_object('to',$4::text,'phone',$5::text))", x.Company, x.User, fmt.Sprint(id), cmp.Or(to, "normal"), x.Number)
 	e.tell(l, x.Company, say)
 }
 

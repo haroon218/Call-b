@@ -155,6 +155,7 @@ type Dest struct {
 	CallerID string `json:"-"`
 	Priority int    `json:"-"`
 	By       int64  `json:"-"`
+	How      string `json:"how,omitempty"` // who asked for a pause of the recording: button, keys, page or api
 }
 
 // Call is one conversation from first ring to the end.
@@ -202,6 +203,9 @@ type Call struct {
 	heldAt     time.Time
 	muted      bool
 	recording  bool
+	paused     time.Time       // the recording is silent since then
+	pauseEnds  time.Time       // and goes on then
+	hushed     bool            // people who listen in hear nothing
 	taps       map[string]*Leg // channels that listen to the line of the customer, for recordings
 	write      int8            // 1: this call will be written down, -1: not
 	consult    string          // "", ringing, talking
@@ -225,6 +229,7 @@ type cmd struct {
 	leg   *Leg
 	party *party
 	reply chan error
+	boss  bool // a supervisor
 }
 
 func (e *Engine) newCall(company int64, dir, source, from, to string) (*Call, error) {
@@ -367,6 +372,8 @@ type View struct {
 	ConsultTo string            `json:"consult_to"`
 	Members   int               `json:"members"`
 	Recording bool              `json:"recording"`
+	Paused    *time.Time        `json:"paused,omitempty"` // the recording is silent
+	PauseEnds *time.Time        `json:"pause_ends,omitempty"`
 	Slot      int               `json:"slot,omitempty"`
 	Room      int64             `json:"room_id,omitempty"`
 	RoomName  string            `json:"room,omitempty"`
@@ -401,6 +408,10 @@ func (e *Engine) view(c *Call) View {
 	if !c.connected.IsZero() {
 		t := c.connected
 		v.Connected = &t
+	}
+	if !c.paused.IsZero() {
+		t, u := c.paused, c.pauseEnds
+		v.Paused, v.PauseEnds = &t, &u
 	}
 	for u := range c.monitors {
 		v.Monitors = append(v.Monitors, u)
@@ -557,6 +568,7 @@ func (e *Engine) answer(c *Call, l *Leg) error {
 	}
 	if first {
 		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
+		go e.noteSecure(c, l)
 		e.Emit(c.Company, "call.answered", map[string]any{"id": c.ID, "from": c.From, "to": c.To})
 	}
 	return nil

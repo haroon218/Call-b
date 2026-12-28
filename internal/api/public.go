@@ -293,6 +293,7 @@ func (s *Server) publicRoutes() {
 		one, err := db.One(r.Context(), s.DB.Sys, "SELECT id,direction,from_number,to_number,status,result,started_at,connected_at,ended_at,wait_seconds,talk_seconds,(SELECT email FROM users u WHERE u.id=c.agent_id) AS agent_email,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS outcome,notes FROM calls c WHERE id=$1 AND company_id=$2", n, k.Company)
 		return M{"call": one}, err
 	})
+	s.v1("POST /v1/calls/{id}/recording", "calls", s.v1Recording)
 	s.v1("GET /v1/calls/{id}/text", "calls", func(r *http.Request, k *apiKey) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {

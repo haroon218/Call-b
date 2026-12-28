@@ -360,9 +360,10 @@ func init() {
 		Done: func(h *hook) error { return provision.Extension(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }})
 
 	trunkFields := []Field{f("name", "Name", "text").R().L(), f("host", "Provider address", "text").R().L().H("Host name or IP from your SIP provider."), f("port", "Port", "int").D(5060).B(1, 65535), f("mode", "Sign-in", "enum").E("register", "ip").D("register").L().H("By IP address means that the provider trusts the address of your server."),
-		f("username", "Username", "text"), f("secret", "Password", "secret"), f("transport", "Transport", "enum").E("transport-udp", "transport-tcp").D("transport-udp"), f("codecs", "Codecs", "text").D("ulaw,alaw,g722"),
+		f("username", "Username", "text"), f("secret", "Password", "secret"), f("transport", "Connection", "enum").E("transport-udp", "transport-tcp", "transport-tls").D("transport-udp").H("Encrypted lines usually have a port of their own, most often 5061."),
+		f("media", "Sound", "enum").E("plain", "srtp_maybe", "srtp_only").D("plain").When("transport=transport-tls").H("Encrypted sound (SRTP). With “only encrypted”, a call without it is refused."), f("ca", "Authority of the provider", "long").When("transport=transport-tls").H("Only when the certificate of the provider is not from a public authority. Paste the text that begins with BEGIN CERTIFICATE. Only this trunk trusts it."), f("codecs", "Codecs", "text").D("ulaw,alaw,g722"),
 		f("match_ips", "Provider IPs", "text").H("Comma separated. Incoming calls are accepted only from these. Empty: use the provider address."), f("number_format", "Numbers are sent", "enum").E("as_dialed", "plus", "digits", "double_zero", "national").D("as_dialed").H("How the provider wants to see a number."),
-		f("country_code", "Country code of the provider", "text").When("number_format=national").H("For example 92. Numbers of this country are sent with a 0 in front, all others with 00."), f("tech_prefix", "Tech prefix", "text").H("Digits that some providers want in front of every number."), f("caller_id", "Default caller ID", "phone"), f("max_channels", "Max calls", "int").D(30).B(1, 5000).L(), f("enabled", "Enabled", "bool").D(true).L()}
+		f("country_code", "Country code of the provider", "text").When("number_format=national").H("For example 92. Numbers of this country are sent with a 0 in front, all others with 00."), f("tech_prefix", "Tech prefix", "text").H("Digits that some providers want in front of every number."), f("caller_id", "Default caller ID", "phone"), f("max_channels", "Max calls", "int").D(30).B(1, 5000), f("enabled", "Enabled", "bool").D(true).L()}
 	trunkBefore := func(h *hook) error {
 		if v, ok := h.Vals["host"].(string); ok && !provision.ValidHost(v) {
 			return badField("host", "Enter a host name or an IP address.")
@@ -387,6 +388,22 @@ func init() {
 		if v := h.str("tech_prefix"); !regexp.MustCompile(`^[0-9*#]{0,12}$`).MatchString(v) {
 			return badField("tech_prefix", "Use up to 12 digits, * or #.")
 		}
+		if v := h.str("ca"); strings.TrimSpace(v) != "" {
+			if err := provision.ReadCA(v); err != nil {
+				return badField("ca", err.Error())
+			}
+		}
+		if v, ok := h.Vals["transport"].(string); ok && v != "transport-tls" { // the keys of the sound would be sent in the clear
+			if h.New && strings.HasPrefix(h.str("media"), "srtp") {
+				return badField("media", "Encrypted sound needs an encrypted connection.")
+			}
+			h.Vals["media"], h.Vals["ca"] = "plain", ""
+		} else if strings.HasPrefix(h.str("media"), "srtp") {
+			var now string
+			if h.Tx.QueryRow(h.R.Context(), "SELECT transport FROM trunks WHERE id=$1", h.Row).Scan(&now); !ok && now != "transport-tls" {
+				return badField("media", "Encrypted sound needs an encrypted connection.")
+			}
+		}
 		if h.New && h.str("mode") == "register" && (h.str("username") == "" || h.str("secret") == "") {
 			return badField("username", "Registering needs a username and a password.")
 		}
@@ -397,13 +414,14 @@ func init() {
 		if h.Tx.QueryRow(h.R.Context(), "SELECT true FROM trunks WHERE id=$1 AND (company_id=$2 OR $3)", h.Row, h.ID.Company, h.ID.Company == 0).Scan(&ok) != nil {
 			return notFound()
 		}
+		h.S.DB.Sys.Exec(h.R.Context(), "DELETE FROM ps_transports WHERE id='transport-tls-t'||$1::text", h.Row)
 		return provision.Remove(h.R.Context(), h.S.DB.Sys, provision.TrunkEndpoint(h.Row))
 	}
-	trunkDone := func(h *hook) error { return provision.Trunk(h.R.Context(), h.S.DB.Sys, h.S.Box, h.Row) }
+	trunkDone := func(h *hook) error { return h.S.trunkSaved(h.R.Context(), h.Row) }
 	define(&Resource{Name: "trunks", Module: lineMods, Label: "Trunks", One: "trunk", Table: "trunks", View: "telephony.view", Edit: "telephony.edit", Search: []string{"name", "host"}, Order: "t.name", Where: "t.kind='sip'", Empty: "Connect a SIP provider to make and receive outside calls.",
-		Extra: "(t.company_id IS NULL) AS shared, t.endpoint_id", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
+		Extra: "(t.company_id IS NULL) AS shared, t.endpoint_id, (t.transport='transport-tls') AS encrypted, t.tls_ok, t.tls_problem, t.tls_issuer, t.tls_until, t.tls_at", Fields: trunkFields, Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
 	define(&Resource{Name: "shared_trunks", Label: "Carriers", One: "carrier", Table: "trunks", Platform: true, Where: "t.company_id IS NULL AND t.kind='sip'", Search: []string{"name", "host"}, Order: "t.name", Empty: "Add the SIP provider that carries the calls of your companies.",
-		Extra: "t.endpoint_id,(SELECT count(*) FROM numbers n WHERE n.trunk_id=t.id) AS numbers,(SELECT count(*) FROM trunk_companies c WHERE c.trunk_id=t.id) AS companies", Fields: append(slices.Clone(trunkFields), f("everyone", "Every company may use it", "bool").D(true).L().H("Off: only the companies you choose on the page of this carrier.")), Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
+		Extra: "t.endpoint_id,(t.transport='transport-tls') AS encrypted,t.tls_ok,t.tls_problem,t.tls_issuer,t.tls_until,t.tls_at,(SELECT count(*) FROM numbers n WHERE n.trunk_id=t.id) AS numbers,(SELECT count(*) FROM trunk_companies c WHERE c.trunk_id=t.id) AS companies", Fields: append(slices.Clone(trunkFields), f("everyone", "For every company", "bool").D(true).L().H("Off: only the companies you choose on the page of this carrier.")), Before: trunkBefore, Remove: trunkRemove, Done: trunkDone})
 
 	define(&Resource{Name: "prefixes", Label: "Prefixes", One: "rule", Table: "prefixes", Platform: true, Search: []string{"prefix", "name"}, Order: "t.prefix,t.priority", Empty: "Choose a carrier for the first digits of a number, or close a destination.",
 		Fields: []Field{f("prefix", "Number starts with", "text").L().H("With the country code, without + or 00. For example 92300. Empty matches every number."), f("name", "Destination", "text").L(), f("action", "What happens", "enum").E("route", "block", "allow").D("route").R().L().H("Allow is an exception from a shorter prefix that is refused."),

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -40,7 +41,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	id, err := s.identToken(ctx, in.Token, in.Company)
-	if err != nil || id.Company == 0 || id.Client != 0 {
+	if err != nil || id.Company == 0 || id.Client != 0 || id.fromHere(s.ip(r)) != nil {
 		conn.Close(4401, "sign in again")
 		return nil
 	}
@@ -83,6 +84,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 			}
 		case <-check.C: // role changes and disabled accounts take effect on open connections
 			n, err := s.loadIdent(ctx, id.User)
+			if err == nil {
+				if n.family, n.way = id.family, id.way; slices.Contains(n.ended, n.family) || n.fromHere(s.ip(r)) != nil {
+					err = errAuth
+				} else if !id.Dialer {
+					err = s.settle(ctx, n)
+				}
+			}
 			if err != nil {
 				conn.Close(4401, "sign in again")
 				return nil
@@ -138,6 +146,7 @@ func (s *Server) pbxErr(err error) error {
 
 func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
 	out := s.PBX.Desk(id.Company, id.User)
+	out["recording"] = s.PBX.RecordRules(r.Context(), id.Company)
 	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
 		ctx := r.Context()
 		if out["breaks"], err = db.List(ctx, tx, "SELECT id,name,max_minutes FROM break_reasons ORDER BY id"); err != nil {
@@ -460,7 +469,7 @@ func (s *Server) callGet(r *http.Request, id *Ident) (any, error) {
 		if out["reviews"], err = db.List(ctx, tx, "SELECT r.id,r.form_id,r.agent_id,r.reviewer_id,r.scores,r.score,r.comment,r.created_at,r.by_ai,r.state,r.evidence,r.ai_scores,r.ai_score,r.fatal,r.target,r.dispute,r.disputed_at,r.answer,(SELECT name FROM users u WHERE u.id=r.reviewer_id) AS reviewer,(SELECT name FROM users u WHERE u.id=r.agent_id) AS agent,q.name AS form,coalesce(r.criteria,q.criteria) AS criteria FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.call_id=$1 AND ($2 OR NOT r.by_ai OR r.state<>'open') ORDER BY r.id", n, id.Can("calls.view") || s.ownCalls(ctx, id.Company)); err != nil {
 			return
 		}
-		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at,keep FROM recordings WHERE call_id=$1 ORDER BY id", n)
+		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at,keep,gaps FROM recordings WHERE call_id=$1 ORDER BY id", n)
 		return
 	})
 	if err != nil {

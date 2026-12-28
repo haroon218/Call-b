@@ -138,10 +138,16 @@ Round 10: being found
 - [x] 85 Being found: Google Search Console with words, places, pages and answers of Google’s AI; which pages Google leaves out and why; site maps; Bing and others told at once; a check of any website; a card in the editor; notices, report, API
 - [x] 86 Final check of round 10: all 116 test files, every module alone, live calls. Found and fixed: when the customer hung up, the queue log of Asterisk could say that the agent did, because both halves were closed at the same moment. Five tests were wrong, not the product: they depended on the time of day, on phones left signed in, on fast typing, on an old number of reports, or took a new page for one of the AI module
 
+Round 11: closing gaps
+- [x] 87 Signing in: second step for everybody with codes for a lost phone; Google, Microsoft and any service with OpenID Connect; own domains; only from the office; how long a sign-in lasts; devices; the same for the platform
+- [x] 88 Encrypted carrier lines (TLS, SRTP, own authorities, a check in plain words) and silent recordings for card details: button, *9, API, by itself in the dialer for websites, time limit, list of pauses, card numbers cut out of stored recordings. Also repaired: trunks over TCP were stored in a form that Asterisk cut off, and two entries of the audit log went to a table that does not exist. A test now finds such names
+
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
+- Encrypted lines were tried with a second Asterisk that plays the carrier. No real carrier was used.
+- Sign-in with Google, Microsoft and others ran against a stand-in that follows OpenID Connect and signs its answers. No real account was used.
 - Google Search Console and IndexNow ran only against stand-ins that follow the public documentation. Google has to approve the app for the right `webmasters` before customers can sign in.
 - SMS services (Twilio, Vonage, Plivo, Telnyx, MessageBird): the requests follow their public documentation, but no real account was used. The page SMS services has a test for each.
 - Couriers: no real courier was asked. The form for the request was tried with a stand-in for JSON over GET and POST.

@@ -155,10 +155,12 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	c.log(e, "ai", map[string]any{"agent_id": agent, "agent": name})
 	c.setStatus(e, "ai")
 	rec := ""
+	quietly := &pauser{e: e, c: c}
 	if record {
 		rec = e.record(c, bridge)
 	}
 	defer func() {
+		quietly.over("call")
 		if rec != "" {
 			e.ARI.Post(e.ctx, "/recordings/live/"+rec+"/stop", nil)
 		}
@@ -183,6 +185,9 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	wait := func() AIEnd { stop(); return <-over }
 	for {
 		select {
+		case <-quietly.end:
+			quietly.over("limit")
+			e.show(c)
 		case end := <-over:
 			if !c.cust.Alive() || end.How == "left" {
 				c.aiOver("customer")
@@ -235,6 +240,7 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 				if rec == "" {
 					rec = e.record(c, bridge)
 				} else {
+					quietly.over("stop")
 					e.ARI.Post(e.ctx, "/recordings/live/"+rec+"/stop", nil)
 					rec = ""
 					c.mu.Lock()
@@ -242,6 +248,21 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 					c.mu.Unlock()
 				}
 				m.reply <- nil
+				e.show(c)
+			case "rec_pause", "rec_resume":
+				var err error
+				if m.op == "rec_resume" {
+					err = quietly.over(resumed(m))
+				} else if quietly.end != nil {
+					err = quietly.begin(quietly.s, m)
+				} else {
+					var x *silencer
+					if rec != "" {
+						x = &silencer{names: []string{strings.ReplaceAll(rec, "%2F", "/")}}
+					}
+					err = quietly.begin(x, m)
+				}
+				m.reply <- err
 				e.show(c)
 			default:
 				m.reply <- errors.New("the AI is on this call. Take it over first")

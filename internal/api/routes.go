@@ -36,7 +36,7 @@ func (s *Server) changed(resource string, company int64) {
 }
 
 // openLists are lists without a resource of their own, and who sees them.
-var openLists = map[string]string{"seo": blogSee, "mkt_checks": "outreach.view|meta.edit|marketing.approve", "posts": postEdit}
+var openLists = map[string]string{"devices": "security.edit", "seo": blogSee, "mkt_checks": "outreach.view|meta.edit|marketing.approve", "posts": postEdit}
 
 // noisy lists change all the time, or have an event of their own.
 var noisy = map[string]bool{"calls": true, "carts": true, "visitors": true}
@@ -115,6 +115,7 @@ func (s *Server) routes() {
 	s.public("POST /api/auth/login", s.login)
 	s.public("POST /api/auth/refresh", s.refresh)
 	s.public("POST /api/auth/logout", s.logout)
+	s.signinRoutes()
 	s.mailRoutes()
 	s.safeRoutes()
 	s.consentRoutes()
@@ -215,6 +216,11 @@ func (s *Server) routes() {
 	h("POST /api/calls/{id}/monitor", "floor.monitor", s.monitor)
 	h("POST /api/calls/{id}/wrapup", "agent.use", s.wrapup)
 	h("GET /api/recordings/{id}/audio", "", s.recordingAudio)
+	h("GET /api/recording-rules", "telephony.view", s.recRules)
+	h("PUT /api/recording-rules", "telephony.edit", s.recRulesSet)
+	h("GET /api/recording-pauses", "calls.view", s.recPauses)
+	h("POST /api/trunks/{id}/tls", "telephony.edit", s.trunkTLS)
+	h("POST /api/platform/trunks/{id}/tls", "super", s.trunkTLS)
 	h("DELETE /api/recordings/{id}", "recordings.delete", s.recordingDelete)
 	h("GET /api/telephony/status", "telephony.view", s.telephonyStatus)
 	h("GET /api/telephony/health", "telephony.view", s.phoneHealth)

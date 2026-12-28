@@ -67,9 +67,11 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 			return errors.New("usage: ADMIN_PASSWORD=... switchyard super <name> <email>")
 		}
 		return api.CreateSuper(ctx, d, os.Args[2], os.Args[3], os.Getenv("ADMIN_PASSWORD"))
+	case "unlock":
+		return api.Unlock(ctx, d, os.Args[2:])
 	case "serve":
 	default:
-		return fmt.Errorf("unknown command %q: use serve, migrate, seed or super", cmd)
+		return fmt.Errorf("unknown command %q: use serve, migrate, seed, super or unlock", cmd)
 	}
 	h := hub.New()
 	srv := api.New(cfg, d, box, h)

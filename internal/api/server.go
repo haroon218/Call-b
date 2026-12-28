@@ -59,6 +59,9 @@ type Server struct {
 	aiDown  sync.Map     // AI service -> until when it is left alone
 	aiHTTP  *http.Client // for AI services of the platform
 
+	signWays, places sync.Map // sign-in services and what they say about themselves
+	keyMu            sync.Mutex
+
 	phoneMu   sync.Mutex
 	phoneBusy map[int64]int // agent -> calls at this moment
 	phrases   phrases

@@ -110,6 +110,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 2*time.Second, s.pushWake, s.browserTick)
 	go s.loop(ctx, 2*time.Second, nil, s.outreachTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.domainTick)
+	go s.loop(ctx, 5*time.Minute, nil, s.trunkTick)
 	go s.loop(ctx, time.Minute, nil, s.confirmTick)
 	go s.loop(ctx, 20*time.Second, nil, s.cartTick)
 	go s.loop(ctx, time.Minute, nil, s.lookTick)
@@ -185,6 +186,8 @@ func (s *Server) cleanup(ctx context.Context) {
 	s.sweepRecordings(ctx)
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
+		"DELETE FROM signin_states WHERE at<now()-interval '1 day'",
+		"DELETE FROM user_devices WHERE last_at<now()-interval '400 days'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",
 		"DELETE FROM emails WHERE created_at<now()-interval '180 days'",
 		"DELETE FROM password_links WHERE expires_at<now()-interval '1 day'",

@@ -795,7 +795,7 @@ func (s *Server) dialCodes(r *http.Request, id *Ident) (any, error) {
 	out := []dialCode{
 		{"*8", "Take a call that rings at someone in your queue or ring group", "Calls"}, {"*8 + extension", "Take the call that rings at this colleague", "Calls"}, {"*74 + extension", "Speak to a colleague without ringing", "Calls"},
 		{"701 to 799", "Take a parked call from this place", "Calls"}, {"* + short code", "Call an entry of the phone book", "Calls"},
-		{"## number #", "Transfer at once", "During a call, on a desk phone"}, {"*2 number #", "Ask a colleague first. Hang up to connect the two", "During a call, on a desk phone"}, {"*3", "Everybody together, after *2", "During a call, on a desk phone"}, {"*0", "Back to the caller, after *2", "During a call, on a desk phone"}, {"*7", "Park the call", "During a call, on a desk phone"}, {"*1", "Start or stop the recording", "During a call, on a desk phone"},
+		{"## number #", "Transfer at once", "During a call, on a desk phone"}, {"*2 number #", "Ask a colleague first. Hang up to connect the two", "During a call, on a desk phone"}, {"*3", "Everybody together, after *2", "During a call, on a desk phone"}, {"*0", "Back to the caller, after *2", "During a call, on a desk phone"}, {"*7", "Park the call", "During a call, on a desk phone"}, {"*1", "Start or stop the recording", "During a call, on a desk phone"}, {"*9", "Pause the recording for card details, and go on", "During a call, on a desk phone"},
 		{"*77", "Sign in at a shared phone with your extension and code", "Shared phones"}, {"*76", "Sign out of a shared phone", "Shared phones"},
 		{"*45", "Sign in to all your queues", "Queues"}, {"*46", "Sign out of all your queues", "Queues"}, {"*45 + queue", "Sign in to one queue, *46 to sign out", "Queues"},
 		{"*97", "Listen to your messages", "Messages"}, {"*97 + extension", "Listen from another phone, with your code", "Messages"}, {"*98", "Record your greeting", "Messages"},
@@ -857,7 +857,7 @@ func (s *Server) sweepRecordings(ctx context.Context) {
 			return
 		}
 		for c, n := range by {
-			s.DB.Sys.Exec(ctx, "INSERT INTO audit_log(company_id,action,entity,detail) VALUES($1,'deleted by rule','recordings',jsonb_build_object('count',$2::int))", c, n)
+			s.DB.Sys.Exec(ctx, "INSERT INTO audit_logs(company_id,action,entity,detail) VALUES($1,'deleted by rule','recordings',jsonb_build_object('count',$2::int))", c, n)
 		}
 	}
 }

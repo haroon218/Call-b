@@ -89,6 +89,12 @@ func (e *Engine) applyMonitor(c *Call, m *monitor, mode string) error {
 	if agent == nil || bridge == "" {
 		return errors.New("you can join when an agent is on the call")
 	}
+	c.mu.Lock()
+	wait := c.hushed && mode == "barge" && m.mode != "barge"
+	c.mu.Unlock()
+	if wait {
+		return errors.New("the customer is giving card details now. Try again in a moment")
+	}
 	e.dropSnoop(c, m)
 	if mode == "barge" {
 		if err := e.ARI.Post(e.ctx, "/bridges/"+bridge+"/addChannel", Q{"channel": m.leg.ID}); err != nil {
@@ -116,16 +122,21 @@ func (e *Engine) applyMonitor(c *Call, m *monitor, mode string) error {
 			e.hangup(s)
 			return errors.New("could not listen to this call")
 		}
-		e.ARI.Post(e.ctx, "/bridges/"+b+"/addChannel", Q{"channel": m.leg.ID + "," + s.ID})
 		c.mu.Lock()
 		m.snoop, m.bridge = s, b
+		in := m.leg.ID + "," + s.ID
+		if c.hushed { // card details are being said
+			in = m.leg.ID
+		}
 		c.mu.Unlock()
+		e.ARI.Post(e.ctx, "/bridges/"+b+"/addChannel", Q{"channel": in})
 	}
 	c.mu.Lock()
 	m.mode = mode
+	hushed := c.hushed && mode != "barge"
 	c.mu.Unlock()
 	c.log(e, "monitor", map[string]any{"by": m.user, "mode": mode})
-	e.Hub.ToUser(m.user, "monitor", map[string]any{"call_id": c.ID, "mode": mode})
+	e.Hub.ToUser(m.user, "monitor", map[string]any{"call_id": c.ID, "mode": mode, "hushed": hushed})
 	e.show(c)
 	return nil
 }
@@ -225,7 +236,7 @@ func (e *Engine) Act(company, callID, user int64, op string, d Dest, supervisor 
 		e.hangup(a)
 		return nil
 	}
-	if !slices.Contains([]string{"hold", "resume", "transfer", "park", "consult", "consult_cancel", "consult_done", "conference", "record"}, op) {
+	if !slices.Contains([]string{"hold", "resume", "transfer", "park", "consult", "consult_cancel", "consult_done", "conference", "record", "rec_pause", "rec_resume"}, op) {
 		return errors.New("unknown action")
 	}
 	if op == "transfer" {
@@ -241,7 +252,7 @@ func (e *Engine) Act(company, callID, user int64, op string, d Dest, supervisor 
 			e.hangup(m.leg)
 		}
 	}
-	return e.Command(c, cmd{op: op, user: user, dest: d})
+	return e.Command(c, cmd{op: op, user: user, dest: d, boss: supervisor})
 }
 
 func (e *Engine) checkDest(company int64, d Dest) error {

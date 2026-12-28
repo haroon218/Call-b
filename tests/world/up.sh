@@ -47,6 +47,15 @@ if [ ! -f "$t/ca.pem" ]; then
   done
   mkdir -p "$t/caddy/certificates/test/phone.switchyard.test"; cp "$t"/phone.switchyard.test.{crt,key} "$t/caddy/certificates/test/phone.switchyard.test/" # where Caddy keeps them
 fi
+# A carrier with encrypted lines: one certificate from the authority that Asterisk knows, one from an authority of its own.
+if [ ! -f "$t/carrier.test.crt" ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj '/CN=Authority of a carrier' -keyout "$t/ca2.key" -out "$t/ca2.pem" 2>/dev/null
+  for d in carrier.test:ca strict.test:ca2; do n=${d%%:*}; a=${d##*:}
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$n" -keyout "$t/$n.key" -out "$t/$n.csr" 2>/dev/null
+    openssl x509 -req -in "$t/$n.csr" -CA "$t/$a.pem" -CAkey "$t/$a.key" -CAcreateserial -days 90 -extfile <(echo "subjectAltName=DNS:$n") -out "$t/$n.crt" 2>/dev/null
+  done
+fi
+grep -q carrier.test /etc/hosts || printf '127.0.0.2 carrier.test strict.test\n' >> /etc/hosts
 grep -q wa.meta.test /etc/hosts || printf '127.0.0.4 wa.meta.test\n127.0.0.1 phone.switchyard.test\n' >> /etc/hosts
 wn=922135550100; wpw=meta-made-this-1000001
 printf '[general]\n[logfiles]\nmessages=>notice,warning,error,verbose\n' > $c/logger.conf
@@ -63,6 +72,21 @@ bind=127.0.0.2:5080
 type=transport
 protocol=udp
 bind=127.0.0.3:5090
+[plain]
+type=endpoint
+transport=carrier
+context=customers
+disallow=all
+allow=ulaw
+aors=plain
+direct_media=no
+[plain]
+type=aor
+contact=sip:127.0.0.1:5060
+[carrier-tcp]
+type=transport
+protocol=tcp
+bind=127.0.0.2:5080
 [pbx]
 type=endpoint
 transport=carrier
@@ -71,6 +95,8 @@ disallow=all
 allow=ulaw
 aors=pbx
 direct_media=no
+media_encryption=sdes
+media_encryption_optimistic=yes
 [pbx]
 type=aor
 contact=sip:127.0.0.1:5060
@@ -78,6 +104,31 @@ contact=sip:127.0.0.1:5060
 type=identify
 endpoint=pbx
 match=127.0.0.1
+X
+for x in "carrier 5061 ca" "strict 5062 ca2"; do set -- $x; cat <<X
+[$1-tls]
+type=transport
+protocol=tls
+bind=127.0.0.2:$2
+cert_file=$t/$1.test.crt
+priv_key_file=$t/$1.test.key
+ca_list_file=$t/ca.pem
+method=tlsv1_2
+verify_server=yes
+X
+done; cat <<X
+[secure]
+type=endpoint
+transport=carrier-tls
+context=customers
+disallow=all
+allow=ulaw
+aors=secure
+direct_media=no
+media_encryption=sdes
+[secure]
+type=aor
+contact=sip:phone.switchyard.test:5061\;transport=tls
 X
 cat <<X
 [meta]

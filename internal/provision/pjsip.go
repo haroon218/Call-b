@@ -191,10 +191,12 @@ func Trunk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) er
 			return err
 		}
 		var company *int64
-		var host, mode, user, sec, transport, codecs, ips, cid string
+		var host, mode, user, sec, transport, codecs, ips, cid, media string
 		var port int
 		var on bool
-		err := tx.QueryRow(ctx, "SELECT company_id,host,port,mode,username,secret_enc,transport,codecs,match_ips,caller_id,enabled FROM trunks WHERE id=$1", id).Scan(&company, &host, &port, &mode, &user, &sec, &transport, &codecs, &ips, &cid, &on)
+		err := tx.QueryRow(ctx, `SELECT company_id,host,port,mode,username,secret_enc,transport,codecs,match_ips,caller_id,enabled,media,
+			CASE WHEN transport<>'transport-tls' THEN transport WHEN ca<>'' THEN 'transport-tls-t'||id WHEN EXISTS (SELECT 1 FROM ps_transports p WHERE p.id='transport-tls') THEN transport ELSE 'transport-tls-out' END
+			FROM trunks WHERE id=$1`, id).Scan(&company, &host, &port, &mode, &user, &sec, &transport, &codecs, &ips, &cid, &on, &media, &transport)
 		if err == pgx.ErrNoRows {
 			return nil
 		}
@@ -209,8 +211,14 @@ func Trunk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) er
 			return err
 		}
 		uri := fmt.Sprintf("sip:%s:%d", host, port)
-		if transport == "transport-tcp" {
-			uri += ";transport=tcp"
+		if transport == "transport-tcp" { // a plain semicolon would start a new value for Asterisk
+			uri += "^3Btransport=tcp"
+		} else if strings.HasPrefix(transport, tlsMain) {
+			uri += "^3Btransport=tls"
+		}
+		secret, maybe := "no", "no" // keys for the sound travel in the signalling, so they are only worth something when that is encrypted
+		if strings.HasPrefix(transport, tlsMain) && media != "plain" {
+			secret, maybe = "sdes", map[bool]string{true: "yes", false: "no"}[media == "srtp_maybe"]
 		}
 		acct, auth := "", ""
 		if company != nil {
@@ -225,9 +233,9 @@ func Trunk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) er
 		if _, err = tx.Exec(ctx, "INSERT INTO ps_aors(id,contact,qualify_frequency,qualify_timeout) VALUES($1,$2,60,5)", ep, uri); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO ps_endpoints(id,transport,aors,outbound_auth,context,disallow,allow,direct_media,rtp_symmetric,force_rport,rewrite_contact,dtmf_mode,accountcode,allow_transfer,identify_by,from_user,from_domain,trust_id_inbound,rtp_timeout,send_pai)
-			VALUES($1,$2,$1,nullif($3,''),'from-trunk','all',$4,'no','yes','yes','no','rfc4733',nullif($5,''),'no','ip',nullif($6,''),$7,'yes',120,'yes')`,
-			ep, transport, auth, codecs, acct, user, host); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO ps_endpoints(id,transport,aors,outbound_auth,context,disallow,allow,direct_media,rtp_symmetric,force_rport,rewrite_contact,dtmf_mode,accountcode,allow_transfer,identify_by,from_user,from_domain,trust_id_inbound,rtp_timeout,send_pai,media_encryption,media_encryption_optimistic)
+			VALUES($1,$2,$1,nullif($3,''),'from-trunk','all',$4,'no','yes','yes','no','rfc4733',nullif($5,''),'no','ip',nullif($6,''),$7,'yes',120,'yes',$8,$9)`,
+			ep, transport, auth, codecs, acct, user, host, secret, maybe); err != nil {
 			return err
 		}
 		if ips == "" {

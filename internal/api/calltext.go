@@ -253,10 +253,14 @@ func readPiece(path string, x *utter) ([]byte, error) {
 var digitRun = regexp.MustCompile(`\d(?:[ .\-/]{0,2}\d){12,18}`)
 var oneDigit = regexp.MustCompile(`\d`)
 
+// shortRun is a date or a code: digits with a space, a slash or a dash between them.
+var shortRun = regexp.MustCompile(`\d(?:[\s/.,-]{0,3}\d)+`)
+
 const hiddenNumber = "[number hidden]"
 
-// hideNumbers takes card numbers out of what was said, also when somebody says them in pieces.
-func hideNumbers(l []utter) {
+// hideNumbers takes card numbers out of what was said, also when somebody says them in pieces, and the date and the code that follow.
+// It returns the lines with something hidden.
+func hideNumbers(l []utter) (hidden []int) {
 	mask := func(s string) string {
 		return digitRun.ReplaceAllStringFunc(s, func(m string) string {
 			if n := len(oneDigit.FindAllString(m, -1)); n < 13 || n > 19 {
@@ -299,6 +303,22 @@ func hideNumbers(l []utter) {
 			}
 		}
 	}
+	for i := range l {
+		if !strings.Contains(l[i].text, hiddenNumber) {
+			continue
+		}
+		for j := i + 1; j < len(l) && j <= i+10; j++ { // valid until, and the code on the back
+			if n := len(oneDigit.FindAllString(l[j].text, -1)); l[j].who == l[i].who && n >= 3 && n <= 8 {
+				l[j].text = shortRun.ReplaceAllString(l[j].text, hiddenNumber)
+			}
+		}
+	}
+	for i := range l {
+		if strings.Contains(l[i].text, hiddenNumber) {
+			hidden = append(hidden, i)
+		}
+	}
+	return
 }
 
 type textSetup struct {
@@ -312,6 +332,7 @@ type textSetup struct {
 	Score      bool     `json:"score"`
 	AgentsSee  bool     `json:"agents_see"`
 	Hide       bool     `json:"hide_numbers"`
+	Silence    bool     `json:"silence_numbers"` // also in the recording
 	Language   string   `json:"language"`
 	About      string   `json:"about"`
 	Keep       int      `json:"keep_days"`
@@ -319,8 +340,8 @@ type textSetup struct {
 
 func (s *Server) textSetup(ctx context.Context, company int64) (*textSetup, error) {
 	t := &textSetup{Directions: []string{"inbound", "outbound"}, Queues: []int64{}, Share: 100, Least: 20, SumUp: true, Coach: true, Score: true, AgentsSee: true, Hide: true}
-	err := s.DB.Sys.QueryRow(ctx, "SELECT enabled,directions,queues,share,min_seconds,sum_up,coach,score,agents_see,hide_numbers,language,about,keep_days FROM call_text_setup WHERE company_id=$1", company).
-		Scan(&t.Enabled, &t.Directions, &t.Queues, &t.Share, &t.Least, &t.SumUp, &t.Coach, &t.Score, &t.AgentsSee, &t.Hide, &t.Language, &t.About, &t.Keep)
+	err := s.DB.Sys.QueryRow(ctx, "SELECT enabled,directions,queues,share,min_seconds,sum_up,coach,score,agents_see,hide_numbers,language,about,keep_days,silence_numbers FROM call_text_setup WHERE company_id=$1", company).
+		Scan(&t.Enabled, &t.Directions, &t.Queues, &t.Share, &t.Least, &t.SumUp, &t.Coach, &t.Score, &t.AgentsSee, &t.Hide, &t.Language, &t.About, &t.Keep, &t.Silence)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}
@@ -515,13 +536,14 @@ func (s *Server) hearCall(ctx context.Context, t *callText, set *textSetup) erro
 	type spell struct {
 		from, to time.Time
 	}
-	var held []spell
+	var held []spell // on hold, or not recorded
+	hold, still := -1, -1
 	type taken struct {
 		at   time.Time
 		user int64
 	}
 	var agents []taken
-	if rows, err = s.DB.Sys.Query(ctx, "SELECT type,at,coalesce((detail->>'user_id')::bigint,0) FROM call_events WHERE call_id=$1 AND type IN ('held','resumed','connected','transferred') ORDER BY id", t.Call); err != nil {
+	if rows, err = s.DB.Sys.Query(ctx, "SELECT type,at,coalesce((detail->>'user_id')::bigint,0) FROM call_events WHERE call_id=$1 AND type IN ('held','resumed','recording_paused','recording_resumed','connected','transferred') ORDER BY id", t.Call); err != nil {
 		return err
 	}
 	for rows.Next() {
@@ -533,10 +555,17 @@ func (s *Server) hearCall(ctx context.Context, t *callText, set *textSetup) erro
 			return err
 		}
 		switch {
-		case kind == "held":
+		case kind == "held", kind == "recording_paused":
 			held = append(held, spell{at, at.Add(12 * time.Hour)})
-		case kind == "resumed" && len(held) > 0:
-			held[len(held)-1].to = at
+			if kind == "held" {
+				hold = len(held) - 1
+			} else {
+				still = len(held) - 1
+			}
+		case kind == "resumed" && hold >= 0:
+			held[hold].to = at
+		case kind == "recording_resumed" && still >= 0:
+			held[still].to = at
 		case user != 0:
 			agents = append(agents, taken{at, user})
 		}
@@ -618,6 +647,7 @@ func (s *Server) hearCall(ctx context.Context, t *callText, set *textSetup) erro
 	}
 	// store
 	var sum talkSums
+	quiet := map[int64][][2]int{}
 	n := 0
 	err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "DELETE FROM call_lines WHERE call_id=$1 AND recording_id IS NOT NULL", t.Call); err != nil {
@@ -626,7 +656,9 @@ func (s *Server) hearCall(ctx context.Context, t *callText, set *textSetup) erro
 		for i := range parts {
 			p := &parts[i]
 			if set.Hide {
-				hideNumbers(p.l)
+				for _, k := range hideNumbers(p.l) {
+					quiet[p.rec.ID] = append(quiet[p.rec.ID], [2]int{p.l[k].from - 250, p.l[k].to + 250})
+				}
 			}
 			x := sums(p.l, p.ms, p.held)
 			sum.customer, sum.agent, sum.quiet, sum.longest, sum.cuts = sum.customer+x.customer, sum.agent+x.agent, sum.quiet+x.quiet, max(sum.longest, x.longest), sum.cuts+x.cuts
@@ -661,6 +693,11 @@ func (s *Server) hearCall(ctx context.Context, t *callText, set *textSetup) erro
 		return err
 	}
 	t.Heard, t.Tries = true, 1
+	if set.Silence {
+		for i := range recs {
+			s.hideSound(ctx, recs[i].ID, s.recPath(recs[i].Path), quiet[recs[i].ID])
+		}
+	}
 	s.dropSides(ctx, t.Call)
 	return nil
 }
@@ -1199,9 +1236,9 @@ func (s *Server) textSetupSet(r *http.Request, id *Ident) (any, error) {
 				return badField("queues", "A queue does not exist any more.")
 			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO call_text_setup(company_id,enabled,directions,queues,share,min_seconds,sum_up,coach,score,agents_see,hide_numbers,language,about,keep_days) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-			ON CONFLICT(company_id) DO UPDATE SET enabled=$2,directions=$3,queues=$4,share=$5,min_seconds=$6,sum_up=$7,coach=$8,score=$9,agents_see=$10,hide_numbers=$11,language=$12,about=$13,keep_days=$14`,
-			id.Company, t.Enabled, t.Directions, t.Queues, t.Share, t.Least, t.SumUp, t.Coach, t.Score, t.AgentsSee, t.Hide, t.Language, t.About, t.Keep)
+		_, err := tx.Exec(ctx, `INSERT INTO call_text_setup(company_id,enabled,directions,queues,share,min_seconds,sum_up,coach,score,agents_see,hide_numbers,language,about,keep_days,silence_numbers) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			ON CONFLICT(company_id) DO UPDATE SET enabled=$2,directions=$3,queues=$4,share=$5,min_seconds=$6,sum_up=$7,coach=$8,score=$9,agents_see=$10,hide_numbers=$11,language=$12,about=$13,keep_days=$14,silence_numbers=$15`,
+			id.Company, t.Enabled, t.Directions, t.Queues, t.Share, t.Least, t.SumUp, t.Coach, t.Score, t.AgentsSee, t.Hide, t.Language, t.About, t.Keep, t.Silence && t.Hide)
 		return err
 	})
 	if err != nil {

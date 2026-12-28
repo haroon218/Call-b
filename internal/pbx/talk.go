@@ -61,6 +61,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 		c.onConnect()
 	}
 	var rec *tape
+	quietly := &pauser{e: e, c: c}
 	if record {
 		rec = e.tape(c)
 	}
@@ -137,6 +138,7 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 			guest(x, "")
 		}
 		setConsult("", "")
+		quietly.over("call")
 		if rec != nil {
 			rec.end()
 		}
@@ -206,6 +208,11 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 				go e.guard(func() { e.phoneOp(c, p, op, n) })
 			}
 			continue
+
+		case <-quietly.end:
+			quietly.over("limit")
+			e.Hub.ToUser(p.user, "notice", map[string]any{"text": "The recording goes on. Pause it again if the customer still gives card details."})
+			showAll()
 
 		case <-c.cust.Done():
 			if len(extra) > 0 && p.leg.Alive() { // the others may finish their conversation
@@ -345,13 +352,24 @@ func (e *Engine) talk(c *Call, p party, record bool, moh string) error {
 			case "record":
 				if rec == nil {
 					rec = e.tape(c)
+				} else if !m.boss && !e.RecordRules(e.ctx, c.Company).Stop {
+					err = errors.New("your company records the whole call. You can pause it while the customer gives card details")
 				} else {
+					quietly.over("stop")
 					rec.end()
 					rec = nil
 					c.mu.Lock()
 					c.recording = false
 					c.mu.Unlock()
 				}
+			case "rec_pause":
+				var x *silencer
+				if rec != nil {
+					x = &rec.silencer
+				}
+				err = quietly.begin(x, m)
+			case "rec_resume":
+				err = quietly.over(resumed(m))
 			case "replace": // the phone joined its two calls: whoever it asked goes on here
 				add(m.party.leg)
 				setHeld(false)
@@ -434,7 +452,7 @@ func (e *Engine) record(c *Call, bridge string) string {
 		select {
 		case ev := <-ch:
 			if ev.Type == "RecordingFinished" {
-				e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,user_id) VALUES($1,$2,$3,$4,nullif($5,0),$6,nullif($7,0))", c.Company, c.ID, name+".wav", ev.Recording.Duration, q, now, user)
+				e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,user_id,gaps) VALUES($4,$1,$5,$3,nullif($6,0),$2,nullif($7,0),"+gapsOf+")", c.ID, now, ev.Recording.Duration, c.Company, name+".wav", q, user)
 			}
 		case <-time.After(12 * time.Hour):
 		case <-e.ctx.Done():
@@ -461,6 +479,7 @@ func (e *Engine) keepMixing(bridge string) (stop func()) {
 type tape struct {
 	stop chan struct{}
 	once sync.Once
+	silencer
 }
 
 func (t *tape) end() {
@@ -487,9 +506,17 @@ func (e *Engine) tape(c *Call) *tape {
 			c.mu.Unlock()
 			return
 		}
+		t.add(e, name)
 		var in, out *side
 		if e.wantsText(c, q) {
-			in, out = e.side(c, name+"-in", "in", now), e.side(c, name+"-out", "out", now)
+			for _, x := range []struct {
+				s         **side
+				name, spy string
+			}{{&in, name + "-in", "in"}, {&out, name + "-out", "out"}} {
+				if *x.s = e.side(c, x.name, x.spy, now); *x.s != nil {
+					t.add(e, x.name)
+				}
+			}
 		}
 		select {
 		case <-t.stop:
@@ -511,7 +538,7 @@ func (e *Engine) tape(c *Call) *tape {
 			return
 		}
 		at := now.Add(time.Duration(all.skew) * time.Millisecond)
-		e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,sides,skew,user_id) VALUES($1,$2,$3,$4,nullif($5,0),$6,$7,$8,nullif($9,0))", c.Company, c.ID, name+".wav", secs, q, at, both, skew, user)
+		e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,sides,skew,user_id,gaps) VALUES($4,$1,$5,$3,nullif($6,0),$2,$7,$8,nullif($9,0),"+gapsOf+")", c.ID, at, secs, c.Company, name+".wav", q, both, skew, user)
 		if both {
 			e.DB.Sys.Exec(e.ctx, "INSERT INTO call_texts(company_id,call_id,queue_id) VALUES($1,$2,nullif($3,0)) ON CONFLICT(call_id) DO UPDATE SET state='waiting',next_at=now(),tries=0,heard=false", c.Company, c.ID, q)
 		}

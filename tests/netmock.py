@@ -4,11 +4,11 @@ and for posts: LinkedIn pages, TikTok, YouTube, Google Business with its reviews
 It checks what it gets as their public documentation says: unknown fields, hashes, accounts, headers. No real account was used.
 GET /_state, POST /_reset, POST /_set {key: value}, POST /_next {at, status, times, body} breaks the next requests to an address that contains at."""
 import base64, datetime, http.server, json, re, threading, time, uuid
-import oldblog, pushbox, searchmock
+import oldblog, oidcmock, pushbox, searchmock
 from urllib.parse import parse_qs, urlencode, urlparse
 lock = threading.RLock(); S = {}
 APPS = {"g": {"g-client": "g-secret", "g-own": "g-own-secret"}, "li": {"li-client": "li-secret", "li-pages": "li-pages-secret"}, "tt": {"tt-client": "tt-secret"}}
-def reset(): S.clear(); S.update({"search": searchmock.fresh(), "log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
+def reset(): S.clear(); S.update({"oidc": oidcmock.fresh(), "search": searchmock.fresh(), "log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
     "creator": {"creator_username": "northwind", "creator_nickname": "Northwind Shop", "privacy_level_options": ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"], "comment_disabled": False, "duet_disabled": False, "stitch_disabled": True, "max_video_post_duration_sec": 300},
     "places": {"locations/701": ["Northwind Lahore", "Lahore"], "locations/702": ["Northwind Karachi", "Karachi"]}, "reviews": {}, "less": False, "norenew": False, "partner": False, "lives": 3600, "seq": 900})
 reset()
@@ -253,6 +253,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if p == "/_set": S.update(d); return s.out(200, {})
             if p == "/_put": S[d["in"]].update(d["vals"]); return s.out(200, {})
             if p == "/_next": S["next"].append(d); return s.out(200, {})
+            if p.startswith("/oidc/"): c, b, more = oidcmock.serve(method, p, q, d, s.headers, S); return s.out(c, b, more)
             if p in ("/gauth", "/liauth", "/ttauth"):  # the page where a person allows it
                 kind = {"/gauth": "g", "/liauth": "li", "/ttauth": "tt"}[p]
                 if kind == "tt": q["client_id"] = q.get("client_key")

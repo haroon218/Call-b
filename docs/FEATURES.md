@@ -633,6 +633,43 @@ Cards are not charged automatically. Every invoice has a link to pay.
 
 Tests: `tests/platform.py` goes from the sign-up to the end of an account with emails, payments and closing; `tests/billing.cjs` in the frontend does it in the browser; `internal/api/invoices_test.go` checks periods, tax and prices.
 
+## Encrypted lines and card details
+
+Pages: Call centre, Recording rules and Recording pauses. Carriers: Trunks of a company, Carriers of the platform.
+
+| What | Details |
+|---|---|
+| Encrypted connection | Per trunk: UDP, TCP or TLS. The certificate of the provider is checked. A provider with its own authority: paste its certificate, and only this trunk trusts it |
+| Encrypted sound | Not at all, when the provider can, or only encrypted. “Only” refuses every call without it |
+| Check with one button | Says in plain words what is wrong: other name in the certificate, unknown authority, expired, no TLS on this port. It is repeated by itself, and the health page warns before a certificate ends |
+| On each call | A lock says whether the line, or the line and the sound, were encrypted |
+| Pause for card details | A button in the call, *9 on a desk phone, `pauseRecording()` in the dialer for websites, or the API. The recording keeps its length and is silent. It goes on by itself after a time that you choose, and the agent can ask for more |
+| By itself | In your own software with our dialer: while the agent is in a card field, or on pages that you list |
+| People who listen in | Hear nothing during a pause and see why |
+| Stopping a recording | Can be forbidden for agents, for companies that have to record whole calls |
+| What slipped through | When calls are written down, card numbers leave the text, and on demand the sentence becomes silent in the recording for good |
+| Proof | A list of all pauses: who, how, how long, and those where the time was up, because there a number may be on the recording |
+
+## Signing in
+
+Pages: Settings, Security. The platform has the same three pages for its own people.
+
+| What | Details |
+|---|---|
+| Second step for everybody | On or off, with days to set it up. After that a person sees nothing else until it is done. Ten codes for a lost phone, each works once. An administrator with the same rights or more can take it away |
+| Sign in with Google, Microsoft, or any service with OpenID Connect | A company connects its own, the platform can offer some to everybody. New people can get in by themselves with a role that you choose, as many as the plan has |
+| No passwords | For everybody or for all but some roles. It cannot be turned on before it works for you, and the last service cannot be deleted meanwhile |
+| One field for the email address | A company shows with a DNS record that a domain is its own. Then its people type only their address and come to the right service |
+| Only from the office | Networks with names, roles that may work from anywhere. The page says who would be out, and nobody can lock themselves out |
+| How long | Out after some minutes without work (a call counts as work), and a new sign-in after some days |
+| Devices | Everybody sees their own and signs them out. Administrators see all. An email about a device nobody saw before |
+
+How people are recognised: by the number that the service gives them, never by the email address. The address counts only the first time, and only where it can be trusted: in the directory of the company, or at Google for Gmail and Google Workspace. The people of the platform always connect a service themselves first. Only somebody with all rights of a company may set up a service, because a service can open every account.
+
+Locked out of the platform: `switchyard unlock` on the server takes back its sign-in rules, `switchyard unlock you@example.com` also the second step of one person.
+
+Tests: `tests/signin.py` with forged, old, foreign and stolen answers of a service; `tests/signin.cjs` in the frontend.
+
 ## Compared with Salesforce, HubSpot and others
 What this platform does better, and where the others are still ahead. The others change their plans often: check their pages before you quote a price or a limit.
 

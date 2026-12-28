@@ -30,6 +30,8 @@ scripts/restart.sh           # builds and starts the server on http://localhost:
 |---|---|
 | `go test ./...` | Rights, separation of companies, sign-in, flow engine, queue order, dialer pace |
 | `tests/world/up.sh`, `tests/live.py` | Real SIP calls from a second Asterisk that plays the outside world |
+| `tests/signin.py` | Second step, services, networks, devices, and every way to cheat them |
+| `tests/secure.py` | Encrypted carrier lines (TLS and SRTP, wrong certificates), silent recordings for card details |
 | `tests/security.py` | Every route without sign-in, without rights and from another company; hostile input |
 | `tests/metamock.py &`, `tests/meta.py`, `tests/hooks.py` | WhatsApp, Messenger, Instagram, ads, web forms, webhooks, against a stand-in for Meta |
 | `tests/mailmock.py &`, `tests/mail.py` | Mail servers, invitations, forgotten passwords, voicemail and reminders by email, against a small mail server |

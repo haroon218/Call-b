@@ -51,6 +51,10 @@ type TrunkHealth struct {
 	LastGood *time.Time `json:"last_good"`
 	MOS      *float64   `json:"mos"`
 	Numbers  int        `json:"numbers"`
+
+	Secure     string     `json:"secure"` // line, srtp_maybe, srtp_only, or nothing
+	TLSProblem string     `json:"tls_problem"`
+	TLSUntil   *time.Time `json:"tls_until"`
 }
 
 type Health struct {
@@ -434,7 +438,7 @@ func (e *Engine) endpointState(ctx context.Context, ep string) (state string, rt
 
 func (r *report) trunks(ctx context.Context, h *Health, up bool) {
 	e, area := r.e, "Carriers"
-	rows, err := e.DB.Sys.Query(ctx, `SELECT t.id,coalesce(t.company_id,0),coalesce(c.name,''),t.name,t.host||':'||t.port,t.mode,t.enabled,t.max_channels,t.cost_deck_id IS NOT NULL,t.match_ips,
+	rows, err := e.DB.Sys.Query(ctx, `SELECT t.id,coalesce(t.company_id,0),coalesce(c.name,''),t.name,t.host||':'||t.port,t.mode,t.enabled,t.max_channels,t.cost_deck_id IS NOT NULL,t.match_ips,CASE WHEN t.transport='transport-tls' THEN CASE WHEN t.media='plain' THEN 'line' ELSE t.media END ELSE '' END,t.tls_problem,t.tls_until,
 		(SELECT count(*) FROM numbers n WHERE n.trunk_id=t.id),
 		(SELECT count(*) FROM calls k WHERE k.trunk_id=t.id AND k.direction='outbound' AND k.started_at>now()-interval '1 hour' AND k.ended_at IS NOT NULL),
 		(SELECT count(*) FROM calls k WHERE k.trunk_id=t.id AND k.direction='outbound' AND k.started_at>now()-interval '1 hour' AND k.ended_at IS NOT NULL AND k.result='failed'),
@@ -455,7 +459,7 @@ func (r *report) trunks(ctx context.Context, h *Health, up bool) {
 	for rows.Next() {
 		var t TrunkHealth
 		var m more
-		if err := rows.Scan(&t.ID, &t.Company, &t.Owner, &t.Name, &t.Host, &t.Mode, &t.Enabled, &t.Max, &m.cost, &m.ips, &t.Numbers, &t.Tried, &t.Failed, &t.LastGood, &t.MOS, &m.cause); err != nil {
+		if err := rows.Scan(&t.ID, &t.Company, &t.Owner, &t.Name, &t.Host, &t.Mode, &t.Enabled, &t.Max, &m.cost, &m.ips, &t.Secure, &t.TLSProblem, &t.TLSUntil, &t.Numbers, &t.Tried, &t.Failed, &t.LastGood, &t.MOS, &m.cause); err != nil {
 			slog.Error("health trunks", "err", err)
 		}
 		h.Trunks, extra = append(h.Trunks, t), append(extra, m)
@@ -522,6 +526,11 @@ func (r *report) trunks(ctx context.Context, h *Health, up bool) {
 			say("", "bad", t.Name+" cannot be reached", t.Host+" does not answer.", "Check the address and port, and that the carrier allows the address of your server. If the carrier never answers status questions (OPTIONS) but calls work, this message can be ignored.")
 		default:
 			say("", "ok", t.Name+" can be reached", t.Host+rttText(rtt), "")
+		}
+		if t.TLSProblem != "" {
+			say(":tls", "bad", "The encrypted line to "+t.Name+" does not work", t.TLSProblem, "Correct the trunk and press “Check the encryption” there. Calls over it fail until then.")
+		} else if t.TLSUntil != nil && time.Until(*t.TLSUntil) < 7*24*time.Hour {
+			say(":tls", "warn", "The certificate of "+t.Name+" ends soon", "Valid until "+t.TLSUntil.Format("2 January 2006")+".", "The provider has to renew it. Ask them if this is planned.")
 		}
 		if rtt > 300 {
 			say(":rtt", "warn", t.Name+" is far away", fmt.Sprintf("An answer takes %.0f ms. People will talk over each other.", rtt), "Ask the carrier for a server closer to you.")

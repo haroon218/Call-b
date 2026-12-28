@@ -39,19 +39,26 @@ type Ident struct {
 	Perms               map[string]bool
 	Modules             map[string]bool
 	MustChange          bool
-	Dialer              bool   // signed in through an embedded dialer
-	Closed              string // why the company is closed: only its plan and its invoices are open
-	system              bool   // automations and the API: every record of the company
-	key                 bool   // a key of the public API: its scopes say what it may do
-	hops                int    // how deep automations started each other
+	MustTwo             bool       // the second step is due and not set up: nothing else is open
+	TwoBy               *time.Time // until when it can wait
+	Dialer              bool       // signed in through an embedded dialer
+	Closed              string     // why the company is closed: only its plan and its invoices are open
+	system              bool       // automations and the API: every record of the company
+	key                 bool       // a key of the public API: its scopes say what it may do
+	hops                int        // how deep automations started each other
 	at                  time.Time
 	out                 int64 // milliseconds; tokens from before have ended
+	family              string
+	way                 int64
+	totp                bool
+	rule                *signRule // what the company wants from its people; nil for its customers
+	ended               []string  // sign-ins that were ended while their tokens still live
 }
 
 var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
 
 func (id *Ident) Can(perm string) bool {
-	if id.Closed != "" && perm != "invoices.view" && perm != "invoices.edit" {
+	if id.MustTwo || id.Closed != "" && perm != "invoices.view" && perm != "invoices.edit" {
 		return false
 	}
 	if id.Client != 0 {
@@ -80,6 +87,9 @@ func (id *Ident) moduleOn(m string) bool {
 func (id *Ident) allow(perm string) error {
 	if id.MustChange && perm != "self" {
 		return &Err{403, "must_change_password", "Choose a new password first.", ""}
+	}
+	if id.MustTwo && perm != "self" {
+		return &Err{403, "two_step_needed", "Set up the second step of your sign-in first.", ""}
 	}
 	if id.Client != 0 && perm != "self" && perm != "client" {
 		return forbidden()
@@ -124,9 +134,13 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 	var status string
 	var cstatus, why *string
 	var trialOver bool
+	var rule []byte
+	var born time.Time
 	err := s.DB.Sys.QueryRow(ctx, `SELECT u.name,u.email,u.is_super,u.company_id,u.role_id,u.status,u.must_change_password,coalesce(r.permissions,'{}'),coalesce(c.modules,'{}'),c.status,c.lock_why,
-		coalesce(c.status='trial' AND c.trial_ends_at<now(),false),u.client_id,coalesce(floor(extract(epoch FROM u.signed_out_at)*1000),0)::bigint FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
-		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &why, &trialOver, &client, &id.out)
+		coalesce(c.status='trial' AND c.trial_ends_at<now(),false),u.client_id,coalesce(floor(extract(epoch FROM u.signed_out_at)*1000),0)::bigint,u.totp_enabled,u.created_at,
+		(SELECT row_to_json(x) FROM signin_rules x WHERE coalesce(x.company_id,0)=coalesce(u.company_id,0)),ARRAY(SELECT DISTINCT family::text FROM sessions x WHERE x.user_id=u.id AND x.revoked_at>now()-interval '12 minutes')
+		FROM users u LEFT JOIN roles r ON r.id=u.role_id LEFT JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, user).
+		Scan(&id.Name, &id.Email, &id.Super, &company, &role, &status, &id.MustChange, &perms, &mods, &cstatus, &why, &trialOver, &client, &id.out, &id.totp, &born, &rule, &id.ended)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errAuth
 	}
@@ -156,6 +170,9 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 		id.Client, id.Super, perms = *client, false, nil
 	}
 	id.Perms, id.Modules = set(perms), set(mods)
+	if client == nil {
+		id.rule = readRule(rule, born)
+	}
 	s.idents.Store(user, id)
 	c := *id
 	return &c, nil
@@ -170,7 +187,7 @@ func set(v []string) map[string]bool {
 }
 
 func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, error) {
-	var claims jwt.RegisteredClaims
+	var claims signClaims
 	_, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return s.jwtKey, nil }, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 	if err != nil {
 		return nil, errAuth
@@ -182,6 +199,15 @@ func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, e
 	}
 	if !slices.Contains(claims.Audience, "dialer") && (claims.IssuedAt == nil || claims.IssuedAt.UnixMilli()+1 < id.out) {
 		return nil, errAuth
+	}
+	if claims.Family != "" && slices.Contains(id.ended, claims.Family) {
+		return nil, errAuth
+	}
+	id.family, id.way = claims.Family, claims.Way
+	if !slices.Contains(claims.Audience, "dialer") {
+		if err = s.settle(ctx, id); err != nil {
+			return nil, err
+		}
 	}
 	if id.Closed != "" && slices.Contains(claims.Audience, "dialer") {
 		return nil, closedErr(id.Closed)
@@ -214,12 +240,26 @@ func (s *Server) identify(r *http.Request) (*Ident, error) {
 	if !ok {
 		return nil, errAuth
 	}
-	return s.identToken(r.Context(), t, r.Header.Get("X-Company"))
+	id, err := s.identToken(r.Context(), t, r.Header.Get("X-Company"))
+	if err == nil {
+		err = id.fromHere(s.ip(r))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return id, nil
 }
 
-func (s *Server) accessToken(user int64) string {
-	t, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: strconv.FormatInt(user, 10),
-		IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(accessTTL))}).SignedString(s.jwtKey)
+// signClaims also say with which sign-in a token was made: it ends together with it.
+type signClaims struct {
+	jwt.RegisteredClaims
+	Family string `json:"fam,omitempty"`
+	Way    int64  `json:"way,omitempty"`
+}
+
+func (s *Server) accessToken(user int64, family string, way int64) string {
+	t, _ := jwt.NewWithClaims(jwt.SigningMethodHS256, signClaims{jwt.RegisteredClaims{Subject: strconv.FormatInt(user, 10),
+		IssuedAt: jwt.NewNumericDate(time.Now()), ExpiresAt: jwt.NewNumericDate(time.Now().Add(accessTTL))}, family, way}).SignedString(s.jwtKey)
 	return t
 }
 
@@ -227,22 +267,24 @@ func (s *Server) setCookie(w http.ResponseWriter, v string, age time.Duration) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: v, Path: "/api/auth", HttpOnly: true, Secure: s.Cfg.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: int(age.Seconds())})
 }
 
-func (s *Server) newSession(ctx context.Context, w http.ResponseWriter, r *http.Request, user int64, family string) error {
+// newSession keeps one sign-in. family and start are empty for a new one; it returns the family.
+func (s *Server) newSession(ctx context.Context, w http.ResponseWriter, r *http.Request, user int64, family string, way int64, start time.Time) (string, error) {
 	tok := secure.Token(32)
 	if family == "" {
 		if err := s.DB.Sys.QueryRow(ctx, "SELECT gen_random_uuid()::text").Scan(&family); err != nil {
-			return err
+			return "", err
 		}
+		start = time.Now()
 	}
 	ua := r.UserAgent()
 	if len(ua) > 200 {
 		ua = ua[:200]
 	}
-	_, err := s.DB.Sys.Exec(ctx, "INSERT INTO sessions(user_id,family,token_hash,expires_at,ip,user_agent) VALUES($1,$2::text::uuid,$3,$4,$5,$6)", user, family, secure.SHA(tok), time.Now().Add(refreshTTL), s.ip(r), ua)
+	_, err := s.DB.Sys.Exec(ctx, "INSERT INTO sessions(user_id,family,token_hash,expires_at,ip,user_agent,way_id,started_at) VALUES($1,$2::text::uuid,$3,$4,$5,$6,$7,$8)", user, family, secure.SHA(tok), time.Now().Add(refreshTTL), s.ip(r), ua, null(way), start)
 	if err == nil {
 		s.setCookie(w, tok, refreshTTL)
 	}
-	return err
+	return family, err
 }
 
 var dummyHash = secure.HashPassword("not-a-real-password")
@@ -286,28 +328,43 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		if in.Code == "" {
 			return &Err{401, "code_needed", "Enter the 6-digit code from your authenticator app.", "code"}
 		}
-		plain, err := s.Box.Open(*sec)
-		if err != nil {
+		if ok, err := s.secondStep(ctx, uid, *sec, last, in.Code); err != nil {
 			return err
-		}
-		step := secure.CheckTOTP(plain, in.Code, time.Now(), last)
-		if step == 0 {
+		} else if !ok {
 			return fail(&Err{401, "wrong_code", "That code is not right or was already used.", "code"})
 		}
-		s.DB.Sys.Exec(ctx, "UPDATE users SET totp_last_step=$2 WHERE id=$1", uid, step)
 	}
 	id, err := s.loadIdent(ctx, uid)
 	if err != nil {
 		return err
 	}
-	s.DB.Sys.Exec(ctx, "UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=now() WHERE id=$1", uid)
-	if err = s.newSession(ctx, w, r, uid, ""); err != nil {
+	if err = s.mayUsePassword(ctx, id); err != nil {
 		return err
 	}
 	s.limits.forgive("login:" + s.ip(r))
-	s.audit(r, id, "login", "user", uid, nil)
-	writeJSON(w, 200, M{"access": s.accessToken(uid)})
+	access, err := s.enter(w, r, id, 0, "")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, M{"access": access})
 	return nil
+}
+
+// enter begins a sign-in after everything about the person was checked.
+func (s *Server) enter(w http.ResponseWriter, r *http.Request, id *Ident, way int64, by string) (string, error) {
+	ctx := r.Context()
+	if err := id.fromHere(s.ip(r)); err != nil {
+		s.audit(r, id, "login_refused", "user", id.User, M{"why": "network"})
+		return "", err
+	}
+	s.DB.Sys.Exec(ctx, "UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=now() WHERE id=$1", id.User)
+	fam, err := s.newSession(ctx, w, r, id.User, "", way, time.Time{})
+	if err != nil {
+		return "", err
+	}
+	s.newDevice(w, r, id)
+	s.audit(r, id, "login", "user", id.User, M{"by": by})
+	return s.accessToken(id.User, fam, way), nil
 }
 
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) error {
@@ -322,42 +379,52 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) error {
 	var sid, uid int64
 	var family string
 	var used, revoked *time.Time
-	var exp time.Time
-	err = s.DB.Sys.QueryRow(ctx, "SELECT id,user_id,family::text,used_at,revoked_at,expires_at FROM sessions WHERE token_hash=$1", secure.SHA(c.Value)).Scan(&sid, &uid, &family, &used, &revoked, &exp)
+	var exp, start, made time.Time
+	var way int64
+	err = s.DB.Sys.QueryRow(ctx, "SELECT id,user_id,family::text,used_at,revoked_at,expires_at,started_at,created_at,coalesce(way_id,0) FROM sessions WHERE token_hash=$1", secure.SHA(c.Value)).Scan(&sid, &uid, &family, &used, &revoked, &exp, &start, &made, &way)
 	if err != nil || revoked != nil || exp.Before(time.Now()) {
 		return errAuth
+	}
+	id, err := s.loadIdent(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if id.rule.over(start, made) {
+		s.endFamily(ctx, uid, family)
+		return errAuth
+	}
+	if err = id.fromHere(s.ip(r)); err != nil {
+		return err
 	}
 	if used != nil {
 		// Two tabs may refresh at the same moment. Later reuse means the cookie was copied: end the whole session.
 		if time.Since(*used) > 20*time.Second {
-			s.DB.Sys.Exec(ctx, "UPDATE sessions SET revoked_at=now() WHERE family=$1::text::uuid", family)
+			s.endFamily(ctx, uid, family)
 			return errAuth
 		}
-		if _, err = s.loadIdent(ctx, uid); err != nil {
-			return err
-		}
-		writeJSON(w, 200, M{"access": s.accessToken(uid)})
+		writeJSON(w, 200, M{"access": s.accessToken(uid, family, way)})
 		return nil
-	}
-	if _, err = s.loadIdent(ctx, uid); err != nil {
-		return err
 	}
 	tag, err := s.DB.Sys.Exec(ctx, "UPDATE sessions SET used_at=now() WHERE id=$1 AND used_at IS NULL", sid)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 1 {
-		if err = s.newSession(ctx, w, r, uid, family); err != nil {
+		if _, err = s.newSession(ctx, w, r, uid, family, way, start); err != nil {
 			return err
 		}
 	}
-	writeJSON(w, 200, M{"access": s.accessToken(uid)})
+	writeJSON(w, 200, M{"access": s.accessToken(uid, family, way)})
 	return nil
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 	if c, err := r.Cookie(cookieName); err == nil {
-		s.DB.Sys.Exec(r.Context(), "UPDATE sessions SET revoked_at=now() WHERE family=(SELECT family FROM sessions WHERE token_hash=$1)", secure.SHA(c.Value))
+		var user int64
+		var family string
+		if s.DB.Sys.QueryRow(r.Context(), "SELECT user_id,family::text FROM sessions WHERE token_hash=$1", secure.SHA(c.Value)).Scan(&user, &family) == nil {
+			s.endFamily(r.Context(), user, family)
+		}
 	}
 	s.setCookie(w, "", -time.Hour)
 	writeJSON(w, 200, M{"ok": true})
@@ -380,6 +447,12 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	out["prefs"], out["totp"] = prefs, totp
+	if out["must_two_step"] = id.MustTwo; id.TwoBy != nil {
+		out["two_step_by"] = id.TwoBy
+	}
+	if id.rule != nil {
+		out["idle_minutes"], out["two_step_rule"] = id.rule.Idle, id.rule.TwoStep
+	}
 	if id.Company == 0 {
 		return out, nil
 	}
@@ -483,17 +556,37 @@ func (s *Server) totpSet(r *http.Request, id *Ident) (any, error) {
 	if sec == nil {
 		return nil, bad("Start the setup first.")
 	}
-	plain, err := s.Box.Open(*sec)
-	if err != nil {
+	if !in.On { // with the app or a code that was written down: for a new phone too, even where the company demands the second step
+		if ok, err := s.secondStep(r.Context(), id.User, *sec, last, in.Code); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, badField("code", "That code is not right.")
+		}
+		if _, err := s.DB.Sys.Exec(r.Context(), "UPDATE users SET totp_enabled=false,totp_secret=NULL WHERE id=$1", id.User); err != nil {
+			return nil, err
+		}
+	} else {
+		plain, err := s.Box.Open(*sec)
+		if err != nil {
+			return nil, err
+		}
+		step := secure.CheckTOTP(plain, in.Code, time.Now(), last)
+		if step == 0 {
+			return nil, badField("code", "That code is not right.")
+		}
+		if _, err = s.DB.Sys.Exec(r.Context(), "UPDATE users SET totp_enabled=true,totp_last_step=$2 WHERE id=$1", id.User, step); err != nil {
+			return nil, err
+		}
+	}
+	s.idents.Delete(id.User)
+	s.audit(r, id, map[bool]string{true: "two_step_on", false: "two_step_off"}[in.On], "user", id.User, nil)
+	s.changed("devices", id.Company)
+	if !in.On {
+		_, err := s.DB.Sys.Exec(r.Context(), "DELETE FROM user_codes WHERE user_id=$1", id.User)
 		return nil, err
 	}
-	step := secure.CheckTOTP(plain, in.Code, time.Now(), last)
-	if step == 0 {
-		return nil, badField("code", "That code is not right.")
-	}
-	_, err = s.DB.Sys.Exec(r.Context(), "UPDATE users SET totp_enabled=$2, totp_last_step=$3, totp_secret=CASE WHEN $2 THEN totp_secret END WHERE id=$1", id.User, in.On, step)
-	s.audit(r, id, map[bool]string{true: "two_step_on", false: "two_step_off"}[in.On], "user", id.User, nil)
-	return nil, err
+	codes, err := s.newCodes(r.Context(), id.User)
+	return M{"ok": true, "codes": codes}, err
 }
 
 func (s *Server) savePrefs(r *http.Request, id *Ident) (any, error) {
