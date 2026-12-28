@@ -426,6 +426,21 @@ Marketing, Notifications. Short messages on the phone or computer of people who 
 
 Events for other systems: `reward.joined`, `reward.earned`, `reward.level`, `reward.taken`, `reward.expiring`, `reward.changed`, `friend.joined`, `friend.ordered`. API: `/v1/points`.
 
+## Blog
+
+Marketing, group Blog. For companies with marketing or Meta; people without the right do not see it.
+
+| What | How it works |
+| --- | --- |
+| Writing | Pictures, tables, questions with answers, products, forms and films. A check beside the text says what search engines and readers miss. Pasted pages are cleaned, scripts never get in |
+| Going online | At once, at a time, or after somebody approved it. Changes to an article that is online wait until they are published. Earlier versions stay, and an old address leads to the new one |
+| The pages | Topics, authors, 12 languages, search, feed, site map and the data search engines read. On the own address of the company or on the platform |
+| Readers | Visits and people who read to the end are counted without a cookie. Forms below an article that make a contact with the article as the source |
+| Emails | About each new article, or once a week as a collection: ready to send, or sent by itself during the day |
+| Moving in | WordPress and feeds with topics, authors, dates and pictures. A second import brings nothing twice |
+| AI | Ideas, a plan, a whole article, and titles for search results. What it writes is cleaned like everything else |
+| Other systems | API to read and write articles (right `articles`), and the event `article.published` |
+
 ## Being found
 
 Marketing, group Being found. For companies with marketing or Meta. The numbers come from Google Search Console, which is free. Somebody signs in once with the Google account that sees the website there.
