@@ -3,7 +3,7 @@
 Run all: tests/phones.py    Run some: tests/phones.py files transfer"""
 import json, os, sys, time, traceback, xml.dom.minidom
 from deskphone import Phone
-from live import api, http_, sql, wait, call_in, last_id, new_call, ended, status, events, view, state, pbx, ROOT, quiet
+from live import api, http_, sql, wait, call_in, last_id, new_call, ended, status, events, view, state, pbx, world, ROOT, quiet
 
 P, X, made = {}, {}, []
 PEOPLE = {"A": ("101", "bilal"), "B": ("102", "ayesha"), "C": ("103", "hamza")}
@@ -30,6 +30,8 @@ def setup():
         X[e["number"]] = e
         if e["number"] in ("101", "102", "103") and e["kind"] == "sip": api("admin", "PATCH", f"/r/extensions/{e['id']}", {"kind": "webrtc"})  # tests/live.py uses them for phones that answer by themselves
     sql("UPDATE extensions SET dnd=false,fwd_always='',fwd_busy='',fwd_no_answer='',fwd_offline='',also_ring='',intercom=true,pin_enc='',greeting_text='',greeting_audio_id=NULL,message_seconds=180 WHERE company_id=1")
+    for n, _ in PEOPLE.values(): world("pjsip send unregister r" + n)  # the phones of tests/live.py sign in again by themselves, and would be rung instead of these
+    wait("the other test phones to sign out", lambda: sql("SELECT count(*) FROM ps_contacts WHERE endpoint IN ('c1x101','c1x102','c1x103')") == "0", 15)
     for k, (n, _) in PEOPLE.items(): phone(k, add(k, extension_id=X[n]["id"]))
     phone("S", add("shared", shared=True)); phone("H", add("hall"))
     for _, u in PEOPLE.values(): state(u, "available")
