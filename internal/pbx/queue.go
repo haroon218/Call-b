@@ -586,6 +586,12 @@ func (e *Engine) endNative(p *party, agent bool) {
 			}
 		}
 		e.leave(p.in)
+		if !agent && p.held != nil { // Asterisk ends the other half itself. If we did it at once, the queue could note that the agent hung up
+			select {
+			case <-p.held.Done():
+			case <-time.After(time.Second):
+			}
+		}
 	}
 	if p.held != nil {
 		e.hangup(p.held)
