@@ -440,7 +440,7 @@ Marketing, group Being found. For companies with marketing or Meta. The numbers 
 | Search setup | Sign-in, websites, site maps, telling Bing and others at once (IndexNow), tags of Google and Bing, who gets notices |
 | In the editor of an article | Whether it is in Google, its clicks, and the words people search that are not in the text yet |
 
-The numbers of the last two or three days still grow, so comparisons leave them out. Google keeps 16 months; they are fetched in steps, and stay here after that. The report, the report by email and the API (`GET /v1/search`, right `search`) use the same numbers.
+The numbers of the last two or three days still grow, so comparisons leave them out. Google keeps 16 months; they are fetched in steps, and the same time is kept here. The report, the report by email and the API (`GET /v1/search`, right `search`) use the same numbers.
 
 For the platform owner: the Google app (Marketing, Network apps) needs the Search Console API and the right `webmasters`. Google checks apps with this right before anybody may use them.
 
