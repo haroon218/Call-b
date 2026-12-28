@@ -420,7 +420,12 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	var added int64
+	erased := []string{}
 	cc := s.countryOf(r.Context(), id.Company)
+	asked, err := s.erasedBefore(r.Context(), id.Company)
+	if err != nil {
+		return nil, err
+	}
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		var st string
@@ -433,6 +438,10 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 		if in.Phones != "" {
 			for _, p := range regexp.MustCompile(`[\n,;]+`).Split(in.Phones, 20000) {
 				if p = NormPhone(p, cc); len(p) >= 7 && len(p) <= 15 {
+					if asked(p, "") {
+						erased = append(erased, s.mark(id.Company, p))
+						continue
+					}
 					tag, err := tx.Exec(ctx, "INSERT INTO wa_recipients(company_id,broadcast_id,phone,contact_id,name) SELECT $1,$2,$3,(SELECT id FROM contacts WHERE phone_norm=$3 LIMIT 1),coalesce((SELECT name FROM contacts WHERE phone_norm=$3 LIMIT 1),'') WHERE NOT EXISTS (SELECT 1 FROM dnc WHERE phone=$3) AND NOT EXISTS (SELECT 1 FROM contacts WHERE phone_norm=$3 AND (marketing_off_at IS NOT NULL OR NOT wants(contacts,'whatsapp',(SELECT topic_id FROM wa_broadcasts WHERE id=$2)))) ON CONFLICT DO NOTHING", id.Company, n, p)
 					if err != nil {
 						return err
@@ -457,7 +466,10 @@ func (s *Server) broadcastFill(r *http.Request, id *Ident) (any, error) {
 		added, err = fillFrom(ctx, tx, id.Company, n, g)
 		return err
 	})
-	return M{"added": added}, err
+	if err == nil {
+		s.cameBack(r.Context(), id.Company, erased)
+	}
+	return M{"added": added, "erased": len(erased)}, err
 }
 
 // wantsCast looks at the choice of a contact k for the topic of a broadcast.

@@ -54,3 +54,5 @@ REVOKE ALL ON platform_setup, signups, brands, news, news_seen, invoices FROM sy
 GRANT SELECT ON invoices TO sy_app;
 -- How people sign in is decided and checked by the server only.
 REVOKE ALL ON signin_rules, signin_ways, signin_domains FROM sy_app;
+-- Requests about the data of a person, and the proof of a deletion, are written by the server only.
+REVOKE ALL ON privacy_setup, data_requests, erasures, erased_later, data_keep, data_swept FROM sy_app;

@@ -670,6 +670,26 @@ Locked out of the platform: `switchyard unlock` on the server takes back its sig
 
 Tests: `tests/signin.py` with forged, old, foreign and stolen answers of a service; `tests/signin.cjs` in the frontend.
 
+## Data of customers
+
+Pages: Settings, Data of customers. Four pages with an own permission, because they reach everything about a person.
+
+| What | Details |
+|---|---|
+| Asking | On a public page with your logo, by your team, or through the API. On the page, a person confirms the email address first. A phone number that they type counts only after somebody checked it, so nobody gets the data of a stranger |
+| In time | The last day is counted from the day they asked, with a reminder a week before and when it is late. Longer is possible up to three months, with a reason that the person gets by email |
+| The copy | One ZIP file: a page to read, a table for each part, one file for other software, recordings, voicemails and pictures. The person opens a link that ends after some days, and the file goes with it |
+| Other contacts of the same person | Are offered when they share the number or the address |
+| Deletion | Shows before what goes, what only loses the name, and what stays because of tax law. Calls and deals keep their figures, so reports stay right. Recordings and files leave the disk. Not while a call goes on, and not for a person who is on hold, for example for a court |
+| Orders and payments | Keep the name for as many years as you say, then it goes by itself |
+| Not coming back | An old list, the dialer, a broadcast, an ad and another CRM leave the person out and say so. For that, only a one-way mark of the number and the address is kept, never the number or the address |
+| Proof | What went, what stays and why, who did it, and which other CRM still has the person. It does not say who it was. A number or an address can be checked against it |
+| How long data stays | Per kind: chats, SMS, emails, tickets, written calls, numbers in calls, names on orders, leads, people who never bought, audit log. It says how much would go before you save |
+
+Backups that were made before still hold the data until they are replaced. After you restore one, delete these people again.
+
+Tests: `tests/privacy.py` puts a person into every corner of the platform, deletes them, and then searches every table and the disk for what is left; `tests/privacy.cjs` in the frontend does it in the browser. `TestEveryTableOfAPerson` fails when a new table can hold a person and nobody said what happens to it.
+
 ## Compared with Salesforce, HubSpot and others
 What this platform does better, and where the others are still ahead. The others change their plans often: check their pages before you quote a price or a limit.
 

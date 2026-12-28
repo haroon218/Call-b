@@ -69,7 +69,7 @@ Changes to the database run by themselves. Running calls end when Asterisk resta
 
 ## Back up and restore
 
-`deploy/docker/backup.sh /backups` saves the database, recordings and `.env`. Run it every night with cron, and copy the folder to another place.
+`deploy/docker/backup.sh /backups` saves the database, recordings and `.env`. Run it every night with cron, and copy the folder to another place. Delete old copies, for example after 30 days: they still hold the people who asked you to delete them since.
 
 ```sh
 cp /backups/switchyard-…/env .env     # in deploy/docker, images built

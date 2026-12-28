@@ -280,6 +280,7 @@ func (s *Server) dialerRoutes() {
 // ── files and contacts into a list ──
 
 type loader struct {
+	erased          []string // marks of people who asked to be deleted
 	tx              pgx.Tx
 	company         int64
 	list            int64
@@ -334,7 +335,7 @@ func (l *loader) reply() M {
 	for _, x := range []struct {
 		n    int
 		text string
-	}{{l.Double, "in this campaign already"}, {l.Other, map[string]string{"any": "in another list already", "called": "called not long ago"}[l.skip]}, {l.Blocked, "on the do-not-call list"}, {l.Wrong, "without a right phone number"}} {
+	}{{l.Double, "in this campaign already"}, {l.Other, map[string]string{"any": "in another list already", "called": "called not long ago"}[l.skip]}, {l.Blocked, "on the do-not-call list"}, {len(l.erased), "asked to be deleted"}, {l.Wrong, "without a right phone number"}} {
 		if x.n > 0 {
 			notes = append(notes, fmt.Sprintf("%d left out: %s.", x.n, x.text))
 		}
@@ -374,8 +375,12 @@ func (s *Server) loadFile(r *http.Request, id *Ident, campaign, list int64) (any
 		return nil, badField("map", "Choose the column with the phone number.")
 	}
 	cc := s.countryOf(r.Context(), id.Company)
+	asked, err := s.erasedBefore(r.Context(), id.Company)
+	if err != nil {
+		return nil, err
+	}
 	l := &loader{company: id.Company, list: list, skip: in.Skip, days: min(max(in.Days, 1), 3650)}
-	err := s.tenant(r, id, func(tx pgx.Tx) error {
+	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		l.tx = tx
 		if err := l.open(ctx, campaign, strings.TrimSpace(in.List)); err != nil {
@@ -397,6 +402,10 @@ func (s *Server) loadFile(r *http.Request, id *Ident, campaign, list int64) (any
 			alts := []string{NormPhone(at("phone_2"), cc), NormPhone(at("phone_3"), cc)}
 			if phone == "" && len(alts[0]) >= 5 {
 				phone = alts[0]
+			}
+			if !in.Erased && asked(phone, "") {
+				l.erased = append(l.erased, s.mark(id.Company, phone))
+				return nil
 			}
 			for h, v := range rest {
 				if h == "" || v == "" || used[h] {
@@ -447,6 +456,7 @@ func (s *Server) loadFile(r *http.Request, id *Ident, campaign, list int64) (any
 	if err != nil {
 		return nil, err
 	}
+	s.cameBack(r.Context(), id.Company, l.erased)
 	s.audit(r, id, "imported", "dial_lists", l.list, M{"added": l.Added})
 	s.Hub.ToPerm(id.Company, "campaigns.view", "campaign", M{"id": campaign})
 	return l.reply(), nil

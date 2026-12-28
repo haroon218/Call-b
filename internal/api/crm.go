@@ -240,12 +240,13 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 var importCols = []string{"name", "phone", "email", "organization", "job_title", "city", "address", "alt_phone"}
 
 type importReq struct {
-	CSV  string            `json:"csv"`
-	Map  map[string]string `json:"map"` // field -> column header
-	Tag  string            `json:"tag"`
-	Also bool              `json:"contacts"` // campaign import: also create contacts
-	Yes  []string          `json:"agreed"`   // ways over which these people agreed to get offers
-	From string            `json:"agreed_from"`
+	CSV    string            `json:"csv"`
+	Map    map[string]string `json:"map"` // field -> column header
+	Tag    string            `json:"tag"`
+	Also   bool              `json:"contacts"` // campaign import: also create contacts
+	Yes    []string          `json:"agreed"`   // ways over which these people agreed to get offers
+	From   string            `json:"agreed_from"`
+	Erased bool              `json:"erased_too"` // also people who asked to be deleted
 }
 
 func readCSV(text string, each func(get func(string) string, rest map[string]string) error) error {
@@ -308,7 +309,11 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	added, updated, skipped := 0, 0, 0
+	added, updated, skipped, erased := 0, 0, 0, []string{}
+	asked, err := s.erasedBefore(r.Context(), id.Company)
+	if err != nil {
+		return nil, err
+	}
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
 		if err := sayWhy(ctx, tx, because{Source: "import", Detail: cutRunes(in.From, 300), User: map[bool]string{false: itoa(id.User)}[id.Super]}); err != nil {
@@ -329,6 +334,10 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 			}
 			if v["name"] == "" {
 				skipped++
+				return nil
+			}
+			if !in.Erased && asked(phone, v["email"]) {
+				erased = append(erased, s.mark(id.Company, phone), s.mark(id.Company, strings.ToLower(strings.TrimSpace(v["email"]))))
 				return nil
 			}
 			extra := map[string]string{}
@@ -366,7 +375,10 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	if err == nil {
 		s.audit(r, id, "imported", "contacts", "", M{"added": added, "updated": updated})
 	}
-	return M{"added": added, "updated": updated, "skipped": skipped}, err
+	if err == nil {
+		s.cameBack(r.Context(), id.Company, erased)
+	}
+	return M{"added": added, "updated": updated, "skipped": skipped, "erased": len(erased) / 2}, err
 }
 
 func owner(id *Ident) any {

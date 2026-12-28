@@ -141,6 +141,7 @@ Round 10: being found
 Round 11: closing gaps
 - [x] 87 Signing in: second step for everybody with codes for a lost phone; Google, Microsoft and any service with OpenID Connect; own domains; only from the office; how long a sign-in lasts; devices; the same for the platform
 - [x] 88 Encrypted carrier lines (TLS, SRTP, own authorities, a check in plain words) and silent recordings for card details: button, *9, API, by itself in the dialer for websites, time limit, list of pauses, card numbers cut out of stored recordings. Also repaired: trunks over TCP were stored in a form that Asterisk cut off, and two entries of the audit log went to a table that does not exist. A test now finds such names
+- [x] 89 Data of customers: requests on a public page, by the team or the API, a copy as a ZIP file, deletion from every table and the disk with a proof, people on hold, years for orders, nobody comes back with an old list, how long each kind of data stays
 
 ## Not tested, because no accounts were available
 

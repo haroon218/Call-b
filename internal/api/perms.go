@@ -45,7 +45,7 @@ const speechMod = "ai+reports"
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
 		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
-		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
+		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
 		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}}},
@@ -358,6 +358,10 @@ var Menu = []MenuItem{
 	{"signin-ways", "Company sign-in", "key", "/company-sign-in", "Settings", "Security", Core, "security.edit"},
 	{"devices", "People and devices", "users", "/people-and-devices", "Settings", "Security", Core, "security.edit"},
 	{"audit", "Audit log", "list", "/audit", "Settings", "Security", Core, "audit.view"},
+	{"data-requests", "Data requests", "clipboard", "/data-requests", "Settings", "Data of customers", Core, privacyEdit},
+	{"privacy-page", "Rules and page", "file", "/data-request-rules", "Settings", "Data of customers", Core, privacyEdit},
+	{"data-keep", "How long data stays", "clock", "/how-long-data-stays", "Settings", "Data of customers", Core, privacyEdit},
+	{"erasures", "Proof of deletion", "check", "/proof-of-deletion", "Settings", "Data of customers", Core, privacyEdit},
 	{"billing", "Balance and usage", "card", "/billing", "Settings", "Money", Core, "billing.view"},
 	{"your-plan", "Your plan", "box", "/your-plan", "Settings", "Money", Core, "invoices.view"},
 	{"invoices", "Invoices", "file", "/invoices", "Settings", "Money", Core, "invoices.view"},

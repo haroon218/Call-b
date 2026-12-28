@@ -568,7 +568,7 @@ func (e *Engine) answer(c *Call, l *Leg) error {
 	}
 	if first {
 		e.DB.Sys.Exec(e.ctx, "UPDATE calls SET answered_at=now() WHERE id=$1", c.ID)
-		go e.noteSecure(c, l)
+		go func() { defer safe.Catch(); e.noteSecure(c, l) }()
 		e.Emit(c.Company, "call.answered", map[string]any{"id": c.ID, "from": c.From, "to": c.To})
 	}
 	return nil

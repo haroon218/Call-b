@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/haroon218/call-b/internal/safe"
 )
 
 // A recording goes silent while a customer says card details. It keeps its length, so everything after it stays where it belongs.
@@ -179,7 +177,6 @@ const gapsOf = `(SELECT coalesce(jsonb_agg(jsonb_build_array(round(greatest(0,ex
 
 // noteSecure writes down whether the line and the sound to the outside are encrypted.
 func (e *Engine) noteSecure(c *Call, l *Leg) {
-	defer safe.Catch()
 	if l == nil {
 		return
 	}

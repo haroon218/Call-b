@@ -119,6 +119,7 @@ func (s *Server) routes() {
 	s.mailRoutes()
 	s.safeRoutes()
 	s.consentRoutes()
+	s.privacyRoutes()
 	s.siteRoutes()
 	s.brandRoutes()
 	s.billRoutes()

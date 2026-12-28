@@ -1228,6 +1228,17 @@ func (w *crmRun) takeIn(ctx context.Context, m *crmMap, r *crmRec) error {
 		w.log(ctx, m.Entity, 0, m.Object, r.ID, "in", "skipped", r.ID, nil, "It has no name, phone or email.")
 		return nil
 	}
+	if m.Entity == "contacts" {
+		asked, err := w.s.erasedBefore(ctx, w.l.Company)
+		if err != nil {
+			return err
+		}
+		if cc := w.s.countryOf(ctx, w.l.Company); asked(NormPhone(vals["phone"], cc), vals["email"]) {
+			w.s.cameBack(ctx, w.l.Company, []string{w.s.mark(w.l.Company, NormPhone(vals["phone"], cc)), w.s.mark(w.l.Company, strings.ToLower(strings.TrimSpace(vals["email"])))})
+			w.log(ctx, m.Entity, 0, m.Object, r.ID, "in", "skipped", r.ID, nil, "This person asked to be deleted here. Delete them on the other side too.")
+			return nil
+		}
+	}
 	row, problem, err := w.writeOurs(ctx, m, 0, vals)
 	if err != nil {
 		return err

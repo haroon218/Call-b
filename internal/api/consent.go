@@ -419,7 +419,7 @@ func (s *Server) myMessages(w http.ResponseWriter, r *http.Request) error {
 	if c.Until != nil {
 		until = c.Until.Format("2 January 2006")
 	}
-	return s.consentPage(w, r, "choice", company, M{"Title": rules.Title, "Text": rules.Text, "Ways": c.Ways, "Topics": c.Topics, "Pause": rules.Pause, "Until": until, "Saved": saved})
+	return s.consentPage(w, r, "choice", company, M{"Title": rules.Title, "Text": rules.Text, "Ways": c.Ways, "Topics": c.Topics, "Pause": rules.Pause, "Until": until, "Saved": saved, "Data": s.dataPage(ctx, company)})
 }
 
 // stopped counts the campaign whose email made somebody leave.
