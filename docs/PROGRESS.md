@@ -136,7 +136,7 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 Round 10: being found
 - [x] 84 Blog: an editor with pictures, tables, questions, products, forms and films; a check while writing; planning, approval, earlier versions, changes that wait; topics, authors, 12 languages; own address, feed, site map, data for search engines; forms and visits; emails about new articles; import from WordPress and feeds; AI; API; report
 - [x] 85 Being found: Google Search Console with words, places, pages and answers of Google’s AI; which pages Google leaves out and why; site maps; Bing and others told at once; a check of any website; a card in the editor; notices, report, API
-- [ ] 86 Final check of round 10
+- [x] 86 Final check of round 10: all 116 test files, every module alone, live calls. Found and fixed: when the customer hung up, the queue log of Asterisk could say that the agent did, because both halves were closed at the same moment. Five tests were wrong, not the product: they depended on the time of day, on phones left signed in, on fast typing, on an old number of reports, or took a new page for one of the AI module
 
 ## Not tested, because no accounts were available
 
