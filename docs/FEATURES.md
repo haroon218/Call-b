@@ -142,7 +142,7 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | Reports | Messages, WhatsApp, AI, marketing, ads and posts, each with its own page and CSV | ✅ |
 | Other systems | API for messages, contacts, posts, knowledge, AI answers and 13 lists; subscriptions to events; live addresses for Google Sheets, Excel and Power BI; Slack, Discord and Teams; guide and OpenAPI file | ✅ |
 | Alone | A plan with only messages, AI and CRM; no page about calls is shown | ✅ |
-| Social | Mentions and tags on Instagram, reviews on Facebook | not built |
+| Social | Mentions and tags on Instagram, reviews on Facebook | built (page Reviews and mentions) |
 
 ## Email, SMS and robo calls
 A module of its own, called `outreach`. It works without the CRM, without Meta and without the call centre; robo calls then use its own lines.
