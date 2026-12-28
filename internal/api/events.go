@@ -120,6 +120,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 30*time.Second, nil, s.pageTestTick)
 	go s.loop(ctx, 20*time.Second, nil, s.surveyTick)
 	go s.loop(ctx, 20*time.Second, nil, s.evTick)
+	go s.loop(ctx, 15*time.Second, nil, s.blogTick)
+	go s.loop(ctx, 10*time.Second, s.blogWake, s.blogBringTick)
 	go s.loop(ctx, 15*time.Second, s.rewardWake, s.rewardsTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.mentionTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)

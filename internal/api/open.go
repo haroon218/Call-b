@@ -291,7 +291,7 @@ func (s *Server) openRoutes() {
 	})
 
 	// ── posts and files ──
-	s.v1("POST /v1/files", "messages|posts", func(r *http.Request, k *apiKey) (any, error) {
+	s.v1("POST /v1/files", "messages|posts|articles", func(r *http.Request, k *apiKey) (any, error) {
 		m, err := s.takeFile(r, k.ident(), false)
 		if err != nil {
 			return nil, err

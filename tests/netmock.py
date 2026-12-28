@@ -4,7 +4,7 @@ and for posts: LinkedIn pages, TikTok, YouTube, Google Business with its reviews
 It checks what it gets as their public documentation says: unknown fields, hashes, accounts, headers. No real account was used.
 GET /_state, POST /_reset, POST /_set {key: value}, POST /_next {at, status, times, body} breaks the next requests to an address that contains at."""
 import base64, datetime, http.server, json, re, threading, time, uuid
-import pushbox
+import oldblog, pushbox
 from urllib.parse import parse_qs, urlencode, urlparse
 lock = threading.RLock(); S = {}
 APPS = {"g": {"g-client": "g-secret", "g-own": "g-own-secret"}, "li": {"li-client": "li-secret", "li-pages": "li-pages-secret"}, "tt": {"tt-client": "tt-secret"}}
@@ -237,12 +237,13 @@ def tiktok(h, d):
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(s, *a): pass
     def out(s, code, body, more=None, kind="application/json"):
-        b = b"" if body is None else body.encode() if isinstance(body, str) else json.dumps(body).encode(); s.send_response(code); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(b))); [s.send_header(k, v) for k, v in (more or {}).items()]; s.end_headers(); s.wfile.write(b)
+        b = b"" if body is None else body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode(); s.send_response(code); s.send_header("Content-Type", kind); s.send_header("Content-Length", str(len(b))); [s.send_header(k, v) for k, v in (more or {}).items()]; s.end_headers(); s.wfile.write(b)
     def go(s, method):
         u = urlparse(s.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}; raw = s.rfile.read(int(s.headers.get("Content-Length") or 0)); p = u.path
         if p.startswith("/push/"):
             with lock: c, b, more = pushbox.serve(method, p[6:], q, s.headers, raw)
             return s.out(c, b, more)
+        if p.startswith("/old"): c, b, kind = oldblog.serve(p, q); return s.out(c, b, None, kind)
         if p == "/sy-push.js": return s.out(200, S["file"], None, "text/javascript") if S.get("file") else s.out(404, {})  # the website of a customer
         up = p.startswith(("/li-up/", "/yt-up/", "/tt-up/")); d = {"bytes": len(raw)} if up else {k: v[0] for k, v in parse_qs(raw.decode()).items()} if "form" in (s.headers.get("Content-Type") or "") else json.loads(raw or b"{}")
         with lock:

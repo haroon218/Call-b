@@ -164,7 +164,13 @@ def letter(s, t):
     """An email of a campaign: one part of each kind that is allowed."""
     say = {"heading": "Warm light for long evenings", "text": "Hello {{first_name}},\n\nwe have something new: " + t.strip()[:160] + "\n\nCome and see it, or order it today.", "button": "See the new lamps", "coupon": "Your code for this week", "products": "See it"}
     return {"subject": "New light for your home", "second_subject": "{{first_name}}, these lamps are new", "preview": "Three lamps that make evenings longer", "parts": [{"type": k, "text": say[k]} for k in ("heading", "text", "coupon", "products", "button") if k in s["properties"]["parts"]["items"]["properties"]["type"]["enum"]]}
+def blog(p, t):
+    """What the AI writes for the blog: a real text, so that a page can show it. A script comes along to see that it is taken out."""
+    text = "<p>A lamp over a table hangs 60 to 75 cm above it. Then nobody looks into the bulb, and the light still reaches every plate.</p><h2>How high should it hang?</h2><p>Measure from the top of the table to the lower edge of the shade. Hold the lamp there first and sit down before you drill.</p><h2>Which light is right?</h2><ul><li>2700 K for the evening</li><li>4000 K for work</li></ul><p>[Say here which lamp you like best]</p>"
+    said = {"title": "How high should a lamp hang over the table?", "summary": "Between 60 and 75 cm above the table: then the light reaches every plate, and nobody looks into the bulb.", "body": ("<p>Short: 60 to 75 cm.</p>" if len(p) == 1 else text) + "<script>alert(1)</script>"}
+    return {n: said[n] if n in said else [{"title": f"Idea {i}: light for small rooms", "word": "light small room", "why": "People who just moved."} for i in range(1, 9)] if n == "ideas" else [{"q": f"Question {i}?", "a": "Yes, that works."} for i in range(1, 4)] if n == "questions" else shape(x, t) for n, x in p.items()}
 def shape(s, t):
+    if s.get("type") == "object" and set(s["properties"]) in ({"body"}, {"title", "body"}, {"title", "summary", "body"}, {"ideas"}, {"questions"}): return blog(s["properties"], t)
     if "second_subject" in s.get("properties", {}): return letter(s, t)
     if s.get("enum"): return s["enum"][0]
     k = s.get("type")

@@ -765,7 +765,7 @@ func (s *Server) emailRoutes(mine func(*http.Request, *Ident) (*outreach, error)
 		return M{"id": n}, err
 	})
 	// A picture for an email.
-	h("POST /api/outreach-picture", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
+	h("POST /api/outreach-picture", evEdit, func(r *http.Request, id *Ident) (any, error) {
 		m, err := s.takeFile(r, id, false)
 		if err != nil {
 			return nil, err

@@ -133,6 +133,11 @@ Round 9: marketing without gaps (research and reasons in [MARKETING.md](MARKETIN
 - [x] 82 Tests of landing pages, notifications in the browser, events with tickets, waiting list, payment and check-in
 - [x] 83 Final check of round 9: all suites, every module alone with real calls, marketing alone. Found and fixed: a coupon that was over or used stopped the whole server (now every worker is caught, and a test reads the source for ones that are not); a post with a problem was hidden on a full day of the calendar. New: QR codes for events, surveys, landing pages and booking pages
 
+Round 10: being found
+- [x] 84 Blog: an editor with pictures, tables, questions, products, forms and films; a check while writing; planning, approval, earlier versions, changes that wait; topics, authors, 12 languages; own address, feed, site map, data for search engines; forms and visits; emails about new articles; import from WordPress and feeds; AI; API; report
+- [ ] 85 Searches: Google Search Console, words, pages, a check of the website
+- [ ] 86 Final check of round 10
+
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.

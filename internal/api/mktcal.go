@@ -29,7 +29,8 @@ func (s *Server) mktCalendar(r *http.Request, id *Ident) (any, error) {
 	const all = `SELECT 'campaign' AS kind,id,channel AS way,name,coalesce(started_at,send_at) AS at,CASE WHEN status IN ('draft','scheduled') OR status='paused' AND started_at IS NULL THEN status ELSE 'sent' END AS state FROM outreach WHERE kind='campaign'
 		UNION ALL SELECT 'broadcast',id,'whatsapp',name,coalesce(started_at,send_at),CASE WHEN started_at IS NULL AND status IN ('draft','scheduled','paused') THEN status ELSE 'sent' END FROM wa_broadcasts
 		UNION ALL SELECT 'post',p.id,'post',coalesce(nullif(left(body,90),''),'A '||kind),publish_at,CASE WHEN draft THEN 'draft' WHEN EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=p.id AND t.state<>'waiting') THEN 'sent' ELSE 'scheduled' END FROM posts p
-		UNION ALL SELECT 'event',id,'event',name,starts_at,CASE WHEN state='draft' THEN 'draft' WHEN ends_at<now() THEN 'sent' ELSE 'scheduled' END FROM mkt_events WHERE state<>'cancelled'`
+		UNION ALL SELECT 'event',id,'event',name,starts_at,CASE WHEN state='draft' THEN 'draft' WHEN ends_at<now() THEN 'sent' ELSE 'scheduled' END FROM mkt_events WHERE state<>'cancelled'
+		UNION ALL SELECT 'article',id,'article',name,coalesce(publish_at,live_at),CASE state WHEN 'live' THEN 'sent' WHEN 'planned' THEN 'scheduled' ELSE 'draft' END FROM blog_posts WHERE state<>'off'`
 	return out, s.tenant(r, id, func(tx pgx.Tx) error {
 		// A plain day in the time zone of the company, so that every browser shows the same one.
 		if out["items"], err = db.List(ctx, tx, "SELECT y.*,to_char(y.at AT TIME ZONE $3,'YYYY-MM-DD') AS day,to_char(y.at AT TIME ZONE $3,'HH24:MI') AS time"+plan+" FROM ("+all+") y WHERE y.at>=$1 AND y.at<$2 ORDER BY y.at", a, b, m.zone); err != nil {
@@ -78,6 +79,8 @@ func (s *Server) mktMove(r *http.Request, id *Ident) (any, error) {
 		table, col, may = "posts", "publish_at", postEdit
 	case "event":
 		table, col, may = "mkt_events", "starts_at", evEdit
+	case "article":
+		table, col, may = "blog_posts", "publish_at", blogEdit
 	default:
 		return nil, notFound()
 	}
@@ -88,6 +91,9 @@ func (s *Server) mktMove(r *http.Request, id *Ident) (any, error) {
 		free := "status IN ('draft','scheduled','paused') AND started_at IS NULL"
 		if in.Kind == "post" {
 			free = "(draft OR NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id=x.id AND t.state<>'waiting'))"
+		}
+		if in.Kind == "article" {
+			free = "state IN ('draft','planned')"
 		}
 		if in.Kind == "event" {
 			var n int

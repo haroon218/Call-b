@@ -283,6 +283,7 @@ func (s *Server) routes() {
 	s.pushRoutes()
 	s.surveyRoutes()
 	s.eventRoutes()
+	s.blogRoutes()
 	s.rewardRoutes()
 	s.landingRoutes()
 	s.setupRoutes()

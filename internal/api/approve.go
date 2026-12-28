@@ -20,6 +20,7 @@ var checkSQL = map[string]string{
 	"campaign":  `SELECT name,0,md5(concat_ws('|',channel,content::text,segment_id,everyone,topic_id,coupon_id,past_limit,again_of,repeat)) FROM outreach WHERE id=$1 AND company_id=$2`,
 	"broadcast": `SELECT name,(SELECT count(*)::int FROM wa_recipients r WHERE r.broadcast_id=b.id),md5(concat_ws('|',account_id,template_id,variables::text,template_b_id,variables_b::text,segment_id,topic_id)) FROM wa_broadcasts b WHERE id=$1 AND company_id=$2`,
 	"post":      `SELECT coalesce(nullif(left(body,90),''),'A '||kind),0,md5(concat_ws('|',kind,body,link,files::text,first_comment,(SELECT string_agg(coalesce(t.account_id::text,'c'||t.channel_id||t.options::text)||coalesce(t.body,''),'|' ORDER BY t.account_id,t.channel_id) FROM post_targets t WHERE t.post_id=p.id))) FROM posts p WHERE id=$1 AND company_id=$2`,
+	"article":   `SELECT coalesce(nullif(coalesce(next->>'name',name),''),'An article'),0,md5(CASE WHEN next IS NOT NULL THEN next::text ELSE to_jsonb(ROW(name,slug,summary,body,picture,picture_alt,author_id,topic_id,tags,lang,twin_id,word,seo_title,seo_about,first_url,hidden,form_id,no_form))::text END||coalesce(extract(epoch FROM publish_at)::text,'')) FROM blog_posts WHERE id=$1 AND company_id=$2`,
 }
 
 func (s *Server) printOf(ctx context.Context, company int64, kind string, ref int64) (name string, people int, print string, err error) {
@@ -82,7 +83,7 @@ func (s *Server) askFirst(r *http.Request, id *Ident, kind string, ref int64) (b
 	if s.DB.Sys.QueryRow(ctx, "SELECT state='approved' AND print=$4 FROM mkt_checks WHERE company_id=$1 AND kind=$2 AND ref=$3 ORDER BY id DESC LIMIT 1", id.Company, kind, ref, print).Scan(&fine); fine {
 		return false, nil
 	}
-	if kind != "post" {
+	if kind != "post" && kind != "article" {
 		if people, err = s.peopleOf(ctx, id.Company, kind, ref); err != nil {
 			return false, err
 		}
@@ -97,7 +98,7 @@ func (s *Server) askFirst(r *http.Request, id *Ident, kind string, ref int64) (b
 	if _, err = s.DB.Sys.Exec(ctx, `INSERT INTO mkt_checks(company_id,kind,ref,name,people,print,asked_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (company_id,kind,ref) WHERE state='waiting' DO UPDATE SET name=$4,people=$5,print=$6,asked_by=$7,asked_at=now()`, id.Company, kind, ref, name, people, print, null(id.User)); err != nil {
 		return false, err
 	}
-	s.audit(r, id, "asked for approval", map[string]string{"campaign": "outreach", "broadcast": "wa_broadcasts", "post": "posts"}[kind], ref, M{"name": name})
+	s.audit(r, id, "asked for approval", map[string]string{"campaign": "outreach", "broadcast": "wa_broadcasts", "post": "posts", "article": "blog_posts"}[kind], ref, M{"name": name})
 	s.tellPeople(ctx, id.Company, bosses, "plan", first(id.Name, "Somebody")+" asks you to approve “"+name+"”", "Look at it", "/approvals")
 	s.Emit(id.Company, "marketing.check", M{"kind": kind, "id": ref, "name": name, "people": people, "state": "waiting", "by": id.Name})
 	s.changed("mkt_checks", id.Company)
@@ -123,7 +124,7 @@ func (h *hook) stillFine(kind, table, on string) error {
 	return err
 }
 
-const checkCols = `x.id,x.kind,x.ref,x.name,x.people,x.state,x.asked_at,x.note,x.at,x.answer,(SELECT name FROM users u WHERE u.id=x.asked_by) AS asked_by,x.asked_by AS asker,(SELECT name FROM users u WHERE u.id=x.by_id) AS by,CASE x.kind WHEN 'campaign' THEN (SELECT channel FROM outreach WHERE id=x.ref) ELSE x.kind END AS way,CASE x.kind WHEN 'campaign' THEN (SELECT send_at FROM outreach WHERE id=x.ref) WHEN 'broadcast' THEN (SELECT send_at FROM wa_broadcasts WHERE id=x.ref) ELSE (SELECT publish_at FROM posts WHERE id=x.ref) END AS send_at`
+const checkCols = `x.id,x.kind,x.ref,x.name,x.people,x.state,x.asked_at,x.note,x.at,x.answer,(SELECT name FROM users u WHERE u.id=x.asked_by) AS asked_by,x.asked_by AS asker,(SELECT name FROM users u WHERE u.id=x.by_id) AS by,CASE x.kind WHEN 'campaign' THEN (SELECT channel FROM outreach WHERE id=x.ref) ELSE x.kind END AS way,CASE x.kind WHEN 'campaign' THEN (SELECT send_at FROM outreach WHERE id=x.ref) WHEN 'broadcast' THEN (SELECT send_at FROM wa_broadcasts WHERE id=x.ref) WHEN 'article' THEN (SELECT publish_at FROM blog_posts WHERE id=x.ref) ELSE (SELECT publish_at FROM posts WHERE id=x.ref) END AS send_at`
 
 func (s *Server) checksShow(r *http.Request, id *Ident) (any, error) {
 	m, err := s.mktSetupOf(r.Context(), id.Company)
@@ -154,6 +155,7 @@ func (s *Server) checkShow(r *http.Request, id *Ident) (any, error) {
 		q := map[string]string{
 			"campaign":  "SELECT o.id,o.channel,o.content,o.coupon_id,o.send_at,o.repeat,o.everyone,o.hold_share,(SELECT name FROM segments g WHERE g.id=o.segment_id) AS segment FROM outreach o WHERE o.id=$1",
 			"broadcast": "SELECT b.id,b.send_at,b.variables,b.hold_share,t.name AS template,t.language,t.header,t.body,t.footer,t.buttons,(SELECT name FROM segments g WHERE g.id=b.segment_id) AS segment,(SELECT name FROM meta_accounts a WHERE a.id=b.account_id) AS account FROM wa_broadcasts b JOIN wa_templates t ON t.id=b.template_id WHERE b.id=$1",
+			"article":   "SELECT p.id,p.publish_at AS send_at,p.state,p.next IS NOT NULL AS changed,coalesce(p.next->>'name',p.name) AS name,coalesce(p.next->>'summary',p.summary) AS summary,coalesce(p.next->>'body',p.body) AS body,coalesce(p.next->>'picture',p.picture) AS picture FROM blog_posts p WHERE p.id=$1",
 			"post":      "SELECT p.id,p.kind,p.body AS text,p.link,p.first_comment,p.publish_at AS send_at," + targetList + "," + fileList + " FROM posts p WHERE p.id=$1",
 		}[c["kind"].(string)]
 		if out["thing"], err = db.One(ctx, tx, q, toInt(c["ref"])); db.NotFound(err) {
@@ -246,7 +248,7 @@ func (s *Server) checkAct(r *http.Request, id *Ident) (any, error) {
 	}
 	s.audit(r, id, state, "mkt_checks", n, M{"name": name, "kind": kind})
 	if asker != nil && !mine {
-		s.tellPeople(ctx, id.Company, []int64{*asker}, "plan", first(id.Name, "Somebody")+" "+say, "Open it", map[string]string{"campaign": "/approvals", "broadcast": "/broadcasts", "post": "/posts"}[kind])
+		s.tellPeople(ctx, id.Company, []int64{*asker}, "plan", first(id.Name, "Somebody")+" "+say, "Open it", map[string]string{"campaign": "/approvals", "broadcast": "/broadcasts", "post": "/posts", "article": "/articles/" + itoa(ref)}[kind])
 	}
 	s.Emit(id.Company, "marketing.check", M{"kind": kind, "id": ref, "name": name, "state": state, "by": id.Name, "text": in.Answer})
 	s.changed("mkt_checks", id.Company)
@@ -271,6 +273,9 @@ func (s *Server) begin(ctx context.Context, company int64, kind string, ref int6
 	case "broadcast":
 		return s.DB.Tenant(ctx, company, func(tx pgx.Tx) error { return s.castBegin(ctx, tx, company, ref) })
 	}
+	if kind == "article" {
+		return s.blogGo(ctx, company, ref)
+	}
 	return s.DB.Tenant(ctx, company, func(tx pgx.Tx) error {
 		var at time.Time
 		if err := tx.QueryRow(ctx, "UPDATE posts SET draft=false,publish_at=greatest(publish_at,now()) WHERE id=$1 RETURNING publish_at", ref).Scan(&at); err != nil {
@@ -283,7 +288,7 @@ func (s *Server) begin(ctx context.Context, company int64, kind string, ref int6
 
 // tidyChecks forgets questions about things that are gone.
 func (s *Server) tidyChecks(ctx context.Context) {
-	if _, err := s.DB.Sys.Exec(ctx, `UPDATE mkt_checks c SET state='withdrawn',at=now() WHERE state='waiting' AND NOT CASE kind WHEN 'campaign' THEN EXISTS (SELECT 1 FROM outreach WHERE id=c.ref AND status IN ('draft','paused')) WHEN 'broadcast' THEN EXISTS (SELECT 1 FROM wa_broadcasts WHERE id=c.ref AND status IN ('draft','paused')) ELSE EXISTS (SELECT 1 FROM posts WHERE id=c.ref AND draft) END`); err != nil {
+	if _, err := s.DB.Sys.Exec(ctx, `UPDATE mkt_checks c SET state='withdrawn',at=now() WHERE state='waiting' AND NOT CASE kind WHEN 'campaign' THEN EXISTS (SELECT 1 FROM outreach WHERE id=c.ref AND status IN ('draft','paused')) WHEN 'broadcast' THEN EXISTS (SELECT 1 FROM wa_broadcasts WHERE id=c.ref AND status IN ('draft','paused')) WHEN 'article' THEN EXISTS (SELECT 1 FROM blog_posts WHERE id=c.ref AND (state IN ('draft','off') OR next IS NOT NULL)) ELSE EXISTS (SELECT 1 FROM posts WHERE id=c.ref AND draft) END`); err != nil {
 		slog.Error("approvals", "err", err)
 	}
 }
