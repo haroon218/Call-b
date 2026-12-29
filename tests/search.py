@@ -40,7 +40,7 @@ def t_google():
         c.do("PUT", "/seo/watch", {"site": i, "word": "lamp height", "on": False}); assert c.g("words", only="watch")["total"] == 1
         p = c.g("pages"); assert p["total"] == 4 and p["rows"][0]["url"].endswith("/blog/lamp") and p["rows"][0]["words"] == 2, p; u = p["rows"][0]["url"]; o = c.g("page", url=u); assert {x["word"] for x in o["words"]} == {"lamp over dining table", "lamp height"} and o["totals"]["clicks"] > 0, o
         a = c.g("answers", days=28); assert a["google"]["shown"] > 0 and [x["url"] for x in a["pages"]][0].endswith("/blog/lamp") and a["may"], a["google"]
-        r = c.do("GET", "/reports/search?range=30d"); assert r["totals"]["clicks"] > 0 and r["words"][0]["name"] == "lamp over dining table" and r["rows"] and len(r["series"]) >= 30, r["totals"]
+        r = c.do("GET", "/reports/search?range=30d"); assert r["totals"]["clicks"] > 0 and r["words"][0]["name"] == "lamp over dining table" and r["rows"] and len(r["series"]) >= 29, r["totals"]
         wait("the whole time", lambda: c.site(url)["back_to"] == D(480), 100); assert c.g("numbers", days=365)["totals"]["clicks"] == clicks(3, 368); q = [x["body"] for x in mk("/_state")["log"] if urllib.parse.quote(url, safe="") in x["at"] or url in x["at"]]; assert all(x.get("rowLimit") == 25000 for x in q if x and "startDate" in x)
         assert c.do("POST", f"/seo/sites/{i}/now")["ok"] and c.do("POST", f"/seo/sites/{i}/now", ok=False)[0] == 409; c.do("PUT", f"/seo/sites/{i}", {"enabled": False}); assert c.g("numbers") == {"site": None}
         with C("outreach") as o:

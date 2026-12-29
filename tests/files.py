@@ -27,8 +27,9 @@ def t_keep():
         n = c.put("contacts", k, ("../../etc/pass\\wd.txt", "text/plain", b"x"))[0]; assert "/" not in sql(f"SELECT name FROM record_files WHERE id={n}") and "\\" not in sql(f"SELECT name FROM record_files WHERE id={n}")
         c.do("PUT", f"/files/{a}", {"name": "Contract.pdf", "kind": "Contract", "note": "Signed", "ends_on": "2027-05-01"}); f = c.of("contacts", k)["files"]; f = next(x for x in f if x["id"] == a); assert (f["name"], f["kind"], f["note"], f["ends_on"][:10]) == ("Contract.pdf", "Contract", "Signed", "2027-05-01"), f
         assert c.do("PUT", f"/files/{a}", {"name": "", "ends_on": ""}, ok=False)[0] == 400 and c.do("PUT", f"/files/{a}", {"name": "x", "ends_on": "yesterday"}, ok=False)[0] == 400
-        path = sql(f"SELECT token FROM record_files WHERE id={b}"); c.do("DELETE", f"/files/{b}"); assert get(c.me, b)[0] == 404
-        import glob; assert not glob.glob(ENV.get("MEDIA_DIR", "run/media") + "/**/*" + path + "*", recursive=True), "the file itself is gone"
+        import glob; there = lambda t: glob.glob(ENV.get("MEDIA_DIR", "run/media").strip('"') + "/**/*" + t + "*", recursive=True); path = lambda n: sql(f"SELECT token FROM record_files WHERE id={n}")
+        t = path(b); l = c.do("DELETE", f"/files/{b}")["bin"]; assert get(c.me, b)[0] == 404 and there(t), "it waits in the recycle bin"; c.do("POST", "/bin/restore", {"ids": l}); assert get(c.me, b)[1] == PNG
+        c.do("PUT", "/bin/days", {"days": 0}); c.do("DELETE", f"/files/{b}"); assert get(c.me, b)[0] == 404 and not there(t), "without a bin the file itself is gone at once"; c.do("PUT", "/bin/days", {"days": 30})
 
 def t_rights():
     """Only who may see the record gets its files, another company never, and who may only look cannot change."""
