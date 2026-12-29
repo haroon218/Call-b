@@ -51,7 +51,7 @@ def t_leads():
 
 def t_bulk():
     ids = [contact(n, tags=["old", "keep"], city="Sukkur" + U)["id"] for n in range(1, 5)]
-    d = api("ayesha", "POST", "/r/contacts/bulk", {"ids": ids[:2], "set": {"status": "qualified", "owner_id": H}, "add": {"tags": ["fair"]}, "cut": {"tags": ["old"]}}); assert d == {"done": 2, "failed": 0, "why": ""}, d
+    d = api("ayesha", "POST", "/r/contacts/bulk", {"ids": ids[:2], "set": {"status": "qualified", "owner_id": H}, "add": {"tags": ["fair"]}, "cut": {"tags": ["old"]}}); assert d == {"bin": [], "done": 2, "failed": 0, "why": ""}, d
     c = api("admin", "GET", f"/r/contacts/{ids[0]}"); assert c["status"] == "qualified" and c["owner_id"] == H and c["tags"] == ["keep", "fair"], c
     d = api("admin", "POST", "/r/contacts/bulk?" + urllib.parse.urlencode({"w": json.dumps([{"f": "city", "o": "is", "v": "Sukkur" + U}])}), {"all": True, "set": {"job_title": "Buyer"}}); assert d["done"] == 4, d
     refused("", "admin", "POST", "/r/contacts/bulk", {"ids": []}); refused("", "admin", "POST", "/r/contacts/bulk", {"ids": ids}); refused("name", "admin", "POST", "/r/contacts/bulk", {"ids": ids, "add": {"name": ["x"]}})
