@@ -34,14 +34,14 @@ def prepare():
 
 def t_connect():
     D = {"price": 200, "free_from": 6000, "days": "3 days", "elsewhere": False, "areas": [{"names": ["Lahore", "LHR"], "price": 100, "days": "1 day"}, {"names": ["Karachi"], "price": 250}]}
-    for k, cred, wrong in (("shopify", "cid:csecret", "cid:nope"), ("woocommerce", "ck_dev:cs_dev", "ck_dev:nope"), ("api", "plain-key", "nope")):
-        base = "http://127.0.0.1:9300/" + {"woocommerce": "woo", "api": "plain"}.get(k, k)
+    for k, cred, wrong in (("shopify", "cid:csecret", "cid:nope"), ("woocommerce", "ck_dev:cs_dev", "ck_dev:nope"), ("api", "plain-key", "nope"), ("magento", "ckey:csecret:mtoken:msecret", "ckey:csecret:mtoken:nope")):
+        base = "http://127.0.0.1:9300/" + {"woocommerce": "woo", "api": "plain", "magento": "mage"}.get(k, k)
         shops[k] = api("admin", "POST", "/r/chat_shops", {"name": f"{k} {U}", "platform": k, "base_url": base, "credentials": wrong, "delivery": D})["id"]
         c, e = api("admin", "POST", f"/chat-shops/{shops[k]}/check", {}, ok=False); assert c == 502, (k, e)
         api("admin", "PATCH", f"/r/chat_shops/{shops[k]}", {"credentials": cred}); assert "Connected" in api("admin", "POST", f"/chat-shops/{shops[k]}/check", {})["text"]
         api("admin", "POST", f"/chat-shops/{shops[k]}/sync", {})
         wait(k + " products", lambda: sql(f"SELECT count(*) FROM shop_items WHERE shop_id={shops[k]}") == "3" and sql(f"SELECT sync_state FROM chat_shops WHERE id={shops[k]}") == "ready", 40)
-        r = json.loads(sql(f"SELECT row_to_json(i) FROM shop_items i WHERE shop_id={shops[k]} AND external_id='101'")); assert r["currency"] == "PKR" and r["price"] == 2500 and [v["stock"] for v in r["variants"]] == [4, 0, 9] and not r["variants"][1]["available"], (k, r)
+        r = json.loads(sql(f"SELECT row_to_json(i) FROM shop_items i WHERE shop_id={shops[k]} AND external_id IN ('101','SH')")); assert r["currency"] == "PKR" and r["price"] == 2500 and [v["stock"] for v in r["variants"]] == [4, 0, 9] and not r["variants"][1]["available"], (k, r)
         assert cred not in json.dumps(api("admin", "GET", f"/r/chat_shops/{shops[k]}")) and cred not in sql(f"SELECT credentials_enc FROM chat_shops WHERE id={shops[k]}")
     c, e = api("admin", "PATCH", f"/r/shop_items/{item(shops['api'], 'Leather Belt')}", {"price": 1}, ok=False); assert c == 400, e
     f = api("ayesha", "GET", "/shop-items/find?q=blue+shirts"); assert f and all(x["name"] == "Cotton Shirt" for x in f[:3]), f
@@ -66,7 +66,7 @@ def sell(k, text="I want 2 x cotton shirt in M / Blue"):
 
 def t_order_each_shop():
     for k in shops:
-        a = agent("Seller " + k, service_ids=[svc[k]]); only(a); sh = {"woocommerce": "woo", "api": "plain"}.get(k, k)
+        a = agent("Seller " + k, service_ids=[svc[k]]); only(a); sh = {"woocommerce": "woo", "api": "plain", "magento": "mage"}.get(k, k)
         p, c = sell(k); d = draft(c); assert d["data"]["phone"] == p and d["items"][0]["price"] == 2500 and d["items"][0]["qty"] == 2 and d["shown_at"] is None, d
         write(p, DETAILS); t = said(c, "Total:"); assert "2 × Cotton Shirt (M / Blue): PKR 5,000" in t and "Delivery: PKR 100 (1 day)" in t and "Total: PKR 5,100" in t and "Address: 5 Mall Road" in t, t
         x = last("1000001/messages")["body"]["interactive"]["action"]["buttons"]; assert [b["reply"]["title"] for b in x] == ["Confirm", "Change"], x
@@ -103,7 +103,7 @@ def t_changes():
 def t_once():
     a = agent("Seller", service_ids=list(svc.values())); 
     for k in shops:
-        sh = {"woocommerce": "woo", "api": "plain"}.get(k, k); only(agent("Seller " + k, service_ids=[svc[k]])); shop("/_set", {"shop": sh, "goods": {"102": {"stock": 50, "price": 1200}}}); stale(shops[k])
+        sh = {"woocommerce": "woo", "api": "plain", "magento": "mage"}.get(k, k); only(agent("Seller " + k, service_ids=[svc[k]])); shop("/_set", {"shop": sh, "goods": {"102": {"stock": 50, "price": 1200}}}); stale(shops[k])
         p, c = sell(k, "I want 1 x leather belt"); write(p, DETAILS); said(c, "Total:"); n = len(shop("/_state")[sh]["orders"])
         shop("/_next", {"status": 502, "after": True}); press(p, c); t = said(c, "Thank you! Your order C"); o = order(c); assert o["push"] == "waiting" and o["push_tries"] == 1 and "502" in o["push_error"], o
         sql(f"UPDATE chat_orders SET push_at=now() WHERE id={o['id']}"); o = wait("the order in " + k, lambda: (x := order(c))["push"] == "done" and x, 20)

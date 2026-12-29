@@ -223,6 +223,11 @@ func (s *Server) setState(r *http.Request, id *Ident) (any, error) {
 		s.PBX.ExtendWrap(user, 60*time.Second)
 		return nil, nil
 	}
+	if in.State == "available" {
+		if err := s.clockMust(r.Context(), id.Company, user, user == id.User); err != nil {
+			return nil, err
+		}
+	}
 	return nil, s.pbxErr(s.PBX.SetState(user, in.State, in.Reason))
 }
 

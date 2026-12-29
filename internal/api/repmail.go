@@ -112,6 +112,8 @@ func (x *repSheet) say(kind string, v any) string {
 			return strings.TrimSpace(x.Cur + " " + thousands(n, map[bool]int{true: 0, false: 2}[math.Abs(n) >= 10000]))
 		case "secs":
 			return lasting(n)
+		case "mins":
+			return lasting(n * 60)
 		case "ms":
 			return thousands(n/1000, 1) + " s"
 		case "pct":
@@ -258,6 +260,7 @@ var repShapes = map[string][]modPart{
 	"calls":  {{"totals", "", "calls=Calls,inbound=Incoming,outbound=Outgoing,answered=Answered,abandoned=Hung up waiting,avg_wait=Average wait:secs,avg_talk=Average talk:secs"}, {"results", "How calls ended", "result=Result,n=Calls"}, {"dispositions", "Outcomes", "name=Outcome,n=Calls"}},
 	"queues": {{"rows", "Queues", "name=Queue,offered=Calls,answered=Answered,in_sla=In time,abandoned=Hung up,avg_wait=Average wait:secs,max_wait=Longest wait:secs,avg_talk=Average talk:secs"}},
 	"agents": {{"rows", "People", "name=Person,calls=Calls,inbound=Incoming,outbound=Outgoing,talk=Talk time:secs,avg_talk=Average talk:secs,hold=On hold:secs,wins=Success,qa=Score"}},
+	"hours":  {{"totals", "", "people=People,paid=Hours:mins,over=Overtime:mins,night=At night:mins,free=On holidays:mins,planned=Planned:mins"}, {"rows", "People", "name=Person,days=Days,paid=Hours:mins,normal=Normal:mins,over=Overtime of the day:mins,week=Overtime of the week:mins,night=At night:mins,rest=Breaks:mins,planned=Planned:mins"}},
 	"attendance": {{"rows", "People", "name=Person,days=Days,signed_in=Signed in:secs,talk=On calls:secs,free=Available:secs,wrapup=Wrap-up:secs,break=Breaks:secs,planned=Planned:secs,late=Came late,missed=Shifts missed,leave_days=Days of leave"},
 		{"breaks", "Breaks", "name=Reason,n=Times"}},
 	"speech": {{"totals", "", "calls=Calls written down,minutes=Minutes,unhappy=Unhappy customers,solved=Solved,score=Average score,reviews=Scored calls"}, {"topics", "Topics", "name=Topic,n=Calls,unhappy=Unhappy"}, {"rows", "People", "name=Person,calls=Calls,share=Talks (%),quiet=Silence (%),unhappy=Unhappy,score=Score"}},
@@ -406,7 +409,7 @@ func (s *Server) moduleSheets(ctx context.Context, id *Ident, kind, period, from
 func (x *repSheet) csv(w *csv.Writer) error {
 	head := []string{}
 	for _, h := range x.Head {
-		head = append(head, h.Label+map[string]string{"secs": " (seconds)", "money": map[bool]string{true: " (" + x.Cur + ")"}[x.Cur != ""], "pct": " (%)"}[h.Kind])
+		head = append(head, h.Label+map[string]string{"secs": " (seconds)", "mins": " (minutes)", "money": map[bool]string{true: " (" + x.Cur + ")"}[x.Cur != ""], "pct": " (%)"}[h.Kind])
 	}
 	cell := func(kind string, v any) string {
 		switch y := v.(type) {
@@ -541,6 +544,8 @@ func xlsxFile(l []repSheet) ([]byte, error) {
 				switch kind {
 				case "secs":
 					return num(n/86400, "3")
+				case "mins":
+					return num(n/1440, "3")
 				case "pct":
 					return num(n/100, "4")
 				}
@@ -727,7 +732,7 @@ func (x *repSheet) html(b *strings.Builder) {
 		}
 	}
 	right := func(i int) bool {
-		return i > 0 && slices.Contains([]string{"num", "money", "secs", "pct", "ms"}, x.Head[i].Kind)
+		return i > 0 && slices.Contains([]string{"num", "money", "secs", "mins", "pct", "ms"}, x.Head[i].Kind)
 	}
 	cell := func(tag, text, more string, i int) {
 		align := "left"

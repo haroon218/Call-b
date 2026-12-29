@@ -635,6 +635,8 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum(amount) AS amount,round(sum(amount*s.chance/100.0),2) AS likely,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) AND ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY 1 ORDER BY 1 LIMIT 6", pipe)
 		case "credit":
 			return s.creditReport(ctx, id.Company, sp, out, one, list)
+		case "hours":
+			return s.hoursReport(ctx, tx, id, sp, out)
 		default:
 			moduleReport(kind, out, sp, one, list, series)
 		}

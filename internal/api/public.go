@@ -542,6 +542,9 @@ func (s *Server) storeHook(w http.ResponseWriter, r *http.Request) error {
 	if platform == "woocommerce" && r.Header.Get("X-WC-Webhook-Topic") == "" && strings.HasPrefix(string(b), "webhook_id=") {
 		return ok("ping") // WooCommerce sends this without a signature when the webhook is saved
 	}
+	if platform == "magento" || platform == "daraz" {
+		return ok("we ask this shop ourselves")
+	}
 	secret, err := s.Box.Open(enc)
 	if err != nil {
 		return err
@@ -757,6 +760,13 @@ func (s *Server) orderDone(order int64, by string) {
 				err = s.shopifyBack(ctx, o.base, cred, o.ext, o.status)
 			case "woocommerce":
 				err = s.wooBack(ctx, o.base, cred, o.ext, o.status)
+			case "magento", "daraz":
+				var x *shop
+				if x, err = s.storeOf(ctx, o.store); err == nil {
+					err = s.link(x).(interface {
+						back(ctx context.Context, ext, status string) error
+					}).back(ctx, o.ext, o.status)
+				}
 			}
 		}
 		if err != nil {

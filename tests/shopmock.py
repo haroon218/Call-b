@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Stand-in shops on :9300 for development and tests: Shopify (/shopify), WooCommerce (/woo) and the plain shop API (/plain, docs/SHOP_API.md).
-All three sell the same goods. GET /_state shows orders and calls, POST /_set changes stock, prices and order states, POST /_next {"status":500,"after":true} breaks the next order call:
+"""Stand-in shops on :9300 for development and tests: Shopify (/shopify), WooCommerce (/woo), the plain shop API (/plain, docs/SHOP_API.md), Magento (/mage) and Daraz (/daraz).
+All sell the same goods. GET /_state shows orders and calls, POST /_set changes stock, prices and order states, POST /_next {"status":500,"after":true} breaks the next order call:
 with "after" the order is made, and only the answer is lost."""
 import base64, http.server, json, re, threading, time
 from urllib.parse import parse_qs, urlparse
+from shopmock2 import More
 lock = threading.RLock()
 IMG = "https://cdn.shop.test/%s.jpg"
 def goods():
@@ -12,7 +13,7 @@ def goods():
             "102": {"id": "102", "name": "Leather Belt", "description": "Brown belt.", "category": "Belts", "sku": "BE-1", "price": 1200, "stock": 10, "variants": []},
             "103": {"id": "103", "name": "Wool Scarf", "description": "Warm scarf.", "category": "Scarves", "sku": "SC-1", "price": 900, "stock": 0, "variants": []}}
 S = {}
-def reset(): S.update({k: {"goods": goods(), "orders": {}, "seq": 1000, "coupons": {}} for k in ("shopify", "woo", "plain")}, calls=[], next=[])
+def reset(): S.update({k: {"goods": goods(), "orders": {}, "seq": 1000, "coupons": {}} for k in ("shopify", "woo", "plain", "mage", "daraz")}, calls=[], next=[])
 reset()
 class Stop(Exception): pass
 def find(sh, pid, vid):
@@ -26,22 +27,22 @@ def make(sh, ref, lines, info):
         if x["stock"] < n: raise Stop("not enough stock")
     for p, v, n in lines: find(sh, p, v)[1]["stock"] -= n
     S[sh]["seq"] += 1; i = str(S[sh]["seq"]); S[sh]["orders"][i] = o = {"id": i, "number": i, "ref": ref, "status": "new", "tracking": "", "lines": lines, "info": info}; return o
-class H(http.server.BaseHTTPRequestHandler):
+class H(More, http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
     def out(self, o, code=200):
         b = json.dumps(o).encode(); self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def run(self):
-        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)); u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
         try: b = json.loads(raw or b"{}")
         except ValueError: b = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
         if u.path == "/_state": return self.out(S)
         if u.path == "/_reset": reset(); return self.out({})
         if u.path == "/_next": S["next"].append(b); return self.out({})
         if u.path == "/_order":  # an order that a buyer made in the shop
-            o = {"id": b["id"], "number": b["id"], "ref": "", "status": "new", "tracking": "", "lines": [], "info": {}, "added": [], "tags": [], "notes": [], "address": b.get("address", {})}; S[b["shop"]]["orders"][b["id"]] = o; return self.out(o)
+            o = {"id": b["id"], "number": b["id"], "ref": "", "status": "new", "tracking": "", "lines": [], "info": {}, "added": [], "tags": [], "notes": [], "address": b.get("address", {}), "at": time.time(), **b.get("more", {})}; S[b["shop"]]["orders"][b["id"]] = o; return self.out(o)
         if u.path == "/_set":
-            for k in ("shopify", "woo", "plain"):
+            for k in ("shopify", "woo", "plain", "mage", "daraz"):
                 if b.get("shop") not in (None, k): continue
                 for pid, ch in b.get("goods", {}).items():
                     if ch is None: S[k]["goods"].pop(pid, None); continue
@@ -55,12 +56,12 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.out({})
         with lock:
             S["calls"].append({"method": self.command, "path": self.path, "body": b, "headers": dict(self.headers)}); del S["calls"][:-300]
-            is_order = self.command == "POST" and u.path.endswith("/orders") or "orderCreate(" in str(b)
+            is_order = self.command == "POST" and u.path.endswith(("/orders", "/payment-information")) or "orderCreate(" in str(b)
             n = S["next"].pop(0) if S["next"] and (is_order or S["next"][0].get("any")) else {}
         time.sleep(n.get("wait", 0))
         if n.get("status") and not n.get("after"): return self.out({"message": "Broken"}, n["status"])
         with lock:
-            try: code, r = {"shopify": self.shopify, "woo": self.woo, "plain": self.plain}[u.path.split("/")[1]](u.path, q, b)
+            try: code, r = {"shopify": self.shopify, "woo": self.woo, "plain": self.plain, "mage": lambda *a: self.mage(*a, S, make, Stop), "daraz": lambda *a: self.daraz(*a, S, make, Stop)}[u.path.split("/")[1]](u.path, q, b)
             except Stop as e: code, r = 400, {"message": str(e), "code": "stop"}
         if n.get("status"): return self.out({"message": "Broken"}, n["status"])
         self.out(r, code)

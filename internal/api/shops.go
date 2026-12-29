@@ -25,12 +25,12 @@ import (
 )
 
 // Shops whose products are sold in chats. Prices and stock are read again before they are promised.
-// Shopify, WooCommerce, any site that speaks our small shop API (docs/SHOP_API.md), or a list kept in the panel.
+// Shopify, WooCommerce, Magento, Daraz, any site that speaks our small shop API (docs/SHOP_API.md), or a list kept in the panel.
 
 func shopResources() {
 	define(&Resource{Name: "chat_shops", Module: shopMod, Label: "Shops", One: "shop", Table: "chat_shops", View: "inbox.view|outreach.view", Edit: "meta.edit|outreach.edit", Order: "t.name", Empty: "Connect your shop, and chats know every product with its price and stock.",
-		Extra: "t.synced_at,t.sync_state,t.sync_error,(SELECT count(*) FROM shop_items i WHERE i.shop_id=t.id) AS items,(SELECT count(*) FROM shop_items i WHERE i.shop_id=t.id AND NOT i.available) AS out,(SELECT count(*) FROM chat_orders o WHERE o.shop_id=t.id AND o.status<>'cancelled' AND o.created_at>now()-interval '30 days') AS orders_30d",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Kind of shop", "enum").E("shopify", "woocommerce", "api", "list").R().O().L(), f("base_url", "Address", "text").L(), f("credentials", "Access", "secret"), f("currency", "Currency", "text"),
+		Extra: "t.synced_at,t.account,t.tokens_until,t.sync_state,t.sync_error,(SELECT count(*) FROM shop_items i WHERE i.shop_id=t.id) AS items,(SELECT count(*) FROM shop_items i WHERE i.shop_id=t.id AND NOT i.available) AS out,(SELECT count(*) FROM chat_orders o WHERE o.shop_id=t.id AND o.status<>'cancelled' AND o.created_at>now()-interval '30 days') AS orders_30d",
+		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Kind of shop", "enum").E("shopify", "woocommerce", "magento", "daraz", "api", "list").R().O().L(), f("base_url", "Address", "text").L(), f("credentials", "Access", "secret"), f("currency", "Currency", "text"),
 			f("delivery", "Delivery charges", "json").D(map[string]any{}), f("send_orders", "Create orders in the shop", "bool").D(true).L(), f("sync_minutes", "Read products again every (minutes)", "int").D(60).B(15, 1440), f("enabled", "On", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			p := h.str("platform")
@@ -54,6 +54,15 @@ func shopResources() {
 				if h.Vals["currency"] = strings.ToUpper(c); c != "" && !regexp.MustCompile(`^[A-Za-z]{3}$`).MatchString(c) {
 					return badField("currency", "Use the three letters, for example PKR.")
 				}
+			}
+			if c, ok := h.Vals["credentials"].(string); ok && c != "" && !h.New {
+				h.Tx.Exec(h.R.Context(), "UPDATE chat_shops SET tokens_enc='',tokens_until=NULL,account='',sync_error='' WHERE id=$1 AND platform='daraz'", h.Row)
+			}
+			if !h.New {
+				h.Tx.QueryRow(h.R.Context(), "SELECT platform FROM chat_shops WHERE id=$1", h.Row).Scan(&p)
+			}
+			if p == "daraz" { // Daraz takes no orders from outside
+				h.Vals["send_orders"] = "false"
 			}
 			if d, ok := h.Vals["delivery"].(string); ok {
 				if _, err := readDelivery([]byte(d)); err != nil {
@@ -148,6 +157,8 @@ type shop struct {
 	Name, Platform, Base, Creds, Currency string
 	Delivery                              shipping
 	Send, On                              bool
+	Table, Tokens                         string // where a sign-in is kept, and the sign-in
+	Until                                 *time.Time
 }
 
 // placed is what a shop says about an order.
@@ -183,15 +194,18 @@ type shopErr struct {
 func (e *shopErr) Error() string { return e.msg }
 
 func (s *Server) shops(ctx context.Context, where string, args ...any) ([]shop, error) {
-	rows, err := s.DB.Sys.Query(ctx, "SELECT s.id,s.company_id,s.name,s.platform,s.base_url,s.credentials_enc,s.currency,s.delivery,s.send_orders,s.enabled FROM chat_shops s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' WHERE "+where, args...)
+	rows, err := s.DB.Sys.Query(ctx, "SELECT s.id,s.company_id,s.name,s.platform,s.base_url,s.credentials_enc,s.currency,s.delivery,s.send_orders,s.enabled,s.tokens_enc,s.tokens_until FROM chat_shops s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' WHERE "+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (x shop, err error) {
 		var d []byte
-		if err = r.Scan(&x.ID, &x.Company, &x.Name, &x.Platform, &x.Base, &x.Creds, &x.Currency, &d, &x.Send, &x.On); err == nil {
+		if err = r.Scan(&x.ID, &x.Company, &x.Name, &x.Platform, &x.Base, &x.Creds, &x.Currency, &d, &x.Send, &x.On, &x.Tokens, &x.Until); err == nil {
+			x.Table = "chat_shops"
 			x.Delivery, _ = readDelivery(d)
-			x.Creds, err = s.Box.Open(x.Creds)
+			if x.Creds, err = s.Box.Open(x.Creds); err == nil {
+				x.Tokens, err = s.Box.Open(x.Tokens)
+			}
 		}
 		return
 	})
@@ -215,6 +229,10 @@ func (s *Server) link(x *shop) shopLink {
 		return shopify{c}
 	case "woocommerce":
 		return woo{c}
+	case "magento":
+		return magento{c}
+	case "daraz":
+		return daraz{c}
 	case "api":
 		return shopAPI{c}
 	}
@@ -311,7 +329,7 @@ func cash(v float64, cur string) string {
 func (s *Server) shopTick(ctx context.Context) {
 	for range 3 {
 		var id int64
-		if s.DB.Sys.QueryRow(ctx, "UPDATE chat_shops SET sync_state='reading',sync_due_at=now()+interval '30 minutes' WHERE id=(SELECT s.id FROM chat_shops s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' AND c.modules && '{meta,outreach,calls}' WHERE s.enabled AND s.platform<>'list' AND s.sync_due_at<=now() ORDER BY s.sync_due_at LIMIT 1 FOR UPDATE OF s SKIP LOCKED) RETURNING id").Scan(&id) != nil {
+		if s.DB.Sys.QueryRow(ctx, "UPDATE chat_shops SET sync_state='reading',sync_due_at=now()+interval '30 minutes' WHERE id=(SELECT s.id FROM chat_shops s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' AND c.modules && '{meta,outreach,calls}' WHERE s.enabled AND s.platform<>'list' AND (s.platform<>'daraz' OR s.tokens_enc<>'') AND s.sync_due_at<=now() ORDER BY s.sync_due_at LIMIT 1 FOR UPDATE OF s SKIP LOCKED) RETURNING id").Scan(&id) != nil {
 			return
 		}
 		c, stop := context.WithTimeout(ctx, 20*time.Minute)
@@ -638,9 +656,20 @@ func (c shopCall) do(ctx context.Context, method, u string, heads []flow.Header,
 		var e struct {
 			Message string `json:"message"`
 			Error   any    `json:"error"`
+			Values  any    `json:"parameters"` // Magento sends the text and what belongs into it apart
 		}
 		json.Unmarshal(reply, &e)
 		msg := e.Message
+		switch v := e.Values.(type) {
+		case []any:
+			for i, x := range v {
+				msg = strings.ReplaceAll(msg, "%"+strconv.Itoa(i+1), fmt.Sprint(x))
+			}
+		case map[string]any:
+			for k, x := range v {
+				msg = strings.ReplaceAll(msg, "%"+k, fmt.Sprint(x))
+			}
+		}
 		if t, ok := e.Error.(string); ok && msg == "" {
 			msg = t
 		}

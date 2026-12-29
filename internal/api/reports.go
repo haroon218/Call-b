@@ -2,7 +2,7 @@ package api
 
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
-	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
+	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "hours": Core, "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
 	"email": smsMod, "website": smsMod, "credit": mktMod, "feedback": mktMod, "events": mktMod, "blog": mktMod, "help": helpMod, "search": mktMod, "rewards": mktMod, "customer-value": pointMod + "|robocall", "sms": smsMod, "push": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "quotes": "crm", "tickets": "crm", "messages": chatMod, "website-chat": webMod, "chat-sales": sellMod, "payments": payMod, "parcels": parcelMod, "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
 }
 

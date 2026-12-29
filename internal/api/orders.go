@@ -464,7 +464,8 @@ func (s *Server) orderChanged(order int64, what string) {
 	s.Emit(o.Company, "order.changed", M{"id": o.Ext, "order_id": order, "number": o.Number, "what": what, "amount": o.Amount, "currency": o.Currency, "address": o.Address, "city": o.City, "items": o.Items, "client_id": o.Client, "contact_id": deref(o.Contact)})
 	var platform, base, creds string
 	var back bool
-	if s.DB.Sys.QueryRow(ctx, "SELECT s.platform,s.base_url,s.credentials_enc,s.write_back FROM orders o JOIN stores s ON s.id=o.store_id WHERE o.id=$1", order).Scan(&platform, &base, &creds, &back) != nil || !back || creds == "" || base == "" {
+	var store int64
+	if s.DB.Sys.QueryRow(ctx, "SELECT s.id,s.platform,s.base_url,s.credentials_enc,s.write_back FROM orders o JOIN stores s ON s.id=o.store_id WHERE o.id=$1", order).Scan(&store, &platform, &base, &creds, &back) != nil || !back || creds == "" || base == "" {
 		return
 	}
 	cred, err := s.Box.Open(creds)
@@ -489,6 +490,15 @@ func (s *Server) orderChanged(order int64, what string) {
 				a["city"] = o.City
 			}
 			err = s.wooPut(ctx, base, cred, o.Ext, M{"shipping": a})
+		case platform == "magento":
+			var x *shop
+			if x, err = s.storeOf(ctx, store); err == nil && what == "offer" { // Magento cannot add a product to an order that exists
+				err = magento{shopCall{s, x}}.note(ctx, o.Ext, "The customer also wants: "+strings.TrimSpace(item+" "+sku)+", "+cash(price, o.Currency)+". Please add it.")
+			} else if err == nil {
+				err = magento{shopCall{s, x}}.address(ctx, o.Ext, o.Address, o.City)
+			}
+		case platform == "daraz":
+			err = errors.New("Daraz does not allow changes of an order from outside. Change it in the Seller Center")
 		}
 	}
 	if err != nil {

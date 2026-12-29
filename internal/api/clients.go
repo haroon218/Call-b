@@ -228,7 +228,7 @@ func (s *Server) connect(r *http.Request, id *Ident, client int64) (any, error) 
 		}
 		switch in.Kind {
 		case "store":
-			if in.Platform != "shopify" && in.Platform != "woocommerce" && in.Platform != "custom" {
+			if in.Platform != "shopify" && in.Platform != "woocommerce" && in.Platform != "magento" && in.Platform != "custom" {
 				return badField("platform", "Choose the shop system.")
 			}
 			if err := httpURL("base_url", in.BaseURL); err != nil {

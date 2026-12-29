@@ -473,6 +473,9 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 			json.Unmarshal(raw, &side)
 		}
 	}
+	var clock bool
+	s.DB.Sys.QueryRow(ctx, "SELECT active FROM clock_setup WHERE company_id=$1", id.Company).Scan(&clock)
+	out["clock"] = clock
 	perms := []string{}
 	for _, p := range AllPerms() {
 		if id.Can(p) {
@@ -480,6 +483,11 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	hidden := set(side.Hidden)
+	if !clock { // the settings stay, to turn it on
+		for _, k := range []string{"my-hours", "who-is-here", "time-sheets", "time-fixes", "time-people", "r-hours"} {
+			hidden[k] = true
+		}
+	}
 	var own bool
 	if s.DB.Sys.QueryRow(ctx, "SELECT ai_own FROM companies WHERE id=$1", id.Company).Scan(&own); !own {
 		hidden["ai-own"] = true // only with the permission of the platform owner

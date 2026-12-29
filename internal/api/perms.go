@@ -47,7 +47,7 @@ const parcelMod = talkMod + "|crm|robocall"
 
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
-		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
+		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
 		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
@@ -94,6 +94,7 @@ var Menu = []MenuItem{
 	{"tasks", "Tasks", "check", "/tasks", "Work", "", "crm", "contacts.view"},
 	{"calendar", "Calendar", "calendar", "/calendar", "Work", "", "crm", "contacts.view"},
 	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", "", Core, ""},
+	{"my-hours", "My hours", "clock", "/my-hours", "Work", "", Core, ""},
 	{"boards", "Leaderboards", "star", "/leaderboards", "Work", "", Core, ""},
 	{"alerts", "Alerts", "bell", "/alerts", "Work", "", "calls|dialer|" + chatMod, "floor.view|meta.edit"},
 
@@ -351,15 +352,21 @@ var Menu = []MenuItem{
 	{"people", "People", "users", "/people", "Team", "", Core, "users.view"},
 	{"roles", "Roles", "shield", "/roles", "Team", "", Core, "roles.edit"},
 	{"role-pages", "Sidebar of roles", "list", "/role-sidebars", "Team", "", Core, "roles.edit"},
+	{"who-is-here", "Who is here", "activity", "/who-is-here", "Team", "Working hours", Core, "time.edit"},
+	{"time-sheets", "Time sheets", "columns", "/time-sheets", "Team", "Working hours", Core, "time.edit"},
+	{"time-fixes", "Corrections", "edit", "/time-corrections", "Team", "Working hours", Core, "time.edit"},
+	{"time-people", "Contracts and pay", "users", "/contracts", "Team", "Working hours", Core, "time.setup"},
+	{"time-setup", "Time clock settings", "gear", "/time-clock-settings", "Team", "Working hours", Core, "time.setup"},
 	{"shifts", "Week plan", "calendar", "/shifts", "Team", "Planning", Core, "users.view"},
 	{"forecast", "Staff forecast", "activity", "/staff-forecast", "Team", "Planning", "calls", "plan.edit"},
 	{"leave", "Leave and swaps", "check", "/leave", "Team", "Planning", Core, "plan.edit"},
 	{"shift-kinds", "Shift types", "clock", "/shift-types", "Team", "Planning", Core, "plan.edit"},
 	{"leave-kinds", "Leave types", "list", "/leave-types", "Team", "Planning", Core, "plan.edit"},
-	{"plan-days", "Special days", "flag", "/special-days", "Team", "Planning", "calls", "plan.edit"},
+	{"plan-days", "Special days", "flag", "/special-days", "Team", "Planning", Core, "plan.edit"},
 	{"plan-setup", "Planning settings", "gear", "/planning-settings", "Team", "Planning", Core, "plan.edit"},
-	{"breaks", "Breaks", "pause", "/breaks", "Team", "Planning", "calls|dialer", "settings.edit"},
+	{"breaks", "Breaks", "pause", "/breaks", "Team", "Planning", Core, "settings.edit"},
 	{"board-setup", "Leaderboard setup", "star", "/leaderboard-setup", "Team", "Planning", Core, "settings.edit"},
+	{"r-hours", "Hours report", "chart", "/reports/hours", "Team", "Reports", Core, "time.edit"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "Reports", "calls|dialer", "reports.view"},
 
 	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.view"},
@@ -495,7 +502,7 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "plan.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "plan.edit", "time.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
 	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
 }
 

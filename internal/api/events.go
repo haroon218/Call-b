@@ -103,6 +103,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 4*time.Second, s.textWake, s.textTick)
 	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
 	go s.loop(ctx, 20*time.Second, nil, s.planTick)
+	go s.loop(ctx, 10*time.Second, nil, s.hourTick)
+	go s.loop(ctx, 5*time.Minute, nil, s.clockOver)
 	go s.loop(ctx, 5*time.Second, nil, s.alertTick)
 	go s.loop(ctx, time.Minute, s.calWake, s.calendarTick)
 	go s.loop(ctx, 2*time.Second, nil, s.broadcastTick)
@@ -141,6 +143,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 10*time.Second, s.kbWake, s.kbTick)
 	go s.loop(ctx, 5*time.Second, nil, s.postTick)
 	go s.loop(ctx, 10*time.Second, s.shopWake, s.shopTick)
+	go s.loop(ctx, 10*time.Second, nil, s.storeTick)
 	go s.loop(ctx, 5*time.Second, s.orderWake, s.pushTick)
 	go s.loop(ctx, 10*time.Second, nil, s.chatOrderTick)
 	go s.loop(ctx, 10*time.Second, nil, s.payTick)
@@ -192,6 +195,8 @@ func (s *Server) cleanup(ctx context.Context) {
 	s.sweepRecordings(ctx)
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
+		"DELETE FROM shop_states WHERE at<now()-interval '1 day'",
+		"DELETE FROM store_skips WHERE at<now()-interval '60 days'",
 		"DELETE FROM signin_states WHERE at<now()-interval '1 day'",
 		"DELETE FROM user_devices WHERE last_at<now()-interval '400 days'",
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",

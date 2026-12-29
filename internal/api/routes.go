@@ -282,6 +282,8 @@ func (s *Server) routes() {
 	s.waCallRoutes()
 	s.richRoutes()
 	s.shopRoutes()
+	s.moreShopRoutes()
+	s.clockRoutes()
 	s.serviceRoutes()
 	s.paymentRoutes()
 	s.parcelRoutes()
