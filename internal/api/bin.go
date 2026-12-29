@@ -26,7 +26,7 @@ var binKinds = []string{"contacts", "organizations", "deals", "tasks", "tickets"
 	"saved_replies", "chat_labels", "chat_rules", "chat_forms", "chat_services", "chat_shops", "ai_agents", "ai_actions", "ai_routes", "phone_agents", "kb_sources",
 	"email_texts", "mail_designs", "segments", "sequences", "outreach", "landing_pages", "web_forms", "site_boxes", "web_invites", "surveys", "coupons", "point_rules", "reward_ways", "reward_gifts", "reward_levels", "mentions", "mkt_plans", "mkt_costs",
 	"blog_posts", "blog_topics", "blog_authors", "blog_moves", "help_articles", "help_topics", "help_notes",
-	"custom_fields", "lost_reasons", "ticket_kinds", "ticket_teams", "ticket_targets", "ticket_rules", "automations", "report_mails", "alert_rules", "targets", "booking_pages", "lead_rules"}
+	"custom_fields", "lost_reasons", "ticket_kinds", "ticket_teams", "ticket_targets", "ticket_rules", "automations", "report_mails", "alert_rules", "targets", "teams", "booking_pages", "lead_rules"}
 
 func (s *Server) binTake(ctx context.Context, tx pgx.Tx, id *Ident, res *Resource, n int64) (int64, error) {
 	if id.Company == 0 || !slices.Contains(binKinds, res.Name) && !isOwnType(res.Name) {

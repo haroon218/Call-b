@@ -478,7 +478,7 @@ func repSees(id *Ident, set string) bool { return isOwnType(set) || id.Can(repSe
 func (s *Server) repRun(ctx context.Context, id *Ident, def repDef, look *repLook, limit int) (*repOut, error) {
 	d := &def
 	var out *repOut
-	err := s.DB.Tenant(ctx, id.Company, func(tx pgx.Tx) error {
+	err := s.tenantAs(ctx, id, func(tx pgx.Tx) error {
 		q, err := s.repQuery(ctx, tx, id, d)
 		if err != nil {
 			return err

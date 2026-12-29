@@ -755,6 +755,20 @@ Locked out of the platform: `switchyard unlock` on the server takes back its sig
 
 Tests: `tests/signin.py` with forged, old, foreign and stolen answers of a service; `tests/signin.cjs` in the frontend.
 
+## Who sees which customers
+
+Pages: Team, Teams; Team, Roles; the box “Shared with” on contacts, companies, deals and tickets.
+
+| What | Details |
+|---|---|
+| Teams | With a lead and teams below each other. A lead sees what the teams below have |
+| A choice for each kind | Contacts, companies and tasks; deals, quotes and invoices; tickets; conversations; calls and recordings. Each is everything, their teams or only their own |
+| What nobody has yet | Can be seen or not, so free leads can be picked up |
+| Helping | Who takes a call or a chat sees that customer for 30 days, without the deals |
+| Sharing | One contact, company, deal or ticket with a person or a team, until a day if wanted, with a note |
+| No doubles | A number or an address of a customer that belongs to a colleague is refused with the name of the colleague. An import leaves those customers as they were and says how many |
+| Everywhere the same | The database keeps the limits: lists, search, reports, own dashboards, files, recordings, exports and live messages. Nobody can give a role more than they see themselves |
+
 ## Data of customers
 
 Pages: Settings, Data of customers. Four pages with an own permission, because they reach everything about a person.

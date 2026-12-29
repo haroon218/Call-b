@@ -10,6 +10,7 @@ import (
 type Client struct {
 	Company, User int64
 	Can           func(perm string) bool
+	May           func(typ string, data any, ask bool) (ok, sure bool) // whether they see what an event is about; only with ask it may look into the database
 	Out           chan []byte
 	Close         func()
 }
@@ -86,7 +87,30 @@ func (h *Hub) ToUser(user int64, typ string, data any) {
 
 // ToPerm sends to everyone in the company who holds perm.
 func (h *Hub) ToPerm(company int64, perm, typ string, data any) {
-	h.send(func(c *Client) bool { return c.Company == company && c.Can(perm) }, Event{typ, data})
+	slow := []*Client{}
+	h.send(func(c *Client) bool {
+		if c.Company != company || !c.Can(perm) {
+			return false
+		}
+		if c.May == nil {
+			return true
+		}
+		ok, sure := c.May(typ, data, false)
+		if !sure {
+			slow = append(slow, c)
+		}
+		return ok && sure
+	}, Event{typ, data})
+	if len(slow) > 0 {
+		go func() {
+			defer safe.Catch()
+			for _, c := range slow {
+				if ok, _ := c.May(typ, data, true); ok {
+					h.send(func(x *Client) bool { return x == c }, Event{typ, data})
+				}
+			}
+		}()
+	}
 }
 
 // ToAll sends to everybody who is signed in, in every company.

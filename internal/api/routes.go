@@ -302,6 +302,7 @@ func (s *Server) routes() {
 	s.fileRoutes()
 	s.talkRoutes()
 	s.binRoutes()
+	s.seesRoutes()
 	s.voicemailRoutes()
 	s.searchRoutes()
 	s.rewardRoutes()

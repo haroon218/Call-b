@@ -4,6 +4,10 @@ package api
 func seedTickets(run func(string, ...any), ins func(string, ...any) int64, co, admin, hours int64, users, contacts []int64, names []string) {
 	fix := ins("INSERT INTO ticket_teams(company_id,name,people,lead_id,how) VALUES($1,'Repairs',$2,$3,'free')", co, []int64{users[1], users[2], users[4]}, users[0])
 	bill := ins("INSERT INTO ticket_teams(company_id,name,people,lead_id,how) VALUES($1,'Orders and billing',$2,$3,'turns')", co, []int64{users[3], users[5]}, users[0])
+	// Who works together: the lead of the whole team, sales and support below.
+	all := ins("INSERT INTO teams(company_id,name,about,lead_id) VALUES($1,'Customer team','Everybody who talks to customers',$2)", co, users[0])
+	ins("INSERT INTO teams(company_id,name,about,parent_id,lead_id,people) VALUES($1,'Sales','Shops, hotels and builders',$2,$3,$4)", co, all, users[2], []int64{users[2], users[4]})
+	ins("INSERT INTO teams(company_id,name,about,parent_id,people) VALUES($1,'Support','Deliveries, repairs and complaints',$2,$3)", co, all, []int64{users[1], users[3], users[5]})
 	kind := map[string]int64{}
 	for i, k := range []struct {
 		N, P string

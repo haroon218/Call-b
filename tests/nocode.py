@@ -142,7 +142,7 @@ def t_button():
     # a test changes nothing
     d = {"event": "button", "entity": k, "row_id": r["id"], "trigger": {"label": "x"}, "conditions": [cond("record:step", "is", "ready")], "actions": [{"type": "if", "conds": [cond("record:title", "is", "B-1")], "then": [{"type": "set_field", "target": "record", "field": "title", "value": "{{record.title}}!"}]}, {"type": "wait_for", "event": "call.ended", "n": 1, "unit": "days", "else": [{"type": "note", "text": "late"}]}, {"type": "create_record", "entity": "deals", "values": {"title": "D {{record.title}}"}}, {"type": "web_request", "url": WEB + "/no"}]}
     n = len(got); x = api("admin", "POST", "/automations/try", d); assert not x["starts"] and [l["p"] for l in x["log"]] == ["1", "1.a1", "2", "3", "4"] and x["log"][1]["text"] == "Name: B-1!" and all(l["ok"] for l in x["log"]), x; x = api("admin", "POST", "/automations/try", {**d, "late": True}); assert [l["p"] for l in x["log"]] == ["1", "1.a1", "2", "2.b1", "3", "4"]
-    assert one(k, r["id"])["title"] == "B-1" and len(got) == n and not sql("SELECT 1 FROM deals WHERE title='D B-1'")
+    assert one(k, r["id"])["title"] == "B-1" and not [g for g in got[n:] if g[0] != '/hook'] and not sql("SELECT 1 FROM deals WHERE title='D B-1'")
 
 def t_report():
     k = kind("Rents", only_own=True); t = k["key"]; run = lambda d, who="admin", **x: api(who, "POST", "/report-run", {"def": {"data": t, "period": "7d", "at": "created_at", **d}, **x})

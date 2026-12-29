@@ -181,7 +181,7 @@ func init() {
 
 	define(&Resource{Name: "roles", Label: "Roles", One: "role", Table: "roles", View: "users.view", Edit: "roles.edit", Search: []string{"name"}, Order: "t.id", Empty: "Create a role to decide what people can see and do.",
 		Extra:  "(SELECT count(*) FROM users u WHERE u.role_id=t.id) AS people",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("description", "Description", "text").L(), f("permissions", "Permissions", "tags").D([]string{}), f("sidebar", "Sidebar", "json").D(map[string]any{"order": []any{}, "hidden": []any{}}), f("is_system", "Built in", "bool").RO()},
+		Fields: []Field{f("name", "Name", "text").R().L(), f("description", "Description", "text").L(), f("permissions", "Permissions", "tags").D([]string{}), f("sidebar", "Sidebar", "json").D(map[string]any{"order": []any{}, "hidden": []any{}}), f("sees", "Sees", "json").D(map[string]any{}), f("is_system", "Built in", "bool").RO()},
 		Before: func(h *hook) error {
 			if h.Row != 0 && h.Row == h.ID.Role {
 				return bad("You cannot change your own role. Ask another administrator.")
@@ -207,7 +207,7 @@ func init() {
 					return badField("permissions", "You can only give permissions that you have yourself.")
 				}
 			}
-			return nil
+			return checkSees(h)
 		},
 		Remove: func(h *hook) error {
 			if h.Row == h.ID.Role {

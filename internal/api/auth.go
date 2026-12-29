@@ -52,6 +52,8 @@ type Ident struct {
 	way                 int64
 	totp                bool
 	rule                *signRule // what the company wants from its people; nil for its customers
+	see                 string    // the limits of the role for the database, empty when it sees everything
+	sees                M         // the same for the panel
 	ended               []string  // sign-ins that were ended while their tokens still live
 }
 
@@ -175,6 +177,11 @@ func (s *Server) loadIdent(ctx context.Context, user int64) (*Ident, error) {
 	id.Perms, id.Modules = set(perms), set(mods)
 	if client == nil {
 		id.rule = readRule(rule, born)
+	}
+	if client == nil && company != nil && role != nil {
+		if err = s.loadSees(ctx, id); err != nil {
+			return nil, err
+		}
 	}
 	s.idents.Store(user, id)
 	c := *id
@@ -468,7 +475,7 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out["company"] = co
+	out["company"], out["sees"] = co, id.sees
 	var side struct{ Order, Hidden []string }
 	if id.Role != 0 {
 		var raw json.RawMessage

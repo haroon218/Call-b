@@ -8,6 +8,7 @@ from providers import refused
 from outreach import visit, person, group, camp, go, st, U, T, MAIL
 from sites import site, V, item
 from kinds import gone
+import os; U = f"{U}{os.getpid() % 10000}"
 PW = "My-Own-Pass-77"
 class Own:
     """A company of its own, so that nothing else changes the numbers."""

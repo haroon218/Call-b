@@ -105,6 +105,12 @@ def t_copy():
     sql(f"UPDATE data_requests SET file_until=now()-interval '1 minute' WHERE id={n}"); assert web(l2)[0] == 404; wait("the file to go", lambda: not os.path.exists(path_), 75); assert not req(n)["request"]["file"]
 
 def t_erase():
+    # other software hears everything: what was sent to it keeps no name either
+    sql("DELETE FROM webhooks WHERE name='Privacy test'"); api("admin", "POST", "/r/webhooks", {"name": "Privacy test", "url": "https://example.invalid/x", "events": api("admin", "GET", "/schema")["events"]})
+    try: erase()
+    finally: sql("DELETE FROM webhook_deliveries WHERE url='https://example.invalid/x'; DELETE FROM webhooks WHERE name='Privacy test'")
+
+def erase():
     mailserver(); rules(money_years=7, money_why="Tax law, 7 years."); p = everything(2); keep = everything(3); assert len(traces(p)) > 30, traces(p)
     first = api("admin", "POST", "/data-requests", {"kind": "copy", "contacts": [p["id"]]})["id"]; api("admin", "POST", f"/data-requests/{first}/copy"); settle(first); copy = MEDIA + "/" + sql(f"SELECT file FROM data_requests WHERE id={first}")
     n = api("admin", "POST", "/data-requests", {"kind": "delete", "contacts": [p["id"]], "words": "I am " + p["name"]})["id"]

@@ -153,6 +153,9 @@ Round 12: the whole platform from start to end
 - [x] 96 Compared with the leading products again; closed: team chat, invoices for customers, recycle bin, time spent on tickets, other systems at a call, getting started, a ticket straight from a chat or a call, a warning before somebody on the do-not-call list is called, parcels that find their order by its number
 - [x] 97 The handbook as a PDF: every page, role and process with pictures from the running panel. Made by `call-f/tests/handbook`, so it can be made again after a change
 
+Round 13: gaps found by a second look from start to end
+- [x] 98 Teams, and which customers and records a role sees: everything, its teams or its own; customers nobody has, customers one is helping, sharing one record until a day. The database itself keeps the limits, so lists, reports, search, files, live messages and exports cannot differ
+
 ## Not tested, because no accounts were available
 
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.

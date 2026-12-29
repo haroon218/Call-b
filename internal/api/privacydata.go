@@ -127,10 +127,10 @@ var dataParts = []dataPart{
 
 // alsoErase cleans what only passes through: queues to other software, the log, and copies of answers.
 var alsoErase = []string{
-	"DELETE FROM webhook_deliveries t WHERE t.company_id=:co AND t.payload::text LIKE ANY(:like)", "DELETE FROM api_replies t WHERE t.company_id=:co AND t.reply::text LIKE ANY(:like)",
+	"DELETE FROM webhook_deliveries t WHERE t.company_id=:co AND (t.payload::text LIKE ANY(:like) OR t.payload->>'contact_id'=ANY(:ids::text[]) OR t.payload->>'record'='contacts' AND t.payload->>'id'=ANY(:ids::text[]) OR t.payload::text ~* :named)", "DELETE FROM api_replies t WHERE t.company_id=:co AND t.reply::text LIKE ANY(:like)",
 	"UPDATE crm_log t SET label='' WHERE t.company_id=:co AND t.entity='contacts' AND t.row_id=ANY(:ids)", "DELETE FROM crm_queue t WHERE t.company_id=:co AND t.entity='contacts' AND t.row_id=ANY(:ids)",
 	"UPDATE audit_logs t SET detail='{\"erased\":true}' WHERE t.company_id=:co AND (t.entity='contacts' AND t.entity_id=ANY(:ids::text[]) AND t.detail::text<>'{}' OR t.detail::text LIKE ANY(:like))",
-	"DELETE FROM record_feed t WHERE t.company_id=:co AND (t.at=now() OR t.entity='contacts' AND t.row_id=ANY(:ids))", // nobody hears the old name once more because it is deleted
+	"DELETE FROM record_feed t WHERE t.company_id=:co AND (t.at=now() OR t.entity='contacts' AND t.row_id=ANY(:ids) OR t.title ~* :named)", // nobody hears the old name once more because it is deleted
 }
 
 // person is who a request is about.
@@ -140,11 +140,12 @@ type person struct {
 	Phones  []string // in every form in which a number may be written down
 	Emails  []string // small letters
 	Rows    []int64
+	Names   []string // for logs that keep only the name
 }
 
 func (p *person) none() bool { return len(p.IDs) == 0 && len(p.Phones) == 0 && len(p.Emails) == 0 }
 
-var namedArg = regexp.MustCompile(`:(co|ids|ph|em|rows|like)\b`)
+var namedArg = regexp.MustCompile(`:(co|ids|ph|em|rows|like|named)\b`)
 
 // sql fills in the names. A number of the database driver exists only for what the statement uses.
 func (p *person) sql(q string) (string, []any) {
@@ -163,6 +164,16 @@ func (p *person) sql(q string) (string, []any) {
 				v = p.Emails
 			case ":rows":
 				v = p.Rows
+			case ":named": // as whole words: Ali is not in quality. Nothing else is found when there is no name.
+				l := []string{}
+				for _, x := range p.Names {
+					if x = strings.TrimSpace(x); len([]rune(x)) >= 3 {
+						l = append(l, regexp.QuoteMeta(x))
+					}
+				}
+				if v = "$^x"; len(l) > 0 {
+					v = "(^|[^[:alnum:]])(" + strings.Join(l, "|") + ")($|[^[:alnum:]])"
+				}
 			case ":like":
 				l := []string{}
 				for _, x := range append(append([]string{}, p.Phones...), p.Emails...) {

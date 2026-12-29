@@ -357,6 +357,7 @@ var Menu = []MenuItem{
 	{"r-chat-sales", "Chat sales report", "chart", "/reports/chat-sales", "AI", "Reports", sellMod, "reports.view"},
 
 	{"people", "People", "users", "/people", "Team", "", Core, "users.view"},
+	{"teams", "Teams", "users", "/teams", "Team", "", Core, "users.view"},
 	{"roles", "Roles", "shield", "/roles", "Team", "", Core, "roles.edit"},
 	{"role-pages", "Sidebar of roles", "list", "/role-sidebars", "Team", "", Core, "roles.edit"},
 	{"who-is-here", "Who is here", "activity", "/who-is-here", "Team", "Working hours", Core, "time.edit"},

@@ -501,6 +501,9 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true),set_config('app.hops',$2,true)", itoa(id.User), strconv.Itoa(id.hops)); err != nil {
 			return err
 		}
+		if err := ownFirst(h, res.Name); err != nil {
+			return err
+		}
 		if res.Before != nil {
 			if err := res.Before(h); err != nil {
 				return err
@@ -631,6 +634,12 @@ func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) (
 	err := s.within(r, id, res, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true)", itoa(id.User)); err != nil {
 			return err
+		}
+		if id.see != "" { // the recycle bin works with the rights of the server
+			var there bool
+			if tx.QueryRow(r.Context(), "SELECT true FROM "+res.Table+" WHERE id=$1", n).Scan(&there); !there {
+				return notFound()
+			}
 		}
 		var err error
 		if bin, err = s.binTake(r.Context(), tx, id, res, n); err != nil {

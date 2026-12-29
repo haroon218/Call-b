@@ -557,6 +557,11 @@ func (s *Server) erase(ctx context.Context, tx pgx.Tx, p *person, keepStops bool
 	if _, err = p.exec(ctx, tx, "UPDATE crm_pairs p SET base='{}' WHERE p.company_id=:co AND p.entity='tickets' AND p.row_id IN (SELECT t.id FROM tickets t WHERE "+ticketsOf+")"); err != nil {
 		return nil, err
 	}
+	if p.Names == nil && len(p.IDs) > 0 { // before the rows are gone
+		if err = tx.QueryRow(ctx, "SELECT coalesce(array_agg(name),'{}') FROM contacts WHERE company_id=$1 AND id=ANY($2)", p.Company, p.IDs).Scan(&p.Names); err != nil {
+			return nil, err
+		}
+	}
 	for _, x := range parts {
 		var n int64
 		q, args := p.sql("SELECT count(*) FROM " + x.From)

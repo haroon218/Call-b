@@ -48,7 +48,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 	}
 	var cur atomic.Pointer[Ident] // other goroutines ask Can while this one refreshes it
 	cur.Store(id)
-	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return cur.Load().Can(p) }}
+	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return cur.Load().Can(p) }, May: func(typ string, data any, ask bool) (bool, bool) { return s.maySee(cur.Load(), typ, data, ask) }}
 	s.Hub.Add(c)
 	defer s.Hub.Remove(c)
 	go func() { // the browser sends nothing but new tokens to stay signed in

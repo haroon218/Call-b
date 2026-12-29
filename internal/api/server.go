@@ -169,6 +169,7 @@ func chatPath(pattern string) bool {
 
 func (s *Server) handle(pattern, perm string, h handler) {
 	meta, chats := metaOnly(pattern), chatPath(pattern)
+	about := seeRoute(pattern)
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		id, err := s.identify(r)
 		if err == nil {
@@ -176,6 +177,9 @@ func (s *Server) handle(pattern, perm string, h handler) {
 		}
 		if err == nil && (chats && !id.moduleOn(chatMod) || meta && !chats && !id.moduleOn("meta")) && id.Company != 0 {
 			err = forbidden()
+		}
+		if err == nil {
+			err = s.seesPath(r, id, about)
 		}
 		if err != nil {
 			writeErr(w, r, err)
@@ -278,7 +282,7 @@ func toText(v any) string {
 }
 
 func (s *Server) tenant(r *http.Request, id *Ident, fn func(pgx.Tx) error) error {
-	return s.DB.Tenant(r.Context(), id.Company, fn)
+	return s.tenantAs(r.Context(), id, fn)
 }
 
 func (s *Server) Handler() http.Handler {

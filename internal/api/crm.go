@@ -180,6 +180,12 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if _, err := tx.Exec(ctx, "SELECT talk_moved($1,$2)", in.Keep, in.Drop); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, "DELETE FROM record_shares x WHERE x.kind='contacts' AND x.row_id=$2 AND EXISTS (SELECT 1 FROM record_shares k WHERE k.kind='contacts' AND k.row_id=$1 AND k.user_id IS NOT DISTINCT FROM x.user_id AND k.team_id IS NOT DISTINCT FROM x.team_id)", in.Keep, in.Drop); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE record_shares SET row_id=$1 WHERE kind='contacts' AND row_id=$2", in.Keep, in.Drop); err != nil {
+			return err
+		}
 		if err := sayWhy(ctx, tx, because{Source: "merge", User: itoa(id.User)}); err != nil {
 			return err
 		}
@@ -276,7 +282,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	added, updated, skipped, erased := 0, 0, 0, []string{}
+	added, updated, skipped, taken, erased := 0, 0, 0, 0, []string{}
 	asked, err := s.erasedBefore(r.Context(), id.Company)
 	if err != nil {
 		return nil, err
@@ -329,6 +335,12 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 					return nil
 				}
 			}
+			if name, err := s.takenBy(ctx, id, phone, v["email"], 0); err != nil {
+				return err
+			} else if name != "" {
+				taken++
+				return nil
+			}
 			added++
 			var n int64
 			err := tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,job_title,city,address,alt_phone,custom,tags,source,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'import',$13) RETURNING id",
@@ -345,7 +357,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	if err == nil {
 		s.cameBack(r.Context(), id.Company, erased)
 	}
-	return M{"added": added, "updated": updated, "skipped": skipped, "erased": len(erased) / 2}, err
+	return M{"added": added, "updated": updated, "skipped": skipped, "taken": taken, "erased": len(erased) / 2}, err
 }
 
 func owner(id *Ident) any {
