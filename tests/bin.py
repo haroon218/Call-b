@@ -54,6 +54,7 @@ def t_all():
             if d or x["lost"]: bad[k] = (i, x["lost"], d)
             n += 1; good[k] = max(good.get(k, 0), len(mid))
         if not n and k not in bad: none.append(k)
+    sql("DELETE FROM automations WHERE company_id=1 AND name LIKE 'Bin %'; DELETE FROM flows WHERE company_id=1 AND name LIKE 'Bin %'; DELETE FROM flow_values WHERE company_id=1 AND name LIKE 'bin\\_%'; DELETE FROM dial_rules WHERE company_id=1 AND name LIKE 'Bin %'; DELETE FROM ai_actions WHERE company_id=1 AND name LIKE 'bin\\_%'") # or later tests meet them
     print("  brought back as before:", ", ".join(f"{k} ({v})" for k, v in good.items())); print("  not tested, no row that may go:", none); print("  refused:", stays)
     assert not bad, json.dumps(bad, indent=1, default=str)[:3000]
 
