@@ -34,7 +34,7 @@ def t_order():
     def order(no): c, b = http_("POST", "/v1/orders", {"id": no, "number": no, "customer_name": "O. Parcel", "phone": "0" + p[2:], "amount": 4500, "currency": "PKR", "items": [{"name": "Lamp", "qty": 1}], "address": "House 1, Street 2", "city": "Lahore"}, {"Authorization": "Bearer " + key}); assert c == 200, b; return json.loads(b)["order"]["id"]
     o = order(f"P{N}1"); wait("the customer to confirm", lambda: sql(f"SELECT status FROM orders WHERE id={o}") == "confirmed", 70); c = int(sql(f"SELECT last_call_id FROM orders WHERE id={o}")); assert call_row(c)["contact_id"] == k and sql(f"SELECT contact_id FROM orders WHERE id={o}") == str(k)
     x = f"TW{N}{int(time.time()) % 100000}"; cour = api("admin", "GET", "/r/couriers")["rows"][0]["id"]; api("admin", "POST", "/parcels", {"rows": [{"number": x, "courier_id": cour, "order": f"P{N}1"}]}); q = json.loads(sql(f"SELECT row_to_json(p) FROM parcels p WHERE company_id=1 AND number='{x}'")); assert q["contact_id"] == k and q["phone"] == p, q
-    api("admin", "POST", f"/parcels/{q['id']}/state", {"state": "delivered"}); h = {y["type"] for y in hist(k)["kinds"]}; assert {"call", "order", "parcel"} <= h, h; two = order(f"P{N}2"); r = json.loads(sql(f"SELECT row_to_json(o) FROM orders o WHERE id={two}")); assert r["past_orders"] >= 1, r
+    api("admin", "POST", f"/parcels/{q['id']}/state", {"state": "delivered"}); h = {y["type"] for y in hist(k)["kinds"]}; assert {"call", "order", "parcel"} <= h, h; two = order(f"P{N}2"); r = json.loads(sql(f"SELECT row_to_json(o) FROM orders o WHERE id={two}")); assert r["past_orders"] >= 1, r; api("admin", "PATCH", f"/r/orders/{two}", {"status": "cancelled"}, ok=False)
 
 def t_never():
     """“Never call me again” to an agent: the dialer, the robo calls and the click on the number all know it. An order is still confirmed, because the customer asked for it."""
@@ -43,8 +43,8 @@ def t_never():
     s = api("admin", "POST", "/r/segments", {"name": f"T Never {N}", "match": "all", "rules": [{"field": "tag", "op": "is", "value": f"never{N}"}]})["id"]; made["seg"] = s
     n = api("admin", "POST", "/r/outreach", {"name": f"T Never {N}", "channel": "call", "segment_id": s, "from_hour": 0, "to_hour": 24, "content": {"text": "Hello", "lang": "en", "keys": [], "attempts": 1, "times": 1}})["id"]; made["out"] = n; assert api("admin", "GET", f"/outreach/{n}/reach")["reach"] == 0, "robo calls leave them out"
     m = api("admin", "POST", "/r/campaigns", {"name": f"T Never {N}", "mode": "preview", "queue_id": int(sql("SELECT id FROM queues WHERE company_id=1 AND name='Sales'"))})["id"]; made["camp"] = m; r = api("admin", "POST", f"/campaigns/{m}/import", {"csv": f"name,phone\nNadia,{p}\n", "map": {"name": "name", "phone": "phone"}}); assert r["blocked"] == 1 and r["added"] == 0, r; assert sql(f"SELECT count(*) FROM campaign_contacts WHERE campaign_id={m} AND status NOT IN ('dnc','skipped')") == "0"
-    a = last_id(); r = api("bilal", "POST", "/desk/dial", {"number": "0" + p[2:]}, ok=False); assert r[0] == 409 and r[1]["error"]["code"] == "do_not_call" and "do not call" in r[1]["error"]["message"], r
-    time.sleep(2); assert last_id() == a, "nobody was called"; api("bilal", "POST", "/desk/dial", {"number": p, "sure": True}); c = new_call(a); status(c, "talking", 30); act("bilal", c, "hangup"); ended(c)
+    calls = lambda: sql(f"SELECT count(*) FROM calls WHERE company_id=1 AND to_number='{p}'"); a = calls(); r = api("bilal", "POST", "/desk/dial", {"number": "0" + p[2:]}, ok=False); assert r[0] == 409 and r[1]["error"]["code"] == "do_not_call" and "do not call" in r[1]["error"]["message"], r
+    time.sleep(2); assert calls() == a, "nobody was called"; a = last_id(); api("bilal", "POST", "/desk/dial", {"number": p, "sure": True}); c = new_call(a); status(c, "talking", 30); act("bilal", c, "hangup"); ended(c)
 
 def clean():
     from ai import aim
