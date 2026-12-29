@@ -506,7 +506,7 @@ func (s *Server) talk(ctx context.Context, a *metaAccount, kind, peer, name stri
 	var contact *int64
 	if a.Channel == "whatsapp" || a.Channel == "sms" {
 		var c int64
-		if s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND (phone_norm=$2 OR wa_user_id=$2) ORDER BY id LIMIT 1", a.Company, peer).Scan(&c) == nil {
+		if s.DB.Sys.QueryRow(ctx, "SELECT id FROM (SELECT coalesce((SELECT id FROM contacts WHERE company_id=$1 AND wa_user_id=$2 ORDER BY id LIMIT 1),find_contact($1,$2)) AS id) x WHERE id IS NOT NULL", a.Company, peer).Scan(&c) == nil {
 			contact = &c
 		}
 	}

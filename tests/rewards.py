@@ -3,7 +3,7 @@
 Each case has a company of its own. Needs mailmock :9600. Never beside outreach.py, growth.py, sites.py or coupons.py. Usage: python3 tests/rewards.py [name ...]"""
 import http.client, json, re, sys, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-from live import BASE, api, http_, sql, tokens, wait
+from live import BASE, api, http_, sql, tokens, wait, PORT
 import mail
 from mail import got, SRV
 from providers import refused
@@ -13,9 +13,9 @@ ip = [10]
 def box(e): return [m for m in mail.box() if e in str(m["to"])]
 def path(u): return urllib.parse.urlsplit(u).path
 def see(p, cookie="", src=""):
-    ip[0] += 1; h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(src or f"127.0.4.{ip[0] % 240 + 1}", 0)); h.request("GET", p, headers={"Cookie": cookie} if cookie else {}); r = h.getresponse(); return r.status, r.read().decode(), r.getheader("Set-Cookie") or ""
+    ip[0] += 1; h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(src or f"127.0.4.{ip[0] % 240 + 1}", 0)); h.request("GET", p, headers={"Cookie": cookie} if cookie else {}); r = h.getresponse(); return r.status, r.read().decode(), r.getheader("Set-Cookie") or ""
 def post(p, cookie="", src="", **k):
-    ip[0] += 1; h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(src or f"127.0.4.{ip[0] % 240 + 1}", 0)); h.request("POST", p, urllib.parse.urlencode(k), {"Content-Type": "application/x-www-form-urlencoded", **({"Cookie": cookie} if cookie else {})}); r = h.getresponse(); return r.status, r.read().decode(), r.getheader("Location") or ""
+    ip[0] += 1; h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(src or f"127.0.4.{ip[0] % 240 + 1}", 0)); h.request("POST", p, urllib.parse.urlencode(k), {"Content-Type": "application/x-www-form-urlencoded", **({"Cookie": cookie} if cookie else {})}); r = h.getresponse(); return r.status, r.read().decode(), r.getheader("Location") or ""
 
 class Club(Own):
     """10 USD bring 2 points. They count 14 days after the order arrived, or 30 days after the order."""

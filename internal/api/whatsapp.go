@@ -132,9 +132,9 @@ func (s *Server) newPerson(ctx context.Context, a *metaAccount, peer, name strin
 
 // consent switches offers on or off for everybody with this number or user ID.
 func (s *Server) consent(ctx context.Context, company int64, peer string, on bool, by string) {
-	sql := "UPDATE contacts SET marketing_off_at=coalesce(marketing_off_at,now()),marketing_off_by=CASE WHEN marketing_off_at IS NULL THEN $3 ELSE marketing_off_by END,marketing_on_at=NULL,marketing_on_from='' WHERE company_id=$1 AND $2<>'' AND (phone_norm=$2 OR wa_user_id=$2) RETURNING id"
+	sql := "UPDATE contacts SET marketing_off_at=coalesce(marketing_off_at,now()),marketing_off_by=CASE WHEN marketing_off_at IS NULL THEN $3 ELSE marketing_off_by END,marketing_on_at=NULL,marketing_on_from='' WHERE company_id=$1 AND $2<>'' AND (phone_norm=$2 OR alt_norm=$2 OR wa_user_id=$2) RETURNING id"
 	if on {
-		sql = "UPDATE contacts SET marketing_off_at=NULL,marketing_off_by='',marketing_on_at=now(),marketing_on_from=$3 WHERE company_id=$1 AND $2<>'' AND (phone_norm=$2 OR wa_user_id=$2) RETURNING id"
+		sql = "UPDATE contacts SET marketing_off_at=NULL,marketing_off_by='',marketing_on_at=now(),marketing_on_from=$3 WHERE company_id=$1 AND $2<>'' AND (phone_norm=$2 OR alt_norm=$2 OR wa_user_id=$2) RETURNING id"
 	}
 	var id int64
 	if err := s.DB.Sys.QueryRow(ctx, sql, company, peer, by).Scan(&id); err != nil {
@@ -147,7 +147,7 @@ func (s *Server) consent(ctx context.Context, company int64, peer string, on boo
 }
 
 func (s *Server) optedOut(ctx context.Context, company int64, peer string) (off bool) {
-	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM contacts WHERE company_id=$1 AND (phone_norm=$2 OR wa_user_id=$2) AND marketing_off_at IS NOT NULL) OR exists(SELECT 1 FROM dnc WHERE company_id=$1 AND phone=$2)", company, peer).Scan(&off)
+	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM contacts WHERE company_id=$1 AND (phone_norm=$2 OR alt_norm=$2 OR wa_user_id=$2) AND marketing_off_at IS NOT NULL) OR exists(SELECT 1 FROM dnc WHERE company_id=$1 AND phone=$2)", company, peer).Scan(&off)
 	return
 }
 
@@ -485,7 +485,7 @@ func whatsappReport(sp span, one, list query) {
 	const kind = "coalesce(nullif(m.price_kind,''),'unknown')"
 	const sums = "count(*) AS sent,count(*) FILTER (WHERE m.status IN ('delivered','read')) AS delivered,count(*) FILTER (WHERE m.status='read') AS read,count(*) FILTER (WHERE m.status='failed') AS failed,count(*) FILTER (WHERE m.billable AND m.status<>'failed') AS paid,count(*) FILTER (WHERE m.billable IS FALSE) AS free,round(coalesce(sum(CASE WHEN m.billable AND m.status<>'failed' THEN coalesce((a.rates->>" + kind + ")::numeric,0) END),0),2)::float8 AS cost"
 	one("totals", "SELECT "+sums+",coalesce(max(a.rate_currency),'') AS currency,count(DISTINCT a.rate_currency) FILTER (WHERE a.rate_currency<>'')>1 AS mixed,(SELECT count(*) FROM chat_form_answers WHERE "+in+") AS forms,(SELECT count(*) FROM short_links WHERE clicked_at>=$1 AND clicked_at<$2) AS links "+out, sp.from, sp.to)
-	one("orders", "SELECT count(*) AS n,count(*) FILTER (WHERE status='cancelled') AS cancelled,coalesce(sum(amount) FILTER (WHERE status<>'cancelled' AND currency=$3),0)::float8 AS amount,$3::text AS currency FROM chat_orders WHERE kind='order' AND "+in, sp.from, sp.to, sp.cur)
+	one("orders", "SELECT count(*) AS n,count(*) FILTER (WHERE status='cancelled') AS cancelled,coalesce(sum("+inCur("amount", "currency", "$3")+") FILTER (WHERE status<>'cancelled'),0)::float8 AS amount,$3::text AS currency FROM chat_orders WHERE kind='order' AND "+in, sp.from, sp.to, sp.cur)
 	list("series", "SELECT to_char(d,'YYYY-MM-DD') AS t,count(m.id) FILTER (WHERE m.billable) AS paid,count(m.id) FILTER (WHERE m.billable IS NOT TRUE) AS free FROM generate_series(($1::timestamptz AT TIME ZONE $3)::date,(($2::timestamptz-interval '1 second') AT TIME ZONE $3)::date,interval '1 day') d LEFT JOIN (SELECT m.id,m.billable,(m.created_at AT TIME ZONE $3)::date AS day "+out+") m ON m.day=d::date GROUP BY d ORDER BY d", sp.from, sp.to, sp.tz)
 	list("kinds", "SELECT "+kind+" AS name,a.rate_currency AS currency,"+sums+" "+out+" GROUP BY 1,2 ORDER BY sent DESC", sp.from, sp.to)
 	list("numbers", "SELECT a.name,a.info->>'quality_rating' AS quality,a.rate_currency AS currency,"+sums+" "+out+" GROUP BY a.id ORDER BY sent DESC", sp.from, sp.to)

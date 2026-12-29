@@ -294,7 +294,7 @@ func (s *Server) saveParcel(ctx context.Context, company int64, in parcelIn) (p 
 			return nil, false, badField("phone", "Enter the phone number with the country code.")
 		}
 		if in.Contact == 0 {
-			s.DB.Sys.QueryRow(ctx, "SELECT id,name FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", company, in.Phone).Scan(&in.Contact, &in.Name)
+			s.DB.Sys.QueryRow(ctx, "SELECT id,name FROM contacts WHERE id=find_contact($1,$2)", company, in.Phone).Scan(&in.Contact, &in.Name)
 		}
 	}
 	if u := in.URL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {

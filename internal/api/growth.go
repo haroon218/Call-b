@@ -141,7 +141,7 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 		case "spent", "orders":
 			var n string
 			n, ok = num()
-			sql = "coalesce((SELECT " + map[string]string{"spent": "sum(amount)", "orders": "count(*)"}[r.Field] + " FROM " + salesSQL + " y WHERE y.contact_id=k.id),0)" + map[bool]string{true: "<", false: ">="}[r.Op == "less"] + n
+			sql = "coalesce((SELECT " + map[string]string{"spent": "sum(" + atHome("y") + ")", "orders": "count(*)"}[r.Field] + " FROM " + salesSQL + " y WHERE y.contact_id=k.id),0)" + map[bool]string{true: "<", false: ">="}[r.Op == "less"] + n
 		case "created", "wrote", "ordered", "called":
 			var n string
 			if n, ok = whole(); !ok {
@@ -1281,7 +1281,17 @@ const salesFrom = `sales AS (SELECT y.*,t.kind,t.ref FROM ` + salesSQL + ` y LEF
 
 // money adds amounts in the currency of the company.
 func money(where string) string {
-	return "coalesce(sum(amount) FILTER (WHERE " + where + " AND currency IN ($3,'')),0)::float8"
+	return "coalesce(sum(" + inCur("amount", "currency", "$3") + ") FILTER (WHERE " + where + "),0)::float8"
+}
+
+// inCur is an amount in another currency: “to” is a parameter or a piece of SQL. An amount without a currency stays as it is.
+func inCur(amount, cur, to string) string {
+	return "CASE WHEN " + cur + " IN (" + to + "::text,'') THEN " + amount + " ELSE " + amount + "*money_rate(" + cur + "," + to + "::text)::numeric END"
+}
+
+// atHome is the amount of a row in the currency of its company.
+func atHome(t string) string {
+	return inCur(t+".amount", t+".currency", "home_currency("+t+".company_id)")
 }
 
 func marketingReport(sp span, one, list query, grid func(cols, table, at, where string) string) {

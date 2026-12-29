@@ -3,7 +3,7 @@
 Needs tests/netmock.py, mailmock.py and dnsmock.py. Usage: python3 tests/signin.py [name ...]"""
 import base64, hashlib, hmac, http.client, json, struct, sys, time, traceback, urllib.request
 from urllib.parse import parse_qs, urlparse
-from live import ENV, api, sql, wait
+from live import ENV, api, sql, wait, PORT
 from outreach import SRV
 U = str(int(time.time()))[-7:]; PW = "A long enough password 1"
 
@@ -110,7 +110,7 @@ def t_network():
         Browser().login(c.mail("ann")); p = c.b.do("GET", "/signin/people")["people"]; a = [x for x in p if x["name"] == "Ann"][0]; assert [d["outside"] for d in a["devices"]] == [False, True], a
         c.rules(nets_free=[c.role]); far.refresh(); far.do("GET", "/r/contacts"); c.rules(nets_free=[]); far.do("GET", "/r/contacts", want=403)
         # the platform helps from outside: the rules of a company are not about it
-        s = Browser("127.0.0.8"); s.login("super@switchyard.test", ENV["SEED_PASSWORD"]); con = http.client.HTTPConnection("127.0.0.1", 8080, source_address=("127.0.0.8", 0)); con.request("GET", "/api/signin/rules", None, {"Authorization": "Bearer " + s.t, "X-Company": str(c.id)}); assert con.getresponse().status == 200
+        s = Browser("127.0.0.8"); s.login("super@switchyard.test", ENV["SEED_PASSWORD"]); con = http.client.HTTPConnection("127.0.0.1", PORT, source_address=("127.0.0.8", 0)); con.request("GET", "/api/signin/rules", None, {"Authorization": "Bearer " + s.t, "X-Company": str(c.id)}); assert con.getresponse().status == 200
         assert err(c.rules(400, nets=[]))[1] == "nets"
 
 def t_devices():

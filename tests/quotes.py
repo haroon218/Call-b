@@ -2,7 +2,7 @@
 """Quotes: the sums, sending by email, SMS, chat and link, the page of the customer, choices, signature, questions, approval of discounts, reminders, the end, payment, the PDF, templates, the API, the report, privacy, who may do what.
 How the pages look and behave in a browser is tested in call-f/tests/quotes.cjs. Usage: python3 tests/quotes.py [name ...]"""
 import base64, datetime, http.client, html, json, re, struct, sys, traceback, urllib.parse, uuid, zlib
-from live import api, http_, sql, wait
+from live import api, http_, sql, wait, PORT
 from mail import got, own, box
 from providers import refused
 from outreach import sms_ready, texts
@@ -22,7 +22,7 @@ class page:
     """The page of one quote, as the customer's browser asks for it."""
     def __init__(me, n): me.path = "/quote/" + sql(f"SELECT code FROM quotes WHERE id={n}")
     def ask(me, m="GET", more="", form=None):
-        h = http.client.HTTPConnection("127.0.0.1", 8080, timeout=20); h.request(m, me.path + more, urllib.parse.urlencode(form) if form is not None else None, {"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded"}); r = h.getresponse(); b = r.read()
+        h = http.client.HTTPConnection("127.0.0.1", PORT, timeout=20); h.request(m, me.path + more, urllib.parse.urlencode(form) if form is not None else None, {"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded"}); r = h.getresponse(); b = r.read()
         me.head = r.headers; return r.status, b if r.headers.get("Content-Type", "").startswith("application/pdf") else html.unescape(b.decode())
     def text(me): c, b = me.ask(); assert c == 200, (c, b[:200]); return b
     def yes(me, name="Sara Khan", v=1, **k): return me.ask("POST", "", {"act": "accept", "name": name, "agree": "1", "version": v, **k})

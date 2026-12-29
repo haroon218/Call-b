@@ -2,7 +2,7 @@
 """Notifications in the browser: joining, who somebody is, sealing and signing as the browser makers check it, campaigns with two versions, limits, clicks, errors of the services, welcome, left carts, automations, series, the API, report, rights.
 Needs netmock :9900. The real browser is in call-f/tests/push.cjs. Usage: python3 tests/push.py [name ...]"""
 import http.client, json, secrets, sys, time, traceback, urllib.request
-from live import api, http_, sql, wait
+from live import api, http_, sql, wait, PORT
 from networks import Net
 from providers import refused
 from outreach import U
@@ -25,7 +25,7 @@ class B:
     def __init__(b, c, origin="https://shop.test", ua=UA):
         global seat; seat += 1; b.c, b.key, b.ua, b.origin, b.ip = c, secrets.token_hex(12), ua, origin, f"127.0.1.{2 + seat % 250}"; b.sub = mk("_new", {}); b.id = b.sub["id"]
     def ask(b, method, path, d=None, **h):
-        x = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(b.ip, 0)); x.request(method, path, json.dumps(d) if d is not None else None, {"User-Agent": b.ua, "Origin": b.origin, "Content-Type": "text/plain", **h}); r = x.getresponse(); t = r.read(); b.head = dict(r.getheaders()); b.code_ = r.status
+        x = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(b.ip, 0)); x.request(method, path, json.dumps(d) if d is not None else None, {"User-Agent": b.ua, "Origin": b.origin, "Content-Type": "text/plain", **h}); r = x.getresponse(); t = r.read(); b.head = dict(r.getheaders()); b.code_ = r.status
         try: return r.status, json.loads(t or b"{}")
         except ValueError: return r.status, t.decode()
     def visit(b, *e, path="/", **k): return b.ask("POST", f"/w/{b.c.pub}/e", {"v": b.key, "u": "https://shop.test" + path, "q": {}, "r": "", "w": 390, "l": "en", "e": list(e) or [{"k": "page", "n": "Home", "p": path}], **k})

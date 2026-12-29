@@ -164,5 +164,5 @@ func aiCallsReport(sp span, one, list query, grid func(cols, table, at, where st
 	list("moods", "SELECT mood AS name,count(*) AS n FROM ai_calls t WHERE mood<>'' AND"+in+"GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 	list("reasons", "SELECT reason AS name,count(*) AS n FROM ai_calls t WHERE outcome='person' AND reason<>'' AND"+in+"GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 10", sp.from, sp.to)
 	list("hours", "SELECT extract(hour FROM started_at AT TIME ZONE $3)::int AS hour,count(*) AS n FROM ai_calls t WHERE"+in+"GROUP BY 1 ORDER BY 1", sp.from, sp.to, sp.tz)
-	list("sales", "SELECT coalesce(s.name,'Deleted') AS name,count(*) AS n,coalesce(sum(o.amount),0)::float8 AS amount,max(o.currency) AS currency FROM chat_orders o LEFT JOIN chat_services s ON s.id=o.service_id WHERE o.call_id IS NOT NULL AND o.created_at>=$1 AND o.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
+	list("sales", "SELECT coalesce(s.name,'Deleted') AS name,count(*) AS n,coalesce(sum("+atHome("o")+"),0)::float8 AS amount,max(home_currency(o.company_id)) AS currency FROM chat_orders o LEFT JOIN chat_services s ON s.id=o.service_id WHERE o.call_id IS NOT NULL AND o.created_at>=$1 AND o.created_at<$2 GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 }

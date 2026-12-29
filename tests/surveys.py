@@ -2,7 +2,7 @@
 """Surveys, reviews and mentions: the page, asking by itself, answers in emails and messages, who is told, product reviews on the website, mentions on Instagram and Facebook, results, groups, points, rights and single modules.
 Needs mailmock :9600, metamock :9100 and smsmock :9700. Never beside outreach.py, growth.py, sites.py, coupons.py, sendsafe.py, points.py or social.py. Usage: python3 tests/surveys.py [name ...]"""
 import json, re, sys, time, traceback, urllib.parse
-from live import BASE, api, http_, sql, wait
+from live import BASE, api, http_, sql, wait, PORT
 import mail
 from mail import got, SRV
 from providers import refused
@@ -19,7 +19,7 @@ def fill(p, files=(), **k):
     """Sends the form as a browser does. A list is several answers to one question."""
     b = b"".join(f'--xx\r\nContent-Disposition: form-data; name="{n}"\r\n\r\n{x}\r\n'.encode() for n, v in k.items() for x in (v if isinstance(v, list) else [v]))
     for n, name, data in files: b += f'--xx\r\nContent-Disposition: form-data; name="{n}"; filename="{name}"\r\nContent-Type: image/png\r\n\r\n'.encode() + data + b"\r\n"
-    import http.client; ip[0] += 1; h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(f"127.0.3.{ip[0] % 250 + 1}", 0)); h.request("POST", p, b + b"--xx--\r\n", {"Content-Type": "multipart/form-data; boundary=xx"}); r = h.getresponse()
+    import http.client; ip[0] += 1; h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(f"127.0.3.{ip[0] % 250 + 1}", 0)); h.request("POST", p, b + b"--xx--\r\n", {"Content-Type": "multipart/form-data; boundary=xx"}); r = h.getresponse()
     return r.status, r.read().decode(), r.getheader("Location") or ""
 def last(n, what="*"): return sql(f"SELECT {what} FROM survey_answers WHERE survey_id={n} AND done_at IS NOT NULL ORDER BY id DESC LIMIT 1")
 def row(n, k, what): return sql(f"SELECT {what} FROM survey_answers WHERE survey_id={n} AND contact_id={k} ORDER BY id DESC LIMIT 1")

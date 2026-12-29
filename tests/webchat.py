@@ -2,7 +2,7 @@
 """The chat window of a website, and SMS in the Inbox: who may write, what is kept, live answers, rules, AI, files, email of missed answers, signed-in customers, texts with numbered answers.
 How the window looks and behaves in a browser is tested in call-f/tests/webchat.cjs. Usage: python3 tests/webchat.py [name ...]"""
 import hashlib, hmac, http.client, json, random, sys, threading, time, traceback, uuid
-from live import api, http_, sql, wait
+from live import api, http_, sql, wait, PORT
 from providers import refused
 from chat import upload
 import mail
@@ -17,7 +17,7 @@ class V:
     """One browser."""
     def __init__(me, x, origin=SITE, ip=None, ua=UA): me.pub, me.origin, me.ua, me.t, me.ip, me.after, me.who = x["public_id"], origin, ua, "", ip or f"127.{random.randrange(1, 250)}.{random.randrange(250)}.{random.randrange(1, 250)}", 0, None
     def raw(me, act, body, kind="text/plain;charset=UTF-8", stream=False):
-        h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(me.ip, 0), timeout=15); h.request("POST", f"/c/{me.pub}/{act}", body, {"Content-Type": kind, "User-Agent": me.ua, **({"Origin": me.origin} if me.origin else {})}); r = h.getresponse()
+        h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(me.ip, 0), timeout=15); h.request("POST", f"/c/{me.pub}/{act}", body, {"Content-Type": kind, "User-Agent": me.ua, **({"Origin": me.origin} if me.origin else {})}); r = h.getresponse()
         if stream: return r
         b = r.read(); return r.status, json.loads(b) if b else {}
     def pack(me, k): return json.dumps({"t": me.t, "after": me.after, "u": SITE + k.pop("page", "/sofas?x=secret"), "ti": "Sofas", "l": "en-GB", "z": "Asia/Karachi", "w": 1200, "who": me.who, **k})

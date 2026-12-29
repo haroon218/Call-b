@@ -2,7 +2,7 @@
 """Consent: topics, the choice page, a break, confirming an address, boxes in forms, only people who said yes, the record of every yes and no, import, merge, API, series, broadcasts.
 Needs mailmock :9600, smsmock :9700 and metamock :9100. Uses the mail servers of the company: never beside mail.py, outreach.py, sendsafe.py. Usage: python3 tests/consent.py [name ...]"""
 import http.client, json, re, sys, time, traceback, urllib.parse
-from live import api, http_, sql, wait, BASE
+from live import api, http_, sql, wait, BASE, PORT
 from mail import got, SRV, box
 from providers import refused
 from outreach import person, group, camp, go, st, stats, num, MAIL, U, T
@@ -45,7 +45,7 @@ def form(**k):
     n = api("admin", "POST", "/r/web_forms", {"name": f"{P} form {time.time()}", "fields": ["name", "phone", "email"], **k})["id"]; return sql(f"SELECT public_id FROM web_forms WHERE id={n}")
 seat = 0
 def fill(f, **v):
-    global seat; seat += 1; h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(f"127.0.0.{2 + seat % 90}", 0)) # ten entries a minute from one address
+    global seat; seat += 1; h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(f"127.0.0.{2 + seat % 90}", 0)) # ten entries a minute from one address
     h.request("POST", "/v1/forms/" + f, json.dumps(v), {"Content-Type": "application/json", "User-Agent": "TestBrowser/1"}); q = h.getresponse(); b = q.read(); assert q.status == 200, b; return sql(f"SELECT id FROM contacts WHERE company_id=1 AND lower(email)=lower('{v['email']}') ORDER BY id DESC LIMIT 1")
 
 def t_form():

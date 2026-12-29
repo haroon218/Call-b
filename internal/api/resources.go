@@ -217,7 +217,7 @@ func init() {
 		},
 		Done: func(h *hook) error { h.S.idents.Clear(); return nil }})
 
-	define(&Resource{Name: "contacts", Label: "Contacts", One: "contact", Table: "contacts", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "phone", "phone_norm", "email", "organization"},
+	define(&Resource{Name: "contacts", Label: "Contacts", One: "contact", Table: "contacts", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "phone", "phone_norm", "email", "organization", "alt_phone", "alt_norm"},
 		Empty: "Contacts appear here when you add them, import a list, or when someone calls or messages you.",
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
@@ -291,7 +291,7 @@ func init() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("position", "Position", "int").D(0).L()}})
 	define(&Resource{Name: "deals", Label: "Deals", One: "deal", Table: "deals", View: "deals.view", Edit: "deals.edit", Search: []string{"title"}, Order: "t.position,t.id", Empty: "No deals yet.",
 		Marks: map[string]string{"stuck": dealStuck, "open": "(SELECT g.kind FROM stages g WHERE g.id=t.stage_id)='open'"}, Flags: [][2]string{{"stuck", "Too long in its stage"}, {"open", "Still open"}},
-		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone,(" + dealStuck + ") AS stuck",
+		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone,(" + dealStuck + ") AS stuck,round(" + atHome("t") + ",2) AS home_amount,home_currency(t.company_id) AS home_currency",
 		Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("org_id", "Company", "ref").To("organizations"), f("pipeline_id", "Pipeline", "ref").To("pipelines").X("SELECT g.pipeline_id FROM stages g WHERE g.id=t.stage_id"), f("stage_id", "Stage", "ref").To("stages").R().L(), f("lost_reason_id", "Why was it lost?", "ref").To("lost_reasons"), f("lost_note", "More about it", "text"),
 			f("amount", "Amount", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD"), f("owner_id", "Owner", "ref").To("users").L(), f("expected_close", "Expected close", "date").L(), f("position", "Position", "num").D(0), f("notes", "Notes", "long"), f("custom", "Extra fields", "json"), f("stage_since", "In this stage since", "ts").RO(), f("closed_at", "Closed", "ts").RO(), f("created_at", "Created", "ts").RO()},
 		Before: func(h *hook) error {

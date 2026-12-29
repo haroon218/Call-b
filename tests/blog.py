@@ -2,7 +2,7 @@
 """The blog: what may be saved, cleaning of pasted pages, changes that wait, versions, planning, old addresses, the public pages with what search engines read, own address, forms and visits, emails about new articles, import, AI, approvals, the API, reports, rights and single modules.
 Needs mailmock :9600, aimock and netmock :9900. Usage: python3 tests/blog.py [name ...]"""
 import json, re, sys, time, traceback, xml.dom.minidom
-from live import BASE, api, http_, sql, tokens, wait
+from live import BASE, api, http_, sql, tokens, wait, PORT
 from mail import SRV, box
 from networks import Net
 from outreach import U
@@ -56,7 +56,7 @@ def t_page():
         t = c.do("POST", "/r/blog_topics", {"name": "Light", "about": "All about <lamps>"})["id"]; a = c.do("POST", "/r/blog_authors", {"name": "Sana Iqbal", "role": "Designer", "url": "https://people.test/sana"})["id"]; c.setup(title="Good <to> know", home_url="https://shop.test")
         q = "<details><summary>Does it fit?</summary><p>Yes, it does.</p></details>"; x = '<div data-part="contents"></div><h2>First part</h2>' + LONG + '<h2>Second part</h2><div data-part="button" data-text="Go &lt;b&gt;" data-url="https://shop.test/a"></div><div data-part="video" data-url="https://youtu.be/dQw4w9WgXcQ"></div>' + q
         n = c.post("Lamps & <script>alert(1)</script>", body=x, topic_id=t, author_id=a, tags=["lamp"], word="lamp height", seo_title="Lamp height", seo_about="How high?", go=True); u = c.at(n); assert web("GET", u)[0] == 200
-        import http.client; k = http.client.HTTPConnection("127.0.0.1", 8080); k.request("GET", "/" + u.split("/", 3)[3]); r = k.getresponse(); h = r.read().decode(); assert "<script>alert(1)" not in h and "Lamps &amp; &lt;script&gt;" in h, "the title is text"; assert "Content-Security-Policy" in r.headers and "unsafe-eval" not in r.headers["Content-Security-Policy"], r.headers
+        import http.client; k = http.client.HTTPConnection("127.0.0.1", PORT); k.request("GET", "/" + u.split("/", 3)[3]); r = k.getresponse(); h = r.read().decode(); assert "<script>alert(1)" not in h and "Lamps &amp; &lt;script&gt;" in h, "the title is text"; assert "Content-Security-Policy" in r.headers and "unsafe-eval" not in r.headers["Content-Security-Policy"], r.headers
         m = heads(h); assert m["description"] == "How high?" and m["robots"].startswith("index,follow") and m["og:type"] == "article" and f'<link rel="canonical" href="{u}">' in h and "<title>Lamp height" in h, m
         l = ld(h); kinds = [y.get("@type") for d in l for y in d.get("@graph", [d])]; assert "BlogPosting" in kinds or "Article" in kinds, kinds; assert "BreadcrumbList" in kinds and "FAQPage" in json.dumps(l) and "Sana Iqbal" in json.dumps(l), kinds
         assert 'href="#' in h and "Second part" in h and "Go &lt;b&gt;" in h and "youtube-nocookie" in h and "<iframe" not in h, "a film only loads when somebody presses play"
@@ -91,7 +91,7 @@ def t_forms():
         s, h, to, _ = web("POST", u, {**form, **good}); assert s in (200, 303), (s, h[:300]); k = json.loads(sql(f"SELECT row_to_json(k) FROM contacts k WHERE company_id={c.id}")); assert k["email"] == who and k["source"] == "blog", k; p = c.show(n)["post"]; assert p["leads"] == 1, p["leads"]
         assert sql(f"SELECT way||'/'||leads FROM blog_days WHERE post_id={n} AND leads>0").startswith("search/1"); web("POST", u, {**form, **good, "_website": "spam"}); assert c.show(n)["post"]["leads"] == 1, "a robot"; assert web("POST", u, {**form, "_form": "nothing", **good})[0] in (400, 404)
         v = c.show(n)["post"]["visits"]; ua = {"User-Agent": "Mozilla/5.0"}; import http.client
-        for _ in range(3): k = http.client.HTTPConnection("127.0.0.1", 8080, source_address=("127.0.9.9", 0)); k.request("GET", "/" + u.split("/", 3)[3], headers={**ua, "Referer": "https://www.instagram.com/"}); k.getresponse().read()
+        for _ in range(3): k = http.client.HTTPConnection("127.0.0.1", PORT, source_address=("127.0.9.9", 0)); k.request("GET", "/" + u.split("/", 3)[3], headers={**ua, "Referer": "https://www.instagram.com/"}); k.getresponse().read()
         assert c.show(n)["post"]["visits"] == v + 1, "one person counts once"; web("GET", u, **{"User-Agent": "Googlebot/2.1"}); web("GET", u, **{"User-Agent": "Mozilla/5.0 (compatible; GPTBot/1.0)"}); assert c.show(n)["post"]["visits"] == v + 1, "robots do not count"
         web("POST", f"/blog-read/{n}?way=social&source=Instagram", {}, **ua); assert c.show(n)["post"]["reads"] <= 1; assert web("POST", "/blog-read/999999999", {}, **ua)[0] == 204
         for x, way in (("https://chatgpt.com/", "ai"), ("https://duckduckgo.com/", "search"), ("https://news.example.org/a", "link"), (u.rsplit("/", 1)[0], "inside")): web("GET", u, **ua, Referer=x); assert sql(f"SELECT count(*) FROM blog_days WHERE post_id={n} AND way='{way}'") != "0", (x, sql(f"SELECT string_agg(way||source,',') FROM blog_days WHERE post_id={n}"))

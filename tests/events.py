@@ -3,7 +3,7 @@
 Needs mailmock :9600, smsmock :9700 and paymock :9400. Usage: python3 tests/events.py [name ...]"""
 import datetime, html, http.client, json, re, sys, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-from live import BASE, api, http_, sql, wait
+from live import BASE, api, http_, sql, wait, PORT
 from mail import SRV, box
 from providers import refused
 from networks import Net
@@ -12,7 +12,7 @@ Z = datetime.timezone(datetime.timedelta(hours=5)); HOME = BASE.replace("127.0.0
 def at(hours): return (datetime.datetime.now(Z) + datetime.timedelta(hours=hours)).replace(microsecond=0).isoformat()
 def web(method, path, form=None, **h):
     """One request as a browser sends it, each from another address."""
-    ip[0] += 1; x = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(f"127.0.{4 + ip[0] // 250}.{ip[0] % 250 + 1}", 0), timeout=30)
+    ip[0] += 1; x = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(f"127.0.{4 + ip[0] // 250}.{ip[0] % 250 + 1}", 0), timeout=30)
     b = urllib.parse.urlencode(form, doseq=True) if form is not None else None; x.request(method, urllib.parse.urlsplit(path)._replace(scheme="", netloc="").geturl(), b, {**({"Content-Type": "application/x-www-form-urlencoded"} if form is not None else {}), **h}); r = x.getresponse(); t = r.read()
     return r.status, t if r.getheader("Content-Type", "").startswith("image/") else html.unescape(t.decode()), r.getheader("Location") or "", r
 class E(Net):

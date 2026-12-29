@@ -596,7 +596,7 @@ func (s *Server) quoteAPI() {
 			if strings.Contains(who, "@") {
 				q, arg = "lower(email)=lower($2)", who
 			} else if strings.HasPrefix(who, "+") || strings.HasPrefix(who, "0") {
-				q, arg = "phone_norm=$2", NormPhone(who, s.countryOf(ctx, k.Company))
+				q, arg = "(phone_norm=$2 OR alt_norm=$2)", NormPhone(who, s.countryOf(ctx, k.Company))
 			}
 			if s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND "+q+" ORDER BY id LIMIT 1", k.Company, arg).Scan(&contact) != nil {
 				return nil, badField("contact", "This contact does not exist. Add it first.")

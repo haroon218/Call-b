@@ -890,7 +890,7 @@ func siteReport(sp span, one, list query, grid func(cols, table, at, where strin
 	list("series", grid("count(x.id) AS visits", "visits", "started_at", ""), sp.from, sp.to, sp.tz)
 	list("funnel", `SELECT n AS name,c AS n FROM (SELECT count(DISTINCT visit_id) AS a,count(DISTINCT visit_id) FILTER (WHERE kind='product') AS b,count(DISTINCT visit_id) FILTER (WHERE kind='cart') AS d,count(DISTINCT visit_id) FILTER (WHERE kind='checkout') AS e,count(DISTINCT visit_id) FILTER (WHERE kind='order') AS f FROM site_events WHERE at>=$1 AND at<$2) x
 		CROSS JOIN LATERAL (VALUES (1,'Visited',a),(2,'Looked at a product',b),(3,'Put something in the cart',d),(4,'Went to the checkout',e),(5,'Ordered',f)) y(i,n,c) ORDER BY i`, sp.from, sp.to)
-	const sold = "LEFT JOIN LATERAL (SELECT count(*) AS n,coalesce(sum(o.amount) FILTER (WHERE o.currency IN ($3,'')),0) AS a FROM site_sales o WHERE o.visit_id=v.id) o ON true"
+	sold := "LEFT JOIN LATERAL (SELECT count(*) AS n,coalesce(sum(" + inCur("o.amount", "o.currency", "$3") + "),0) AS a FROM site_sales o WHERE o.visit_id=v.id) o ON true"
 	list("rows", "SELECT v.way,v.source AS name,v.campaign,count(*) AS visits,count(DISTINCT v.visitor_id) AS people,(count(*) FILTER (WHERE v.pages<2))::int AS one_page,sum(o.n)::int AS orders,sum(o.a)::float8 AS amount FROM visits v "+sold+" WHERE v."+in+" GROUP BY 1,2,3 ORDER BY amount DESC,visits DESC LIMIT 60", sp.from, sp.to, sp.cur)
 	list("ways", "SELECT way AS name,count(*) AS n FROM visits WHERE "+in+" GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)
 	list("devices", "SELECT device AS name,count(*) AS n FROM visits WHERE "+in+" GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to)

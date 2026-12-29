@@ -247,7 +247,7 @@ func (t *phoneTalk) open(ctx context.Context) error {
 		peer = ""
 	}
 	if x.Contact == 0 && len(peer) > 6 {
-		s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", x.Company, peer).Scan(&x.Contact)
+		s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE id=find_contact($1,$2)", x.Company, peer).Scan(&x.Contact)
 	}
 	if x.Contact != 0 {
 		var name string

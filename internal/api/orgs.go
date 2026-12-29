@@ -31,7 +31,7 @@ func (s *Server) organization(r *http.Request, id *Ident) (any, error) {
 			if out["deals"], err = db.List(ctx, tx, resources["deals"].selectSQL()+" WHERE t.org_id=$1 ORDER BY t.closed_at NULLS FIRST,t.id DESC LIMIT 200", n); err != nil {
 				return
 			}
-			if out["totals"], err = db.One(ctx, tx, "SELECT coalesce(sum(d.amount) FILTER (WHERE g.kind='open'),0) AS open,count(*) FILTER (WHERE g.kind='open') AS open_n,coalesce(sum(d.amount) FILTER (WHERE g.kind='won'),0) AS won,count(*) FILTER (WHERE g.kind='won') AS won_n,count(*) FILTER (WHERE g.kind='lost') AS lost_n FROM deals d JOIN stages g ON g.id=d.stage_id WHERE d.org_id=$1", n); err != nil {
+			if out["totals"], err = db.One(ctx, tx, "SELECT coalesce(sum("+atHome("d")+") FILTER (WHERE g.kind='open'),0) AS open,count(*) FILTER (WHERE g.kind='open') AS open_n,coalesce(sum("+atHome("d")+") FILTER (WHERE g.kind='won'),0) AS won,count(*) FILTER (WHERE g.kind='won') AS won_n,count(*) FILTER (WHERE g.kind='lost') AS lost_n FROM deals d JOIN stages g ON g.id=d.stage_id WHERE d.org_id=$1", n); err != nil {
 				return
 			}
 		}

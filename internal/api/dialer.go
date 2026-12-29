@@ -428,7 +428,7 @@ func (s *Server) loadFile(r *http.Request, id *Ident, campaign, list int64) (any
 			var contact *int64
 			if phone != "" {
 				var c int64
-				if tx.QueryRow(ctx, "SELECT id FROM contacts WHERE phone_norm=$1 ORDER BY id LIMIT 1", phone).Scan(&c) == nil {
+				if tx.QueryRow(ctx, "SELECT id FROM contacts WHERE id=find_contact($1,$2)", id.Company, phone).Scan(&c) == nil {
 					contact = &c
 				} else if in.Also {
 					if err := tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,alt_phone,source,tags) VALUES($1,$2,$3,$3,$4,'import',$5) RETURNING id", id.Company, first(name, phone), phone, alts[0], tagList(in.Tag)).Scan(&c); err != nil {

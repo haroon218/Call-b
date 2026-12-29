@@ -176,7 +176,7 @@ func (s *Server) comparisons(r *http.Request, id *Ident) (any, error) {
 		if m.Hold > 0 && m.Since != nil {
 			// Everybody who could get marketing when the group was made. People who said no are in neither group.
 			raw, err := db.One(ctx, tx, `SELECT `+twoGroups+` FROM (SELECT k.id AS contact_id,greatest(k.created_at,$1) AS at,held_back(k.company_id,k.id) AS held FROM contacts k WHERE (k.email LIKE '%_@_%' AND k.email_off_at IS NULL OR length(k.phone_norm)>6 AND (k.sms_off_at IS NULL OR k.marketing_off_at IS NULL))) g
-				LEFT JOIN LATERAL (SELECT count(*) AS n,sum(y.amount) FILTER (WHERE y.currency IN ($2,'')) AS amount FROM `+salesSQL+` y WHERE y.contact_id=g.contact_id AND y.at>=g.at) a ON true`, *m.Since, m.Cur)
+				LEFT JOIN LATERAL (SELECT count(*) AS n,sum(`+inCur("y.amount", "y.currency", "$2")+`) AS amount FROM `+salesSQL+` y WHERE y.contact_id=g.contact_id AND y.at>=g.at) a ON true`, *m.Since, m.Cur)
 			if err != nil {
 				return err
 			}
@@ -188,7 +188,7 @@ func (s *Server) comparisons(r *http.Request, id *Ident) (any, error) {
 				UNION ALL SELECT 'broadcast',p.broadcast_id,p.contact_id,min(p.sent_at),false FROM wa_recipients p JOIN wa_broadcasts b ON b.id=p.broadcast_id AND b.hold_share>0 WHERE p.sent_at IS NOT NULL AND p.contact_id IS NOT NULL GROUP BY 1,2,3
 				UNION ALL SELECT kind,ref,contact_id,at,true FROM mkt_held)
 			SELECT g.kind,g.ref,CASE g.kind WHEN 'campaign' THEN (SELECT name FROM outreach WHERE id=g.ref) ELSE (SELECT name FROM wa_broadcasts WHERE id=g.ref) END AS name,CASE g.kind WHEN 'campaign' THEN (SELECT channel FROM outreach WHERE id=g.ref) ELSE 'broadcast' END AS way,min(g.at) AS at,min(g.at)+make_interval(days=>$1::int)<now() AS over,`+twoGroups+`
-			FROM g LEFT JOIN LATERAL (SELECT count(*) AS n,sum(y.amount) FILTER (WHERE y.currency IN ($2,'')) AS amount FROM `+salesSQL+` y WHERE y.contact_id=g.contact_id AND y.at>=g.at AND y.at<g.at+make_interval(days=>$1::int)) a ON true GROUP BY g.kind,g.ref ORDER BY at DESC LIMIT 100`, m.Days, m.Cur)
+			FROM g LEFT JOIN LATERAL (SELECT count(*) AS n,sum(`+inCur("y.amount", "y.currency", "$2")+`) AS amount FROM `+salesSQL+` y WHERE y.contact_id=g.contact_id AND y.at>=g.at AND y.at<g.at+make_interval(days=>$1::int)) a ON true GROUP BY g.kind,g.ref ORDER BY at DESC LIMIT 100`, m.Days, m.Cur)
 		if err != nil {
 			return err
 		}

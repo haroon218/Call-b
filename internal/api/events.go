@@ -395,7 +395,7 @@ func (s *Server) eventVars(ctx context.Context, company int64, data []byte) (map
 		s.DB.Sys.QueryRow(ctx, "SELECT coalesce(contact_id,0) FROM calls WHERE id=$1::text::bigint AND company_id=$2", vars["id"], company).Scan(&contact)
 	}
 	if contact == 0 && vars["phone"] != "" {
-		s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", company, NormPhone(vars["phone"], s.countryOf(ctx, company))).Scan(&contact)
+		s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE id=find_contact($1,$2)", company, NormPhone(vars["phone"], s.countryOf(ctx, company))).Scan(&contact)
 	}
 	var name, phone, email, city, org, stage, source, own string
 	var tags []string

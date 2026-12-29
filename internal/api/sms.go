@@ -156,11 +156,14 @@ func (s *Server) sendSMS(ctx context.Context, m outSMS) (id int64, err error) {
 		return 0, badField("phone", "This is not a phone number.")
 	}
 	var on, off bool
-	if err = s.DB.Sys.QueryRow(ctx, "SELECT 'outreach'=ANY(modules),EXISTS(SELECT 1 FROM contacts WHERE company_id=$1 AND phone_norm=$2 AND sms_off_at IS NOT NULL) FROM companies WHERE id=$1 AND status<>'suspended'", m.Company, phone).Scan(&on, &off); err != nil {
+	if err = s.DB.Sys.QueryRow(ctx, "SELECT 'outreach'=ANY(modules),EXISTS(SELECT 1 FROM contacts WHERE company_id=$1 AND (phone_norm=$2 OR alt_norm=$2) AND sms_off_at IS NOT NULL) FROM companies WHERE id=$1 AND status<>'suspended'", m.Company, phone).Scan(&on, &off); err != nil {
 		return 0, err
 	}
 	if !on {
 		return 0, errors.New("SMS is not part of the plan")
+	}
+	if off && m.User != 0 && m.Source != "inbox" { // somebody typed it: the same rule as in the Inbox
+		return 0, conflict("This person wrote STOP, so they get no more texts from you.")
 	}
 	if off && m.Marketing {
 		return 0, errors.New("this contact does not want texts")
@@ -168,7 +171,7 @@ func (s *Server) sendSMS(ctx context.Context, m outSMS) (id int64, err error) {
 	if m.Service, err = s.smsFrom(ctx, m.Company, m.Service); err != nil {
 		return 0, err
 	}
-	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO sms(company_id,service_id,phone,sender,text,parts,source,contact_id,user_id,person_id) SELECT $1,$2,$3,sender,$4,$5,$6,coalesce(nullif($7::bigint,0),(SELECT id FROM contacts WHERE company_id=$1 AND phone_norm=$3 ORDER BY id LIMIT 1)),nullif($8::bigint,0),nullif($9::bigint,0) FROM sms_services WHERE id=$2 RETURNING id`,
+	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO sms(company_id,service_id,phone,sender,text,parts,source,contact_id,user_id,person_id) SELECT $1,$2,$3,sender,$4,$5,$6,coalesce(nullif($7::bigint,0),find_contact($1,$3)),nullif($8::bigint,0),nullif($9::bigint,0) FROM sms_services WHERE id=$2 RETURNING id`,
 		m.Company, m.Service, phone, m.Text, smsParts(m.Text), first(m.Source, "person"), m.Contact, m.User, m.Person).Scan(&id)
 	if err == nil {
 		select {
@@ -413,7 +416,7 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 	var id int64
 	var contact, owner *int64
 	var name string
-	if s.DB.Sys.QueryRow(ctx, "SELECT id,owner_id,name FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", company, phone).Scan(&contact, &owner, &name) != nil {
+	if s.DB.Sys.QueryRow(ctx, "SELECT id,owner_id,name FROM contacts WHERE id=find_contact($1,$2)", company, phone).Scan(&contact, &owner, &name) != nil {
 		contact = nil
 	}
 	if err := s.DB.Sys.QueryRow(ctx, "INSERT INTO sms(company_id,service_id,direction,phone,text,parts,status,source,external_id,contact_id,sent_at) SELECT $1,$2,'in',$3,$4,$5,'received','customer',$6,$7,now() WHERE $6='' OR NOT EXISTS (SELECT 1 FROM sms WHERE service_id=$2 AND external_id=$6 AND direction='in') RETURNING id", company, service, phone, text, smsParts(text), ext, contact).Scan(&id); err != nil {
@@ -424,14 +427,14 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 	switch {
 	case stopWord.MatchString(text):
 		s.agree(ctx, company, because{Source: "customer", Detail: "SMS: " + cutRunes(text, 60)}, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "UPDATE contacts SET sms_off_at=coalesce(sms_off_at,now()),sms_on_at=NULL WHERE phone_norm=$1", phone)
+			_, err := tx.Exec(ctx, "UPDATE contacts SET sms_off_at=coalesce(sms_off_at,now()),sms_on_at=NULL WHERE phone_norm=$1 OR alt_norm=$1", phone)
 			return err
 		})
 		s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET stopped_at=coalesce(stopped_at,now()) WHERE id=(SELECT person_id FROM sms WHERE company_id=$1 AND phone=$2 AND direction='out' AND person_id IS NOT NULL ORDER BY id DESC LIMIT 1)", company, phone)
 		s.Emit(company, "contact.opted_out", M{"contact_id": contact, "phone": phone, "name": name, "channel": "sms"})
 	case startWord.MatchString(text):
 		s.agree(ctx, company, because{Source: "customer", Detail: "SMS: " + cutRunes(text, 60)}, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "UPDATE contacts SET sms_off_at=NULL,sms_on_at=now() WHERE phone_norm=$1", phone)
+			_, err := tx.Exec(ctx, "UPDATE contacts SET sms_off_at=NULL,sms_on_at=now() WHERE phone_norm=$1 OR alt_norm=$1", phone)
 			return err
 		})
 	default:
@@ -522,7 +525,7 @@ func (s *Server) smsPick(ctx context.Context, conv int64, text string) (title, p
 // saySMS sends a message of the Inbox as a text. Buttons become numbers, everything else an address.
 func (s *Server) saySMS(ctx context.Context, a *metaAccount, c *conv, m M) (string, error) {
 	var off bool
-	if s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM contacts WHERE company_id=$1 AND phone_norm=$2 AND sms_off_at IS NOT NULL)", a.Company, c.peer).Scan(&off); off {
+	if s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM contacts WHERE company_id=$1 AND (phone_norm=$2 OR alt_norm=$2) AND sms_off_at IS NOT NULL)", a.Company, c.peer).Scan(&off); off {
 		return "", conflict("This person wrote STOP, so they get no more texts from you.")
 	}
 	s.smsFill(ctx, a.Company, c.id, c.peer, 0)

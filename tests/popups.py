@@ -2,7 +2,7 @@
 """Pop-ups: rules, who gets which, entries through a form, counting, two versions, sales after it, limits between companies. How they look and when they show is tested in call-f/tests/popups.cjs.
 Usage: python3 tests/popups.py [name ...]"""
 import json, sys, time, traceback
-from live import api, http_, sql, wait
+from live import api, http_, sql, wait, PORT
 from providers import refused
 from outreach import person, group, num, U, T
 import sites
@@ -13,7 +13,7 @@ def got(v, path="/", **k): return [b["id"] for b in v.page(path, **k).get("boxes
 class P(V): # what the browser says about a box
     def act(me, box, a, **k):
         import http.client
-        h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(me.ip, 0)); h.request("POST", f"/w/{me.pub}/b", json.dumps({"box": box, "a": a, "v": me.key, "p": "/x", **k}), {"Content-Type": "text/plain", "User-Agent": me.ua, "Origin": f"https://{me.host}"}); r = h.getresponse(); b = r.read(); return r.status, json.loads(b) if b else {}
+        h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(me.ip, 0)); h.request("POST", f"/w/{me.pub}/b", json.dumps({"box": box, "a": a, "v": me.key, "p": "/x", **k}), {"Content-Type": "text/plain", "User-Agent": me.ua, "Origin": f"https://{me.host}"}); r = h.getresponse(); b = r.read(); return r.status, json.loads(b) if b else {}
 def clear(): sql(f"DELETE FROM site_boxes WHERE name LIKE '{U}%'")
 def day(n): return sql(f"SELECT version||':'||shown||' '||clicked||' '||done||' '||closed FROM site_box_days WHERE box_id={n} ORDER BY version")
 

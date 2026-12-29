@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/haroon218/call-b/internal/db"
 	"github.com/jackc/pgx/v5"
@@ -175,6 +176,9 @@ func (s *Server) didSomething(company, contact int64) {
 }
 
 // touchEvent reads who an event is about.
+// The events that say somebody bought.
+var bought = []string{"deal.won", "quote.accepted", "payment.paid", "chat.order", "order.confirmed", "site.order"}
+
 func (s *Server) touchEvent(company int64, event string, data []byte) {
 	if event == "contact.level" || event == "customer.group" || strings.HasPrefix(event, "record.") {
 		return
@@ -184,6 +188,13 @@ func (s *Server) touchEvent(company int64, event string, data []byte) {
 	}
 	if json.Unmarshal(data, &d) != nil || d.Contact == nil {
 		return
+	}
+	if slices.Contains(bought, event) { // who buys is a customer in every module, whichever module the sale came through
+		ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		if t, err := s.DB.Sys.Exec(ctx, "UPDATE contacts SET status='customer',updated_at=now() WHERE id=$1 AND company_id=$2 AND status<>'customer'", *d.Contact, company); err == nil && t.RowsAffected() > 0 {
+			s.changed("contacts", company)
+		}
+		stop()
 	}
 	s.didSomething(company, *d.Contact)
 	if strings.Contains(event, "order") || strings.HasPrefix(event, "deal.") {

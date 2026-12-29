@@ -561,7 +561,7 @@ func (s *Server) rewardAPI() {
 			if strings.Contains(who, "@") {
 				err = s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND lower(email)=lower($2) ORDER BY id LIMIT 1", k.Company, who).Scan(&contact)
 			} else if strings.HasPrefix(who, "+") || strings.HasPrefix(who, "0") {
-				err = s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", k.Company, NormPhone(who, s.countryOf(ctx, k.Company))).Scan(&contact)
+				err = s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE id=find_contact($1,$2)", k.Company, NormPhone(who, s.countryOf(ctx, k.Company))).Scan(&contact)
 			} else {
 				err = s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND id=$2", k.Company, atoi(who)).Scan(&contact)
 			}

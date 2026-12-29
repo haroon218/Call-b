@@ -122,42 +122,6 @@ func (s *Server) search(r *http.Request, id *Ident) (any, error) {
 	return out, err
 }
 
-// timeline shows everything that happened with a contact.
-func (s *Server) timeline(r *http.Request, id *Ident) (any, error) {
-	n, err := pathID(r, "id")
-	if err != nil {
-		return nil, err
-	}
-	out := M{}
-	err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		ctx := r.Context()
-		if out["contact"], err = db.One(ctx, tx, resources["contacts"].selectSQL()+" WHERE t.id=$1", n); err != nil {
-			return
-		}
-		inbox := "false"
-		if id.Can("inbox.view") {
-			inbox = "true"
-		}
-		out["items"], err = db.List(ctx, tx, `SELECT * FROM (
-			SELECT 'call' AS type,c.id,c.started_at AS at,c.direction AS a,c.result AS b,coalesce(nullif(c.notes,''),(SELECT t.summary FROM call_texts t WHERE t.call_id=c.id),'') AS text,(SELECT name FROM users u WHERE u.id=c.agent_id) AS by,c.talk_seconds AS n FROM calls c WHERE c.contact_id=$1
-			UNION ALL SELECT 'note',t.id,t.created_at,'','',t.body,(SELECT name FROM users u WHERE u.id=t.user_id),0 FROM notes t WHERE t.contact_id=$1
-			UNION ALL SELECT 'ticket',t.id,t.created_at,t.status,t.priority,`+ticketRef+`||' '||t.subject,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tickets t WHERE t.merged_into IS NULL AND t.contact_id=$1
-			UNION ALL SELECT 'email',e.id,coalesce(e.sent_at,CASE WHEN e.status='pending' AND e.attempts=0 THEN e.next_attempt_at END,e.created_at),CASE WHEN e.status='pending' AND e.attempts=0 AND e.next_attempt_at>now() THEN 'waiting' ELSE e.status END,e.subject,left(e.body,600),coalesce((SELECT name FROM users u WHERE u.id=e.by_user_id),''),0 FROM emails e WHERE e.contact_id=$1 AND e.kind IN ('personal','bulk','automation','meeting') AND (e.user_id IS NULL)
-			UNION ALL SELECT 'sms',m.id,m.created_at,m.direction,m.status,m.text,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM sms m WHERE m.contact_id=$1
-			UNION ALL SELECT 'meeting',m.id,m.starts_at,m.kind,m.status,m.title,(SELECT name FROM users u WHERE u.id=m.user_id),0 FROM meetings m WHERE m.contact_id=$1
-			UNION ALL SELECT 'deal',d.id,d.created_at,(SELECT name FROM stages s WHERE s.id=d.stage_id),d.currency,d.title,(SELECT name FROM users u WHERE u.id=d.owner_id),d.amount FROM deals d WHERE d.contact_id=$1
-			UNION ALL SELECT 'task',t.id,coalesce(t.done_at,t.due_at,t.created_at),t.kind,CASE WHEN t.done_at IS NULL THEN 'open' ELSE 'done' END,t.title,(SELECT name FROM users u WHERE u.id=t.assignee_id),0 FROM tasks t WHERE t.contact_id=$1
-			UNION ALL SELECT 'order',o.id,o.created_at,o.status,o.currency,'Order '||o.number,'',o.amount FROM orders o WHERE o.kind='order' AND o.contact_id=$1
-			UNION ALL SELECT 'survey',a.id,a.done_at,a.mood,coalesce(a.score::text,''),(SELECT v.name FROM surveys v WHERE v.id=a.survey_id)||CASE WHEN a.words<>'' THEN ': '||a.words ELSE '' END,'',0 FROM survey_answers a WHERE a.contact_id=$1 AND a.done_at IS NOT NULL
-			UNION ALL SELECT 'event',e.id,CASE WHEN p.state='coming' THEN e.starts_at ELSE p.created_at END,CASE WHEN p.came_at IS NOT NULL THEN 'came' WHEN p.state='coming' AND e.ends_at<now() THEN 'missed' ELSE p.state END,'',e.name,'',p.guests FROM mkt_event_people p JOIN mkt_events e ON e.id=p.event_id WHERE p.contact_id=$1
-			UNION ALL SELECT 'reward',v.id,v.at,v.kind,'',CASE WHEN v.points>0 THEN '+' ELSE '' END||v.points||' points'||CASE WHEN v.note<>'' THEN ': '||v.note ELSE '' END,'',0 FROM reward_moves v WHERE v.contact_id=$1 AND v.state='good' AND v.kind IN ('gift','hand','level','friend')
-			UNION ALL SELECT 'message',m.id,m.created_at,m.direction,(SELECT channel FROM meta_accounts a WHERE a.id=v.account_id),m.body,'',v.id FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE v.contact_id=$1 AND m.direction<>'note' AND `+inbox+`
-		) x ORDER BY at DESC LIMIT 200`, n)
-		return
-	})
-	return out, err
-}
-
 func (s *Server) duplicates(r *http.Request, id *Ident) (any, error) {
 	var out json.RawMessage
 	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
@@ -540,6 +504,14 @@ type span struct {
 	cur      string // currency of the company
 }
 
+// safeCur lets nothing but the letters of a currency into a query.
+func safeCur(c string) string {
+	if !curCode.MatchString(c) {
+		return "USD"
+	}
+	return c
+}
+
 func (s *Server) span(r *http.Request, id *Ident) span {
 	sp := span{tz: "UTC", step: "day", cur: "USD"}
 	s.DB.Sys.QueryRow(r.Context(), "SELECT timezone,coalesce(nullif(settings->>'currency',''),'USD') FROM companies WHERE id=$1", id.Company).Scan(&sp.tz, &sp.cur)
@@ -625,14 +597,15 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 				FROM users u LEFT JOIN calls c ON c.agent_id=u.id AND c.connected_at IS NOT NULL AND`+window+"LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE u.status='active' GROUP BY u.id ORDER BY 3 DESC", sp.from, sp.to)
 		case "sales":
 			pipe, _ := strconv.ParseInt(r.URL.Query().Get("pipeline"), 10, 64)
-			one("totals", "SELECT coalesce(sum(amount) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0) AS won,count(*) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2) AS won_n,count(*) FILTER (WHERE s.kind='lost' AND closed_at>=$1 AND closed_at<$2) AS lost_n,coalesce(sum(amount) FILTER (WHERE s.kind='open'),0) AS open,coalesce(round(sum(amount*s.chance/100.0) FILTER (WHERE s.kind='open'),2),0) AS likely,coalesce(avg(extract(epoch FROM closed_at-d.created_at)) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0)::bigint AS to_win FROM deals d JOIN stages s ON s.id=d.stage_id WHERE ($3::bigint=0 OR s.pipeline_id=$3)", sp.from, sp.to, pipe)
-			list("stages", "SELECT p.name AS pipeline,s.name,s.kind,s.color,count(d.id) AS n,coalesce(sum(d.amount),0) AS amount FROM stages s JOIN pipelines p ON p.id=s.pipeline_id LEFT JOIN deals d ON d.stage_id=s.id WHERE ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY s.id,p.id ORDER BY p.position,p.id,s.position,s.id", pipe)
-			list("owners", "SELECT coalesce(u.name,'Nobody') AS name,count(*) AS n,coalesce(sum(d.amount),0) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' LEFT JOIN users u ON u.id=d.owner_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY 1 ORDER BY 3 DESC", sp.from, sp.to, pipe)
-			list("reasons", "SELECT coalesce(r.name,'No reason given') AS name,count(*) AS n,sum(d.amount) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='lost' LEFT JOIN lost_reasons r ON r.id=d.lost_reason_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to, pipe)
+			val := inCur("d.amount", "d.currency", "'"+safeCur(sp.cur)+"'")
+			one("totals", "SELECT coalesce(sum("+val+") FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0) AS won,count(*) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2) AS won_n,count(*) FILTER (WHERE s.kind='lost' AND closed_at>=$1 AND closed_at<$2) AS lost_n,coalesce(sum("+val+") FILTER (WHERE s.kind='open'),0) AS open,coalesce(round(sum(("+val+")*s.chance/100.0) FILTER (WHERE s.kind='open'),2),0) AS likely,coalesce(avg(extract(epoch FROM closed_at-d.created_at)) FILTER (WHERE s.kind='won' AND closed_at>=$1 AND closed_at<$2),0)::bigint AS to_win FROM deals d JOIN stages s ON s.id=d.stage_id WHERE ($3::bigint=0 OR s.pipeline_id=$3)", sp.from, sp.to, pipe)
+			list("stages", "SELECT p.name AS pipeline,s.name,s.kind,s.color,count(d.id) AS n,coalesce(sum("+val+"),0) AS amount FROM stages s JOIN pipelines p ON p.id=s.pipeline_id LEFT JOIN deals d ON d.stage_id=s.id WHERE ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY s.id,p.id ORDER BY p.position,p.id,s.position,s.id", pipe)
+			list("owners", "SELECT coalesce(u.name,'Nobody') AS name,count(*) AS n,coalesce(sum("+val+"),0) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' LEFT JOIN users u ON u.id=d.owner_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY 1 ORDER BY 3 DESC", sp.from, sp.to, pipe)
+			list("reasons", "SELECT coalesce(r.name,'No reason given') AS name,count(*) AS n,sum("+val+") AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='lost' LEFT JOIN lost_reasons r ON r.id=d.lost_reason_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY 1 ORDER BY 2 DESC", sp.from, sp.to, pipe)
 			list("steps", `SELECT p.name AS pipeline,s.name,s.kind,count(DISTINCT m.deal_id) AS came,count(DISTINCT m.deal_id) FILTER (WHERE EXISTS (SELECT 1 FROM deal_moves x JOIN stages w ON w.id=x.to_stage AND w.kind='won' WHERE x.deal_id=m.deal_id AND x.at>=m.at)) AS won,
 				(SELECT coalesce(avg(x.seconds),0)::bigint FROM deal_moves x WHERE x.from_stage=s.id AND x.at>=$1 AND x.at<$2) AS stay FROM stages s JOIN pipelines p ON p.id=s.pipeline_id LEFT JOIN deal_moves m ON m.to_stage=s.id AND m.at>=$1 AND m.at<$2 WHERE s.kind='open' AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY s.id,p.id ORDER BY p.position,p.id,s.position,s.id`, sp.from, sp.to, pipe)
-			list("companies", "SELECT o.id,o.name,count(*) AS n,sum(d.amount) AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' JOIN organizations o ON o.id=d.org_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY o.id ORDER BY 4 DESC LIMIT 10", sp.from, sp.to, pipe)
-			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum(amount) AS amount,round(sum(amount*s.chance/100.0),2) AS likely,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) AND ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY 1 ORDER BY 1 LIMIT 6", pipe)
+			list("companies", "SELECT o.id,o.name,count(*) AS n,sum("+val+") AS amount FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' JOIN organizations o ON o.id=d.org_id WHERE d.closed_at>=$1 AND d.closed_at<$2 AND ($3::bigint=0 OR s.pipeline_id=$3) GROUP BY o.id ORDER BY 4 DESC LIMIT 10", sp.from, sp.to, pipe)
+			list("forecast", "SELECT to_char(expected_close,'YYYY-MM') AS month,sum("+val+") AS amount,round(sum(("+val+")*s.chance/100.0),2) AS likely,count(*) AS n FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='open' WHERE expected_close>=date_trunc('month',now()) AND ($1::bigint=0 OR s.pipeline_id=$1) GROUP BY 1 ORDER BY 1 LIMIT 6", pipe)
 		case "credit":
 			return s.creditReport(ctx, id.Company, sp, out, one, list)
 		case "hours":
@@ -676,7 +649,7 @@ func (s *Server) home(r *http.Request, id *Ident) (any, error) {
 			}
 		}
 		if id.Can("deals.view") {
-			if out["deals"], err = db.One(ctx, tx, "SELECT coalesce(sum(amount) FILTER (WHERE s.kind='open'),0) AS open,count(*) FILTER (WHERE s.kind='open') AS n,coalesce(sum(amount) FILTER (WHERE s.kind='won' AND closed_at>=date_trunc('month',now())),0) AS won FROM deals d JOIN stages s ON s.id=d.stage_id"); err != nil {
+			if out["deals"], err = db.One(ctx, tx, "SELECT coalesce(sum("+atHome("d")+") FILTER (WHERE s.kind='open'),0) AS open,count(*) FILTER (WHERE s.kind='open') AS n,coalesce(sum("+atHome("d")+") FILTER (WHERE s.kind='won' AND closed_at>=date_trunc('month',now())),0) AS won FROM deals d JOIN stages s ON s.id=d.stage_id"); err != nil {
 				return
 			}
 		}
@@ -722,7 +695,7 @@ func (s *Server) targets(r *http.Request, tx pgx.Tx, id *Ident, day time.Time) (
 			from = day.AddDate(0, 0, 1-day.Day())
 		}
 		sql := map[string]string{
-			"won_amount":       "SELECT coalesce(sum(amount),0)::float8 FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' WHERE closed_at>=$1 AND ($2::bigint IS NULL OR owner_id=$2)",
+			"won_amount":       "SELECT coalesce(sum(" + atHome("d") + "),0)::float8 FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' WHERE closed_at>=$1 AND ($2::bigint IS NULL OR owner_id=$2)",
 			"won_deals":        "SELECT count(*)::float8 FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' WHERE closed_at>=$1 AND ($2::bigint IS NULL OR owner_id=$2)",
 			"calls":            "SELECT count(*)::float8 FROM calls WHERE connected_at IS NOT NULL AND started_at>=$1 AND ($2::bigint IS NULL OR agent_id=$2)",
 			"talk_minutes":     "SELECT (coalesce(sum(talk_seconds),0)/60)::float8 FROM calls WHERE started_at>=$1 AND ($2::bigint IS NULL OR agent_id=$2)",

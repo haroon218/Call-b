@@ -2,7 +2,7 @@
 """Websites: what the browser script reports. Pages, sources, products, carts, orders, who somebody is, links of campaigns, left carts, groups, report, limits between companies.
 Needs mailmock :9600. The script itself runs in a real browser in call-f/tests/sites.cjs. Usage: python3 tests/sites.py [name ...]"""
 import hashlib, hmac, http.client, json, re, secrets, sys, time, traceback, urllib.parse
-from live import api, http_, sql, wait
+from live import api, http_, sql, wait, PORT
 from mail import got, SRV
 from providers import refused
 from outreach import person, group, camp, go, st, num, MAIL, U, T
@@ -11,7 +11,7 @@ def site(**k): api("admin", "POST", "/r/sites", {"name": f"{U} shop", "domains":
 class V:
     def __init__(s, pub, key=None, ua=UA, host=HOST): global seat; seat += 1; s.pub, s.key, s.ua, s.host, s.ip = pub, key if key is not None else secrets.token_hex(12), ua, host, f"127.0.0.{2 + seat % 200}"
     def say(me, *e, path="/", **k):
-        h = http.client.HTTPConnection("127.0.0.1", 8080, source_address=(me.ip, 0)); h.request("POST", f"/w/{me.pub}/e", json.dumps({"v": me.key, "u": f"https://{me.host}{path}", "q": {}, "r": "", "w": 390, "l": "en", "e": list(e), **k}), {"Content-Type": "text/plain", "User-Agent": me.ua, "Origin": f"https://{me.host}"}); r = h.getresponse(); b = r.read(); me.code = r.status; return json.loads(b) if b else {}
+        h = http.client.HTTPConnection("127.0.0.1", PORT, source_address=(me.ip, 0)); h.request("POST", f"/w/{me.pub}/e", json.dumps({"v": me.key, "u": f"https://{me.host}{path}", "q": {}, "r": "", "w": 390, "l": "en", "e": list(e), **k}), {"Content-Type": "text/plain", "User-Agent": me.ua, "Origin": f"https://{me.host}"}); r = h.getresponse(); b = r.read(); me.code = r.status; return json.loads(b) if b else {}
     def page(s, path="/", **k): return s.say({"k": "page", "n": "Page " + path, "p": path}, path=path, **k)
     def sql(s, what): return sql(f"SELECT {what} FROM visitors v WHERE key='{s.key}'")
     def visit(s): return sql(f"SELECT t.way||'|'||t.source||'|'||t.campaign FROM visits t JOIN visitors v ON v.id=t.visitor_id WHERE v.key='{s.key}' ORDER BY t.id DESC LIMIT 1")
@@ -61,7 +61,7 @@ def t_who():
 
 def t_link():
     p = site(); t = T + "l"; k, _, e = person(t); n = camp("email", {**MAIL, "blocks": [{"type": "button", "text": "Look", "url": f"https://{HOST}/sale?a=1"}, {"type": "button", "text": "Other", "url": "https://other.example/x"}]}, segment_id=group(t)); go(n); m = got(e); ls = [x.replace("&amp;", "&") for x in re.findall(r'href="([^"]*/e/[^"]+)"', m["html"])]
-    to = lambda l: http.client.HTTPConnection("127.0.0.1", 8080); locs = []
+    to = lambda l: http.client.HTTPConnection("127.0.0.1", PORT); locs = []
     for l in ls: h = to(l); h.request("GET", urllib.parse.urlsplit(l).path, headers={"User-Agent": UA}); locs.append(h.getresponse().headers["Location"])
     a = next(x for x in locs if HOST in x); q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(a).query)); assert q["a"] == "1" and q["utm_medium"] == "email" and q["utm_source"] == "newsletter" and q["sy"] and "https://other.example/x" in locs, locs
     v = V(p); v.page("/sale", q={x: y for x, y in q.items() if x.startswith("utm")}); v.say(c=q["sy"], path="/sale"); assert v.sql("contact_id||known_by") == f"{k}link" and v.visit().startswith("email|newsletter|") and sql(f"SELECT outreach_id FROM visits ORDER BY id DESC LIMIT 1") == str(n)

@@ -214,10 +214,12 @@ func (s *Server) intake(ctx context.Context, company, store, client int64, o Ord
 			return nil
 		}
 		var contact int64
-		if tx.QueryRow(ctx, "SELECT id FROM contacts WHERE phone_norm=$1 ORDER BY id LIMIT 1", phone).Scan(&contact) != nil {
+		if tx.QueryRow(ctx, "SELECT id FROM contacts WHERE id=find_contact($1,$2,$3)", company, phone, o.Email).Scan(&contact) != nil {
 			if err := tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,address,source,status) VALUES($1,$2,$3,$3,$4,$5,'order','customer') RETURNING id", company, o.Customer, phone, o.Email, o.Address).Scan(&contact); err != nil {
 				return err
 			}
+		} else if _, err := tx.Exec(ctx, "UPDATE contacts SET phone='+'||$2,phone_norm=$2 WHERE id=$1 AND phone_norm=''", contact, phone); err != nil {
+			return err
 		}
 		err := tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,template_id,external_id,number,customer_name,phone,amount,currency,items,address,callback_url,variables,contact_id,client_id,city,email,link,next_attempt_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now()+make_interval(mins=>coalesce((SELECT delay_minutes FROM robocall_templates t WHERE t.id=order_script($1,$3,$2,$15)),0)))
@@ -318,7 +320,7 @@ func (s *Server) publicRoutes() {
 		q := r.URL.Query()
 		var rows json.RawMessage
 		err := s.DB.Tenant(r.Context(), k.Company, func(tx pgx.Tx) (err error) {
-			rows, err = db.List(r.Context(), tx, "SELECT id,name,phone_norm AS phone,email,organization,city,status,source,tags,custom,created_at FROM contacts WHERE ($1='' OR phone_norm=$1) AND ($2='' OR lower(email)=lower($2)) AND id>$3 ORDER BY id LIMIT 100", NormPhone(q.Get("phone"), s.countryOf(r.Context(), k.Company)), q.Get("email"), atoi(q.Get("after")))
+			rows, err = db.List(r.Context(), tx, "SELECT id,name,phone_norm AS phone,email,organization,city,status,source,tags,custom,created_at FROM contacts WHERE ($1='' OR phone_norm=$1 OR alt_norm=$1) AND ($2='' OR lower(email)=lower($2)) AND id>$3 ORDER BY id LIMIT 100", NormPhone(q.Get("phone"), s.countryOf(r.Context(), k.Company)), q.Get("email"), atoi(q.Get("after")))
 			return
 		})
 		return M{"contacts": rows}, err
@@ -504,12 +506,15 @@ func (s *Server) lead(ctx context.Context, company int64, source string, in lead
 		cj = []byte("{}")
 	}
 	err = s.DB.Tenant(ctx, company, func(tx pgx.Tx) error {
-		e := tx.QueryRow(ctx, "SELECT id FROM contacts WHERE ($1<>'' AND phone_norm=$1) OR ($1='' AND lower(email)=lower($2)) ORDER BY id LIMIT 1", phone, in.Email).Scan(&id)
+		e := tx.QueryRow(ctx, "SELECT id FROM contacts WHERE id=find_contact($1,$2,$3)", company, phone, in.Email).Scan(&id)
 		if db.NotFound(e) {
 			fresh = true
 			e = tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,city,address,tags,custom,source,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id", company, in.Name, in.Phone, phone, in.Email, in.Organization, in.City, in.Address, in.Tags, cj, source, in.Owner).Scan(&id)
 		} else if e == nil {
-			_, e = tx.Exec(ctx, "UPDATE contacts SET email=coalesce(nullif(email,''),$2),organization=coalesce(nullif(organization,''),$3),city=coalesce(nullif(city,''),$4),address=coalesce(nullif(address,''),$5),tags=ARRAY(SELECT DISTINCT unnest(tags||$6::text[])),custom=custom||$7,updated_at=now() WHERE id=$1", id, in.Email, in.Organization, in.City, in.Address, in.Tags, cj)
+			_, e = tx.Exec(ctx, "UPDATE contacts SET email=coalesce(nullif(email,''),$2),organization=coalesce(nullif(organization,''),$3),city=coalesce(nullif(city,''),$4),address=coalesce(nullif(address,''),$5),tags=ARRAY(SELECT DISTINCT unnest(tags||$6::text[])),custom=custom||$7,phone=CASE WHEN phone_norm='' THEN $8 ELSE phone END,phone_norm=CASE WHEN phone_norm='' THEN $9 ELSE phone_norm END,updated_at=now() WHERE id=$1", id, in.Email, in.Organization, in.City, in.Address, in.Tags, cj, in.Phone, phone)
+		}
+		if e == nil && in.Campaign != nil && phone == "" { // known by the address: we have their number already
+			e = tx.QueryRow(ctx, "SELECT phone_norm FROM contacts WHERE id=$1", id).Scan(&phone)
 		}
 		if e == nil && in.Campaign != nil && phone != "" {
 			_, e = tx.Exec(ctx, "INSERT INTO campaign_contacts(company_id,campaign_id,contact_id,name,phone,data) SELECT $1,id,$3,$4,$5,$6 FROM campaigns WHERE id=$2 ON CONFLICT DO NOTHING", company, *in.Campaign, id, in.Name, phone, cj)

@@ -4,7 +4,8 @@ Run all: tests/live.py    Run some: tests/live.py queue transfer"""
 import base64, hashlib, hmac, http.server, json, os, subprocess, sys, threading, time, urllib.request, urllib.error, urllib.parse
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = dict(l.strip().split("=", 1) for l in open(ROOT + "/run/dev.env") if "=" in l)
-BASE = "http://127.0.0.1:8080"
+BASE = "http://127.0.0.1" + ENV.get("ADDR", ":8080").strip("\"")
+PORT = int(BASE.rsplit(":", 1)[1])
 _u = urllib.parse.urlsplit(ENV["DB_SYS_URL"])
 PG = {"PGHOST": _u.hostname, "PGPORT": str(_u.port), "PGUSER": _u.username, "PGPASSWORD": _u.password, "PGDATABASE": _u.path[1:]}
 PHONE_PW = "live-test-phone-password"

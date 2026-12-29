@@ -2,7 +2,7 @@
 """The help pages: writing, changes that wait, versions, addresses that move, search and what nobody found, opinions, languages, only for the team, AI, chat window, the form for tickets, the API, the report, rights, each module alone.
 Needs aimock. Usage: python3 tests/help.py [name ...]"""
 import json, re, sys, time, traceback
-from live import api, http_, sql, wait
+from live import api, http_, sql, wait, PORT
 import events
 from outreach import U
 from points import Own
@@ -66,7 +66,7 @@ def t_search():
         for q, want in (("refu", a), ("send+back", a), ("return", a), ("pay", b), ("cash", b)): l = c.find(q); assert l and l[0] == c.show(want)["article"]["name"], (q, l)
         assert c.find("zebra") == [] and c.find("") == [] and c.find("%25") == [] and c.find("%27%22%3Cb%3E") == []
         code, h, *_ = web("GET", c.url + "/search?q=%3Cscript%3Ealert(1)%3C/script%3E"); assert code == 200; import http.client, urllib.parse
-        x = http.client.HTTPConnection("127.0.0.1", 8080); x.request("GET", urllib.parse.urlsplit(c.url).path + "/search?q=%3Cscript%3Ealert(1)%3C/script%3E"); assert "<script>alert(1)" not in x.getresponse().read().decode()
+        x = http.client.HTTPConnection("127.0.0.1", PORT); x.request("GET", urllib.parse.urlsplit(c.url).path + "/search?q=%3Cscript%3Ealert(1)%3C/script%3E"); assert "<script>alert(1)" not in x.getresponse().read().decode()
         for _ in range(2): web("POST", c.url + "/find?q=Guarantee%20claim"); web("POST", c.url + "/find?q=refund")
         l = c.do("GET", "/help/asked"); assert [(x["q"].lower(), x["n"]) for x in l["none"] if x["n"] > 1] == [("guarantee claim", 2)] and [(x["q"], x["n"]) for x in l["most"]] == [("refund", 2)], l
         for q in ("my number is 03001234567", "omar@example.com"): web("POST", c.url + "/find?q=" + urllib.parse.quote(q))

@@ -689,7 +689,7 @@ func (s *Server) surveyWho(ctx context.Context, v *survey, r *http.Request) (int
 		return 0, nil
 	}
 	var id int64
-	err := s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND ($2<>'' AND phone_norm=$2 OR $3<>'' AND lower(email)=$3) ORDER BY phone_norm=$2 AND $2<>'' DESC,id LIMIT 1", v.Company, phone, mail).Scan(&id)
+	err := s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE id=coalesce(find_contact($1,$2,$3),find_contact($1,'',$3))", v.Company, phone, mail).Scan(&id)
 	if db.NotFound(err) {
 		err = s.DB.Sys.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,source) VALUES($1,$2,$3,$3,$4,'survey') RETURNING id", v.Company, first(name, phone, mail), phone, mail).Scan(&id)
 	}

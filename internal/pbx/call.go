@@ -302,7 +302,7 @@ func (e *Engine) matchContact(c *Call) {
 	}
 	var id int64
 	var name string
-	if e.DB.Sys.QueryRow(e.ctx, "SELECT id,name FROM contacts WHERE company_id=$1 AND phone_norm=$2 ORDER BY id LIMIT 1", c.Company, phone).Scan(&id, &name) == nil {
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT id,name FROM contacts WHERE id=find_contact($1,$2)", c.Company, phone).Scan(&id, &name) == nil {
 		c.mu.Lock()
 		c.contact, c.name = id, name
 		c.mu.Unlock()
