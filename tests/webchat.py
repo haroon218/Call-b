@@ -106,7 +106,7 @@ def t_files():
     c, r = send(PNG, "door.png", "image/png"); assert c == 200 and r["messages"][-1]["file"]["mime"] == "image/png", r; m = msgs(v.conv())[-1]; assert m["kind"] == "image"; from live import tokens
     c, b = http_("GET", f"/api/inbox/media/{m['id']}", None, {"Authorization": "Bearer " + tokens["admin"][0]}); assert c == 200 and b == PNG; assert api("admin@bluebird.test", "GET", f"/inbox/media/{m['id']}", ok=False)[0] in (403, 404)
     assert send(b"<script>alert(1)</script>", "x.html", "text/html")[0] == 400 and send(b"MZ" + b"0" * 90, "x.png", "image/png")[0] == 400
-    api("ayesha", "GET", "/me"); c, r = upload("ayesha", f"/inbox/{v.conv()}/media", PNG, "table.png", "image/png", "Our table"); assert c == 200, r; m = v.ask("hi")["messages"][-1]; assert m["file"]["name"] == "table.png" and m["text"] == "Our table" and http_("GET", m["file"]["url"].replace(BASE, "").replace(ENV["PUBLIC_URL"], ""))[1] == PNG, m
+    api("ayesha", "GET", "/me"); c, r = upload("ayesha", f"/inbox/{v.conv()}/media", PNG, "table.png", "image/png", "Our table"); assert c == 200, r; m = v.ask("hi")["messages"][-1]; assert m["file"]["name"] == "table.png" and m["text"] == "Our table" and http_("GET", m["file"]["url"].replace(BASE, "").replace(ENV.get("PUBLIC_URL", "http://localhost:8080"), ""))[1] == PNG, m
     put(x, files=False); wait("no files", lambda: send(PNG, "a.png", "image/png")[0] == 400)
 
 def t_ai():
