@@ -476,6 +476,10 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	var clock bool
 	s.DB.Sys.QueryRow(ctx, "SELECT active FROM clock_setup WHERE company_id=$1", id.Company).Scan(&clock)
 	out["clock"] = clock
+	var talk bool
+	s.DB.Sys.QueryRow(ctx, "SELECT talk_on FROM companies WHERE id=$1", id.Company).Scan(&talk)
+	talk = talk && !id.Super && id.Can("talk.use")
+	out["talk"] = talk
 	perms := []string{}
 	for _, p := range AllPerms() {
 		if id.Can(p) {
@@ -487,6 +491,9 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		for _, k := range []string{"my-hours", "who-is-here", "time-sheets", "time-fixes", "time-people", "r-hours"} {
 			hidden[k] = true
 		}
+	}
+	if !talk {
+		hidden["talk"] = true
 	}
 	var own bool
 	if s.DB.Sys.QueryRow(ctx, "SELECT ai_own FROM companies WHERE id=$1", id.Company).Scan(&own); !own {

@@ -875,7 +875,7 @@ func (x seqStep) delay() time.Duration {
 	return time.Duration(x.Wait) * map[string]time.Duration{"minutes": time.Minute, "hours": time.Hour, "days": 24 * time.Hour}[x.Unit]
 }
 
-var seqActions = append([]string{"text", "stop"}, slices.DeleteFunc(slices.Clone(automationActions), func(a string) bool { return a == "start_sequence" })...)
+var seqActions = append([]string{"text", "stop"}, slices.DeleteFunc(slices.Clone(automationActions), func(a string) bool { return a == "start_sequence" || a == "team_chat" })...)
 
 func sequenceRules(h *hook) error {
 	ctx := h.R.Context()

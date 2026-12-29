@@ -297,6 +297,7 @@ func (s *Server) routes() {
 	s.blogRoutes()
 	s.helpRoutes()
 	s.fileRoutes()
+	s.talkRoutes()
 	s.voicemailRoutes()
 	s.searchRoutes()
 	s.rewardRoutes()

@@ -460,6 +460,9 @@ func (s *Server) alertRoutes() {
 				out["bills"] = n
 			}
 		}
+		if err == nil && id.Can("talk.use") {
+			out["talk"] = s.talkUnread(r.Context(), id)
+		}
 		if err == nil && id.Can("invoices.view") {
 			out["account"], err = s.accountNote(r.Context(), id.Company)
 		}

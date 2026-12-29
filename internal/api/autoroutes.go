@@ -282,6 +282,10 @@ func (s *Server) checkSteps(h *hook, id *Ident, l []step, path, entity string, o
 			if !there("automations", x.Auto) {
 				return no("choose an automation.")
 			}
+		case "team_chat":
+			if x.Room == 0 || strings.TrimSpace(x.Text) == "" {
+				return no("choose a room and write the message.")
+			}
 		case "add_to_campaign":
 			if !there("campaigns", x.Campaign) {
 				return no("choose a campaign.")

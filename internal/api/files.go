@@ -259,13 +259,7 @@ func (s *Server) fileAdd(r *http.Request, id *Ident, res string, row int64, sour
 			}
 			start := make([]byte, 512)
 			n, _ := io.ReadFull(f, start)
-			mime := strings.ToLower(strings.TrimSpace(strings.SplitN(h.Header.Get("Content-Type"), ";", 2)[0]))
-			real := strings.SplitN(http.DetectContentType(start[:n]), ";", 2)[0]
-			if strings.HasPrefix(real, "image/") || real == "application/pdf" {
-				mime = real
-			} else if mime == "" || len(mime) > 100 || strings.HasPrefix(mime, "image/") || mime == "application/pdf" || strings.HasPrefix(mime, "text/") && mime != "text/plain" && mime != "text/csv" { // it is not what it says it is, or it would run in a browser
-				mime = "application/octet-stream"
-			}
+			mime := fileMime(h.Header.Get("Content-Type"), start[:n])
 			var one int64
 			if err = tx.QueryRow(ctx, "INSERT INTO record_files(company_id,"+col+",name,mime,size,user_id,source) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,token", id.Company, row, cleanName(h.Filename), mime, h.Size, null(id.User), source).Scan(&one, &token); err == nil {
 				if _, err = f.Seek(0, io.SeekStart); err == nil {
@@ -294,6 +288,18 @@ func (s *Server) fileAdd(r *http.Request, id *Ident, res string, row int64, sour
 	}
 	s.changed("record_files", id.Company)
 	return M{"ids": ids}, nil
+}
+
+// fileMime trusts the beginning of a file more than what the browser says about it.
+func fileMime(said string, start []byte) string {
+	mime := strings.ToLower(strings.TrimSpace(strings.SplitN(said, ";", 2)[0]))
+	real := strings.SplitN(http.DetectContentType(start), ";", 2)[0]
+	if strings.HasPrefix(real, "image/") || real == "application/pdf" {
+		return real
+	} else if mime == "" || len(mime) > 100 || strings.HasPrefix(mime, "image/") || mime == "application/pdf" || strings.HasPrefix(mime, "text/") && mime != "text/plain" && mime != "text/csv" { // it is not what it says it is, or it would run in a browser
+		return "application/octet-stream"
+	}
+	return mime
 }
 
 func keepFile(path string, in io.Reader) error {

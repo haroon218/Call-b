@@ -47,7 +47,7 @@ const parcelMod = talkMod + "|crm|robocall"
 
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
-		{Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
+		{Key: "talk.use", Label: "Chat with colleagues"}, {Key: "talk.manage", Label: "Make and change open rooms in the team chat"}, {Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
 		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
@@ -91,6 +91,7 @@ var shared = map[string]string{
 var Menu = []MenuItem{
 	{"home", "Overview", "home", "/home", "Work", "", Core, ""},
 	{"desk", "Agent desk", "headset", "/desk", "Work", "", "calls|dialer", "agent.use"},
+	{"talk", "Team chat", "talk", "/team-chat", "Work", "", Core, "talk.use"},
 	{"tasks", "Tasks", "check", "/tasks", "Work", "", "crm", "contacts.view"},
 	{"calendar", "Calendar", "calendar", "/calendar", "Work", "", "crm", "contacts.view"},
 	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", "", Core, ""},
@@ -378,6 +379,7 @@ var Menu = []MenuItem{
 	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.mail"},
 
 	{"settings", "Company settings", "gear", "/settings", "Settings", "Company", Core, "settings.edit"},
+	{"talk-setup", "Team chat settings", "talk", "/team-chat-settings", "Settings", "Company", Core, "settings.edit"},
 	{"alert-rules", "Alert rules", "bell", "/alert-rules", "Settings", "Company", "calls|dialer|meta|telephony", "settings.edit"},
 	{"your-brand", "Your brand", "star", "/your-brand", "Settings", "Company", Core, "settings.edit"},
 	{"mail", "Mail server", "mail", "/mail-server", "Settings", "Company", Core, "settings.edit"},
@@ -506,8 +508,8 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{"users.view", "plan.edit", "time.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"contacts.view", "contacts.edit", "deals.view", "deals.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{"talk.use", "talk.manage", "users.view", "plan.edit", "time.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
+	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "ai.use"}},
 }
 
 // arrange puts the pages into the order that a role chose. Only the order inside a part is theirs, so that groups stay together.

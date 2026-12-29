@@ -135,6 +135,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Minute, nil, s.mentionTick)
 	go s.loop(ctx, 3*time.Second, nil, s.voicemailTick)
 	go s.loop(ctx, time.Hour, nil, s.fileTick)
+	go s.loop(ctx, time.Minute, nil, s.talkTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
 	go s.loop(ctx, 30*time.Second, nil, s.remindTick)
@@ -359,7 +360,8 @@ type action struct {
 	Subject  string   `json:"subject"`
 	Outreach int64    `json:"outreach_id"`
 	Coupon   int64    `json:"coupon_id"`
-	URL      string   `json:"url,omitempty"` // of a notification
+	Room     int64    `json:"room_id,omitempty"` // of the team chat
+	URL      string   `json:"url,omitempty"`     // of a notification
 	Image    string   `json:"image,omitempty"`
 }
 
@@ -468,6 +470,8 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 			s.Hub.ToPerm(company, "contacts.view", "notice", M{"text": text, "contact_id": cid})
 		}
 		return nil
+	case "team_chat":
+		return s.talkSay(ctx, company, a.Room, contact, text)
 	case "send_email":
 		m := outMail{Company: company, Kind: "automation", Subject: flow.Fill(a.Subject, vars), Text: text}
 		switch a.To {

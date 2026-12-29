@@ -177,6 +177,9 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		if _, err := tx.Exec(ctx, "INSERT INTO topic_choices(company_id,contact_id,topic_id,yes) SELECT company_id,$1,topic_id,yes FROM topic_choices WHERE contact_id=$2 ON CONFLICT(contact_id,topic_id) DO UPDATE SET yes=topic_choices.yes AND excluded.yes", in.Keep, in.Drop); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, "SELECT talk_moved($1,$2)", in.Keep, in.Drop); err != nil {
+			return err
+		}
 		if err := sayWhy(ctx, tx, because{Source: "merge", User: itoa(id.User)}); err != nil {
 			return err
 		}

@@ -221,6 +221,8 @@ var keepRules = []keepRule{
 			" AND NOT EXISTS (SELECT 1 FROM calls x WHERE x.contact_id=t.id AND x.started_at>=now()-make_interval(days=>$2::int)) AND NOT EXISTS (SELECT 1 FROM conversations x WHERE x.contact_id=t.id AND x.last_at>=now()-make_interval(days=>$2::int)) AND NOT EXISTS (SELECT 1 FROM tickets x WHERE x.contact_id=t.id AND (x.status NOT IN ('resolved','closed') OR x.updated_at>=now()-make_interval(days=>$2::int)))" +
 			" AND NOT EXISTS (SELECT 1 FROM notes x WHERE x.contact_id=t.id AND x.created_at>=now()-make_interval(days=>$2::int)) AND NOT EXISTS (SELECT 1 FROM tasks x WHERE x.contact_id=t.id AND x.done_at IS NULL) AND NOT EXISTS (SELECT 1 FROM meetings x WHERE x.contact_id=t.id AND x.starts_at>=now()-make_interval(days=>$2::int)) AND NOT EXISTS (SELECT 1 FROM visitors x WHERE x.contact_id=t.id AND x.last_at>=now()-make_interval(days=>$2::int))",
 		drop: []string{"DELETE FROM contacts WHERE id=ANY($1)"}},
+	{Key: "talk", Label: "Team chat", About: "What your colleagues write to each other. Files go too.", Group: "Your team", Min: 30, what: "SELECT t.id FROM talk_messages t WHERE t.company_id=$1 AND t.at" + old,
+		files: "SELECT m.token FROM talk_messages m WHERE m.id=ANY($1) AND m.token IS NOT NULL", drop: []string{"DELETE FROM talk_messages WHERE id=ANY($1)"}},
 	{Key: "audit", Label: "Audit log", About: "Who changed what in this panel.", Group: "Your team", Min: 180, what: "SELECT t.id FROM audit_logs t WHERE t.company_id=$1 AND t.created_at" + old, drop: []string{"DELETE FROM audit_logs WHERE id=ANY($1)"}},
 }
 

@@ -71,6 +71,8 @@ func actionProblem(ctx context.Context, tx pgx.Tx, raw json.RawMessage) string {
 		return "Write the tag."
 	case a.Type == "notify" && !text:
 		return "Write the message."
+	case a.Type == "team_chat" && (!text || a.Room == 0):
+		return "Choose a room and write the message."
 	case a.Type == "set_stage" && !slices.Contains(resources["contacts"].field("status").Enum, a.Stage):
 		return "Choose a stage."
 	}

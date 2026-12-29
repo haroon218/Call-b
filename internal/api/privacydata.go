@@ -33,6 +33,7 @@ func by(where string) string {
 const filesOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.deal_id IN (SELECT id FROM deals WHERE contact_id=ANY(:ids)) OR t.record_id IN (SELECT id FROM records WHERE contact_id=ANY(:ids)))"
 
 const (
+	talkOf    = "t.company_id=:co AND t.link_id IS NOT NULL AND (t.link_res='contacts' AND t.link_id=ANY(:ids) OR t.link_res='deals' AND t.link_id IN (SELECT id FROM deals WHERE contact_id=ANY(:ids)) OR t.link_res='tickets' AND t.link_id IN (SELECT id FROM tickets WHERE contact_id=ANY(:ids)) OR t.link_res='calls' AND t.link_id IN (SELECT id FROM calls WHERE contact_id=ANY(:ids)) OR t.link_res='conversations' AND t.link_id IN (SELECT id FROM conversations WHERE contact_id=ANY(:ids)) OR t.link_res='orders' AND t.link_id IN (SELECT id FROM orders WHERE contact_id=ANY(:ids)) OR t.link_res='chat_orders' AND t.link_id IN (SELECT id FROM chat_orders WHERE contact_id=ANY(:ids)) OR t.link_res='quotes' AND t.link_id IN (SELECT id FROM quotes WHERE contact_id=ANY(:ids)) OR t.link_res='bills' AND t.link_id IN (SELECT id FROM bills WHERE contact_id=ANY(:ids)))"
 	callsOf   = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (t.direction='inbound' AND t.from_number=ANY(:ph) OR t.direction='outbound' AND t.to_number=ANY(:ph)))"
 	chatsOf   = "c.company_id=:co AND (c.contact_id=ANY(:ids) OR c.contact_id IS NULL AND (c.peer_id=ANY(:ph) OR EXISTS (SELECT 1 FROM web_people w WHERE w.conversation_id=c.id AND (lower(w.email)=ANY(:em) OR w.phone=ANY(:ph)))))"
 	ticketsOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND lower(t.email)=ANY(:em))"
@@ -40,6 +41,8 @@ const (
 )
 
 var dataParts = []dataPart{
+	{Key: "talk", Label: "Messages of the team about the person", Group: "Your team", From: "talk_messages t WHERE " + talkOf, Cols: "t.at,t.link_title AS about", Order: "t.id", How: "blank", Tables: "talk_messages",
+		Erase: []string{"UPDATE talk_messages t SET body='',link_title='Deleted person',link_res='',link_id=NULL,file_name='',token=NULL,deleted_at=coalesce(t.deleted_at,now()) WHERE " + talkOf}},
 	{Key: "profile", Label: "Contact", Group: "Customers", From: "contacts t WHERE t.company_id=:co AND t.id=ANY(:ids)", Order: "t.id", Tables: "contacts contact_scores contact_value contact_points lead_log lead_waiting touches topic_choices sequence_people mkt_held blog_leads product_waits",
 		Cols: "t.name,t.phone,t.alt_phone AS second_phone,t.email,t.organization AS company,t.job_title,t.address,t.city,t.status,t.source,t.tags,t.custom AS own_fields,t.score,t.created_at,t.updated_at,(SELECT jsonb_agg(p.name||': '||CASE WHEN c.yes THEN 'yes' ELSE 'no' END) FROM topic_choices c JOIN topics p ON p.id=c.topic_id WHERE c.contact_id=t.id) AS interests", How: "gone",
 		Erase: []string{"UPDATE crm_pairs p SET base='{}' WHERE p.company_id=:co AND p.entity='contacts' AND p.row_id=ANY(:ids)", "DELETE FROM contacts t WHERE t.company_id=:co AND t.id=ANY(:ids)"}},
