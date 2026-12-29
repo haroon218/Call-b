@@ -55,35 +55,8 @@ func moreResources() {
 			return err
 		}})
 	define(&Resource{Name: "products", Label: "Products", One: "product", Table: "products", View: "deals.view", Edit: "deals.edit", Search: []string{"name", "sku"}, Order: "t.name", Empty: "Add what you sell to use it in quotes.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})
-	define(&Resource{Name: "quotes", Label: "Quotes", One: "quote", Table: "quotes", View: "deals.view", Edit: "deals.edit", Search: []string{"title"}, Empty: "Create a quote from your products.",
-		Extra:  "t.number, t.total, (SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone",
-		Fields: []Field{f("title", "Title", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(), f("deal_id", "Deal", "ref").To("deals").L(), f("items", "Items", "json").D([]any{}), f("discount", "Discount (%)", "num").D(0).B(0, 100), f("tax", "Tax (%)", "num").D(0).B(0, 100), f("currency", "Currency", "text").D("USD"), f("status", "Status", "enum").E("draft", "sent", "accepted", "declined").D("draft").L(), f("valid_until", "Valid until", "date").L(), f("notes", "Notes", "long"), f("created_at", "Created", "ts").RO()},
-		After: func(h *hook) error {
-			ctx := h.R.Context()
-			var raw json.RawMessage
-			var disc, tax float64
-			if err := h.Tx.QueryRow(ctx, "SELECT items,discount::float8,tax::float8 FROM quotes WHERE id=$1", h.Row).Scan(&raw, &disc, &tax); err != nil {
-				return err
-			}
-			var items []struct {
-				Name  string  `json:"name"`
-				Qty   float64 `json:"qty"`
-				Price float64 `json:"price"`
-			}
-			if json.Unmarshal(raw, &items) != nil {
-				return badField("items", "The items are not in the right format.")
-			}
-			sum := 0.0
-			for _, i := range items {
-				if i.Name == "" || i.Qty <= 0 || i.Price < 0 {
-					return badField("items", "Each item needs a name, a quantity and a price.")
-				}
-				sum += i.Qty * i.Price
-			}
-			_, err := h.Tx.Exec(ctx, "UPDATE quotes SET total=round($2::numeric,2), number=CASE WHEN number=0 THEN (SELECT coalesce(max(number),1000)+1 FROM quotes) ELSE number END WHERE id=$1", h.Row, sum*(1-disc/100)*(1+tax/100))
-			return err
-		}})
+		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("every", "Paid", "enum").E("", "month", "year").D("").L().H("Empty: once. A quote adds up what comes every month or every year on its own."), f("unit", "Unit", "text").H("For example: hour, piece, kg."), f("tax", "Tax (%)", "num").B(0, 100).N().H("Empty: the tax of the quote."), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})
+	quoteResources()
 	define(&Resource{Name: "targets", Label: "Targets", One: "target", Table: "targets", View: "", Edit: "settings.edit", Order: "t.id", Empty: "Set a goal for a person or the whole team.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("user_id", "Person", "ref").To("users").L().H("Empty: the whole team."), f("metric", "Measure", "enum").E("won_amount", "won_deals", "calls", "talk_minutes", "orders_confirmed").D("won_amount").L(), f("period", "Every", "enum").E("day", "week", "month").D("month").L(), f("goal", "Goal", "num").R().B(0.01, 1e12).L()}})
 	define(&Resource{Name: "web_forms", Label: "Web forms", One: "web form", Table: "web_forms", View: "contacts.view", Edit: "api.edit", Order: "t.name", Empty: "Put a form on your website. Each entry becomes a contact.",

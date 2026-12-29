@@ -51,7 +51,7 @@ var Catalog = []Module{
 		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
-		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}}},
+		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}}},
 	{"calls", "Call centre", "Queues, live floor and softphone. Brings lines, phones and call flows.", []Perm{
 		{Key: "agent.use", Label: "Take and make calls"}, {Key: "floor.view", Label: "See the live floor"}, {Key: "floor.monitor", Label: "Listen, whisper and barge"}, {Key: "floor.control", Label: "Move calls and change agent state"},
 		{Key: "queues.view", Label: "See queues"}, {Key: "queues.edit", Label: "Change queues"}, {Key: "callbacks.view", Label: "See and plan callbacks, see missed calls"}, {Key: "callcentre.edit", Label: "Change ring groups, blocked callers and the phone book"}}},
@@ -180,6 +180,8 @@ var Menu = []MenuItem{
 	{"orgs", "Companies", "building", "/companies", "Sales", "", "crm", "contacts.view"},
 	{"deals", "Deals", "columns", "/deals", "Sales", "", "crm", "deals.view"},
 	{"quotes", "Quotes", "file", "/quotes", "Sales", "", "crm", "deals.view"},
+	{"quote-templates", "Quote templates", "list", "/quote-templates", "Sales", "Setup", "crm", "deals.edit"},
+	{"quote-settings", "Quote settings", "gear", "/quote-settings", "Sales", "Setup", "crm", "settings.edit"},
 	{"products", "Products", "tag", "/products", "Sales", "", "crm", "deals.view"},
 	{"forms", "Website forms", "form", "/website-forms", "Sales", "", "crm|outreach", "api.edit"},
 	{"booking", "Booking pages", "globe", "/booking-pages", "Sales", "", "crm", "settings.edit"},
@@ -191,6 +193,7 @@ var Menu = []MenuItem{
 	{"email-texts", "Email texts", "mail", "/email-texts", "Sales", "Setup", "crm", "contacts.edit"},
 	{"r-sales", "Sales report", "chart", "/reports/sales", "Sales", "Reports", "crm", "reports.view"},
 	{"r-leads", "Lead report", "chart", "/reports/leads", "Sales", "Reports", "crm", "reports.view"},
+	{"r-quotes", "Quote report", "chart", "/reports/quotes", "Sales", "Reports", "crm", "reports.view"},
 	{"r-meetings", "Meeting report", "chart", "/reports/meetings", "Sales", "Reports", "crm", "reports.view"},
 
 	{"tickets", "Tickets", "ticket", "/tickets", "Support", "", "crm", "tickets.view"},

@@ -101,8 +101,8 @@ def t_ads():
     assert len(api("admin", "GET", "/ads/summary")["days"]) == 30
 
 if __name__ == "__main__":
-    bad = 0; sql("UPDATE ai_agents SET enabled=false WHERE company_id=1")
+    bad = 0; sql("UPDATE ai_agents SET enabled=false WHERE company_id=1; UPDATE chat_rules SET enabled=false WHERE company_id=1 AND kind='away'")
     for k, f in [(k, f) for k, f in list(globals().items()) if k.startswith("t_")]:
         try: f(); print("PASS", k[2:], flush=True)
         except Exception as e: bad += 1; print("FAIL", k[2:], type(e).__name__, str(e)[:500], flush=True)
-    sql("UPDATE ai_agents SET enabled=true WHERE company_id=1"); sys.exit(bad > 0)
+    sql("UPDATE ai_agents SET enabled=true WHERE company_id=1; UPDATE chat_rules SET enabled=true WHERE company_id=1 AND kind='away'"); sys.exit(bad > 0)

@@ -1,0 +1,197 @@
+{{$t := .T}}{{$q := .Q}}{{$d := .D}}<!doctype html>
+<html lang="{{$d.Lang}}"{{if .RTL}} dir="rtl"{{end}}>
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{$t.quote}} {{$d.Number}} · {{$d.Seller.Name}}</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#0f172a;--mut:#4a566e;--line:#dde3ee;--soft:#f5f7fb}
+body{margin:0;background:#eef1f7;color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Naskh Arabic","Noto Sans Arabic",sans-serif}
+main{max-width:860px;margin:0 auto;padding:32px 16px 120px}
+.paper{background:#fff;border:1px solid var(--line);border-top:5px solid var(--a,#1d4ed8);border-radius:4px 4px 14px 14px;box-shadow:0 18px 50px -30px rgba(15,23,42,.35)}
+.pad{padding:34px 40px}
+header{display:flex;justify-content:space-between;gap:24px;align-items:flex-start}
+header .who{text-align:end;color:var(--mut);font-size:14.5px;white-space:pre-line}
+header .who b{color:var(--ink);display:block}
+.logo{display:block;height:52px;max-width:230px;object-fit:contain;object-position:left center}
+[dir=rtl] .logo{object-position:right center}
+.name{font-size:20px;font-weight:650;letter-spacing:-.01em}
+h1{margin:30px 0 4px;font-size:30px;line-height:1.2;letter-spacing:-.02em;font-weight:650;text-wrap:balance}
+h2{margin:0 0 14px;font-size:18px;font-weight:650}
+.no{color:var(--mut);margin:0}
+.facts{display:flex;flex-wrap:wrap;gap:22px 48px;margin:24px 0 0;padding:20px 0 0;border-top:1px solid var(--line)}
+.facts div{min-width:120px}
+.facts dt{color:var(--mut);font-size:13.5px}
+.facts dd{margin:2px 0 0;font-weight:600}
+.facts dd small{display:block;font-weight:400;color:var(--mut);font-size:14px}
+dl{margin:0}
+.text{white-space:pre-line;margin:24px 0 0;max-width:68ch}
+table{width:100%;border-collapse:collapse;margin-top:26px}
+th{font-size:13.5px;font-weight:600;color:var(--mut);text-align:start;padding:0 0 9px;border-bottom:1.5px solid #c4cddd}
+td{padding:15px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th+th,td+td{text-align:end;padding-inline-start:18px;white-space:nowrap}
+td b{font-weight:600}
+td p{margin:3px 0 0;color:var(--mut);font-size:14.5px;white-space:pre-line;max-width:52ch}
+td small{display:block;color:var(--mut);font-size:13.5px}
+tr.head td{padding:26px 0 9px;font-weight:650;font-size:17px}
+tr.not td b,tr.not td .n{color:var(--mut)}
+.pick{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
+.pick input,.agree input{appearance:none;flex:none;width:24px;height:24px;margin:1px 0 0;border:1.5px solid #7c8aa5;border-radius:7px;background:#fff;cursor:pointer;display:grid;place-items:center}
+.pick input:checked,.agree input:checked{background:var(--a,#1d4ed8);border-color:var(--a,#1d4ed8)}
+.pick input:checked::after,.agree input:checked::after{content:"";width:6px;height:12px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1.5px) rotate(45deg)}
+.tag{display:inline-block;font-size:12.5px;font-weight:600;color:var(--a,#1d4ed8);background:var(--as,#eaf0ff);border-radius:5px;padding:1px 8px;margin-inline-start:8px;vertical-align:1px}
+input[type=number]{width:92px;height:42px;text-align:center;padding:0 6px}
+.sums{margin:22px 0 0 auto;width:min(380px,100%)}
+[dir=rtl] .sums{margin:22px auto 0 0}
+.sums p{display:flex;justify-content:space-between;gap:20px;margin:0;padding:5px 0;color:var(--mut)}
+.sums .big{color:var(--ink);font-weight:650;font-size:21px;padding:10px 0 12px}
+.sums div+div{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.sums div+div .big{font-size:18px}
+.now{margin:4px 0 0;text-align:end;color:var(--mut);font-size:14.5px}
+section{border-top:1px solid var(--line);padding:30px 40px}
+label.l{display:block;font-weight:600;margin:18px 0 6px;font-size:15px}
+input[type=text],input[type=number],textarea,select{border:1px solid #8b98b1;border-radius:10px;font:inherit;background:#fff;color:inherit}
+input[type=text],select{width:100%;height:48px;padding:0 14px}
+textarea{width:100%;min-height:96px;padding:11px 14px;resize:vertical}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 20px}
+.sign{position:relative}
+canvas{display:block;width:100%;height:170px;border:1px dashed #8b98b1;border-radius:10px;background:var(--soft);touch-action:none;cursor:crosshair}
+.sign button{position:absolute;top:8px;inset-inline-end:8px}
+.agree{display:flex;gap:12px;margin:20px 0;cursor:pointer;align-items:flex-start}
+small.h{display:block;color:var(--mut);font-size:14px;margin-top:6px}
+button,.btn{font:inherit;font-weight:600;border-radius:10px;min-height:50px;padding:0 24px;border:1px solid transparent;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.go{background:var(--a,#1d4ed8);color:#fff}
+.go:hover{background:var(--ah,#1a44bd)}
+.sec{background:#fff;color:var(--ink);border-color:#aab5c9}
+.sec:hover{background:var(--soft)}
+.tiny{min-height:34px;padding:0 12px;font-size:14px;border-radius:8px}
+[hidden]{display:none!important}
+.text,td p{unicode-bidi:plaintext}
+:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+.acts{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
+.state{padding:24px 40px;background:var(--as,#eaf0ff);border-bottom:1px solid var(--line)}
+.state b{display:block;font-size:20px}
+.state.no{background:#fff5e6}
+.bad{margin:0 0 18px;padding:12px 16px;border-radius:10px;background:#fdecec;color:#991b1b}
+.look{background:#0f1c36;color:#dbe5fb;text-align:center;padding:10px 16px;font-size:14.5px}
+.msg{padding:12px 16px;border-radius:12px;background:var(--soft);margin:0 0 10px;max-width:86%;white-space:pre-line;width:fit-content}
+.msg.me{background:var(--as,#eaf0ff);margin-inline-start:auto}
+.msg small{display:block;color:var(--mut);font-size:13px;font-weight:600}
+details>summary{cursor:pointer;font-weight:600;list-style:none;color:var(--a,#1d4ed8);width:fit-content;padding:6px 0}
+details>summary::-webkit-details-marker{display:none}
+.why{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 0;border:0;padding:0}
+.why label{border:1px solid #aab5c9;border-radius:9px;padding:9px 15px;cursor:pointer}
+.why input{position:absolute;opacity:0}
+.why label:has(input:checked){border-color:var(--a,#1d4ed8);background:var(--as,#eaf0ff);font-weight:600}
+.why label:has(input:focus-visible){outline:3px solid #93b4ff;outline-offset:2px}
+legend{font-weight:600;padding:0}
+.signed{border-inline-start:4px solid var(--a,#1d4ed8);padding-inline-start:20px}
+.signed img{display:block;height:90px;max-width:100%;margin:8px 0}
+.signed code{font-size:12px;color:var(--mut);overflow-wrap:anywhere}
+.bar{position:fixed;inset:auto 0 0;background:#fff;border-top:1px solid var(--line);box-shadow:0 -10px 30px -20px rgba(15,23,42,.4);padding:12px 16px}
+.bar div{max-width:828px;margin:0 auto;display:flex;align-items:center;gap:16px;justify-content:space-between}
+.bar strong{font-size:20px;letter-spacing:-.01em}
+.bar small{display:block;color:var(--mut)}
+footer{text-align:center;color:var(--mut);font-size:14px;margin-top:20px}
+footer a{color:inherit}
+@media(max-width:620px){main{padding:0 0 110px}.paper{border-radius:0;border-inline:0}.pad,section,.state{padding-inline:20px}h1{font-size:25px}header{flex-direction:column}header .who{text-align:start}.two{grid-template-columns:1fr}
+table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:1px solid var(--line);padding:16px 0;display:grid;grid-template-columns:1fr auto;gap:2px 14px}td{border:0;padding:0}td:first-child{grid-column:1/-1}td+td{padding:0;text-align:start}td:last-child{text-align:end}tr td:nth-child(3){display:none}tr.head{padding:22px 0 8px}tr.head td{padding:0}.bar button,.bar .btn{padding:0 18px}}
+@media print{body{background:#fff}main{padding:0;max-width:none}.paper{border:0;box-shadow:none}.pad,section{padding-inline:0}.bar,.acts,.look,form,.state,details,footer{display:none!important}tr{break-inside:avoid}}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>{{.Look.Head}}
+</head>
+<body>{{if .Preview}}<div class="look">{{$t.preview}}</div>{{end}}
+<main><article class="paper">
+{{if .Done}}<div class="state" role="status"><b>{{.Done}}</b></div>{{end}}
+{{if .Quiet}}{{else if eq $q.Status "accepted"}}<div class="state" id="done" role="status"><b>{{$t.accepted}}</b>{{$t.accepted_t}}{{if $q.ToEmail}} {{$t.copy_mail}}{{end}}
+{{if .PayNow}}<form method="post" class="acts" style="margin-top:14px"><button class="go" name="act" value="pay">{{.PayNow}}</button></form>{{end}}</div>
+{{else if eq $q.Status "declined"}}<div class="state no" role="status"><b>{{$t.declined}}</b>{{$t.declined_t}}</div>
+{{else if eq $q.Status "withdrawn"}}<div class="state no" role="status"><b>{{$t.withdrawn}}</b>{{$t.expired_t}}</div>
+{{else if .Late}}<div class="state no" role="status"><b>{{$t.expired}}</b>{{$t.expired_t}}</div>{{end}}
+<div class="pad">
+<header><div>{{if .Look.Logo}}{{.Look.Logo}}{{else}}<span class="name">{{$d.Seller.Name}}</span>{{end}}</div><div class="who"><b>{{$d.Seller.Name}}</b>{{with $d.Seller.Address}}<bdi>{{.}}</bdi>
+{{end}}{{with $d.Seller.Tax}}<bdi>{{.}}</bdi>
+{{end}}{{with $d.Seller.Email}}{{.}}
+{{end}}{{with $d.Seller.Phone}}<bdi>{{.}}</bdi>{{end}}</div></header>
+<h1>{{$d.Title}}</h1><p class="no">{{$t.quote}} <bdi>{{$d.Number}}</bdi></p>
+<dl class="facts"><div><dt>{{$t.for}}</dt><dd>{{if $d.To.Name}}{{$d.To.Name}}{{with $d.To.Org}}<small>{{.}}</small>{{end}}{{else}}{{or $d.To.Org "–"}}{{end}}{{with $d.To.Address}}<small>{{.}}</small>{{end}}</dd></div>
+<div><dt>{{$t.date}}</dt><dd>{{.Date}}</dd></div>{{if .Valid}}<div><dt>{{$t.valid}}</dt><dd>{{.Valid}}</dd></div>{{end}}{{with $d.Sender.Name}}<div><dt>{{$t.from}}</dt><dd>{{.}}{{with $d.Sender.Email}}<small>{{.}}</small>{{end}}</dd></div>{{end}}</dl>
+{{with $d.Intro}}<p class="text">{{.}}</p>{{end}}
+<table><thead><tr><th>{{$t.item}}</th><th>{{$t.qty}}</th><th>{{$t.price}}</th><th>{{$t.sum}}</th></tr></thead><tbody>
+{{range .Lines}}{{if eq .Kind "head"}}<tr class="head"><td colspan="4">{{.Name}}</td></tr>{{else if not (and .Option (not .On) (eq $q.Status "accepted"))}}<tr data-line="{{.ID}}"{{if and .Option (not .On)}} class="not"{{end}}>
+<td>{{if and .Option $.Open}}<label class="pick"><input type="checkbox" form="f" name="on_{{.ID}}" value="1" data-pick{{if .On}} checked{{end}} aria-label="{{.Name}}"><span>{{end}}<b>{{.Name}}</b>{{if .Option}}<span class="tag">{{$t.option}}</span>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}{{with .OffT}}<small>{{.}}</small>{{end}}{{if and .Option $.Open}}</span></label>{{end}}</td>
+<td>{{if and .Change $.Open}}<input type="number" form="f" name="qty_{{.ID}}" value="{{.QtyT}}" step="any" {{if .Min}}min="{{.Min}}"{{else}}min="0"{{end}}{{if .Max}} max="{{.Max}}"{{end}} data-qty aria-label="{{$t.qty}}: {{.Name}}">{{else}}<span class="n">{{.QtyT}}</span>{{end}}{{with .Unit}} {{.}}{{end}}</td>
+<td><span class="n"><bdi>{{.PriceT}}</bdi></span></td><td><span class="n" data-sum><bdi>{{.SumT}}</bdi></span>{{with .EveryT}}<small>{{.}}</small>{{end}}</td></tr>{{end}}{{end}}
+</tbody></table>
+<div class="sums" id="sums" aria-live="polite">{{range .Groups}}<div>{{range .Rows}}<p><span>{{index . 0}}</span><bdi>{{index . 1}}</bdi></p>{{end}}<p class="big"><span>{{.Name}}</span><bdi>{{.Total}}</bdi></p></div>{{end}}</div>
+<p class="now" id="now">{{if ne $q.Status "accepted"}}{{.Now}}{{end}}</p>{{with .Paid}}<p class="now">{{$t.paid}}: <bdi>{{.}}</bdi></p>{{end}}
+{{if and .Open .Nonce}}<noscript><button class="sec" form="f" name="act" value="sum">{{$t.update}}</button></noscript>{{end}}
+{{with $d.Terms}}<h2 style="margin-top:34px">{{$t.terms}}</h2><p class="text" style="margin-top:0;font-size:15px;color:var(--mut)">{{.}}</p>{{end}}
+</div>
+{{if and (eq $q.Status "accepted") $q.Signer}}<section><div class="signed"><b>{{$t.signed}} {{$q.Signer}}{{with $q.Role}}, {{.}}{{end}}</b><br><span style="color:var(--mut)">{{$t.signed_on}} <bdi>{{.SignedOn}}</bdi></span>{{with .Signature}}<img src="{{.}}" alt="{{$t.sign}}">{{else}}<br>{{end}}<code>{{$t.print_id}}: <bdi>{{$q.Seal}}</bdi></code></div></section>{{end}}
+{{if .Open}}<section id="accept"><h2>{{if $d.Sign}}{{$t.sign_h}}{{else}}{{$t.accept}}{{end}}</h2>{{if and .Bad (eq .Act "accept")}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}
+<form method="post" id="f"><input type="hidden" name="version" value="{{$q.Version}}"><input type="hidden" name="signature" id="sig">
+<div class="two"><div><label class="l" for="n">{{$t.name}}</label><input type="text" id="n" name="name" maxlength="200" autocomplete="name" value="{{with .In}}{{.name}}{{end}}"></div><div><label class="l" for="ro">{{$t.role}}</label><input type="text" id="ro" name="role" maxlength="200" autocomplete="organization-title" value="{{with .In}}{{.role}}{{end}}"></div></div>
+{{if $d.Sign}}<div id="pad" hidden><span class="l" style="display:block;font-weight:600;margin:18px 0 6px;font-size:15px">{{$t.sign}}</span><div class="sign"><canvas id="c" width="1200" height="340" role="img" aria-label="{{$t.sign}}"></canvas><button type="button" class="sec tiny" id="clear" hidden>{{$t.clear}}</button></div><small class="h">{{$t.sign_help}}</small></div>{{end}}
+<label class="agree"><input type="checkbox" name="agree" value="1"><span>{{or $d.Agree $t.agree}}</span></label>
+<button class="go" name="act" value="accept"{{if .Preview}} disabled{{end}}>{{if $d.Sign}}{{$t.accept_go}}{{else}}{{$t.yes_go}}{{end}}</button></form></section>{{end}}
+{{if and (ne $q.Status "withdrawn") (not .Quiet)}}<section id="talk"><h2>{{if .Talk}}{{$t.talk}}{{else}}{{$t.ask}}{{end}}</h2>
+{{range .Talk}}<div class="msg{{if eq .kind "question"}} me{{end}}"><small>{{if eq .kind "question"}}{{$t.you}}{{else}}{{.who}}{{end}}</small>{{.note}}</div>{{end}}
+{{if and .Bad (eq .Act "ask")}}<p class="bad" role="alert">{{.Bad}}</p>{{end}}
+<form method="post"><label class="l" for="a">{{$t.ask_text}}</label><textarea id="a" name="text" maxlength="3000">{{with .In}}{{.text}}{{end}}</textarea><div class="acts" style="margin-top:12px"><button class="sec" name="act" value="ask"{{if .Preview}} disabled{{end}}>{{$t.ask_go}}</button></div></form></section>{{end}}
+{{if .Open}}<section><details><summary>{{$t.decline}}</summary><form method="post"><fieldset class="why"><legend style="width:100%;margin-bottom:10px">{{$t.decline_q}}</legend>{{range $i, $r := .Reasons}}<label><input type="radio" name="reason" value="{{$r}}">{{index $t (print "r_" $r)}}</label>{{end}}</fieldset><label class="l" for="w">{{$t.more}}</label><textarea id="w" name="note" maxlength="2000"></textarea><div class="acts" style="margin-top:12px"><button class="sec" name="act" value="decline"{{if .Preview}} disabled{{end}}>{{$t.decline_go}}</button></div></form></details></section>{{end}}
+</article>
+<footer>{{if $q.Code}}<a href="/quote/{{$q.Code}}/file.pdf{{if .Preview}}?look={{.LookKey}}{{end}}" id="pdf">{{if .Plain}}{{$t.pdf}}{{else}}{{$t.print}}{{end}}</a><br>{{end}}{{$t.only}}</footer></main>
+{{if .Open}}<div class="bar"><div><span><small>{{(index .Groups 0).Name}}</small><strong id="all"><bdi>{{(index .Groups 0).Total}}</bdi></strong><small id="more">{{range $i, $g := .Groups}}{{if $i}}+ <bdi>{{$g.Total}}</bdi> {{$g.Name}} {{end}}{{end}}</small></span><a class="btn go" href="#accept">{{$t.accept}}</a></div></div>{{end}}
+{{if .Nonce}}<script nonce="{{.Nonce}}">
+(() => {
+  const $ = (i) => document.getElementById(i), base = location.pathname, look = {{if .Preview}}location.search{{else}}''{{end}}, live = {{if .Preview}}false{{else}}true{{end}};
+  const post = (p, b) => fetch(base + p, { method: 'POST', body: b, keepalive: !b });
+  if (live) { // a visit counts once somebody really looks
+    let told = false, secs = 0, sent = 0;
+    setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (++secs >= 2 && !told) { told = true; post('/seen').catch(() => 0); }
+      if (told && secs - sent >= 30) { post('/seen?s=' + (secs - sent)).catch(() => 0); sent = secs; }
+    }, 1000);
+    addEventListener('pagehide', () => { if (told && secs > sent) { post('/seen?s=' + (secs - sent)).catch(() => 0); sent = secs; } });
+  }
+  const f = $('f'); let turn = 0, wait;
+  const el = (n, t, c) => { const e = document.createElement(n); if (c) e.className = c; if (t != null) e.textContent = t; return e; };
+  const sum = async () => {
+    const n = ++turn, b = new URLSearchParams();
+    for (const x of document.querySelectorAll('[data-pick]')) if (x.checked) b.set(x.name, '1');
+    for (const x of document.querySelectorAll('[data-qty]')) b.set(x.name, x.value);
+    const r = await post('/sum' + look, b).then((r) => r.ok ? r.json() : null).catch(() => null);
+    if (!r || n !== turn) return;
+    for (const tr of document.querySelectorAll('[data-line]')) {
+      const p = tr.querySelector('[data-pick]'), q = tr.querySelector('[data-qty]');
+      tr.classList.toggle('not', !!p && !p.checked);
+      tr.querySelector('[data-sum] bdi').textContent = r.lines[tr.dataset.line];
+      if (q && q !== document.activeElement) q.value = r.qty[tr.dataset.line];
+    }
+    $('sums').replaceChildren(...r.groups.map((g) => { const d = el('div'); for (const [k, v, c] of [...g.Rows.map((x) => [x[0], x[1], '']), [g.Name, g.Total, 'big']]) { const p = el('p', null, c); p.append(el('span', k), el('bdi', v)); d.append(p); } return d; }));
+    $('now').textContent = r.now || '';
+    $('all').firstChild.textContent = r.groups[0].Total;
+    $('all').previousElementSibling.textContent = r.groups[0].Name;
+    $('more').replaceChildren(...r.groups.slice(1).flatMap((g) => ['+ ', el('bdi', g.Total), ' ' + g.Name + ' ']));
+  };
+  for (const x of document.querySelectorAll('[data-pick]')) x.addEventListener('change', sum);
+  for (const x of document.querySelectorAll('[data-qty]')) { x.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(sum, 350); }); x.addEventListener('blur', sum); }
+  const c = $('c');
+  if (c && f) {
+    $('pad').hidden = false;
+    const g = c.getContext('2d'); let on = false, any = false, last;
+    g.lineWidth = 5; g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#0f172a';
+    const at = (e) => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+    c.addEventListener('pointerdown', (e) => { on = true; last = at(e); c.setPointerCapture(e.pointerId); g.beginPath(); g.arc(...last, 2.5, 0, 7); g.fillStyle = '#0f172a'; g.fill(); any = true; $('clear').hidden = false; });
+    c.addEventListener('pointermove', (e) => { if (!on) return; const p = at(e); g.beginPath(); g.moveTo(...last); g.lineTo(...p); g.stroke(); last = p; });
+    for (const n of ['pointerup', 'pointercancel']) c.addEventListener(n, () => on = false);
+    $('clear').addEventListener('click', () => { g.clearRect(0, 0, c.width, c.height); any = false; $('clear').hidden = true; });
+    f.addEventListener('submit', () => { $('sig').value = any ? c.toDataURL('image/png') : ''; });
+  }
+  if (document.querySelector('.bad')) document.querySelector('.bad').scrollIntoView({ block: 'center' });
+  {{if not .Plain}}$('pdf')?.addEventListener('click', (e) => { e.preventDefault(); print(); });{{end}}
+})();
+</script>{{end}}
+</body></html>

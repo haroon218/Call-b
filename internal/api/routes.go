@@ -120,6 +120,7 @@ func (s *Server) routes() {
 	s.safeRoutes()
 	s.consentRoutes()
 	s.privacyRoutes()
+	s.quoteRoutes()
 	s.siteRoutes()
 	s.webRoutes()
 	s.brandRoutes()

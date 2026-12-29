@@ -22,7 +22,8 @@ def t_setup():
     ear, old, chat, say, say2 = speech(p, "ear-dev", "hear", input=2, output=4), speech(p, "ear-old", "hear", unit=0.006), speech(p, "ear-chat", "hear", input=1, output=1), speech(p, "say-dev", "speak", voice="coral", unit=15), speech(p, "say-old", "speak", voice="onyx", unit=15)
     refused("voice", "super", "POST", P("models"), {"provider_id": p, "model": "x", "job": "speak", "enabled": True}); refused("job", "super", "POST", P("models"), {"provider_id": p, "model": "x", "job": "sing", "enabled": True})
     refused("hear_id", "super", "PUT", "/platform/ai", {"hear_id": say}); refused("model_id", "super", "PUT", "/platform/ai", {"model_id": ear}); refused("speak_id", "super", "PUT", "/platform/ai", {"speak_id": opus})
-    for m in (ear, old, chat): aim("/_say", {"text": ["this is a test"]}); assert "this is a test" in api("super", "POST", P(f"models/{m}/check"), {})["text"], m
+    def hears(m): aim("/_say", {"text": ["this is a test"]}); return "this is a test" in api("super", "POST", P(f"models/{m}/check"), {})["text"]
+    for m in (ear, old, chat): wait(f"model {m} to hear", lambda: hears(m), 15)  # a job of an earlier test may take the words of the first try
     for m in (say, say2): assert api("super", "POST", P(f"models/{m}/check"), {})["text"] == "The voice works."
     api("admin", "POST", "/r/kb_sources", {"kind": "qa", "title": "Return time", "content": "Furniture comes back for free within fourteen days.", "folder": "Shop"})
     g = api("admin", "POST", "/r/ai_agents", {"name": "Ears", "enabled": True, "account_ids": [], "wait_seconds": 0})["id"]
@@ -73,8 +74,9 @@ def t_team():
     assert api("other", "POST", f"/messages/hear/{m}", {}, ok=False)[0] in (403, 404) if "other" in __import__("live").tokens else True
 
 def t_money():
-    was = sql("SELECT billing_on||'|'||balance||'|'||credit_limit FROM companies WHERE id=1").split("|"); sql("UPDATE companies SET billing_on=true,balance=0.7,credit_limit=0 WHERE id=1"); sql(f"UPDATE ai_agents SET enabled=false WHERE id={g}")
+    was = sql("SELECT billing_on||'|'||balance||'|'||credit_limit FROM companies WHERE id=1").split("|"); sql(f"UPDATE ai_agents SET enabled=false WHERE id={g}")
     try:
+        sql("UPDATE companies SET billing_on=true,balance=0.7,credit_limit=0 WHERE id=1")
         c = talk(7, "one"); m = heard(c)["id"]; api("bilal", "POST", f"/messages/hear/{m}", {}); assert sql("SELECT balance::numeric(10,2) FROM companies WHERE id=1") == "0.20" and sql("SELECT note FROM ledger ORDER BY id DESC LIMIT 1") == "AI listened"
         talk(7, "two"); m = heard(c)["id"]; code, e = api("bilal", "POST", f"/messages/hear/{m}", {}, ok=False); assert code == 409 and e["error"]["code"] == "ai_balance", e
     finally: sql(f"UPDATE companies SET billing_on={was[0]},balance={was[1]},credit_limit={was[2]} WHERE id=1")

@@ -86,7 +86,7 @@ Tests: `tests/dialer.py` with real calls, `internal/pbx/leads_test.go`, `interna
 | Duplicate detection and merge | HubSpot, Zoho | ✅ |
 | Lead score | HubSpot, Zoho | ✅ |
 | Deal board, forecast | Pipedrive, Zoho | ✅ |
-| Products and quotes | HubSpot, Zoho | ✅ |
+| Products and quotes that customers open, sign and pay | HubSpot, Zoho, PandaDoc | ✅ |
 | Sales targets | Pipedrive | ✅ |
 | Web forms that create leads and can start a call | HubSpot, Pipedrive | ✅ |
 | Automations with branches, waiting, dates, buttons and web addresses | HubSpot, Pipedrive, Zoho | ✅ |
@@ -160,6 +160,25 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | SMS | Answers to texts come to the Inbox too, from any connected SMS service. Buttons become numbers, the parts of a text are counted while writing, stop words are respected. One switch turns it off |
 
 It is a module of its own: a company can have only the website chat. Tests: `tests/webchat.py`, and in call-f `tests/webchat.cjs` with a small shop in a real browser.
+
+## Quotes
+
+| Part | What it does |
+|---|---|
+| Writing | Products, own lines, headings, discounts per line and in all, tax on top or inside, amounts paid once, monthly or yearly. Beside it stands the page as the customer will see it |
+| Choice | A line can be optional, its quantity can be changed by the customer, or it is one of several to choose from. The sums follow at once, and the server works them out again |
+| Templates and settings | Whole quotes to start from; number, days valid, tax, words at the top, terms, language and reminders for every new quote |
+| Approval | From a discount you set, somebody with the right has to approve before it can go out. A change of the quote asks again |
+| Sending | Email, SMS, the chat of the customer, or a link to copy |
+| The page of the customer | In the language of the quote, also from right to left, on a phone, and without scripts. Ask, sign with a finger or a name, decline with a reason, download the PDF |
+| The proof | What was agreed is kept as it was, with name, signature, time, address, device and a fingerprint (SHA-256) of the content |
+| Paying | All at once, a part, or later, with the ways to pay of the company |
+| After it | The deal gets the value and is won, people are told, an automation can begin. Without an answer the customer is reminded, and after the last day the quote ends |
+| Changes | A quote that was sent is changed as a new version; the old ones stay readable, and the old link shows the new one |
+| Report | Sent, opened, accepted, value, time to the answer, why customers decline, by person and by template |
+| For others | Lists and actions in the API, events for web addresses, a box on the page of the contact and in the deal |
+
+Tests: `tests/quotes.py`, and in call-f `tests/quotes.cjs`.
 
 ## Email, SMS and robo calls
 A module of its own, called `outreach`. It works without the CRM, without Meta and without the call centre; robo calls then use its own lines.

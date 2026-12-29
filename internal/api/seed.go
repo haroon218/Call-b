@@ -305,6 +305,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedWebChat(ctx, d, co); err != nil {
 		return err
 	}
+	if err = seedQuotes(ctx, d, co); err != nil {
+		return err
+	}
 	if err = seedMktPlans(ctx, d, co); err != nil {
 		return fmt.Errorf("demo marketing plans: %w", err)
 	}
