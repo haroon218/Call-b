@@ -107,7 +107,7 @@ def t_call():
 
 def t_hears():
     "With an AI that hears, the address is read back, and only what the customer agrees to is kept"
-    ai_ready(); p = api("super", "POST", P("providers"), {"name": "Order ears " + X, "kind": "custom", "base_url": B, "key": OKEY})["id"]; ear = speech(p, "ear-dev", "hear", input=2, output=4); api("super", "PUT", "/platform/ai", {"hear_id": ear})
+    ai_ready(); aim("/_tones", {}); p = api("super", "POST", P("providers"), {"name": "Order ears " + X, "kind": "custom", "base_url": B, "key": OKEY})["id"]; ear = speech(p, "ear-dev", "hear", input=2, output=4); api("super", "PUT", "/platform/ai", {"hear_id": ear})
     path("always", [], "call", ask_address="always", offers=False); n = fresh(); o = order(num("48")); c = talk(n); heard(c.id, "start"); time.sleep(2); c.keys("1")
     wait("key 1", lambda: "key:1" in sql(f"SELECT coalesce(string_agg(detail::text,' '),'') FROM call_events WHERE call_id={c.id}"), 40); time.sleep(2); c.keys("2"); time.sleep(7); c.say("House five, Street six, Defence, Lahore", "House 5, Street 6, Defence, Lahore"); time.sleep(3); c.keys("#")
     wait("the recording", lambda: sql(f"SELECT 1 FROM recordings WHERE call_id={c.id} AND kind='address'"), 30); time.sleep(4); c.keys("1"); wait("confirmed", lambda: row(o["id"])["status"] == "confirmed", 40)

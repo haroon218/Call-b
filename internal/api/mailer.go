@@ -514,8 +514,11 @@ func (s *Server) forgot(w http.ResponseWriter, r *http.Request) error {
 	if !s.limits.ok("forgot:"+s.ip(r), 20, 15*time.Minute) {
 		return &Err{429, "slow_down", "Too many attempts. Wait a few minutes and try again.", ""}
 	}
+	if _, err := mail.Address(email); err != nil {
+		return badField("email", "Enter your full email address, such as name@company.com.")
+	}
 	// The answer and its time are the same whether the address is known or not.
-	if _, err := mail.Address(email); err == nil && s.limits.ok("forgot:"+email, 3, time.Hour) {
+	if s.limits.ok("forgot:"+email, 3, time.Hour) {
 		go func() {
 			defer safe.Catch()
 
