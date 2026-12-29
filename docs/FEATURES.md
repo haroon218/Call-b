@@ -775,6 +775,20 @@ Backups that were made before still hold the data until they are replaced. After
 
 Tests: `tests/privacy.py` puts a person into every corner of the platform, deletes them, and then searches every table and the disk for what is left; `tests/privacy.cjs` in the frontend does it in the browser. `TestEveryTableOfAPerson` fails when a new table can hold a person and nobody said what happens to it.
 
+## Working together
+
+| What | Where |
+|---|---|
+| Colleagues write to each other: one to one, groups, open rooms, with @names, files, links to a customer, ticket, order or call, and questions about a customer that also stand on the record | Work, Team chat. Rules: Settings, Team chat settings |
+| Invoices for customers: from a quote, from time on tickets or empty; numbers without gaps, credit notes, part payments, payment link, reminders, repeating invoices, own page and PDF, report | Sales, Customer invoices |
+| What was deleted waits for 30 days (0 to 180) and comes back with everything that belonged to it | Settings, Recycle bin |
+| Time spent on tickets with a clock or by hand, with a price, onto an invoice | Ticket, Ticket settings |
+| Other systems open with the right customer at a call: when it rings, when it is answered, or with a button | Call centre, Links at a call |
+| Getting started: only the steps that the modules need, ticked off when they are really done | Work, Getting started |
+| A ticket straight from a chat or a call. It keeps the link to the messages and the recording | Inbox, Agent desk, Call history |
+| A warning before an agent calls a number on the do-not-call list; `sure: true` in the API | Agent desk, `POST /v1/calls` |
+| A parcel finds its order, and so its customer, by the number of the order | Orders, Parcels |
+
 ## Compared with Salesforce, HubSpot and others
 What this platform does better, and where the others are still ahead. The others change their plans often: check their pages before you quote a price or a limit.
 
@@ -799,6 +813,8 @@ Where the others are ahead:
 - Programming inside the product (Salesforce Apex). Here a web request step or the API does that job in another system.
 
 ## Sources
+What buyers look for in 2026: [8x8 checklist](https://www.8x8.com/blog/2026-contact-center-buyers-checklist), [NICE](https://www.nice.com/info/10-call-center-software-features-to-look-for-in-2026), [CX Today](https://www.cxtoday.com/contact-center/what-to-look-for-when-purchasing-contact-center-software-the-2026-buyers-guide/), [GetVoIP](https://getvoip.com/blog/contact-center-software-requirements/), [RingCentral vs 3CX](https://www.ringcentral.com/competitors/ringcentral-vs-3cx.html), [CloudTalk](https://www.cloudtalk.io/3cx-vs-ringcentral), [HubSpot vs Pipedrive](https://www.g2.com/compare/hubspot-sales-hub-vs-pipedrive), [Zendesk vs Freshdesk](https://zapier.com/blog/zendesk-vs-freshdesk/)
+
 Comparison: [own objects at HubSpot](https://community.hubspot.com/t/custom-objects-for-professional-plans/45626), [Salesforce vs HubSpot](https://softwarefinder.com/resources/salesforce-vs-hubspot), [another comparison](https://dev.to/2gelbuy/hubspot-vs-salesforce-which-crm-is-right-for-you-in-2026-4900), [Pipedrive wait step](https://support.pipedrive.com/en/article/automation-wait-for-condition.md)
 
 Own records and automations: [HubSpot workflow actions](https://knowledge.hubspot.com/workflows/choose-your-workflow-actions), [Zoho workflow rules](https://help.zoho.com/portal/en/kb/crm/automate-business-processes/workflows/articles/configuring-workflow-rules), [Pipedrive automations](https://support.pipedrive.com/en/category/features/workflow-automation.md) and [their wait step](https://support.pipedrive.com/en/article/automation-wait-for-condition.md)

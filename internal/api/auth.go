@@ -72,6 +72,9 @@ func (id *Ident) Can(perm string) bool {
 
 // moduleOn says whether the company has a module. For "calls|dialer" one of them is enough, for "meta+calls" both are needed.
 func (id *Ident) moduleOn(m string) bool {
+	if m == "" { // belongs to every company
+		return true
+	}
 	for _, x := range strings.Split(m, "|") {
 		all := true
 		for _, y := range strings.Split(x, "+") {
@@ -488,11 +491,13 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 			perms = append(perms, p)
 		}
 	}
-	hidden := set(side.Hidden)
+	hidden, never := set(side.Hidden), false
 	if !clock { // the settings stay, to turn it on
 		for _, k := range []string{"my-hours", "who-is-here", "time-sheets", "time-fixes", "time-people", "r-hours"} {
 			hidden[k] = true
 		}
+	} else if s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM clock_people p WHERE p.user_id=$1 AND NOT p.clocks AND NOT EXISTS(SELECT 1 FROM clock_entries e WHERE e.user_id=$1))", id.User).Scan(&never) == nil && never {
+		hidden["my-hours"] = true // who never clocks in has no hours to see
 	}
 	if !talk {
 		hidden["talk"] = true

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reports that people build, dashboards, files and emails, against the running system. Arguments: names of single tests."""
 import io, json, sys, time, traceback, urllib.error, urllib.request, zipfile, re
-from live import api, sql, wait
+from live import BASE, api, sql, wait
 MAIL = "http://127.0.0.1:9601"
 P = "T62 "
 last = []
@@ -119,7 +119,7 @@ def t_api():
     k = api("admin", "POST", "/r/api_keys", {"name": P + "key", "scopes": ["data"]}); key = k.get("key") or k.get("token") or k.get("secret")
     def v1(p):
         try:
-            with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/v1" + p, headers={"Authorization": "Bearer " + key})) as r: return r.status, json.load(r)
+            with urllib.request.urlopen(urllib.request.Request(BASE + "/v1" + p, headers={"Authorization": "Bearer " + key})) as r: return r.status, json.load(r)
         except urllib.error.HTTPError as e: return e.code, json.load(e)
     l = v1("/reports")[1]["reports"]; assert n in [x["id"] for x in l] and m not in [x["id"] for x in l]; c, r = v1(f"/reports/{n}?period=90d"); assert c == 200 and r["report"]["sums"][0]["kind"] == "money"; assert v1(f"/reports/{m}")[0] == 404 and v1(f"/reports/{n}?period=x")[0] == 400; api("admin", "DELETE", f"/r/api_keys/{k['id']}")
 

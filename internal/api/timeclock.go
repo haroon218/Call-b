@@ -493,6 +493,9 @@ func (s *Server) clockWeek(r *http.Request, id *Ident) (any, error) {
 			return err
 		}
 		if len(l) == 0 {
+			if user == id.User {
+				return conflict("You do not have to clock in, so there are no hours here.")
+			}
 			return notFound()
 		}
 		if !id.Can("time.setup") {

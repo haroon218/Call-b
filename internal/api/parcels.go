@@ -275,6 +275,16 @@ func (s *Server) saveParcel(ctx context.Context, company int64, in parcelIn) (p 
 			in.orderID = 0
 		}
 	}
+	if in.orderID == 0 && in.Order != "" { // an order that came in for a confirmation call
+		var name, phone, city string
+		var contact int64
+		if s.DB.Sys.QueryRow(ctx, "SELECT customer_name,phone,city,coalesce(contact_id,0) FROM orders WHERE company_id=$1 AND kind='order' AND (number=$2 OR external_id=$2) ORDER BY id DESC LIMIT 1", company, strings.TrimPrefix(strings.TrimSpace(in.Order), "#")).Scan(&name, &phone, &city, &contact) == nil {
+			in.Name, in.Phone, in.City = first(in.Name, name), first(in.Phone, phone), first(in.City, city)
+			if in.Contact == 0 {
+				in.Contact = contact
+			}
+		}
+	}
 	if in.Contact != 0 {
 		var name, phone, city string
 		if e := s.DB.Sys.QueryRow(ctx, "SELECT name,phone_norm,city FROM contacts WHERE id=$1 AND company_id=$2", in.Contact, company).Scan(&name, &phone, &city); e != nil {

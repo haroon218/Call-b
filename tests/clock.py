@@ -57,6 +57,7 @@ def t_press():
     assert "You can clock in from" in no(409, "zara", "POST", "/clock", {"do": "in"}); assert next(r for r in api("bilal", "GET", "/clock/now")["rows"] if r["id"] == ID["zara"])["state"] == "soon"
     sql(f"UPDATE shifts SET starts_at=now()+interval '5 minutes' WHERE id={s}"); do("zara", "in"); do("zara", "out")
     api("admin", "PUT", f"/clock/people/{ID['usman']}", {"clocks": False, "week_min": None, "hour_pay": 0, "number": ""}); assert "not counted" in no(409, "usman", "POST", "/clock", {"do": "in"}) and not api("usman", "GET", "/clock")["clocks"]
+    time.sleep(5.2); assert "my-hours" not in pages("usman") and "do not have to clock in" in no(409, "usman", "GET", "/clock/week"), "nobody has a page about hours that they never have"
     assert ID["usman"] not in {r["id"] for r in api("bilal", "GET", "/clock/now")["rows"]}
 
 def t_edit():

@@ -129,7 +129,67 @@ def t_erase():
     left = [(t, x) for t, x in ((t, sql(f"SELECT count(*) FROM {t} x WHERE company_id={c.id} AND (x::text ILIKE '%{e}%' OR x::text LIKE '%{digits}%' OR x::text ILIKE '%Rabia%')")) for t in sql("SELECT table_name FROM information_schema.columns JOIN information_schema.tables USING(table_schema,table_name) WHERE table_schema='public' AND column_name='company_id' AND table_type='BASE TABLE' ORDER BY 1").split()) if x != "0"]
     assert not [x for x in left if x[0] not in ("data_requests",)], left
 
-TESTS = [t_sale, t_stop, t_market, t_money, t_switch, t_erase]
+def reads(c, v): return [m["body"] or "" for m in c.do("GET", f"/inbox/{v}")["messages"] if m["direction"] == "out"]
+def said(c, v, word, secs=20): return wait(f"“{word}” in {v}", lambda: next((x for x in reversed(reads(c, v)) if word in x), None), secs)
+
+def t_chat():
+    """WhatsApp: the AI sells, a person takes over, a ticket is made and solved, the customer rates it. Everything stands on one contact."""
+    import shops, surveys
+    from ready import ai_ready
+    c = company(); shops.shop("/_reset", {}); ai_ready(); api("super", "PUT", f"/platform/ai/companies/{c.id}", {"on": True, "ai_price": None, "ai_month_limit": None}); phone = f"92304{D}1"
+    c.do("POST", "/r/kb_sources", {"kind": "article", "title": "Returns", "content": "Returns are free within 14 days.", "folder": "Shop"})
+    sh = c.do("POST", "/r/chat_shops", {"name": "Lamps", "platform": "list", "currency": "PKR"})["id"]; it = c.do("POST", "/r/shop_items", {"shop_id": sh, "name": "Cotton Shirt", "price": 2500, "stock": 9})["id"]
+    sv = c.do("POST", "/r/chat_services", {"name": "Order", "kind": "order", "about": "Use it to sell.", "fields": shops.FIELDS[:4], "shop_ids": [sh], "max_qty": 5})["id"]
+    a = c.do("POST", "/r/ai_agents", {"name": "Seller", "enabled": True, "mode": "answer", "account_ids": [c.acc], "wait_seconds": 1, "service_ids": [sv]})["id"]
+    n = c.do("POST", "/r/surveys", {"name": "Help", "kind": "recommend", "after": "ticket", "wait_hours": 0, "from_hour": 0, "to_hour": 24, "subject": "How was it?", "questions": []})["id"]
+    v = says(c, phone, "I want 2 x cotton shirt", "Mehwish"); said(c, v, "Please tell me"); says(c, phone, shops.DETAILS.replace("Rabia Khan", "Mehwish Ali"), "Mehwish"); said(c, v, "Total:")
+    b = shops.seal(v); m = {"from": phone, "id": "wamid." + uuid.uuid4().hex, "type": "interactive", "interactive": {"type": "button_reply", "button_reply": {"id": b + ":0", "title": "Confirm"}}}
+    press(c, m); said(c, v, "Thank you! Your order"); o = one(f"SELECT * FROM chat_orders WHERE conversation_id={v} ORDER BY id DESC"); k = o["contact_id"]; assert k and float(o["amount"]) == 5000 and sql(f"SELECT stock FROM shop_items WHERE id={it}") == "7", o
+    # a person is asked for, writes, and makes a ticket of it
+    says(c, phone, "I want to speak to a person", "Mehwish"); said(c, v, "colleague"); assert sql(f"SELECT coalesce(ai_state,'') FROM conversations WHERE id={v}") != "on"; q = len(reads(c, v))
+    c.do("POST", f"/inbox/{v}/messages", {"text": "Hello, how can I help?"}); says(c, phone, "What are your returns?", "Mehwish"); time.sleep(3); assert len(reads(c, v)) == q + 1, "the AI is quiet while a person writes"
+    c.do("PATCH", f"/r/contacts/{k}", {"email": f"mehwish-{U}@whole.test"}); t = c.do("POST", "/tickets/new", {"subject": "Shirt too small", "conversation_id": v, "assignee_id": c.uid})["id"]; assert sql(f"SELECT concat_ws(' ',conversation_id,contact_id,source) FROM tickets WHERE id={t}") == f"{v} {k} chat"
+    assert c.do("GET", f"/inbox/{v}")["tickets"][0]["id"] == t and len(c.do("GET", f"/tickets/{t}")["chat"]) > 5; assert c.do("POST", "/tickets/new", {"subject": "x", "conversation_id": 1}, ok=False)[0] == 400, "a chat of another company"
+    c.do("PATCH", f"/r/tickets/{t}", {"status": "resolved"}); m = got(f"mehwish-{U}@whole.test", "How was it?", 60)
+    w = urllib.parse.urlsplit(next(x.replace("&amp;", "&") for x in re.findall(r'href="([^"]+/survey/[^"]+)"', m["html"]))).path; surveys.fill(w, main=9); h = wait("the answer", lambda: (h := kinds(c, k)) and "survey" in h and h, 20); assert {"chat_order", "message", "ticket", "survey"} <= set(h) and h["chat_order"] == 1, h
+    c.do("PATCH", f"/r/ai_agents/{a}", {"enabled": False}); c.do("PATCH", f"/r/surveys/{n}", {"enabled": False})
+
+def press(c, m):
+    b = json.dumps({"object": "whatsapp_business_account", "entry": [{"id": "2000009", "changes": [{"field": "messages", "value": {"metadata": {"phone_number_id": NUM}, "contacts": [{"wa_id": m["from"], "profile": {"name": "x"}}], "messages": [m]}}]}]}).encode()
+    assert http_("POST", "/hooks/meta/" + c.pub, b, {"X-Hub-Signature-256": "sha256=" + hmac.new(b"dev-app-secret", b, hashlib.sha256).hexdigest()})[0] == 200
+
+def t_arrived():
+    """A shop order, its parcel, and what follows by itself when it arrives: order done, points, a question how it was, and a message by an automation."""
+    c = company(); phone, e = f"92305{D}2", f"asad-{U}@whole.test"; k = c.do("POST", "/r/contacts", {"name": "Asad Lamp", "phone": "+" + phone, "email": e})["id"]
+    c.do("GET", "/rewards"); c.do("PATCH", "/rewards", {"enabled": True, "per_amount": 1, "per_points": 1}); n = c.do("POST", "/r/surveys", {"name": "Arrived", "kind": "recommend", "after": "delivered", "wait_hours": 0, "from_hour": 0, "to_hour": 24, "subject": "Did it arrive well?", "questions": []})["id"]
+    c.do("POST", "/r/automations", {"name": "Thanks", "event": "parcel.moved", "conditions": [{"f": "var:state", "o": "is", "v": "delivered"}], "actions": [{"type": "add_tag", "text": "has-parcel"}]})
+    o = v1(c, "POST", "/orders", {"id": f"A{U}", "number": f"A{U}", "customer_name": "Asad", "phone": f"0305{D}2", "amount": 5600, "currency": "PKR", "items": [{"name": "Lamp", "qty": 1, "price": 5600}], "address": "House 2", "city": "Lahore"})["order"]["id"]
+    cour = c.do("POST", "/r/couriers", {"name": "Hand two", "link": "https://two.example.com/{{number}}", "patterns": ["HZ-########"]})["id"]; x = f"HZ-{D}55"; c.do("POST", "/parcels", {"rows": [{"number": x, "courier_id": cour, "order": f"A{U}"}]})
+    p = int(wait("the parcel's order", lambda: sql(f"SELECT id FROM parcels WHERE company_id={c.id} AND number='{x}' AND contact_id={k}"))); c.do("POST", f"/parcels/{p}/state", {"state": "delivered"})
+    wait("the tag", lambda: sql(f"SELECT 'has-parcel'=ANY(tags) FROM contacts WHERE id={k}") == "t"); got(e, "Did it arrive well?", 60); wait("the points", lambda: sql(f"SELECT count(*) FROM reward_moves WHERE company_id={c.id} AND contact_id={k} AND points>0") == "1", 60)
+    c.do("PATCH", f"/r/surveys/{n}", {"enabled": False}); h = kinds(c, k); assert {"order", "parcel"} <= set(h), h
+
+def t_second():
+    """The second number of a person counts like the first: in chats, orders, texts and stops."""
+    c = company(); a, b = f"92306{D}3", f"92307{D}3"; k = c.do("POST", "/r/contacts", {"name": "Sara Two", "phone": "+" + a, "alt_phone": f"0307{D}3"})["id"]
+    v = says(c, b, "It is me, from my other phone"); wait("the person", lambda: sql(f"SELECT coalesce(contact_id,0) FROM conversations WHERE id={v}") == str(k))
+    o = v1(c, "POST", "/orders", {"id": f"S{U}", "number": f"S{U}", "customer_name": "Sara", "phone": f"0307{D}3", "amount": 100, "currency": "PKR", "items": [{"name": "Bulb", "qty": 1, "price": 100}]})["order"]["id"]; assert sql(f"SELECT coalesce(contact_id,0) FROM orders WHERE id={o}") == str(k), "order"
+    assert sql(f"SELECT count(*) FROM contacts WHERE company_id={c.id} AND (phone_norm='{b}' OR name ILIKE 'Sara%')") == "1", "nobody is there twice"; assert [x["id"] for x in c.do("GET", f"/r/contacts?q=0307{D}3")["rows"]] == [k], "found by it"
+    says(c, b, "stop"); wait("the stop", lambda: sql(f"SELECT marketing_off_at IS NOT NULL FROM contacts WHERE id={k}") == "t")
+
+def t_roles():
+    """The same customer, seen by people with different rights. Nobody learns from the history what their role closes."""
+    c = company()
+    if "k" not in G: t_sale()
+    k = G["k"]; full = kinds(c, k); sql(f"UPDATE companies SET max_users=20 WHERE id={c.id}")
+    need = {"deal": "deals.view", "quote": "deals.view", "payment": "payments.view", "order": "orders.view", "message": "inbox.view", "ticket": "tickets.view", "parcel": "parcels.view"}
+    for n, perms in enumerate((["contacts.view"], ["contacts.view", "tickets.view"], ["contacts.view", "deals.view"], ["contacts.view", "inbox.view", "orders.view", "parcels.view", "payments.view"])):
+        e = f"r{n}.{U}@whole.test"; r = c.do("POST", "/r/roles", {"name": f"R{n}", "permissions": perms})["id"]; c.do("POST", "/r/users", {"name": f"Role {n}", "email": e, "role_id": r}); sql(f"UPDATE users SET password_hash=(SELECT password_hash FROM users WHERE email='admin@northwind.test'),must_change_password=false,status='active' WHERE email='{e}'")
+        h = {x["type"] for x in api(e, "GET", f"/contacts/{k}/timeline")["kinds"]}
+        for x, w in need.items(): assert (x in h) == (w in perms and x in full), (perms, x, h)
+    assert api(f"r0.{U}@whole.test", "GET", f"/contacts/{k}/timeline?kind=payment", ok=False)[0] in (400, 403) or not api(f"r0.{U}@whole.test", "GET", f"/contacts/{k}/timeline?kind=payment")["items"]
+
+TESTS = [t_sale, t_stop, t_market, t_money, t_chat, t_arrived, t_second, t_roles, t_switch, t_erase]
 if __name__ == "__main__":
     names, bad = sys.argv[1:], 0
     try:

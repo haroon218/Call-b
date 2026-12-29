@@ -599,6 +599,12 @@ func (s *Server) conversation(r *http.Request, id *Ident) (any, error) {
 		if out["visitor"], err = s.webVisitor(r.Context(), tx, n); err != nil {
 			return
 		}
+		out["tickets"] = []any{}
+		if id.Can("tickets.view") {
+			if out["tickets"], err = db.List(r.Context(), tx, "SELECT t.id,"+ticketRef+" AS ref,t.subject,t.status FROM tickets t WHERE t.conversation_id=$1 AND t.merged_into IS NULL AND (t.status<>'resolved' OR t.resolved_at>now()-interval '3 days') ORDER BY t.id DESC LIMIT 5", n); err != nil {
+				return
+			}
+		}
 		_, err = tx.Exec(r.Context(), "UPDATE conversations SET unread=0 WHERE id=$1", n)
 		return
 	})

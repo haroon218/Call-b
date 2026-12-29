@@ -2,7 +2,7 @@
 """The chat window of a website, and SMS in the Inbox: who may write, what is kept, live answers, rules, AI, files, email of missed answers, signed-in customers, texts with numbered answers.
 How the window looks and behaves in a browser is tested in call-f/tests/webchat.cjs. Usage: python3 tests/webchat.py [name ...]"""
 import hashlib, hmac, http.client, json, random, sys, threading, time, traceback, uuid
-from live import api, http_, sql, wait, PORT
+from live import BASE, ENV, api, http_, sql, wait, PORT
 from providers import refused
 from chat import upload
 import mail
@@ -46,7 +46,7 @@ def t_door():
     c, b = http_("GET", f"/c/{x['public_id']}.js"); b = b.decode(); assert c == 200 and "Ask us" in b and "#123456" in b and "__CONFIG__" not in b and "secret" not in b.split("var WORDS")[0]
     c, b = http_("GET", "/c/0000000000000000000a.js"); assert c == 200 and b.startswith(b"/*") and http_("GET", "/chat/0000000000000000000a")[0] == 404
     c, b = http_("GET", "/chat/" + x["public_id"]); assert c == 200 and b"page=1" in b and b"<title>Ask us" in b; assert b"preview.js" in http_("GET", "/c/preview")[1] and b"var C = null" in http_("GET", "/c/preview.js")[1]
-    assert V(x).ask("hi") == {"open": True} and V(x, "https://a.example.org").ask("hi") == {"open": True} and V(x, "http://127.0.0.1:8080").ask("hi")["open"]
+    assert V(x).ask("hi") == {"open": True} and V(x, "https://a.example.org").ask("hi") == {"open": True} and V(x, BASE).ask("hi")["open"]
     for o in ("https://evil.test", "https://shop.example.com.evil.test", "", "null"): assert V(x, o).ask("hi", False)[0] == 403, o
     assert V(x, ua="Googlebot/2.1").ask("hi", False)[0] == 429 and V(x).raw("hi", "nonsense")[0] == 400 and V(x).ask("nothing", False)[0] == 404
     assert sql(f"SELECT count(*) FROM web_people WHERE chat_id={x['id']}") == "0", "who only looks is not kept"; assert api("admin", "GET", f"/r/web_chats/{x['id']}")["seen_at"]
@@ -106,7 +106,7 @@ def t_files():
     c, r = send(PNG, "door.png", "image/png"); assert c == 200 and r["messages"][-1]["file"]["mime"] == "image/png", r; m = msgs(v.conv())[-1]; assert m["kind"] == "image"; from live import tokens
     c, b = http_("GET", f"/api/inbox/media/{m['id']}", None, {"Authorization": "Bearer " + tokens["admin"][0]}); assert c == 200 and b == PNG; assert api("admin@bluebird.test", "GET", f"/inbox/media/{m['id']}", ok=False)[0] in (403, 404)
     assert send(b"<script>alert(1)</script>", "x.html", "text/html")[0] == 400 and send(b"MZ" + b"0" * 90, "x.png", "image/png")[0] == 400
-    api("ayesha", "GET", "/me"); c, r = upload("ayesha", f"/inbox/{v.conv()}/media", PNG, "table.png", "image/png", "Our table"); assert c == 200, r; m = v.ask("hi")["messages"][-1]; assert m["file"]["name"] == "table.png" and m["text"] == "Our table" and http_("GET", m["file"]["url"].replace("http://127.0.0.1:8080", "").replace("http://localhost:8080", ""))[1] == PNG, m
+    api("ayesha", "GET", "/me"); c, r = upload("ayesha", f"/inbox/{v.conv()}/media", PNG, "table.png", "image/png", "Our table"); assert c == 200, r; m = v.ask("hi")["messages"][-1]; assert m["file"]["name"] == "table.png" and m["text"] == "Our table" and http_("GET", m["file"]["url"].replace(BASE, "").replace(ENV["PUBLIC_URL"], ""))[1] == PNG, m
     put(x, files=False); wait("no files", lambda: send(PNG, "a.png", "image/png")[0] == 400)
 
 def t_ai():
@@ -124,7 +124,7 @@ def t_mail():
     quiet(); mail.clean(); mail.own(); x = new(title="Northwind", mail_minutes=1); v = V(x); e = f"late{U}@shop.test"; v.say("Do you ship to Quetta?", name="Late Person", email=e); c = v.conv(); api("ayesha", "POST", f"/inbox/{c}/messages", {"text": "Yes, in four days."})
     n = lambda: len([m for m in mail.box() if e in m["to"]]); back = lambda: sql(f"UPDATE web_people SET last_at=now()-interval '10 minutes' WHERE conversation_id={c}; UPDATE messages SET created_at=created_at-interval '10 minutes' WHERE conversation_id={c}")
     out = []; s = v.live(out); wait("the line", lambda: out); back(); time.sleep(17); assert n() == 0, "who is on the page gets no email"; s.close(); time.sleep(1); back(); m = mail.got(e, "answer", 40); assert "four days" in m["text"] and "/chat/" in m["text"], m["text"]
-    link = m["text"].split("#c=")[1].split()[0]; w = V(x, "http://127.0.0.1:8080"); r = w.ask("hi", c=link); assert r["messages"][-1]["text"] == "Yes, in four days." and w.conv() == c; p, t, h = link.split("-"); assert "messages" not in V(x, "http://127.0.0.1:8080").ask("hi", c=f"{p}-{int(t) + 9}-{h}")
+    link = m["text"].split("#c=")[1].split()[0]; w = V(x, BASE); r = w.ask("hi", c=link); assert r["messages"][-1]["text"] == "Yes, in four days." and w.conv() == c; p, t, h = link.split("-"); assert "messages" not in V(x, BASE).ask("hi", c=f"{p}-{int(t) + 9}-{h}")
     time.sleep(16); assert n() == 1, "one email for one answer"; w.ask("read", m=r["messages"][-1]["id"]); w.say("Great"); api("ayesha", "POST", f"/inbox/{c}/messages", {"text": "Shall I order it?"}); sql(f"UPDATE web_people SET mails=5,mailed_on=current_date WHERE conversation_id={c}"); back(); time.sleep(16); assert n() == 1, "five in a day are enough"; mail.clean()
 
 def t_invites():

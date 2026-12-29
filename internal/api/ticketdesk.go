@@ -82,6 +82,9 @@ func (s *Server) ticketPage(r *http.Request, id *Ident) (any, error) {
 			FROM ticket_items i LEFT JOIN LATERAL (SELECT status,error,to_email FROM emails e WHERE e.ticket_id=i.ticket_id AND e.kind='ticket' AND e.id=(i.data->>'email')::bigint) e ON true WHERE i.ticket_id=$1 ORDER BY i.at,i.id LIMIT 1000`, t.ID); err != nil {
 			return
 		}
+		if out["call"], err = db.One(ctx, tx, "SELECT c.id,c.started_at,c.direction,c.result,c.talk_seconds,(SELECT u.name FROM users u WHERE u.id=c.agent_id) AS agent,$2 OR coalesce(c.agent_id=$3,false) AS may FROM tickets t JOIN calls c ON c.id=t.call_id WHERE t.id=$1", t.ID, id.Can("calls.view"), id.User); err != nil && !db.NotFound(err) {
+			return
+		}
 		out["chat"] = []any{}
 		if t.Conv != nil && id.Can("inbox.view") {
 			if out["chat"], err = db.List(ctx, tx, `SELECT * FROM (SELECT m.id,m.direction,coalesce(nullif(m.body,''),m.heard) AS body,m.kind,m.media,m.status,m.error,m.created_at AS at,CASE WHEN m.direction='in' THEN coalesce(nullif(v.peer_name,''),v.peer_id) WHEN m.ai THEN 'AI' ELSE coalesce((SELECT u.name FROM users u WHERE u.id=m.user_id),'') END AS who
@@ -315,6 +318,36 @@ func (s *Server) ticketAnswer(ctx context.Context, t *ticket, id *Ident, in *tic
 }
 
 // ticketOpen is a ticket that a person writes, and that may greet the customer with an email.
+type originKey struct{}
+
+// ticketOrigin checks that the person may see the chat or call which a ticket comes from, and finds its customer.
+func (s *Server) ticketOrigin(r *http.Request, id *Ident, contact *int64, conv, call int64) error {
+	return s.tenant(r, id, func(tx pgx.Tx) error {
+		var k *int64
+		if conv != 0 {
+			if !id.Can("inbox.view") {
+				return forbidden()
+			}
+			if err := tx.QueryRow(r.Context(), "SELECT contact_id FROM conversations WHERE id=$1", conv).Scan(&k); err != nil {
+				return badField("conversation_id", "This chat does not exist.")
+			}
+		}
+		if call != 0 {
+			var agent *int64
+			if err := tx.QueryRow(r.Context(), "SELECT contact_id,agent_id FROM calls WHERE id=$1", call).Scan(&k, &agent); err != nil {
+				return badField("call_id", "This call does not exist.")
+			}
+			if !id.Can("calls.view") && deref(agent) != id.User {
+				return forbidden()
+			}
+		}
+		if *contact == 0 {
+			*contact = deref(k)
+		}
+		return nil
+	})
+}
+
 func (s *Server) ticketOpen(r *http.Request, id *Ident) (any, error) {
 	var in struct {
 		ticketAnswer
@@ -327,6 +360,8 @@ func (s *Server) ticketOpen(r *http.Request, id *Ident) (any, error) {
 		Tags     []any          `json:"tags"`
 		Custom   map[string]any `json:"custom"`
 		Send     bool           `json:"send"` // the first text goes to the customer
+		Conv     int64          `json:"conversation_id"`
+		Call     int64          `json:"call_id"`
 	}
 	if err := body(r, &in); err != nil {
 		return nil, err
@@ -338,6 +373,12 @@ func (s *Server) ticketOpen(r *http.Request, id *Ident) (any, error) {
 	vals := map[string]any{"subject": in.Subject, "priority": first(in.Priority, "normal"), "email": in.To}
 	if !in.Send {
 		vals["body"] = in.Text
+	}
+	if in.Conv != 0 || in.Call != 0 {
+		if err := s.ticketOrigin(r, id, &in.Contact, in.Conv, in.Call); err != nil {
+			return nil, err
+		}
+		r = r.WithContext(context.WithValue(r.Context(), originKey{}, [2]int64{in.Conv, in.Call}))
 	}
 	if in.Contact != 0 {
 		vals["contact_id"] = float64(in.Contact)

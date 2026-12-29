@@ -133,6 +133,9 @@ func (s *Server) checkConds(ctx context.Context, h *hook, id *Ident, l []autoCon
 			if c.Field == "" {
 				return wrong("A condition has no field.")
 			}
+			if !slices.Contains([]string{"", "eq", "ne", "gt", "lt", "contains", "starts", "empty", "set"}, c.Op) {
+				return wrong("A condition compares in a way that does not exist.")
+			}
 			continue
 		}
 		kind, name, _ := strings.Cut(c.F, ":")
@@ -141,6 +144,9 @@ func (s *Server) checkConds(ctx context.Context, h *hook, id *Ident, l []autoCon
 		case "var":
 			if name == "" {
 				return wrong("A condition has no field.")
+			}
+			if !slices.Contains([]string{"is", "in", "not", "has", "hasnt", "eq", "ne", "gt", "lt", "contains", "starts", "empty", "set"}, c.O) {
+				return wrong("A condition compares in a way that does not exist.")
 			}
 			continue
 		case "contact":

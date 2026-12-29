@@ -137,7 +137,7 @@ def sweep():
     import subprocess; r = subprocess.run(["go", "test", "./internal/api", "-run", "TestKeepLive", "-count=1"], cwd=ROOT, capture_output=True, text=True, env={**os.environ, "KEEP_LIVE": "1"}); assert r.returncode == 0, r.stdout[-900:]
 
 def t_keep():
-    rules(); d = api("admin", "GET", "/data-keep")["rules"]; assert len(d) == 10 and all(not k["days"] for k in d), [k["key"] for k in d]
+    rules(); d = api("admin", "GET", "/data-keep")["rules"]; assert len(d) == 11 and all(not k["days"] for k in d), [k["key"] for k in d]
     assert "Between" in refused(400, "PUT", "/data-keep/chats", {"days": 3}) and api("admin", "PUT", "/data-keep/x", {"days": 90}, ok=False)[0] == 404
     count = lambda: {x: api("admin", "GET", f"/data-keep/{x}/count?days={y}")["n"] for x, y in days.items()}; days = {"chats": 3650, "sms": 3650, "tickets": 3650, "texts": 3650, "calls": 3650, "orders": 3650, "leads": 3650, "people": 3650, "emails": 90, "audit": 3650}; was = count()
     p = everything(4); h = everything(5); k = p["id"]; old = "now()-interval '4000 days'"

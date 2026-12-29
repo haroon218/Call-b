@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/haroon218/call-b/internal/safe"
 	"io"
 	"net/http"
@@ -271,9 +272,15 @@ func (s *Server) dial(r *http.Request, id *Ident) (any, error) {
 	var in struct {
 		Number string
 		Chat   int64 `json:"conversation_id"` // over WhatsApp, to the person of this chat
+		Sure   bool  // the agent has read that this person does not want calls
 	}
 	if err := body(r, &in); err != nil {
 		return nil, err
+	}
+	if in.Chat == 0 && !in.Sure {
+		if err := s.wantsNoCalls(r.Context(), id.Company, in.Number); err != nil {
+			return nil, err
+		}
 	}
 	if in.Chat != 0 {
 		if !id.moduleOn("meta+calls") || !id.Can("inbox.view") {
@@ -284,6 +291,24 @@ func (s *Server) dial(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	return nil, s.pbxErr(s.PBX.ClickToCall(r.Context(), id.Company, id.User, cleanNumber(in.Number), in.Chat))
+}
+
+// wantsNoCalls stops a call to somebody on the “do not call” list, until the caller says that it is meant.
+func (s *Server) wantsNoCalls(ctx context.Context, company int64, number string) error {
+	var why string
+	var at time.Time
+	err := s.DB.Sys.QueryRow(ctx, "SELECT d.reason,d.created_at FROM dnc d WHERE d.company_id=$1 AND d.phone=ANY(ARRAY[$2,$3]) LIMIT 1", company, digitsOnly.ReplaceAllString(number, ""), NormPhone(number, s.countryOf(ctx, company))).Scan(&why, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	m := "This number is on your “do not call” list since " + at.Format("2 January 2006") + "."
+	if why = strings.TrimRight(strings.TrimSpace(why), "."); why != "" {
+		m += " " + why + "."
+	}
+	return &Err{409, "do_not_call", m, "number"}
 }
 
 func cleanNumber(n string) string {

@@ -2,7 +2,7 @@
 """Files on contacts, companies, deals and own records: what is taken, who may see it, the space, the last day with its notice, the API, joining and erasing contacts.
 Usage: python3 tests/files.py [name ...]"""
 import json, sys, time, traceback, uuid
-from live import ENV, api, http_, sql, tokens, wait
+from live import ENV, PORT, api, http_, sql, tokens, wait
 from chat import PNG
 from points import Own
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
@@ -21,7 +21,7 @@ def t_keep():
         k = c.one(); a, b, x = c.put("contacts", k, ("Plan.pdf", "text/html", PDF), ("photo.jpg", "image/jpeg", PNG), ("page.html", "text/html", b"<script>alert(1)</script>"))
         l = {f["name"]: f for f in c.of("contacts", k)["files"]}; assert l["Plan.pdf"]["mime"] == "application/pdf" and l["photo.jpg"]["mime"] == "image/png" and l["page.html"]["mime"] == "application/octet-stream", l
         assert get(c.me, a) == (200, PDF) and get(c.me, b)[1] == PNG
-        import urllib.request; r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:8080/api/files/{x}", headers={"Authorization": "Bearer " + tokens[c.me][0]})); h = r.headers; assert "attachment" in h["Content-Disposition"] and h["X-Content-Type-Options"] == "nosniff" and "no-store" in h["Cache-Control"], dict(h)
+        import urllib.request; r = urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{PORT}/api/files/{x}", headers={"Authorization": "Bearer " + tokens[c.me][0]})); h = r.headers; assert "attachment" in h["Content-Disposition"] and h["X-Content-Type-Options"] == "nosniff" and "no-store" in h["Cache-Control"], dict(h)
         for n in ("setup.exe", "run.scr", "x.BAT"): code, r = c.put("contacts", k, (n, "text/plain", b"x"), ok=False); assert code == 400 and "program" in r["error"]["message"], r
         assert c.put("contacts", k, ("empty.txt", "text/plain", b""), ok=False)[0] == 400; assert c.put("contacts", k, *[(f"{i}.txt", "text/plain", b"x") for i in range(21)], ok=False)[0] == 400; assert c.put("contacts", k, ok=False)[0] == 400
         n = c.put("contacts", k, ("../../etc/pass\\wd.txt", "text/plain", b"x"))[0]; assert "/" not in sql(f"SELECT name FROM record_files WHERE id={n}") and "\\" not in sql(f"SELECT name FROM record_files WHERE id={n}")

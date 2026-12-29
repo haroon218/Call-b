@@ -145,7 +145,13 @@ Round 11: closing gaps
 - [x] 90 Website chat: window in five languages, own page with QR code, talk with team or AI, live page of the visitor, signed customers, missed answers by email, invitations, hours, report; SMS in the Inbox. Also repaired: times in the Inbox now follow the time zone of the company, like the days
 - [x] 91 Quotes: written with a live preview, templates, approval for high discounts, sending by email, SMS or chat, own page where the customer chooses, asks, signs, declines and pays, versions, signed PDF, reminders, end date, deal won by itself, report, API, events, automation
 - [x] 92 Help pages with search, languages, opinions, what nobody found, answers in the chat window and in the form for tickets, AI, report and API; files on contacts, companies, deals and own records with a last day, limits and API; voicemail as text with what the caller wants
-- [ ] 93 Done: Magento and Daraz (orders, products, stock, coupons of Magento) and the time clock (coming and going, breaks with the phone, corrections, weeks to approve, overtime, contracts, payroll file, report, API). Also repaired: upgrades while the old version is at work try again after a deadlock; notices lead only to pages that exist. Left: live hints in calls, languages of the panel
+- [x] 93 Magento and Daraz (orders, products, stock, coupons of Magento) and the time clock (coming and going, breaks with the phone, corrections, weeks to approve, overtime, contracts, payroll file, report, API). Also repaired: upgrades while the old version is at work try again after a deadlock; notices lead only to pages that exist. Live hints in calls and other languages of the panel were taken off the list by the owner
+
+Round 12: the whole platform from start to end
+- [x] 94 Every test suite from a fresh start, back and front, and what they found repaired
+- [x] 95 Journeys through many modules at once (`tests/whole.py`, `tests/wholecalls.py`, `tests/calllinks.cjs`, `tests/fromchat.cjs`): from the shop order to the call, the parcel, the points and the survey; from the chat to the ticket; from the call to the ticket; a person deleted out of every module
+- [x] 96 Compared with the leading products again; closed: team chat, invoices for customers, recycle bin, time spent on tickets, other systems at a call, getting started, a ticket straight from a chat or a call, a warning before somebody on the do-not-call list is called, parcels that find their order by its number
+- [x] 97 The handbook as a PDF: every page, role and process with pictures from the running panel. Made by `call-f/tests/handbook`, so it can be made again after a change
 
 ## Not tested, because no accounts were available
 

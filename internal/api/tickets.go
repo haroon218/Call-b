@@ -43,6 +43,10 @@ func init() {
 			return nil
 		},
 		After: func(h *hook) error {
+			if o, ok := h.R.Context().Value(originKey{}).([2]int64); ok && h.New {
+				_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now(),conversation_id=nullif($2::bigint,0),call_id=nullif($3::bigint,0),source=CASE WHEN $2::bigint>0 THEN 'chat' ELSE 'call' END WHERE id=$1", h.Row, o[0], o[1])
+				return err
+			}
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now() WHERE id=$1", h.Row)
 			return err
 		},

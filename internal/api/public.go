@@ -281,9 +281,17 @@ func (s *Server) publicRoutes() {
 		return
 	}
 	s.v1("POST /v1/calls", "calls", func(r *http.Request, k *apiKey) (any, error) {
-		var in struct{ Agent_email, Extension, Number string }
+		var in struct {
+			Agent_email, Extension, Number string
+			Sure                           bool
+		}
 		if err := body(r, &in); err != nil {
 			return nil, err
+		}
+		if !in.Sure {
+			if err := s.wantsNoCalls(r.Context(), k.Company, in.Number); err != nil {
+				return nil, err
+			}
 		}
 		u, err := agent(r.Context(), k.Company, in.Agent_email, in.Extension)
 		if err != nil {

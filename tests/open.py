@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The public API, events, live data addresses and the guide, as another company's software uses them. Needs metamock.py and aimock.py."""
 import csv, hashlib, hmac, http.server, io, json, sys, threading, time, urllib.request, urllib.error
-from live import api, http_, sql, wait
+from live import BASE, api, http_, sql, wait
 from meta import hook, mock, acc, wa
 from chat import U, PNG
 N = str(int(time.time()))[-7:]; api("admin", "GET", "/me"); got, answer = [], [200]
@@ -16,7 +16,7 @@ def v1(k, m, p, d=None, **h):
 def ok(k, m, p, d=None, **h): c, b = v1(k, m, p, d, **h); assert c == 200, (m, p, c, b); return b
 def writes(peer, text="Hello"): assert hook("whatsapp", wa({"contacts": [{"profile": {"name": "Open " + peer[-4:]}, "wa_id": peer}], "messages": [{"from": peer, "id": f"wamid.{U}{time.time()}", "type": "text", "text": {"body": text}}]})) == 200
 def file(k, b, name="a.png", mime="image/png"):
-    q = urllib.request.Request("http://127.0.0.1:8080/v1/files", b'--x\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\nContent-Type: %s\r\n\r\n' % (name.encode(), mime.encode()) + b + b"\r\n--x--\r\n", {"Content-Type": "multipart/form-data; boundary=x", "Authorization": "Bearer " + k})
+    q = urllib.request.Request(BASE + "/v1/files", b'--x\r\nContent-Disposition: form-data; name="file"; filename="%s"\r\nContent-Type: %s\r\n\r\n' % (name.encode(), mime.encode()) + b + b"\r\n--x--\r\n", {"Content-Type": "multipart/form-data; boundary=x", "Authorization": "Bearer " + k})
     return json.loads(urllib.request.urlopen(q).read())["file"]
 WA = int(acc["whatsapp"][0])
 

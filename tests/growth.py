@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Customer groups, broadcasts with a test, message series and what brought sales, against the stand-in Graph API."""
 import json, re, sys, time
-from live import api, http_, sql, wait
+from live import BASE, api, http_, sql, wait
 from meta import hook, mock, last, wa
 from chat import U, N, A, write, msgs, ext
 from whatsapp import phone, con, template
@@ -20,7 +20,7 @@ def click(p):
     import urllib.request, urllib.error
     class No(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a): return None
-    try: urllib.request.build_opener(No).open(urllib.request.Request("http://127.0.0.1:8080/l/" + code, headers={"User-Agent": "Mozilla/5.0"}))
+    try: urllib.request.build_opener(No).open(urllib.request.Request(BASE + "/l/" + code, headers={"User-Agent": "Mozilla/5.0"}))
     except urllib.error.HTTPError as e: assert e.code == 302, e.code
 LINK = [{"type": "URL", "text": "Shop", "url": "https://northwind.example.com/x", "track": True}]
 
