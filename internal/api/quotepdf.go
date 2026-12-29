@@ -57,8 +57,34 @@ func (s *Server) letterHead(ctx context.Context, p *fpdf.Fpdf, look *look, name 
 	p.CellFormat(90, 8, name, "", 0, "L", false, 0, "")
 }
 
+// paperBits are the parts of the file that differ between a quote and an invoice.
+type paperBits struct {
+	Name, Now, Link, LinkText string
+	Facts                     [][2]string
+	Rows                      [][3]string // under the total; the third says if it is the last sum
+	Done                      bool        // what was not chosen is no part of it
+	End                       func(p *fpdf.Fpdf, look *look, font func(string, float64), ink func(string))
+}
+
 func (s *Server) quotePDF(ctx context.Context, q *salesQuote, d *quoteDoc) ([]byte, error) {
-	look, v := s.brand(ctx, q.Company), d.view()
+	v := d.view()
+	b := paperBits{Name: d.t("quote"), Facts: [][2]string{{d.t("date"), v["Date"].(string)}, {d.t("valid"), v["Valid"].(string)}, {d.t("from"), d.Sender.Name}}, Done: q.Status == "accepted"}
+	if t, ok := v["Now"].(string); ok && !b.Done {
+		b.Now = t
+	}
+	if q.Status == "sent" {
+		b.Link, b.LinkText = s.quoteURL(q), d.t("accept")+": "+s.quoteURL(q)
+	}
+	if b.Done && q.AnsweredAt != nil {
+		b.End = func(p *fpdf.Fpdf, look *look, font func(string, float64), ink func(string)) {
+			quoteSigned(p, look, font, ink, q, d)
+		}
+	}
+	return s.paperPDF(ctx, q.Company, d, v, b)
+}
+
+func (s *Server) paperPDF(ctx context.Context, company int64, d *quoteDoc, v M, bits paperBits) ([]byte, error) {
+	look := s.brand(ctx, company)
 	p := fpdf.New("P", "mm", "A4", "")
 	p.AddUTF8FontFromBytes("d", "", fontPlain)
 	p.AddUTF8FontFromBytes("d", "B", fontBold)
@@ -93,7 +119,7 @@ func (s *Server) quotePDF(ctx context.Context, q *salesQuote, d *quoteDoc) ([]by
 	p.MultiCell(170, 8, d.Title, "", "L", false)
 	font("", 10)
 	ink("#4a566e")
-	p.CellFormat(170, 6, d.t("quote")+" "+d.Number, "", 1, "L", false, 0, "")
+	p.CellFormat(170, 6, bits.Name+" "+d.Number, "", 1, "L", false, 0, "")
 	y := p.GetY() + 5
 	p.SetXY(20, y)
 	font("", 8)
@@ -111,7 +137,7 @@ func (s *Server) quotePDF(ctx context.Context, q *salesQuote, d *quoteDoc) ([]by
 		p.MultiCell(85, 4.9, t, "", "L", false)
 	}
 	low := p.GetY()
-	for i, f := range [][2]string{{d.t("date"), v["Date"].(string)}, {d.t("valid"), v["Valid"].(string)}, {d.t("from"), d.Sender.Name}} {
+	for i, f := range bits.Facts {
 		if f[1] == "" {
 			continue
 		}
@@ -152,7 +178,7 @@ func (s *Server) quotePDF(ctx context.Context, q *salesQuote, d *quoteDoc) ([]by
 			continue
 		}
 		off := l.Option && !l.On
-		if off && q.Status == "accepted" { // what was not chosen is no part of the agreement
+		if off && bits.Done { // what was not chosen is no part of the agreement
 			continue
 		}
 		name := l.Name
@@ -218,12 +244,19 @@ func (s *Server) quotePDF(ctx context.Context, q *salesQuote, d *quoteDoc) ([]by
 		sum(g["Name"].(string), g["Total"].(string), true)
 		p.Line(102, p.GetY()+0.6, 190, p.GetY()+0.6)
 	}
-	if t, ok := v["Now"].(string); ok && q.Status != "accepted" {
+	for _, r := range bits.Rows {
+		if p.GetY() > 262 {
+			p.AddPage()
+		}
+		p.Ln(1.2)
+		sum(r[0], r[1], r[2] != "")
+	}
+	if bits.Now != "" {
 		p.Ln(3)
 		p.SetX(102)
 		font("", 8.5)
 		ink("#4a566e")
-		p.MultiCell(88, 4.6, t, "", "R", false)
+		p.MultiCell(88, 4.6, bits.Now, "", "R", false)
 	}
 	if d.Terms != "" {
 		p.Ln(8)
@@ -235,46 +268,51 @@ func (s *Server) quotePDF(ctx context.Context, q *salesQuote, d *quoteDoc) ([]by
 		ink("#4a566e")
 		p.MultiCell(170, 4.6, d.Terms, "", "L", false)
 	}
-	if q.Status == "accepted" && q.AnsweredAt != nil {
-		if p.GetY() > 205 {
-			p.AddPage()
-		}
-		p.Ln(9)
-		y := p.GetY()
-		ar, ag, ab := rgb(look.onLight())
-		p.SetFillColor(ar, ag, ab)
-		p.Rect(20, y, 0.9, 40, "F")
-		p.SetXY(25, y)
-		font("B", 11)
-		ink("#131c2e")
-		p.CellFormat(160, 6, d.t("signed")+" "+strings.Join(notEmpty(q.Signer, q.Role), ", "), "", 2, "L", false, 0, "")
-		font("", 9)
-		ink("#4a566e")
-		p.CellFormat(160, 5, d.t("signed_on")+" "+dateIn(*q.AnsweredAt, d.Lang)+", "+q.AnsweredAt.UTC().Format("15:04")+" UTC"+map[bool]string{true: "   IP " + q.IP}[q.IP != ""], "", 2, "L", false, 0, "")
-		if q.Signature != nil {
-			i := p.RegisterImageOptionsReader("sign", fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(q.Signature))
-			if p.Err() {
-				p.ClearError()
-			} else if i != nil && i.Height() > 0 {
-				w, h := i.Width()*20/i.Height(), 20.0
-				if w > 80 {
-					w, h = 80, i.Height()*80/i.Width()
-				}
-				p.ImageOptions("sign", 25, y+12, w, h, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
-			}
-		}
-		p.SetXY(25, y+34)
-		font("", 6.5)
-		ink("#66718a")
-		p.CellFormat(160, 4, d.t("print_id")+": "+q.Seal, "", 1, "L", false, 0, "")
-	} else if q.Status == "sent" {
+	if bits.End != nil {
+		bits.End(p, look, font, ink)
+	} else if bits.Link != "" {
 		p.Ln(8)
 		font("B", 9.5)
 		ink(look.onLight())
-		p.WriteLinkString(5.2, d.t("accept")+": "+s.quoteURL(q), s.quoteURL(q))
+		p.WriteLinkString(5.2, bits.LinkText, bits.Link)
 	}
 	p.SetCreationDate(time.Now())
 	var out bytes.Buffer
 	err := p.Output(&out)
 	return out.Bytes(), err
+}
+
+// quoteSigned is the box with the signature.
+func quoteSigned(p *fpdf.Fpdf, look *look, font func(string, float64), ink func(string), q *salesQuote, d *quoteDoc) {
+	if p.GetY() > 205 {
+		p.AddPage()
+	}
+	p.Ln(9)
+	y := p.GetY()
+	ar, ag, ab := rgb(look.onLight())
+	p.SetFillColor(ar, ag, ab)
+	p.Rect(20, y, 0.9, 40, "F")
+	p.SetXY(25, y)
+	font("B", 11)
+	ink("#131c2e")
+	p.CellFormat(160, 6, d.t("signed")+" "+strings.Join(notEmpty(q.Signer, q.Role), ", "), "", 2, "L", false, 0, "")
+	font("", 9)
+	ink("#4a566e")
+	p.CellFormat(160, 5, d.t("signed_on")+" "+dateIn(*q.AnsweredAt, d.Lang)+", "+q.AnsweredAt.UTC().Format("15:04")+" UTC"+map[bool]string{true: "   IP " + q.IP}[q.IP != ""], "", 2, "L", false, 0, "")
+	if q.Signature != nil {
+		i := p.RegisterImageOptionsReader("sign", fpdf.ImageOptions{ImageType: "PNG"}, bytes.NewReader(q.Signature))
+		if p.Err() {
+			p.ClearError()
+		} else if i != nil && i.Height() > 0 {
+			w, h := i.Width()*20/i.Height(), 20.0
+			if w > 80 {
+				w, h = 80, i.Height()*80/i.Width()
+			}
+			p.ImageOptions("sign", 25, y+12, w, h, false, fpdf.ImageOptions{ImageType: "PNG"}, 0, "")
+		}
+	}
+	p.SetXY(25, y+34)
+	font("", 6.5)
+	ink("#66718a")
+	p.CellFormat(160, 4, d.t("print_id")+": "+q.Seal, "", 1, "L", false, 0, "")
 }

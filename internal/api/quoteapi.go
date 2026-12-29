@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -260,7 +261,8 @@ func (s *Server) quoteRoutes() {
 			return nil, err
 		}
 		look := s.brand(r.Context(), id.Company)
-		return M{"setup": u, "seller": look.Customer, "agree": M{"en": quoteWords["en"]["agree"]}, "words": quoteWords}, nil
+		ways, _ := s.ways(r.Context(), id.Company, []int64{}, u.Currency)
+		return M{"ways": len(ways), "setup": u, "seller": look.Customer, "agree": M{"en": quoteWords["en"]["agree"]}, "words": quoteWords}, nil
 	})
 	h("PUT /api/quote-setup", "settings.edit", s.quoteSetupSave)
 	s.quotePublic()
@@ -334,7 +336,7 @@ func (s *Server) quoteSee(r *http.Request, id *Ident, q *salesQuote) (any, error
 		out["chat"] = ok && id.moduleOn(chatMod)
 	}
 	var sms bool
-	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM sms_services WHERE enabled AND (company_id=$1 OR company_id IS NULL))", q.Company).Scan(&sms)
+	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM sms_services WHERE enabled AND (company_id=$1 OR company_id IS NULL)) AND EXISTS(SELECT 1 FROM companies WHERE id=$1 AND 'outreach'=ANY(modules))", q.Company).Scan(&sms)
 	out["sms"] = sms
 	for k, sql := range map[string]string{
 		"events":   "SELECT e.id,e.at,e.kind,e.note,e.version,coalesce((SELECT name FROM users WHERE id=e.user_id),e.who) AS who FROM quote_events e WHERE e.quote_id=$1 ORDER BY e.id DESC LIMIT 200",
@@ -590,17 +592,11 @@ func (s *Server) quoteAPI() {
 		if way != "" && !slices.Contains([]string{"email", "sms", "chat", "link"}, way) {
 			return nil, badField("send", "Use email, sms, chat or link.")
 		}
-		if who := strings.TrimSpace(fmt.Sprint(first(anyText(in["contact"]), anyText(in["contact_id"])))); who != "" {
-			var contact int64
-			q, arg := "id=$2", any(atoi(who))
-			if strings.Contains(who, "@") {
-				q, arg = "lower(email)=lower($2)", who
-			} else if strings.HasPrefix(who, "+") || strings.HasPrefix(who, "0") {
-				q, arg = "(phone_norm=$2 OR alt_norm=$2)", NormPhone(who, s.countryOf(ctx, k.Company))
-			}
-			if s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND "+q+" ORDER BY id LIMIT 1", k.Company, arg).Scan(&contact) != nil {
-				return nil, badField("contact", "This contact does not exist. Add it first.")
-			}
+		contact, err := s.v1Contact(ctx, k, first(anyText(in["contact"]), anyText(in["contact_id"])))
+		if err != nil {
+			return nil, err
+		}
+		if contact != 0 {
 			in["contact_id"] = float64(contact)
 		}
 		items, _ := in["items"].([]any)
@@ -620,34 +616,8 @@ func (s *Server) quoteAPI() {
 				}
 			}
 		}
-		for i, x := range items {
-			m, ok := x.(map[string]any)
-			if !ok {
-				return nil, badField("items", "Each line is an object.")
-			}
-			if m["qty"] == nil {
-				m["qty"] = 1.0
-			}
-			if p := atoi(anyText(m["product_id"])); p != 0 {
-				var name, about, unit, every string
-				var price float64
-				var tax *float64
-				if s.DB.Sys.QueryRow(ctx, "SELECT name,description,unit,every,price::float8,tax::float8 FROM products WHERE company_id=$1 AND id=$2", k.Company, p).Scan(&name, &about, &unit, &every, &price, &tax) != nil {
-					return nil, badField("items", fmt.Sprintf("Line %d: this product does not exist.", i+1))
-				}
-				for f, v := range map[string]any{"name": name, "text": about, "unit": unit, "every": every, "price": price} {
-					if m[f] == nil {
-						m[f] = v
-					}
-				}
-				if m["tax"] == nil && tax != nil {
-					m["tax"] = *tax
-				}
-			}
-		}
-		in["items"] = items
-		if items == nil {
-			in["items"] = []any{}
+		if in["items"], err = s.v1Lines(ctx, k, items); err != nil {
+			return nil, err
 		}
 		out, err := s.saveRow(r, k.ident(), resources["quotes"], 0, in)
 		if err != nil {
@@ -677,6 +647,56 @@ func (s *Server) quoteAPI() {
 		}
 		return see(r, k, n)
 	})
+}
+
+// v1Contact finds a contact by its ID, a phone number or an email address.
+func (s *Server) v1Contact(ctx context.Context, k *apiKey, who string) (contact int64, err error) {
+	if who = strings.TrimSpace(who); who == "" {
+		return 0, nil
+	}
+	q, arg := "id=$2", any(atoi(who))
+	if strings.Contains(who, "@") {
+		q, arg = "lower(email)=lower($2)", who
+	} else if strings.HasPrefix(who, "+") || strings.HasPrefix(who, "0") {
+		q, arg = "(phone_norm=$2 OR alt_norm=$2)", NormPhone(who, s.countryOf(ctx, k.Company))
+	}
+	if s.DB.Sys.QueryRow(ctx, "SELECT id FROM contacts WHERE company_id=$1 AND "+q+" ORDER BY id LIMIT 1", k.Company, arg).Scan(&contact) != nil {
+		return 0, badField("contact", "This contact does not exist. Add it first.")
+	}
+	return contact, nil
+}
+
+// v1Lines completes lines that name only a product.
+func (s *Server) v1Lines(ctx context.Context, k *apiKey, items []any) ([]any, error) {
+	if items == nil {
+		return []any{}, nil
+	}
+	for i, x := range items {
+		m, ok := x.(map[string]any)
+		if !ok {
+			return nil, badField("items", "Each line is an object.")
+		}
+		if m["qty"] == nil {
+			m["qty"] = 1.0
+		}
+		if p := atoi(anyText(m["product_id"])); p != 0 {
+			var name, about, unit, every string
+			var price float64
+			var tax *float64
+			if s.DB.Sys.QueryRow(ctx, "SELECT name,description,unit,every,price::float8,tax::float8 FROM products WHERE company_id=$1 AND id=$2", k.Company, p).Scan(&name, &about, &unit, &every, &price, &tax) != nil {
+				return nil, badField("items", fmt.Sprintf("Line %d: this product does not exist.", i+1))
+			}
+			for f, v := range map[string]any{"name": name, "text": about, "unit": unit, "every": every, "price": price} {
+				if m[f] == nil {
+					m[f] = v
+				}
+			}
+			if m["tax"] == nil && tax != nil {
+				m["tax"] = *tax
+			}
+		}
+	}
+	return items, nil
 }
 
 func anyText(v any) string {

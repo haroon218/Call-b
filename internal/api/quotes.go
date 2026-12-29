@@ -83,9 +83,19 @@ type quoteDoc struct {
 	Seller   quoteSide   `json:"seller"`
 	To       quoteSide   `json:"to"`
 	Sender   quoteSide   `json:"sender"`
+	Due      string      `json:"due,omitempty"` // invoices only
+	Of       string      `json:"of,omitempty"`  // the invoice that a credit note belongs to
+	Ref      string      `json:"ref,omitempty"` // the number of the order of the customer
+	Period   string      `json:"period,omitempty"`
+	Bill     string      `json:"bill,omitempty"` // invoice or credit
 }
 
 func (d *quoteDoc) t(k string) string {
+	if d.Bill != "" {
+		if w := first(billWords[d.Lang][k], billWords["en"][k]); w != "" {
+			return w
+		}
+	}
 	return first(quoteWords[d.Lang][k], quoteWords["en"][k])
 }
 
@@ -426,16 +436,21 @@ func (s *Server) buildQuote(ctx context.Context, q *salesQuote) (*quoteDoc, *quo
 	if d.Items == nil {
 		d.Items = []quoteItem{}
 	}
-	if q.Contact != nil {
-		if err = s.DB.Sys.QueryRow(ctx, "SELECT k.name,coalesce(o.name,k.organization),coalesce(nullif(concat_ws(', ',nullif(k.address,''),nullif(k.city,'')),''),concat_ws(', ',nullif(o.address,''),nullif(o.city,'')),''),k.email,k.phone FROM contacts k LEFT JOIN organizations o ON o.id=k.org_id WHERE k.id=$1 AND k.company_id=$2", *q.Contact, q.Company).
+	return d, u, s.sides(ctx, d, q.Company, q.Contact, q.Owner)
+}
+
+// sides fills in for whom the paper is and who wrote it.
+func (s *Server) sides(ctx context.Context, d *quoteDoc, company int64, contact, owner *int64) error {
+	if contact != nil {
+		if err := s.DB.Sys.QueryRow(ctx, "SELECT k.name,coalesce(o.name,k.organization),coalesce(nullif(concat_ws(', ',nullif(k.address,''),nullif(k.city,'')),''),concat_ws(', ',nullif(o.address,''),nullif(o.city,'')),''),k.email,k.phone FROM contacts k LEFT JOIN organizations o ON o.id=k.org_id WHERE k.id=$1 AND k.company_id=$2", *contact, company).
 			Scan(&d.To.Name, &d.To.Org, &d.To.Address, &d.To.Email, &d.To.Phone); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil, err
+			return err
 		}
 	}
-	if q.Owner != nil {
-		s.DB.Sys.QueryRow(ctx, "SELECT name,email FROM users WHERE id=$1 AND company_id=$2", *q.Owner, q.Company).Scan(&d.Sender.Name, &d.Sender.Email)
+	if owner != nil {
+		s.DB.Sys.QueryRow(ctx, "SELECT name,email FROM users WHERE id=$1 AND company_id=$2", *owner, company).Scan(&d.Sender.Name, &d.Sender.Email)
 	}
-	return d, u, nil
+	return nil
 }
 
 // shown is what the customer sees: the text that was sent.
@@ -694,6 +709,7 @@ func (s *Server) acceptQuote(ctx context.Context, id int64, in quoteYes) (*sales
 		s.tellQuote(ctx, q, fmt.Sprintf("%s accepted the quote %s: %s", first(q.Signer, d.To.Name, "The customer"), d.Number, cash(q.Total, d.Currency)))
 	}
 	s.changed("quotes", q.Company)
+	s.billsOfQuote(ctx, q, d, in.User)
 	if to := first(q.ToEmail, d.To.Email); to != "" && !in.ByHand {
 		x, link := d.sums(), s.quoteURL(q)
 		m := outMail{Company: q.Company, Kind: "quote", To: to, Contact: deref(q.Contact), Deal: deref(q.Deal), Once: fmt.Sprintf("quote-done-%d-%d", q.ID, q.Version), Subject: d.fill(d.t("m_done"), x, link, ""), Text: d.fill(d.t("m_done_t"), x, link, ""), Button: d.t("m_open"), Link: link, Reply: d.Sender.Email}
@@ -766,6 +782,7 @@ func (s *Server) quotePaid(ctx context.Context, id int64, p *payment) {
 		return
 	}
 	s.quoteLog(ctx, s.DB.Sys, q, "paid", 0, p.Name, p.sum())
+	s.billOfQuotePaid(ctx, id, p, p.Amount)
 	s.quoteEmit(ctx, q, "quote.paid", M{"paid": p.Amount})
 	if d, e := q.shown(); e == nil {
 		s.tellQuote(ctx, q, "The quote "+d.Number+" is paid: "+p.sum())
@@ -822,8 +839,12 @@ func (s *Server) quoteTick(ctx context.Context) {
 
 // ── the page of the customer ──
 
-//go:embed quote.html
+//go:embed quote.html bill.html
 var quoteFiles embed.FS
+
+//go:embed paper.css
+var paperCSS string // quotes and invoices look like the same paper
+var billTmpl = template.Must(template.New("bill.html").ParseFS(quoteFiles, "bill.html"))
 var quoteTmpl = template.Must(template.New("quote.html").ParseFS(quoteFiles, "quote.html"))
 
 type quoteLine struct {
@@ -871,7 +892,7 @@ func (d *quoteDoc) view() M {
 		m["Rows"] = rows
 		groups = append(groups, m)
 	}
-	v := M{"D": d, "Lines": lines, "Groups": groups, "Sums": x, "Total": cash(x.Total, d.Currency), "Many": len(groups) > 1, "RTL": rtlLang(d.Lang), "Date": d.Date, "Valid": ""}
+	v := M{"D": d, "Lines": lines, "Groups": groups, "Sums": x, "Total": cash(x.Total, d.Currency), "Many": len(groups) > 1, "CSS": template.CSS(paperCSS), "RTL": rtlLang(d.Lang), "Date": d.Date, "Valid": ""}
 	for k, f := range map[string]string{"Date": d.Date, "Valid": d.Valid} {
 		if t, err := time.Parse("2006-01-02", f); err == nil {
 			v[k] = dateIn(t, d.Lang)

@@ -1137,6 +1137,14 @@ func chatText(event string, data json.RawMessage) string {
 		return "Parcel " + v("number") + " of " + who + ": " + parcelSays[v("state")] + ". " + v("words")
 	case "payment.paid":
 		return who + " paid " + money + ". " + v("about")
+	case "invoice.sent":
+		return "Invoice " + v("number") + " went to " + who + ": " + money + "."
+	case "invoice.opened":
+		return who + " opened the invoice " + v("number") + "."
+	case "invoice.paid":
+		return "Invoice " + v("number") + " of " + who + " is paid."
+	case "invoice.late":
+		return "Invoice " + v("number") + " of " + who + " is late. " + v("left") + " " + v("currency") + " is open."
 	case "payment.check":
 		return who + " sent a receipt for " + money + ". " + v("about")
 	case "payment.expired":

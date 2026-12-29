@@ -83,7 +83,9 @@ type segRule struct {
 const (
 	// Every sale we know of: orders sent in chats, orders of the shops, and won deals.
 	salesSQL = `(SELECT company_id,contact_id,created_at AS at,amount,currency FROM chat_orders WHERE status<>'cancelled' AND kind='order' UNION ALL SELECT o.company_id,o.contact_id,o.created_at,o.amount,o.currency FROM orders o WHERE kind='order' AND status<>'cancelled' AND NOT EXISTS (SELECT 1 FROM chat_orders c WHERE c.robo_id=o.id)
-		UNION ALL SELECT d.company_id,d.contact_id,coalesce(d.closed_at,d.created_at),d.amount,d.currency FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.kind='won' UNION ALL SELECT company_id,contact_id,at,amount,currency FROM site_sales WHERE order_id IS NULL)`
+		UNION ALL SELECT d.company_id,d.contact_id,coalesce(d.closed_at,d.created_at),d.amount,d.currency FROM deals d JOIN stages g ON g.id=d.stage_id WHERE g.kind='won' UNION ALL SELECT company_id,contact_id,at,amount,currency FROM site_sales WHERE order_id IS NULL
+		UNION ALL SELECT b.company_id,b.contact_id,b.sent_at,b.total-b.credited,b.currency FROM bills b WHERE b.kind='invoice' AND b.status IN ('open','paid') AND b.deal_id IS NULL AND b.total>b.credited
+		UNION ALL SELECT q.company_id,q.contact_id,coalesce(q.answered_at,q.updated_at),q.value,q.currency FROM quotes q WHERE q.status='accepted' AND q.deal_id IS NULL AND NOT EXISTS (SELECT 1 FROM bills b WHERE b.quote_id=q.id AND b.status IN ('open','paid')))`
 	recipientHas = "EXISTS (SELECT 1 FROM wa_recipients x WHERE x.contact_id=k.id AND x.broadcast_id=%s AND %s)"
 )
 

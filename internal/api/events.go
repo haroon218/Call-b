@@ -125,6 +125,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 20*time.Second, nil, s.surveyTick)
 	go s.loop(ctx, 20*time.Second, nil, s.evTick)
 	go s.loop(ctx, 20*time.Second, nil, s.quoteTick)
+	go s.loop(ctx, 20*time.Second, nil, s.customerBillTick)
 	go s.loop(ctx, 15*time.Second, nil, s.blogTick)
 	go s.loop(ctx, 10*time.Second, s.blogWake, s.blogBringTick)
 	go s.loop(ctx, 20*time.Second, s.seoWake, s.seoTick)

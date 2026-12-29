@@ -1,0 +1,33 @@
+{{$t := .T}}{{$b := .B}}{{$d := .D}}<!doctype html>
+<html lang="{{$d.Lang}}"{{if .RTL}} dir="rtl"{{end}}>
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>{{.Name}} {{$d.Number}} · {{$d.Seller.Name}}</title>
+<style>{{.CSS}}.due{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between}.due .n{font-size:27px;font-weight:650;letter-spacing:-.02em;display:block}.due form{margin:0}.facts{gap:20px 40px}</style>{{.Look.Head}}
+</head>
+<body>{{if .Preview}}<div class="look">{{$t.preview}}</div>{{end}}
+<main><article class="paper">
+{{if eq $b.Status "void"}}<div class="state no" role="status"><b>{{$t.is_void}}</b>{{$t.is_void_t}}</div>
+{{else if eq $b.Kind "credit"}}<div class="state" role="status"><b>{{$t.is_credit}}</b>{{$t.is_credit_t}}</div>
+{{else if eq $b.Status "paid"}}<div class="state" role="status"><b>{{$t.is_paid}}</b></div>
+{{else if .Left}}<div class="state due{{if .Late}} no{{end}}" role="status"><div>{{if .Late}}<b>{{$t.is_late}}</b>{{$t.is_late_t}}{{else}}{{$t.left}}{{end}}<span class="n"><bdi>{{.Left}}</bdi></span></div>{{if .PayNow}}<form method="post"><button class="go"{{if .Preview}} disabled{{end}}>{{.PayNow}}</button></form>{{end}}</div>{{end}}
+<div class="pad">
+<header><div>{{if .Look.Logo}}{{.Look.Logo}}{{else}}<span class="name">{{$d.Seller.Name}}</span>{{end}}</div><div class="who"><b>{{$d.Seller.Name}}</b>{{with $d.Seller.Address}}<bdi>{{.}}</bdi>
+{{end}}{{with $d.Seller.Tax}}<bdi>{{.}}</bdi>
+{{end}}{{with $d.Seller.Email}}{{.}}
+{{end}}{{with $d.Seller.Phone}}<bdi>{{.}}</bdi>{{end}}</div></header>
+<h1>{{.Name}} <bdi>{{$d.Number}}</bdi></h1>{{with $d.Title}}<p class="no">{{.}}</p>{{end}}
+<dl class="facts"><div><dt>{{$t.for}}</dt><dd>{{if $d.To.Org}}{{$d.To.Org}}{{with $d.To.Name}}<small>{{.}}</small>{{end}}{{else}}{{or $d.To.Name "–"}}{{end}}{{with $d.To.Address}}<small>{{.}}</small>{{end}}</dd></div>
+{{range .Facts}}<div><dt>{{index . 0}}</dt><dd>{{index . 1}}</dd></div>{{end}}</dl>
+{{with $d.Intro}}<p class="text">{{.}}</p>{{end}}
+<table><thead><tr><th>{{$t.item}}</th><th>{{$t.qty}}</th><th>{{$t.price}}</th><th>{{$t.sum}}</th></tr></thead><tbody>
+{{range .Lines}}{{if eq .Kind "head"}}<tr class="head"><td colspan="4">{{.Name}}</td></tr>{{else}}<tr>
+<td><b>{{.Name}}</b>{{with .Text}}<p>{{.}}</p>{{end}}{{with .OffT}}<small>{{.}}</small>{{end}}</td>
+<td><span class="n">{{.QtyT}}</span>{{with .Unit}} {{.}}{{end}}</td><td><span class="n"><bdi>{{.PriceT}}</bdi></span></td><td><span class="n"><bdi>{{.SumT}}</bdi></span></td></tr>{{end}}{{end}}
+</tbody></table>
+<div class="sums">{{range .Groups}}<div>{{range .Rows}}<p><span>{{index . 0}}</span><bdi>{{index . 1}}</bdi></p>{{end}}<p class="big"><span>{{.Name}}</span><bdi>{{.Total}}</bdi></p></div>{{end}}{{if .Rows}}<div>{{range .Rows}}<p{{if index . 2}} class="big"{{end}}><span>{{index . 0}}</span><bdi>{{index . 1}}</bdi></p>{{end}}</div>{{end}}</div>
+{{with $d.Terms}}<h2 style="margin-top:34px">{{$t.terms}}</h2><p class="text" style="margin-top:0;font-size:15px;color:var(--mut)">{{.}}</p>{{end}}
+</div></article>
+<footer>{{if $b.Code}}<a href="/bill/{{$b.Code}}/file.pdf{{if .Preview}}?look={{.LookKey}}{{end}}" id="pdf">{{if .Plain}}{{$t.pdf}}{{else}}{{$t.print}}{{end}}</a><br>{{end}}{{$t.only}}</footer></main>
+{{if .Nonce}}<script nonce="{{.Nonce}}">(() => { {{if not .Preview}}let secs = 0; const i = setInterval(() => { if (document.visibilityState === 'visible' && ++secs >= 2) { clearInterval(i); fetch(location.pathname + '/seen', { method: 'POST' }).catch(() => 0); } }, 1000);{{end}}{{if not .Plain}} document.getElementById('pdf')?.addEventListener('click', (e) => { e.preventDefault(); print(); });{{end}} })();</script>{{end}}
+</body></html>

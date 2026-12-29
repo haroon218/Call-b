@@ -454,6 +454,12 @@ func (s *Server) alertRoutes() {
 				CASE WHEN $5 THEN (SELECT count(*) FROM clock_asks a WHERE a.state='asked' AND a.user_id<>$4 AND EXISTS (SELECT 1 FROM clock_setup WHERE active)) ELSE 0 END`, id.Can("floor.view"), id.Can("meta.edit"), id.Can("plan.edit"), id.User, id.Can("time.edit")).Scan(&a, &l, &m, &c)
 		})
 		out := M{"alerts": a, "leave": l, "my-plan": m, "time-fixes": c}
+		if err == nil && id.Can("bills.edit") && id.moduleOn("crm") {
+			var n int
+			if s.DB.Sys.QueryRow(r.Context(), "SELECT count(*) FROM bills b JOIN companies c ON c.id=b.company_id WHERE b.company_id=$1 AND b.kind='invoice' AND b.status='open' AND b.due<(now() AT TIME ZONE c.timezone)::date", id.Company).Scan(&n) == nil {
+				out["bills"] = n
+			}
+		}
 		if err == nil && id.Can("invoices.view") {
 			out["account"], err = s.accountNote(r.Context(), id.Company)
 		}

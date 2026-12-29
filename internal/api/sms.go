@@ -160,7 +160,7 @@ func (s *Server) sendSMS(ctx context.Context, m outSMS) (id int64, err error) {
 		return 0, err
 	}
 	if !on {
-		return 0, errors.New("SMS is not part of the plan")
+		return 0, fmt.Errorf("%w: SMS is not part of the plan", errNoSMS)
 	}
 	if off && m.User != 0 && m.Source != "inbox" { // somebody typed it: the same rule as in the Inbox
 		return 0, conflict("This person wrote STOP, so they get no more texts from you.")
