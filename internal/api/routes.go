@@ -36,7 +36,7 @@ func (s *Server) changed(resource string, company int64) {
 }
 
 // openLists are lists without a resource of their own, and who sees them.
-var openLists = map[string]string{"devices": "security.edit", "seo": blogSee, "mkt_checks": "outreach.view|meta.edit|marketing.approve", "posts": postEdit}
+var openLists = map[string]string{"bin": binSee, "devices": "security.edit", "seo": blogSee, "mkt_checks": "outreach.view|meta.edit|marketing.approve", "posts": postEdit}
 
 // noisy lists change all the time, or have an event of their own.
 var noisy = map[string]bool{"calls": true, "carts": true, "visitors": true}
@@ -106,7 +106,7 @@ func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 			own = l
 		}
 	}
-	return M{"own": own, "resources": out, "flow_nodes": nodes, "flow_fields": FlowFields, "events": events, "loud": loud, "scopes": scopes, "actions": automationActions}, nil
+	return M{"own": own, "resources": out, "flow_nodes": nodes, "flow_fields": FlowFields, "events": events, "loud": loud, "bin": binKinds, "scopes": scopes, "actions": automationActions}, nil
 }
 
 func (s *Server) routes() {
@@ -134,6 +134,9 @@ func (s *Server) routes() {
 	s.meetingRoutes()
 	s.bookingRoutes()
 	s.ticketRoutes()
+	s.ticketTimeRoutes()
+	s.startRoutes()
+	s.callLinkRoutes()
 	s.reportRoutes()
 	s.callTextRoutes()
 	s.planRoutes()
@@ -298,6 +301,7 @@ func (s *Server) routes() {
 	s.helpRoutes()
 	s.fileRoutes()
 	s.talkRoutes()
+	s.binRoutes()
 	s.voicemailRoutes()
 	s.searchRoutes()
 	s.rewardRoutes()

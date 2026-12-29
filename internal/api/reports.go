@@ -83,6 +83,14 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		list("teams", "SELECT coalesce((SELECT m.name FROM ticket_teams m WHERE m.id=t.team_id),'No team') AS name,"+sums+own+"GROUP BY 1 "+busy, sp.from, sp.to)
 		list("rows", "SELECT coalesce((SELECT u.name FROM users u WHERE u.id=t.assignee_id),'Nobody yet') AS name,"+sums+own+"GROUP BY 1 "+busy, sp.from, sp.to)
 		list("said", "SELECT t.id,"+ticketRef+" AS ref,t.subject,t.rating,t.rating_text AS text,t.rated_at AS at,(SELECT u.name FROM users u WHERE u.id=t.assignee_id) AS person"+own+"AND t.rated_at>=$1 AND t.rated_at<$2 AND t.rating_text<>'' ORDER BY t.rated_at DESC LIMIT 20", sp.from, sp.to)
+		{ // time that people wrote down
+			const spent = " FROM ticket_times x JOIN tickets t ON t.id=x.ticket_id WHERE x.seconds IS NOT NULL AND x.started_at>=$1 AND x.started_at<$2 "
+			const time = "sum(x.seconds)::bigint AS seconds,coalesce(sum(x.seconds) FILTER (WHERE x.billable),0)::bigint AS billable,coalesce(sum(x.seconds) FILTER (WHERE x.bill_id IS NOT NULL),0)::bigint AS billed,count(DISTINCT x.ticket_id) AS tickets"
+			one("time", "SELECT coalesce(sum(x.seconds),0)::bigint AS seconds,coalesce(sum(x.seconds) FILTER (WHERE x.billable),0)::bigint AS billable,coalesce(sum(x.seconds) FILTER (WHERE x.bill_id IS NOT NULL),0)::bigint AS billed,count(DISTINCT x.ticket_id) AS tickets"+spent, sp.from, sp.to)
+			list("time_people", "SELECT coalesce((SELECT u.name FROM users u WHERE u.id=x.user_id),x.who) AS name,"+time+spent+"GROUP BY 1 ORDER BY 2 DESC LIMIT 200", sp.from, sp.to)
+			list("time_kinds", "SELECT coalesce((SELECT k.name FROM ticket_kinds k WHERE k.id=t.kind_id),'No category') AS name,"+time+spent+"GROUP BY 1 ORDER BY 2 DESC LIMIT 200", sp.from, sp.to)
+			list("time_customers", "SELECT coalesce((SELECT coalesce(nullif(k.organization,''),nullif(k.name,''),k.phone) FROM contacts k WHERE k.id=t.contact_id),nullif(t.email,''),'Not known') AS name,"+time+spent+"GROUP BY 1 ORDER BY 2 DESC LIMIT 50", sp.from, sp.to)
+		}
 	case "ai":
 		const in = " at>=$1 AND at<$2 "
 		// A conversation is solved by the AI when it was not handed over and nobody of the team wrote in it.

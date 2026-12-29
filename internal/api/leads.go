@@ -462,10 +462,13 @@ func (s *Server) bulk(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	done, failed, why := 0, 0, ""
+	done, failed, why, bin := 0, 0, "", []int64{}
 	for _, n := range ids {
 		if in.Del {
-			err = s.removeRow(r, id, res, n)
+			var b int64
+			if b, err = s.removeRow(r, id, res, n); b > 0 {
+				bin = append(bin, b)
+			}
 		} else {
 			set := map[string]any{}
 			for k, v := range in.Set {
@@ -486,7 +489,7 @@ func (s *Server) bulk(r *http.Request, id *Ident) (any, error) {
 			why = explain(err).Message
 		}
 	}
-	return M{"done": done, "failed": failed, "why": why}, nil
+	return M{"done": done, "failed": failed, "why": why, "bin": bin}, nil
 }
 
 func (s *Server) bulkTags(r *http.Request, id *Ident, res *Resource, n int64, in *picked, set map[string]any) error {

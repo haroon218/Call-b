@@ -615,15 +615,25 @@ func (s *Server) remove(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.removeRow(r, id, res, n)
+	bin, err := s.removeRow(r, id, res, n)
+	if err != nil || bin == 0 {
+		return nil, err
+	}
+	return M{"bin": []int64{bin}}, nil
 }
 
-func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) error {
+// removeRow deletes one row. It gives the number under which it lies in the recycle bin, or 0.
+func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) (int64, error) {
 	if res.NoDelete {
-		return bad("This item cannot be deleted.")
+		return 0, bad("This item cannot be deleted.")
 	}
+	var bin int64
 	err := s.within(r, id, res, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true)", itoa(id.User)); err != nil {
+			return err
+		}
+		var err error
+		if bin, err = s.binTake(r.Context(), tx, id, res, n); err != nil {
 			return err
 		}
 		if res.Remove != nil {
@@ -642,14 +652,17 @@ func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) e
 		return err
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if res.Done != nil {
 		if err = res.Done(&hook{S: s, R: r, ID: id, Row: n}); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	s.audit(r, id, "deleted", res.Name, n, nil)
 	s.changed(res.Name, id.Company)
-	return nil
+	if bin > 0 {
+		s.changed("bin", id.Company)
+	}
+	return bin, nil
 }

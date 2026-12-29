@@ -477,7 +477,9 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	s.DB.Sys.QueryRow(ctx, "SELECT active FROM clock_setup WHERE company_id=$1", id.Company).Scan(&clock)
 	out["clock"] = clock
 	var talk bool
-	s.DB.Sys.QueryRow(ctx, "SELECT talk_on FROM companies WHERE id=$1", id.Company).Scan(&talk)
+	var binDays int
+	s.DB.Sys.QueryRow(ctx, "SELECT talk_on,bin_days FROM companies WHERE id=$1", id.Company).Scan(&talk, &binDays)
+	out["bin"] = binDays // how long deleted things can come back
 	talk = talk && !id.Super && id.Can("talk.use")
 	out["talk"] = talk
 	perms := []string{}
@@ -496,6 +498,9 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		hidden["talk"] = true
 	}
 	var own bool
+	if started := false; s.DB.Sys.QueryRow(ctx, "SELECT start_off IS NOT NULL FROM companies WHERE id=$1", id.Company).Scan(&started) == nil && started {
+		hidden["start"] = true
+	}
 	if s.DB.Sys.QueryRow(ctx, "SELECT ai_own FROM companies WHERE id=$1", id.Company).Scan(&own); !own {
 		hidden["ai-own"] = true // only with the permission of the platform owner
 	}

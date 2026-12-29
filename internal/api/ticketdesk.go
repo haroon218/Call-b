@@ -109,6 +109,9 @@ func (s *Server) ticketPage(r *http.Request, id *Ident) (any, error) {
 	if out["mail"] = err == nil; err != nil && !errors.Is(err, errNoMail) {
 		return nil, err
 	}
+	if err = s.tenant(r, id, func(tx pgx.Tx) (err error) { out["time"], err = s.timeOf(ctx, tx, id, t.ID, set); return }); err != nil {
+		return nil, err
+	}
 	out["after"], out["page"] = set.After, s.ticketView(t)
 	return out, nil
 }
@@ -272,6 +275,11 @@ func (s *Server) ticketAnswer(ctx context.Context, t *ticket, id *Ident, in *tic
 		if in.Status == "" || in.Status == t.Status {
 			return nil
 		}
+		if in.Status == "resolved" {
+			if err := s.needTime(ctx, tx, t.ID); err != nil {
+				return err
+			}
+		}
 		if in.Status == "resolved" && !in.Note { // the answer already says it
 			if _, err := tx.Exec(ctx, "UPDATE tickets SET told=told||jsonb_build_object('solved:'||floor(extract(epoch FROM now()))::bigint,true) WHERE id=$1", t.ID); err != nil {
 				return err
@@ -407,6 +415,7 @@ func (s *Server) ticketMerge(r *http.Request, id *Ident) (any, error) {
 		for _, q := range []string{
 			"UPDATE ticket_items SET ticket_id=$2 WHERE ticket_id=$1",
 			"UPDATE media_files SET ticket_id=$2 WHERE ticket_id=$1",
+			"UPDATE ticket_times SET ticket_id=$2 WHERE ticket_id=$1",
 			"UPDATE tickets SET merged_into=$2 WHERE merged_into=$1",
 			"SELECT set_config('app.user_id','" + itoa(id.User) + "',true),set_config('app.ticket_quiet','1',true) WHERE $1::bigint<>$2::bigint",
 			"UPDATE tickets SET merged_into=$2,status='resolved',dirty=true WHERE id=$1",

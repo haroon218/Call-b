@@ -249,7 +249,8 @@ func (s *Server) recordAPI() {
 		if err != nil {
 			return nil, err
 		}
-		return M{"ok": true}, s.removeRow(r, id, res, n)
+		_, err = s.removeRow(r, id, res, n)
+		return M{"ok": true}, err
 	})
 	s.v1("POST /v1/records/{type}/{id}/notes", "records", func(r *http.Request, k *apiKey) (any, error) {
 		id, res, _, err := find(r, k)

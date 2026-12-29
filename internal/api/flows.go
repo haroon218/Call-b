@@ -178,7 +178,7 @@ func (s *Server) settingsSave(r *http.Request, id *Ident) (any, error) {
 	if len(st) > 20000 {
 		return nil, bad("The settings are too large.")
 	}
-	_, err := s.DB.Sys.Exec(r.Context(), "UPDATE companies SET name=$2,timezone=$3,country_code=$4,settings=settings||$5 WHERE id=$1", id.Company, in.Name, in.Timezone, digitsOnly.ReplaceAllString(in.CountryCode, ""), st)
+	_, err := s.DB.Sys.Exec(r.Context(), "UPDATE companies SET name=$2,timezone=$3,country_code=$4,settings=settings||$5,start_done=array_append(array_remove(start_done,'company'),'company') WHERE id=$1", id.Company, in.Name, in.Timezone, digitsOnly.ReplaceAllString(in.CountryCode, ""), st)
 	if err == nil {
 		s.audit(r, id, "changed", "settings", id.Company, nil)
 		s.changed("companies", id.Company)

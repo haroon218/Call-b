@@ -136,6 +136,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 3*time.Second, nil, s.voicemailTick)
 	go s.loop(ctx, time.Hour, nil, s.fileTick)
 	go s.loop(ctx, time.Minute, nil, s.talkTick)
+	go s.loop(ctx, 20*time.Minute, nil, s.binTick)
+	go s.loop(ctx, time.Minute, nil, s.ticketTimeTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
 	go s.loop(ctx, 30*time.Second, nil, s.remindTick)

@@ -171,15 +171,23 @@ func (s *Server) fileRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		if err = s.tenant(r, id, func(tx pgx.Tx) error {
-			_, err := tx.Exec(r.Context(), "DELETE FROM record_files WHERE id=$1", f.ID)
-			return err
+		var bin int64
+		if err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
+			if bin, err = s.binPut(r.Context(), tx, id, "record_files", "record_files", f.ID); err == nil {
+				_, err = tx.Exec(r.Context(), "DELETE FROM record_files WHERE id=$1", f.ID)
+			}
+			return
 		}); err != nil {
 			return nil, err
 		}
-		os.Remove(s.mediaPath(f.Token))
+		if bin == 0 {
+			os.Remove(s.mediaPath(f.Token))
+		}
 		s.audit(r, id, "deleted", "record_files", f.ID, M{"name": f.Name})
 		s.changed("record_files", id.Company)
+		if bin > 0 {
+			return M{"bin": []int64{bin}}, nil
+		}
 		return nil, nil
 	})
 	h("GET /api/files", "contacts.view|deals.view", s.fileList)

@@ -33,9 +33,15 @@ func init() {
 		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone,t.unread,t.late,t.asked_at,t.conversation_id", Fields: []Field{f("ref", "Number", "text").X(ticketRef).RO().L(), f("subject", "Subject", "text").R().L(), f("contact_id", "Contact", "ref").To("contacts").L(),
 			f("status", "Status", "enum").E("open", "waiting", "hold", "resolved").D("open").L().H("Waiting: the customer must answer. On hold: something else must happen first."), f("due_at", "Due", "ts").X(ticketDue).RO().L(), f("priority", "Priority", "enum").E(priorities...).D("normal").L(), f("kind_id", "Category", "ref").To("ticket_kinds").L(), f("team_id", "Team", "ref").To("ticket_teams"), f("assignee_id", "Assigned to", "ref").To("users").L(),
 			f("last_at", "Last activity", "ts").RO().L(), f("email", "Email of the customer", "email").H("Answers go to this address. Without it, the address of the contact is used."), f("tags", "Tags", "tags").D([]string{}), f("body", "Details", "long"),
-			f("source", "Came by", "enum").E(ticketSources...).RO(), f("created_at", "Opened", "ts").RO(), f("resolved_at", "Solved", "ts").RO(), f("rating", "Rating", "int").RO(),
+			f("source", "Came by", "enum").E(ticketSources...).RO(), f("created_at", "Opened", "ts").RO(), f("resolved_at", "Solved", "ts").RO(), f("rating", "Rating", "int").RO(), f("spent", "Minutes spent", "int").X("(SELECT round(sum(x.seconds)/60.0)::int FROM ticket_times x WHERE x.ticket_id=t.id)").RO(),
 			f("contact_tags", "Tags of the contact", "tags").X("coalesce((SELECT k.tags FROM contacts k WHERE k.id=t.contact_id),'{}')").RO(), f("organization", "Company of the contact", "text").X("(SELECT k.organization FROM contacts k WHERE k.id=t.contact_id)").RO(), f("custom", "Extra fields", "json")},
 		Marks: map[string]string{"late": ticketDue + "<now()", "soon": ticketDue + " BETWEEN now() AND now()+interval '1 hour'", "asked": "t.status<>'resolved' AND (t.first_need AND t.first_at IS NULL OR t.asked_at IS NOT NULL)", "unread": "t.unread"}, Flags: [][2]string{{"late", "Late"}, {"soon", "Due within an hour"}, {"asked", "The customer waits for an answer"}, {"unread", "Not read yet"}},
+		Before: func(h *hook) error {
+			if !h.New && h.str("status") == "resolved" {
+				return h.S.needTime(h.R.Context(), h.Tx, h.Row)
+			}
+			return nil
+		},
 		After: func(h *hook) error {
 			_, err := h.Tx.Exec(h.R.Context(), "UPDATE tickets SET updated_at=now() WHERE id=$1", h.Row)
 			return err
@@ -187,29 +193,33 @@ func targetBefore(h *hook) error {
 // ── settings ──
 
 type ticketSetup struct {
-	Prefix     string `json:"prefix"`
-	Sender     string `json:"sender"`
-	Box        *int64 `json:"box_id"`
-	Above      bool   `json:"above"`
-	Confirm    bool   `json:"confirm"`
-	ConfirmTxt string `json:"confirm_text"`
-	Solved     bool   `json:"solved"`
-	SolvedTxt  string `json:"solved_text"`
-	Rate       bool   `json:"rate"`
-	RateTxt    string `json:"rate_text"`
-	After      string `json:"after_answer"`
-	Reopen     int    `json:"reopen_days"`
-	Remind     int    `json:"remind_days"`
-	RemindTxt  string `json:"remind_text"`
-	Close      int    `json:"close_days"`
-	Page       bool   `json:"page"`
-	Code       string `json:"page_code"`
-	Title      string `json:"page_title"`
-	Intro      string `json:"page_intro"`
-	Thanks     string `json:"page_thanks"`
-	Phone      bool   `json:"page_phone"`
-	Files      bool   `json:"page_files"`
-	URL        string `json:"page_url" db:"-"`
+	Prefix     string  `json:"prefix"`
+	Sender     string  `json:"sender"`
+	Box        *int64  `json:"box_id"`
+	Above      bool    `json:"above"`
+	Confirm    bool    `json:"confirm"`
+	ConfirmTxt string  `json:"confirm_text"`
+	Solved     bool    `json:"solved"`
+	SolvedTxt  string  `json:"solved_text"`
+	Rate       bool    `json:"rate"`
+	RateTxt    string  `json:"rate_text"`
+	After      string  `json:"after_answer"`
+	Reopen     int     `json:"reopen_days"`
+	Remind     int     `json:"remind_days"`
+	RemindTxt  string  `json:"remind_text"`
+	Close      int     `json:"close_days"`
+	Page       bool    `json:"page"`
+	Code       string  `json:"page_code"`
+	Title      string  `json:"page_title"`
+	Intro      string  `json:"page_intro"`
+	Thanks     string  `json:"page_thanks"`
+	Phone      bool    `json:"page_phone"`
+	Files      bool    `json:"page_files"`
+	TimeOn     bool    `json:"time_on"`
+	TimeBill   bool    `json:"time_bill"`
+	TimeNeed   bool    `json:"time_need"`
+	HourPrice  float64 `json:"hour_price"`
+	URL        string  `json:"page_url" db:"-"`
 }
 
 const (
@@ -221,7 +231,7 @@ const (
 
 func (s *Server) ticketSetup(ctx context.Context, q db.Querier, company int64) (t *ticketSetup, err error) {
 	rows, err := q.Query(ctx, `INSERT INTO ticket_setup AS s(company_id) VALUES($1) ON CONFLICT(company_id) DO UPDATE SET prefix=s.prefix
-		RETURNING prefix,sender,box_id,above,confirm,confirm_text,solved,solved_text,rate,rate_text,after_answer,reopen_days,remind_days,remind_text,close_days,page,page_code,page_title,page_intro,page_thanks,page_phone,page_files`, company)
+		RETURNING prefix,sender,box_id,above,confirm,confirm_text,solved,solved_text,rate,rate_text,after_answer,reopen_days,remind_days,remind_text,close_days,page,page_code,page_title,page_intro,page_thanks,page_phone,page_files,time_on,time_bill,time_need,hour_price::float8`, company)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +278,9 @@ func (s *Server) ticketSetupSet(r *http.Request, id *Ident) (any, error) {
 	if len(t.Title) > 200 || len(t.RateTxt) > 300 {
 		return nil, badField("page_title", "This text is too long.")
 	}
+	if t.HourPrice < 0 || t.HourPrice > 1e9 {
+		return nil, badField("hour_price", "Enter a price from 0.")
+	}
 	if t.Box != nil && *t.Box == 0 {
 		t.Box = nil
 	}
@@ -278,8 +291,8 @@ func (s *Server) ticketSetupSet(r *http.Request, id *Ident) (any, error) {
 				return badField("box_id", "This mailbox does not exist anymore.")
 			}
 		}
-		_, err := tx.Exec(ctx, `UPDATE ticket_setup SET prefix=$2,sender=$3,box_id=$4,above=$5,confirm=$6,confirm_text=$7,solved=$8,solved_text=$9,rate=$10,rate_text=$11,after_answer=$12,reopen_days=$13,remind_days=$14,remind_text=$15,close_days=$16,page=$17,page_title=$18,page_intro=$19,page_thanks=$20,page_phone=$21,page_files=$22 WHERE company_id=$1`,
-			id.Company, t.Prefix, t.Sender, t.Box, t.Above, t.Confirm, strings.TrimSpace(t.ConfirmTxt), t.Solved, strings.TrimSpace(t.SolvedTxt), t.Rate, strings.TrimSpace(t.RateTxt), t.After, t.Reopen, t.Remind, strings.TrimSpace(t.RemindTxt), t.Close, t.Page, strings.TrimSpace(t.Title), strings.TrimSpace(t.Intro), strings.TrimSpace(t.Thanks), t.Phone, t.Files)
+		_, err := tx.Exec(ctx, `UPDATE ticket_setup SET prefix=$2,sender=$3,box_id=$4,above=$5,confirm=$6,confirm_text=$7,solved=$8,solved_text=$9,rate=$10,rate_text=$11,after_answer=$12,reopen_days=$13,remind_days=$14,remind_text=$15,close_days=$16,page=$17,page_title=$18,page_intro=$19,page_thanks=$20,page_phone=$21,page_files=$22,time_on=$23,time_bill=$24,time_need=$25,hour_price=$26 WHERE company_id=$1`,
+			id.Company, t.Prefix, t.Sender, t.Box, t.Above, t.Confirm, strings.TrimSpace(t.ConfirmTxt), t.Solved, strings.TrimSpace(t.SolvedTxt), t.Rate, strings.TrimSpace(t.RateTxt), t.After, t.Reopen, t.Remind, strings.TrimSpace(t.RemindTxt), t.Close, t.Page, strings.TrimSpace(t.Title), strings.TrimSpace(t.Intro), strings.TrimSpace(t.Thanks), t.Phone, t.Files, t.TimeOn, t.TimeBill, t.TimeNeed, t.HourPrice)
 		if err == nil { // reminders may be due earlier now
 			_, err = tx.Exec(ctx, "UPDATE tickets SET dirty=true WHERE status='waiting'")
 		}
