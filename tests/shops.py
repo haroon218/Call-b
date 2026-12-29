@@ -108,6 +108,7 @@ def t_once():
         shop("/_next", {"status": 502, "after": True}); press(p, c); t = said(c, "Thank you! Your order C"); o = order(c); assert o["push"] == "waiting" and o["push_tries"] == 1 and "502" in o["push_error"], o
         sql(f"UPDATE chat_orders SET push_at=now() WHERE id={o['id']}"); o = wait("the order in " + k, lambda: (x := order(c))["push"] == "done" and x, 20)
         assert len(shop("/_state")[sh]["orders"]) == n + 1 and o["external_id"], (k, "the answer was lost, but the order is there only once")
+    only(agent("Seller plain", service_ids=[svc["api"]]))
     # the shop refuses for good: people hear of it, and can send it again
     p, c = sell("api", "I want 1 x leather belt"); write(p, DETAILS); said(c, "Total:"); shop("/_next", {"status": 422}); press(p, c); said(c, "Thank you!"); o = wait("failed", lambda: (x := order(c))["push"] == "failed" and x); 
     api("ayesha", "POST", f"/chat-orders/{o['id']}/retry", {}); assert order(c)["push"] == "done"
@@ -115,7 +116,7 @@ def t_once():
     from concurrent.futures import ThreadPoolExecutor
     p, c = sell("api", "I want 1 x leather belt"); write(p, DETAILS); said(c, "Total:"); pay = seal(c); n = len(shop("/_state")["plain"]["orders"])
     with ThreadPoolExecutor(10) as x: list(x.map(lambda _: press(p, c, pay=pay), range(10)))
-    said(c, "Thank you!"); time.sleep(1); assert len(shop("/_state")["plain"]["orders"]) == n + 1 and sql(f"SELECT count(*) FROM chat_orders WHERE conversation_id={c}") == "1"
+    said(c, "Thank you!"); time.sleep(1); l = list(shop("/_state")["plain"]["orders"].values()); k = sql(f"SELECT count(*) FROM chat_orders WHERE conversation_id={c}"); assert len(l) == n + 1 and k == "1", (n, len(l), k, [o.get("ref") for o in l], order(c), outs(c))
 
 def t_own_list():
     L = api("admin", "POST", "/r/chat_shops", {"name": "Menu " + U, "platform": "list", "currency": "PKR", "delivery": {"price": 0, "elsewhere": True, "areas": []}})["id"]; shops["list"] = L

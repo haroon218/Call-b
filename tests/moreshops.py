@@ -5,6 +5,7 @@ import json, sys, time, urllib.parse
 from live import api, http_, sql, wait, tokens
 from shops import shop
 from points import Own
+import mail
 B = "http://127.0.0.1:9300/"; X = int(time.time()) % 1000000; n = [0]; MAGE = "ckey:csecret:mtoken:msecret"
 def one(q): return json.loads(sql(q) or "null")
 def oid(): n[0] += 1; return str(X * 100 + n[0])
@@ -57,12 +58,13 @@ def t_magento_special():
     shop("/_set", {"goods": {"102": {"special": None}}}); api("admin", "DELETE", f"/r/coupons/{c}"); api("admin", "DELETE", f"/r/chat_shops/{s}")
 
 def t_daraz_orders():
+    mail.clean(); mail.platform()
     d = api("admin", "GET", "/daraz"); assert {"Pakistan", "Bangladesh"} <= {p["name"] for p in d["places"]} and d["back"].endswith("/hooks/daraz"), d
     s = store("daraz", "daraz", "dapp:wrong"); i = oid(); made("daraz", i, phone="03005557777", name="Sana Mir")
     c, e = api("admin", "POST", f"/stores/{s}/read", {}, ok=False); assert c == 502 and "signed in" in e["error"]["message"], e
     (c, e), _ = sign("stores", s); assert c == 502 and "app secret" in e["error"]["message"], e
     api("admin", "PATCH", f"/r/stores/{s}", {"credentials": "dapp:dsecret"}); (c, e), _ = sign("stores", s, "bad"); assert c == 502, e
-    (c, r), st = sign("stores", s); assert c == 200 and r["to"] == "/stores" and r["account"] == "seller@shop.test", r
+    (c, r), st = sign("stores", s); assert c == 200 and r["to"] == "/shops" and r["account"] == "seller@shop.test", r
     c, e = api("admin", "POST", "/shop-sign/finish", {"state": st, "code": "good-code"}, ok=False); assert c == 400 and "too old" in e["error"]["message"], "a sign-in works once"
     row = api("admin", "GET", f"/r/stores/{s}"); assert row["account"] == "seller@shop.test" and "dat-" not in json.dumps(row) and "dat-" not in sql(f"SELECT tokens_enc FROM stores WHERE id={s}"), row
     r = api("admin", "POST", f"/stores/{s}/read", {}); assert "Daraz Dev Shop" in r["text"], r; wait("order", lambda: order(s, i), 20)
@@ -74,8 +76,10 @@ def t_daraz_orders():
     was = sql(f"SELECT tokens_enc FROM stores WHERE id={s}"); sql(f"UPDATE stores SET tokens_until=now()+interval '3 hours' WHERE id={s}"); assert "Connected" in api("admin", "POST", f"/stores/{s}/read", {})["text"]; assert sql(f"SELECT tokens_enc FROM stores WHERE id={s}") != was and sql(f"SELECT tokens_until>now()+interval '6 days' FROM stores WHERE id={s}") == "t"
     shop("/_state"); sign("stores", s); sql(f"UPDATE stores SET tokens_until=now()-interval '1 hour' WHERE id={s}")
     s2 = store("daraz", "daraz", "dapp:dsecret"); sign("stores", s2)  # the shop knows only the newest sign-in
-    c, e = api("admin", "POST", f"/stores/{s}/read", {}, ok=False); assert c == 502 and "Sign in again" in e["error"]["message"], e; assert "Sign in again" in sql(f"SELECT read_error FROM stores WHERE id={s}") or True
-    for x in (s, s2): api("admin", "DELETE", f"/r/stores/{x}")
+    c, e = api("admin", "POST", f"/stores/{s}/read", {}, ok=False); assert c == 502 and "Sign in again" in e["error"]["message"], e; assert "Sign in again" in sql(f"SELECT read_error FROM stores WHERE id={s}")
+    told = lambda: sum("No new orders come from T daraz" in m["head"]["Subject"] and str(X) in m["head"]["Subject"] for m in mail.box())
+    wait("somebody hears about it", lambda: told() > 0, 15); n1 = told(); api("admin", "POST", f"/stores/{s}/read", {}, ok=False); time.sleep(1.5); assert told() == n1, "only once"
+    for x in (s, s2): api("admin", "DELETE", f"/r/stores/{x}"); mail.clean()
 
 def t_daraz_shop():
     s = api("admin", "POST", "/r/chat_shops", {"name": f"Daraz {X}", "platform": "daraz", "base_url": B + "daraz", "credentials": "dapp:dsecret", "send_orders": True})["id"]; assert one(f"SELECT to_json(send_orders) FROM chat_shops WHERE id={s}") is False
@@ -83,7 +87,7 @@ def t_daraz_shop():
     r = {x["name"]: x for x in one(f"SELECT json_agg(i) FROM shop_items i WHERE shop_id={s}")}; assert r["Leather Belt"]["price"] == 1200 and r["Leather Belt"]["stock"] == 10 and r["Leather Belt"]["variants"] == [] and r["Leather Belt"]["url"].startswith("https://www.daraz.pk/"), r["Leather Belt"]
     assert [(v["name"], v["stock"]) for v in r["Cotton Shirt"]["variants"]] == [("Blue / M", 4), ("Blue / L", 0), ("White / L", 9)] and r["Cotton Shirt"]["description"] == "Soft summer shirt, 100% cotton.", r["Cotton Shirt"]
     assert "Connected to Daraz Dev Shop" in api("admin", "POST", f"/chat-shops/{s}/check", {})["text"]
-    api("admin", "PATCH", f"/r/chat_shops/{s}", {"credentials": "dapp:dsecret"}); assert one(f"SELECT tokens_enc='' FROM chat_shops WHERE id={s}") is True, "another key needs its own sign-in"; api("admin", "DELETE", f"/r/chat_shops/{s}")
+    api("admin", "PATCH", f"/r/chat_shops/{s}", {"credentials": "dapp:dsecret"}); assert sql(f"SELECT tokens_enc='' FROM chat_shops WHERE id={s}") == "t", "another key needs its own sign-in"; api("admin", "DELETE", f"/r/chat_shops/{s}")
 
 def t_rights():
     s = store("daraz", "daraz", "dapp:dsecret"); assert api("ayesha", "POST", f"/shop-sign/stores/{s}/sign-in", {}, ok=False)[0] == 403 and api("ayesha", "POST", f"/stores/{s}/read", {}, ok=False)[0] == 403

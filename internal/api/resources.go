@@ -33,6 +33,9 @@ func (x Field) O() Field               { x.Once = true; return x }
 func (x Field) N() Field               { x.Null = true; return x }
 func (x Field) When(c string) Field    { x.If = c; return x }
 
+// HelpBy is a help text for each value of another field.
+func (x Field) HelpBy(by string, l map[string]string) Field { x.By, x.Helps = by, l; return x }
+
 var digitsOnly = regexp.MustCompile(`[^0-9]`)
 
 // NormPhone turns "0300-1234567" or "+92 300 1234567" into digits with country code, so that they match.
@@ -604,14 +607,17 @@ func init() {
 			}
 			return nil
 		}})
-	define(&Resource{Name: "stores", Label: "Stores", One: "store", Table: "stores", View: "orders.view", Edit: "orders.edit", Order: "t.name", Empty: "Connect a shop so that new orders are confirmed by phone.",
+	define(&Resource{Name: "stores", Label: "Online shops", One: "shop", Table: "stores", View: "orders.view", Edit: "orders.edit", Order: "t.name", Empty: "Connect a shop so that new orders are confirmed by phone.",
 		Extra: "t.public_id, t.last_event_at, t.account, t.tokens_until, t.read_at, t.read_error, t.no_phone",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Platform", "enum").E("shopify", "woocommerce", "magento", "daraz", "custom").R().O().L(), f("base_url", "Shop address", "text").L().H("For example https://my-shop.myshopify.com. Daraz: https://api.daraz.pk, or the same with .com.bd, .lk or .com.np"), f("webhook_secret", "Webhook secret", "secret").H("Shopify: the signing secret. WooCommerce: the secret you typed there. Empty: we create one."),
-			f("credentials", "API access", "secret").H("Used to write the result back. Shopify: Admin API access token, or client ID:client secret. WooCommerce: consumer_key:consumer_secret. Magento: the access token of an integration, or all four values with colons between them. Daraz: app key:app secret."), f("read_minutes", "Look for new orders every (minutes)", "int").D(3).B(1, 1440).H("Only for Magento and Daraz. The other shops send new orders at once."), f("template_id", "Call script", "ref").To("robocall_templates").L(), f("only_cod", "Only cash on delivery", "bool").D(true).L(), f("write_back", "Update the order in the shop", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
+		Fields: []Field{f("name", "Name", "text").R().L(), f("platform", "Platform", "enum").E("shopify", "woocommerce", "magento", "daraz", "custom").R().O().L(), f("base_url", "Shop address", "text").L().HelpBy("platform", map[string]string{"shopify": "For example https://my-shop.myshopify.com", "woocommerce": "For example https://shop.example.com", "magento": "For example https://shop.example.com", "daraz": "Pakistan: https://api.daraz.pk. Bangladesh: https://api.daraz.com.bd. Sri Lanka: https://api.daraz.lk. Nepal: https://api.daraz.com.np"}),
+			f("webhook_secret", "Webhook secret", "secret").When("platform=shopify|woocommerce|custom").HelpBy("platform", map[string]string{"shopify": "The signing secret that Shopify shows under Notifications, Webhooks.", "woocommerce": "The secret that you typed in the webhook. Leave it empty and we create one.", "custom": "Your shop signs its requests with it. Leave it empty and we create one."}),
+			f("credentials", "API access", "secret").When("platform=shopify|woocommerce|magento|daraz").HelpBy("platform", map[string]string{"shopify": "To write the result back: the Admin API access token, or client ID:client secret.", "woocommerce": "To write the result back: consumer_key:consumer_secret.", "magento": "The four values of an integration, with colons between them: consumer key, consumer secret, access token, token secret. Or only the access token.", "daraz": "The key and the secret of your app at open.daraz.com, with a colon between them."}), f("read_minutes", "Look for new orders every (minutes)", "int").D(3).B(1, 1440).When("platform=magento|daraz"), f("template_id", "Call script", "ref").To("robocall_templates").L(), f("only_cod", "Only cash on delivery", "bool").D(true).L(), f("write_back", "Update the order in the shop", "bool").D(true), f("enabled", "Enabled", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if h.New && h.str("webhook_secret") == "" {
 				h.Vals["webhook_secret"] = secure.Token(24)
-				h.Out["webhook_secret"] = h.Vals["webhook_secret"]
+				if p := h.str("platform"); p != "magento" && p != "daraz" { // we ask these two for orders
+					h.Out["webhook_secret"] = h.Vals["webhook_secret"]
+				}
 			}
 			if u := h.str("base_url"); h.New && u == "" && (h.str("platform") == "magento" || h.str("platform") == "daraz") {
 				return badField("base_url", "Enter the address of the shop. We ask it for new orders.")

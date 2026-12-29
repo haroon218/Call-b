@@ -154,7 +154,10 @@ func (c magento) stock(ctx context.Context, sku string) (bool, *int, error) {
 	if code == 404 {
 		return false, nil, nil
 	}
-	if err != nil || !x.In || !x.Manage && !x.UseConfig || x.Back > 0 || x.Qty == nil {
+	if err == nil && !x.In && (x.Manage || x.UseConfig) {
+		return false, new(int), nil
+	}
+	if err != nil || !x.Manage && !x.UseConfig || x.Back > 0 || x.Qty == nil {
 		return x.In, nil, err
 	}
 	n := *x.Qty

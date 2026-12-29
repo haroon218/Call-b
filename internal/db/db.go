@@ -11,8 +11,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -87,11 +89,23 @@ func Migrate(ctx context.Context, ownerURL string, roleURLs ...string) error {
 	const grants = "003_grants.sql"
 	run := func(name string) error {
 		b, _ := migrations.ReadFile("migrations/" + name)
-		if _, err := c.Exec(ctx, "BEGIN;"+string(b)+";COMMIT"); err != nil {
+		for try := 1; ; try++ {
+			_, err := c.Exec(ctx, "BEGIN;"+string(b)+";COMMIT")
+			if err == nil {
+				return nil
+			}
 			c.Exec(ctx, "ROLLBACK")
-			return fmt.Errorf("%s: %w", name, err)
+			// The version before this one may still be at work on the same tables. Nothing was changed yet, so try again.
+			var pe *pgconn.PgError
+			if try == 10 || !errors.As(err, &pe) || pe.Code != "40P01" {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(try) * 200 * time.Millisecond):
+			}
 		}
-		return nil
 	}
 	for _, n := range names {
 		var done bool

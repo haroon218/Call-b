@@ -23,7 +23,7 @@ def one(k, code): return next(x for x in things(k).values() if x["code"].lower()
 def home(): return site(cart_minutes=10, domains=[f"https://shop{U}.test/", f"*.my{U}.test", "shopify.shop.test"])
 def shops():
     if SH: return SH
-    shop("/_reset", {})
+    shop("/_reset", {}); sql("DELETE FROM chat_shops WHERE company_id=1 AND base_url LIKE 'http://127.0.0.1:9300/%'")  # other suites connect the same shops
     for k, cred in (("shopify", "cid:csecret"), ("woocommerce", "ck_dev:cs_dev"), ("api", "plain-key")):
         SH[k] = api("admin", "POST", "/r/chat_shops", {"name": f"{U} {k}", "platform": k, "base_url": "http://127.0.0.1:9300/" + {"woocommerce": "woo", "api": "plain"}.get(k, k), "credentials": cred})["id"]; api("admin", "POST", f"/chat-shops/{SH[k]}/check", {}); api("admin", "POST", f"/chat-shops/{SH[k]}/sync", {})
     for k, i in SH.items(): wait(k + " products", lambda: sql(f"SELECT count(*) FROM shop_items WHERE shop_id={i}") == "3" and sql(f"SELECT sync_state FROM chat_shops WHERE id={i}") == "ready", 40)

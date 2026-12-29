@@ -500,7 +500,7 @@ func (w *agentWork) serve(svcs []service) []ai.Tool {
 			if err != nil {
 				return nil, errors.New("this cannot be read at the moment")
 			}
-			n := slices.IndexFunc(o, func(x madeOrder) bool { return strings.EqualFold(x.Number(), strings.TrimPrefix(q.Number, "#")) })
+			n := slices.IndexFunc(o, func(x madeOrder) bool { return sameNumber(x.Number(), q.Number) })
 			if n < 0 {
 				return text("There is no such number in this chat. Use my_requests."), nil
 			}
@@ -655,7 +655,7 @@ func (w *agentWork) payTool(svcs []service) ai.Tool {
 			return nil, errors.New("this cannot be read at the moment")
 		}
 		n := slices.IndexFunc(l, func(x madeOrder) bool {
-			return x.Status != "cancelled" && (q.Number == "" && x.Amount-x.Paid > 0.005 || strings.EqualFold(x.Number(), strings.TrimPrefix(q.Number, "#")))
+			return x.Status != "cancelled" && (q.Number == "" && x.Amount-x.Paid > 0.005 || sameNumber(x.Number(), q.Number))
 		})
 		if n < 0 {
 			return text("There is no open order with that number in this chat. Use my_requests."), nil
@@ -688,4 +688,10 @@ func (w *agentWork) payTool(svcs []service) ai.Tool {
 		w.spoke = true
 		return text("The customer now has the link to pay " + p.sum() + ". Do not write a link or an account number yourself."), nil
 	}}
+}
+
+// sameNumber compares numbers of orders the way people say them: without a #, and without the zeros some shops put in front.
+func sameNumber(a, b string) bool {
+	cut := func(v string) string { return strings.TrimLeft(strings.TrimSpace(v), "#0") }
+	return cut(a) != "" && strings.EqualFold(cut(a), cut(b))
 }

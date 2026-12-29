@@ -96,7 +96,7 @@ func (c daraz) send(ctx context.Context, method, path, token string, p map[strin
 	if r.Code != "0" && r.Code != "" || code/100 != 2 {
 		switch r.Code {
 		case "IllegalAccessToken", "MissingParameter_access_token":
-			return &shopErr{"the sign-in at Daraz has ended. Sign in again", false}
+			return keyErr{&shopErr{"the sign-in at Daraz has ended. Sign in again", false}}
 		case "InvalidAppKey", "MissingAppKey", "InvalidParameter_app_key":
 			return &shopErr{"Daraz does not know this app key", false}
 		case "IncompleteSignature", "InvalidSignature":
@@ -166,7 +166,7 @@ func (c daraz) token(ctx context.Context) (string, error) {
 		if c.x.Until != nil && time.Now().Before(*c.x.Until) {
 			return k.Token, nil // it still works for a while
 		}
-		return "", &shopErr{"the sign-in at Daraz has ended. Sign in again", false}
+		return "", keyErr{&shopErr{"the sign-in at Daraz has ended. Sign in again", false}}
 	}
 	if t.Refresh == "" {
 		t.Refresh, t.RefIn = k.Refresh, int64(time.Until(k.Last).Seconds())
@@ -502,6 +502,22 @@ func (s *Server) storeOf(ctx context.Context, id int64) (*shop, error) {
 	return x, err
 }
 
+// storeWhy keeps why no orders come, and tells the people who look after orders once, when it does not pass by itself.
+func (s *Server) storeWhy(ctx context.Context, x *shop, err error) {
+	why := cutRunes(upper(err.Error())+".", 400)
+	t, e := s.DB.Sys.Exec(ctx, "UPDATE stores SET read_error=$2 WHERE id=$1 AND read_error<>$2", x.ID, why)
+	if e != nil || t.RowsAffected() == 0 {
+		return
+	}
+	s.changed("stores", x.Company)
+	var ke keyErr
+	if errors.As(err, &ke) {
+		s.later(func(ctx context.Context) {
+			s.tellPeople(ctx, x.Company, s.whoCan(ctx, x.Company, "orders.edit", 0), "orders", "No new orders come from "+x.Name+". "+strings.TrimSuffix(why, "."), "Open the shops", "/shops")
+		})
+	}
+}
+
 // storeTick reads new orders of Magento and Daraz.
 func (s *Server) storeTick(ctx context.Context) {
 	for range 20 {
@@ -547,7 +563,7 @@ func (s *Server) storeRead(ctx context.Context, id int64) (fresh int, err error)
 			_, err := s.stopOrder(ctx, x.Company, x.ID, 0, o.id)
 			return err
 		}
-		if o.state != "new" || o.made.Before(begin) { // made before the shop was connected
+		if o.state != "new" || o.made.Before(begin.Truncate(time.Second)) { // made before the shop was connected; shops say whole seconds
 			return nil
 		}
 		var known bool
@@ -587,6 +603,9 @@ func (s *Server) storeRead(ctx context.Context, id int64) (fresh int, err error)
 	})
 	if err != nil {
 		why = cutRunes(upper(err.Error())+".", 400)
+	}
+	if err != nil {
+		s.storeWhy(ctx, x, err)
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE stores SET read_from=greatest(read_from,$2),read_at=now(),read_error=$3,no_phone=no_phone+$4,last_event_at=CASE WHEN $5>0 THEN now() ELSE last_event_at END WHERE id=$1", id, last, why, hidden, fresh)
 	if fresh > 0 || why != "" || hidden > 0 {
@@ -770,7 +789,7 @@ func (s *Server) moreShopRoutes() {
 		}
 		s.audit(r, id, "signed in", kind, ref, M{"at": "Daraz", "account": t.Account})
 		s.changed(kind, id.Company)
-		return M{"to": map[string]string{"stores": "/stores", "chat_shops": "/chat-shops"}[kind], "account": t.Account}, nil
+		return M{"to": map[string]string{"stores": "/shops", "chat_shops": "/chat-shops"}[kind], "account": t.Account}, nil
 	})
 	// Asks the shop now, and says in words what came.
 	s.handle("POST /api/stores/{id}/read", "orders.edit", func(r *http.Request, id *Ident) (any, error) {
@@ -795,6 +814,8 @@ func (s *Server) moreShopRoutes() {
 		fresh := 0
 		if err == nil {
 			fresh, err = s.storeRead(r.Context(), n)
+		} else {
+			s.storeWhy(r.Context(), x, err)
 		}
 		if err != nil {
 			return nil, &Err{502, "shop", upper(err.Error()) + ".", ""}

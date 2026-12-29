@@ -446,13 +446,14 @@ func (s *Server) alertRoutes() {
 	h := s.handle
 	// The small numbers in the menu: what waits for this person.
 	h("GET /api/badges", "", func(r *http.Request, id *Ident) (any, error) {
-		a, l, m := 0, 0, 0
+		a, l, m, c := 0, 0, 0, 0
 		err := s.tenant(r, id, func(tx pgx.Tx) error {
 			return tx.QueryRow(r.Context(), `SELECT (SELECT count(*) FROM alerts a WHERE ended_at IS NULL AND seen_at IS NULL AND ($1 AND a.what<>'chats' OR $2 AND a.what='chats')),
 				CASE WHEN $3 THEN (SELECT count(*) FROM leaves WHERE state='asked')+(SELECT count(*) FROM shift_swaps x JOIN shifts t ON t.id=x.shift_id WHERE x.state='taken' AND t.starts_at>now()) ELSE 0 END,
-				(SELECT count(*) FROM shift_swaps x JOIN shifts t ON t.id=x.shift_id WHERE x.state='open' AND x.to_user=$4 AND t.starts_at>now())`, id.Can("floor.view"), id.Can("meta.edit"), id.Can("plan.edit"), id.User).Scan(&a, &l, &m)
+				(SELECT count(*) FROM shift_swaps x JOIN shifts t ON t.id=x.shift_id WHERE x.state='open' AND x.to_user=$4 AND t.starts_at>now()),
+				CASE WHEN $5 THEN (SELECT count(*) FROM clock_asks a WHERE a.state='asked' AND a.user_id<>$4 AND EXISTS (SELECT 1 FROM clock_setup WHERE active)) ELSE 0 END`, id.Can("floor.view"), id.Can("meta.edit"), id.Can("plan.edit"), id.User, id.Can("time.edit")).Scan(&a, &l, &m, &c)
 		})
-		out := M{"alerts": a, "leave": l, "my-plan": m}
+		out := M{"alerts": a, "leave": l, "my-plan": m, "time-fixes": c}
 		if err == nil && id.Can("invoices.view") {
 			out["account"], err = s.accountNote(r.Context(), id.Company)
 		}

@@ -1,6 +1,9 @@
 package api
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -75,5 +78,28 @@ func TestFieldKinds(t *testing.T) {
 				t.Errorf("%s.%s has the unknown kind %q", k, f.Name, f.Kind)
 			}
 		}
+	}
+}
+
+// A notice that we send leads to a page that exists.
+func TestNoticePages(t *testing.T) {
+	pages := map[string]bool{}
+	for _, m := range Menu {
+		pages[m.Path] = true
+	}
+	files, _ := filepath.Glob("*.go")
+	link, n := regexp.MustCompile(`tellPeople\(.*"(/[a-z][a-z0-9-]*)`), 0
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		for _, l := range strings.Split(string(b), "\n") {
+			if m := link.FindStringSubmatch(l); m != nil {
+				if n++; !pages[m[1]] {
+					t.Errorf("%s: there is no page %s", f, m[1])
+				}
+			}
+		}
+	}
+	if n < 15 {
+		t.Errorf("only %d notices found", n)
 	}
 }

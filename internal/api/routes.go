@@ -21,7 +21,7 @@ func (s *Server) changed(resource string, company int64) {
 		s.Hub.ToPerm(company, "outreach.view", "outreach", M{})
 		return
 	}
-	if (isOwnType(resource) || resource == "record_files") && s.Hub != nil { // no more than its name
+	if (isOwnType(resource) || resource == "record_files" || resource == "clock") && s.Hub != nil { // no more than its name
 		s.Hub.ToPerm(company, "", "changed", M{"res": resource})
 		return
 	}

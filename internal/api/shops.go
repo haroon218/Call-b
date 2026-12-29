@@ -193,6 +193,11 @@ type shopErr struct {
 
 func (e *shopErr) Error() string { return e.msg }
 
+// keyErr is a shop that lets nobody in until a person gives a new key or signs in again.
+type keyErr struct{ *shopErr }
+
+func (e keyErr) Unwrap() error { return e.shopErr }
+
 func (s *Server) shops(ctx context.Context, where string, args ...any) ([]shop, error) {
 	rows, err := s.DB.Sys.Query(ctx, "SELECT s.id,s.company_id,s.name,s.platform,s.base_url,s.credentials_enc,s.currency,s.delivery,s.send_orders,s.enabled,s.tokens_enc,s.tokens_until FROM chat_shops s JOIN companies c ON c.id=s.company_id AND c.status<>'suspended' WHERE "+where, args...)
 	if err != nil {
@@ -681,7 +686,10 @@ func (c shopCall) do(ctx context.Context, method, u string, heads []flow.Header,
 		default:
 			msg = fmt.Sprintf("the shop answered %d%s", code, map[bool]string{true: ": " + msg}[msg != ""])
 		}
-		return code, &shopErr{cutRunes(msg, 300), code/100 == 4 && code != 408 && code != 429 && code != 401 && code != 403}
+		if code == 401 || code == 403 {
+			return code, keyErr{&shopErr{cutRunes(msg, 300), false}}
+		}
+		return code, &shopErr{cutRunes(msg, 300), code/100 == 4 && code != 408 && code != 429}
 	}
 	if out != nil {
 		d := json.NewDecoder(bytes.NewReader(reply))

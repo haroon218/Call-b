@@ -61,6 +61,9 @@ type Field struct {
 	Expr    string   `json:"-"`              // worked out in SQL, may use t.
 	If      string   `json:"if,omitempty"`   // "field=value|value": show only then
 
+	By    string            `json:"by,omitempty"` // the field that decides which help is shown
+	Helps map[string]string `json:"helps,omitempty"`
+
 	Names  map[string]string `json:"names,omitempty"`  // what the options are called
 	Colors map[string]string `json:"colors,omitempty"` // and their colours
 }
