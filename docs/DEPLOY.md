@@ -59,6 +59,10 @@ Audio goes directly to the server over UDP. Where offices block that, run a TURN
 
 Each company connects its own accounts under Integrations. The page shows the webhook address and the values to paste. A Meta app must pass App Review for the permissions it uses before other people's pages and numbers work.
 
+**Magento 2 and Adobe Commerce.** In the admin open System, Integrations and add one with access to Sales, Catalog, Stores and, for coupons, Marketing. Activate it and enter the four values, with colons between, under Online shops (orders to confirm) or Chat shops (products). New orders are fetched every few minutes, so the shop needs no extension.
+
+**Daraz.** Make an app at open.daraz.com with the callback address that the panel shows (`https://YOUR-DOMAIN/hooks/daraz`), enter its key and secret, and sign in with the seller account. Daraz hides the phone numbers of some buyers; those orders cannot be called and are counted in the panel. Daraz takes no orders from outside, so chats send the link of the product.
+
 ## Update
 
 ```sh

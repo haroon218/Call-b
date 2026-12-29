@@ -145,6 +145,7 @@ Round 11: closing gaps
 - [x] 90 Website chat: window in five languages, own page with QR code, talk with team or AI, live page of the visitor, signed customers, missed answers by email, invitations, hours, report; SMS in the Inbox. Also repaired: times in the Inbox now follow the time zone of the company, like the days
 - [x] 91 Quotes: written with a live preview, templates, approval for high discounts, sending by email, SMS or chat, own page where the customer chooses, asks, signs, declines and pays, versions, signed PDF, reminders, end date, deal won by itself, report, API, events, automation
 - [x] 92 Help pages with search, languages, opinions, what nobody found, answers in the chat window and in the form for tickets, AI, report and API; files on contacts, companies, deals and own records with a last day, limits and API; voicemail as text with what the caller wants
+- [ ] 93 Done: Magento and Daraz (orders, products, stock, coupons of Magento) and the time clock (coming and going, breaks with the phone, corrections, weeks to approve, overtime, contracts, payroll file, report, API). Also repaired: upgrades while the old version is at work try again after a deadlock; notices lead only to pages that exist. Left: live hints in calls, languages of the panel
 
 ## Not tested, because no accounts were available
 
@@ -164,3 +165,5 @@ Round 11: closing gaps
 - Predictive pace was tested as a calculation; on real calls the power mode, which shares its code, was used.
 - No real carrier, no real desk phone, and no TURN server. The settings files follow the public templates and guides of Yealink, Grandstream, Fanvil, Snom and Poly; the calls, lamps, keys and transfers were tried with a small SIP phone written for the test (`tests/deskphone.py`). Try one phone of each maker before you set up many.
 - Go packages were not checked against the vulnerability database (`govulncheck` could not reach it).
+- Magento and Daraz ran only against a stand-in for their services. The addresses and field names of Daraz follow public libraries, because its own documentation could not be opened here: try them with a real seller account first.
+- The hours of the time clock were compared with sums worked out by hand, not with the labour law of any country.

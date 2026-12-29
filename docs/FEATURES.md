@@ -133,7 +133,7 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 | AI calls | Live transcript, listening and taking over; every call with its words, recording, result, mood and orders; hours, limits, prices for a minute and a report | ✅ |
 | WhatsApp | Numbers with quality and limits, public profile, chat links with QR code, opt-outs, blocking, what each message costs | ✅ |
 | WhatsApp | Templates with pictures, cards, links, coupons and forms; customer forms; catalogue and orders in the chat | ✅ |
-| AI and chat sales | Shops: Shopify, WooCommerce, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |
+| AI and chat sales | Shops: Shopify, WooCommerce, Magento, Daraz, own site or a list in the panel; products with live price, stock and options; delivery prices by place | ✅ |
 | AI and chat sales | Orders, bookings, leads and requests that the AI or an agent takes in the chat; own questions, summary, confirmation by button or call, limits, cancelling, reminders, messages for each state | ✅ |
 | AI and chat sales | Several brands or topics on one number; ready setups for eight kinds of companies | ✅ |
 | Marketing | Customer groups by rules, broadcasts with a test of two templates, follow-ups, message series, sales for each message | ✅ |
@@ -202,7 +202,7 @@ SMS services were tried with a stand-in that answers like them, not with real ac
 |---|---|
 | Dialer SDK: the phone inside any website, click to call, events | ✅ |
 | API and signed webhooks for orders, calls and contacts | ✅ |
-| Shopify, WooCommerce and own shops | ✅ |
+| Shopify, WooCommerce, Magento and own shops; Daraz with orders to confirm, products and stock | ✅ |
 | Companies, plans, modules, roles, sidebar for each role | ✅ |
 | Every Asterisk table in the database and editable in the panel | ✅ |
 
@@ -607,6 +607,24 @@ Sources: [Google contact center insights](https://docs.cloud.google.com/contact-
 | Shifts, late, missed and days of leave | Attendance report |
 
 A company with only the CRM has the plan, leave, swaps and leaderboards too, without the forecast. Tests: `tests/planning.py`, `internal/staff` and `tests/planning.cjs` in the frontend.
+
+### Time clock and working hours
+
+| What | Where |
+|---|---|
+| Clock in and out, breaks that are paid or not, today and this week | Button at the top of every page, My hours |
+| Start by the phone: ready for calls is the start of work, a break on the phone is a break of the clock, clocking out turns the phone off | Time clock settings |
+| Calls only after clocking in, only from the networks of the office, not earlier than some minutes before the shift | Time clock settings |
+| Somebody forgot to clock out: the end of the shift is written down, both sides get a notice, and the week cannot be approved until it is checked | Time sheets |
+| Ask for a correction with a reason; old and new side by side; accept or refuse with an answer | My hours, Corrections |
+| Who is at work, on a break, late, on leave; clock somebody in or out | Who is here |
+| The week of everybody, approve one, some or all, open again; an approved week cannot be changed | Time sheets |
+| Overtime by day, by second step and by week, nights, holidays, automatic breaks, rounding; ready rules to start from | Time clock settings |
+| Normal hours, pay for an hour and payroll number of each person | Contracts and pay |
+| File for the payroll by person or by day, report with cost, by email too | Time sheets, Hours report |
+| Terminals and other systems clock people in; hours can be fetched | `POST /v1/clock`, `GET /v1/hours`, events `clock.in`, `clock.out`, `hours.approved`, `hours.overtime` |
+
+Nobody corrects or approves the own hours, unless nobody else can. Supervisors see hours, not pay. The time clock works in every module, also without phones. It counts hours; it does not know the labour law of a country, so check the rules with somebody who does.
 
 ## Desk phones and the phone system
 
