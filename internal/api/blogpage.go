@@ -862,35 +862,54 @@ func (s *Server) blogMap(w http.ResponseWriter, r *http.Request, set *blogSetup,
 	} else {
 		sql += " UNION ALL SELECT $3::text,now(),'',9 WHERE false"
 	}
-	rows, err := s.DB.Sys.Query(ctx, "SELECT loc,at,picture FROM ("+sql+") x ORDER BY n,at DESC LIMIT 45000", set.company, base, home, set.Found, set.Author)
-	if err != nil {
-		return err
-	}
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`)
-	for rows.Next() {
-		var loc, picture string
-		var at *time.Time
-		if err = rows.Scan(&loc, &at, &picture); err != nil {
-			rows.Close()
+	l := []mapPart{{"SELECT loc,at,picture,n FROM (" + sql + ") x ORDER BY n,at DESC", []any{set.company, base, home, set.Found, set.Author}}}
+	if all {
+		h, err := s.helpOf(ctx, set.company)
+		if err != nil {
 			return err
 		}
-		b.WriteString("<url><loc>" + html.EscapeString(loc) + "</loc>")
-		if at != nil {
-			b.WriteString("<lastmod>" + at.UTC().Format("2006-01-02T15:04:05Z") + "</lastmod>")
+		if h.Enabled {
+			l = append(l, mapPart{helpMapSQL + " ORDER BY n,at DESC", []any{h.company, s.helpAt(h), h.Found, h.Lang}})
 		}
-		if picture != "" {
-			b.WriteString("<image:image><image:loc>" + html.EscapeString(s.absolute(set.company, picture)) + "</image:loc></image:image>")
-		}
-		b.WriteString("</url>")
 	}
-	if err = rows.Err(); err != nil {
-		return err
+	return s.pageMap(ctx, w, set.company, l...)
+}
+
+// mapPart is a question for pages: address, when it changed, a picture, and a number for the order.
+type mapPart struct {
+	sql  string
+	args []any
+}
+
+func (s *Server) pageMap(ctx context.Context, w http.ResponseWriter, company int64, parts ...mapPart) error {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">`)
+	for _, p := range parts {
+		rows, err := s.DB.Sys.Query(ctx, p.sql+" LIMIT 25000", p.args...)
+		if err != nil {
+			return err
+		}
+		var loc, picture string
+		var at *time.Time
+		var n int
+		if _, err = pgx.ForEachRow(rows, []any{&loc, &at, &picture, &n}, func() error {
+			b.WriteString("<url><loc>" + html.EscapeString(loc) + "</loc>")
+			if at != nil {
+				b.WriteString("<lastmod>" + at.UTC().Format("2006-01-02T15:04:05Z") + "</lastmod>")
+			}
+			if picture != "" {
+				b.WriteString("<image:image><image:loc>" + html.EscapeString(s.absolute(company, picture)) + "</image:loc></image:image>")
+			}
+			b.WriteString("</url>")
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	b.WriteString("</urlset>")
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	_, err = w.Write([]byte(b.String()))
+	_, err := w.Write([]byte(b.String()))
 	return err
 }
 

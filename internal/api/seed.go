@@ -320,6 +320,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedSearch(ctx, d, co, cfg.PublicURL); err != nil {
 		return err
 	}
+	if err = seedHelp(ctx, cfg, d, box, co); err != nil {
+		return fmt.Errorf("demo help pages: %w", err)
+	}
 	if err = seedCallTexts(ctx, d, co); err != nil {
 		return fmt.Errorf("demo calls in writing: %w", err)
 	}

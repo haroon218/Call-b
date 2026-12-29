@@ -469,7 +469,7 @@ func (s *Server) callGet(r *http.Request, id *Ident) (any, error) {
 		if out["reviews"], err = db.List(ctx, tx, "SELECT r.id,r.form_id,r.agent_id,r.reviewer_id,r.scores,r.score,r.comment,r.created_at,r.by_ai,r.state,r.evidence,r.ai_scores,r.ai_score,r.fatal,r.target,r.dispute,r.disputed_at,r.answer,(SELECT name FROM users u WHERE u.id=r.reviewer_id) AS reviewer,(SELECT name FROM users u WHERE u.id=r.agent_id) AS agent,q.name AS form,coalesce(r.criteria,q.criteria) AS criteria FROM qa_reviews r JOIN qa_forms q ON q.id=r.form_id WHERE r.call_id=$1 AND ($2 OR NOT r.by_ai OR r.state<>'open') ORDER BY r.id", n, id.Can("calls.view") || s.ownCalls(ctx, id.Company)); err != nil {
 			return
 		}
-		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at,keep,gaps FROM recordings WHERE call_id=$1 ORDER BY id", n)
+		out["recordings"], err = db.List(ctx, tx, "SELECT id,kind,seconds,created_at,started_at,keep,gaps,words,gist,urgent FROM recordings WHERE call_id=$1 ORDER BY id", n)
 		return
 	})
 	if err != nil {
@@ -488,14 +488,15 @@ func (s *Server) recordingFile(r *http.Request, id *Ident) (string, error) {
 		return "", err
 	}
 	var path, kind string
-	var agent, extUser *int64
+	var agent *int64
+	var mine bool
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
-		return tx.QueryRow(r.Context(), "SELECT r.path,r.kind,c.agent_id,(SELECT user_id FROM extensions x WHERE x.id=r.extension_id) FROM recordings r JOIN calls c ON c.id=r.call_id WHERE r.id=$1", n).Scan(&path, &kind, &agent, &extUser)
+		return tx.QueryRow(r.Context(), "SELECT r.path,r.kind,c.agent_id,"+myVoicemail+" FROM recordings r JOIN calls c ON c.id=r.call_id WHERE r.id=$1", n, id.User).Scan(&path, &kind, &agent, &mine)
 	})
 	if err != nil {
 		return "", err
 	}
-	if !id.Can("recordings.listen") && !(kind == "voicemail" && extUser != nil && *extUser == id.User) && !(kind == "call" && agent != nil && *agent == id.User && s.ownCalls(r.Context(), id.Company)) {
+	if !id.Can("recordings.listen") && !(kind == "voicemail" && mine) && !(kind == "call" && agent != nil && *agent == id.User && s.ownCalls(r.Context(), id.Company)) {
 		return "", forbidden()
 	}
 	return filepath.Join(s.Cfg.RecordingsDir, filepath.Clean("/"+path)), nil
@@ -536,16 +537,6 @@ func (s *Server) recordingDelete(r *http.Request, id *Ident) (any, error) {
 		s.audit(r, id, "deleted", "recordings", r.PathValue("id"), nil)
 	}
 	return nil, err
-}
-
-func (s *Server) voicemails(r *http.Request, id *Ident) (any, error) {
-	var rows json.RawMessage
-	err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		rows, err = db.List(r.Context(), tx, `SELECT r.id,r.seconds,r.heard_at,r.created_at,c.from_number,c.id AS call_id,k.name,x.number AS extension FROM recordings r JOIN calls c ON c.id=r.call_id LEFT JOIN contacts k ON k.id=c.contact_id LEFT JOIN extensions x ON x.id=r.extension_id
-			WHERE r.kind='voicemail' AND ($1 OR x.user_id=$2) ORDER BY r.id DESC LIMIT 100`, id.Can("recordings.listen"), id.User)
-		return
-	})
-	return rows, err
 }
 
 // ── audio files ──

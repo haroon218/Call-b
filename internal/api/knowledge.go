@@ -27,14 +27,17 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-const kbStale = "(t.enabled AND (t.review_at<=company_day(t.company_id) OR t.kind<>'website' AND t.checked_at<now()-interval '180 days')) AS stale"
+const kbStale = "(t.enabled AND (t.review_at<=company_day(t.company_id) OR t.kind NOT IN ('website','help') AND t.checked_at<now()-interval '180 days')) AS stale"
 
 func init() {
 	define(&Resource{Name: "kb_sources", Label: "Knowledge", One: "source", Table: "kb_sources", Module: "ai", View: "ai.edit", Edit: "ai.edit", Search: []string{"title", "content", "url"}, Order: "t.updated_at DESC", Empty: "Add what the AI should know: articles, questions and answers, your website, or files.",
 		Extra: "t.status,t.error,t.pages,t.chars,t.synced_at,t.checked_at,t.updated_at," + kbStale,
-		Fields: []Field{f("kind", "Kind", "enum").E("article", "qa", "website", "file").D("article").O().L(), f("title", "Title", "text").R().L(), f("content", "Text", "long"), f("url", "Address", "text").L(), f("max_pages", "Pages at most", "int").D(20).B(1, 200),
+		Fields: []Field{f("kind", "Kind", "enum").E("article", "qa", "website", "file", "help").D("article").O().L(), f("title", "Title", "text").R().L(), f("content", "Text", "long"), f("url", "Address", "text").L(), f("max_pages", "Pages at most", "int").D(20).B(1, 200),
 			f("refresh_days", "Read again every (days)", "int").D(7).B(0, 365).H("0 reads it only when you ask."), f("folder", "Folder", "text").L(), f("enabled", "In use", "bool").D(true).L(), f("review_at", "Check again on", "date")},
 		Before: func(h *hook) error {
+			if h.str("kind") == "help" || !h.New && h.kbHelp() {
+				return conflict("This text comes from an article on your help pages. Change it there.")
+			}
 			if _, ok := h.Vals["folder"]; !ok && h.New {
 				h.Vals["folder"] = ""
 			}
@@ -54,7 +57,19 @@ func init() {
 			}
 			return h.S.kbIndex(h.R.Context(), h.Tx, h.Row, h.New)
 		},
+		Remove: func(h *hook) error {
+			if h.kbHelp() {
+				return conflict("This text comes from an article on your help pages. Take the article offline there, or switch off that the AI reads them.")
+			}
+			return nil
+		},
 		Done: func(h *hook) error { h.S.wakeKB(); return nil }})
+}
+
+// kbHelp says whether the text belongs to an article of the help pages.
+func (h *hook) kbHelp() (yes bool) {
+	h.Tx.QueryRow(h.R.Context(), "SELECT help_id IS NOT NULL FROM kb_sources WHERE id=$1", h.Row).Scan(&yes)
+	return
 }
 
 type kbPage struct{ title, url, text string }

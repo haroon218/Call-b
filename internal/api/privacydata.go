@@ -29,6 +29,9 @@ func by(where string) string {
 	return "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (" + where + "))"
 }
 
+// filesOf are the files on the person, and on their deals and records.
+const filesOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.deal_id IN (SELECT id FROM deals WHERE contact_id=ANY(:ids)) OR t.record_id IN (SELECT id FROM records WHERE contact_id=ANY(:ids)))"
+
 const (
 	callsOf   = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (t.direction='inbound' AND t.from_number=ANY(:ph) OR t.direction='outbound' AND t.to_number=ANY(:ph)))"
 	chatsOf   = "c.company_id=:co AND (c.contact_id=ANY(:ids) OR c.contact_id IS NULL AND (c.peer_id=ANY(:ph) OR EXISTS (SELECT 1 FROM web_people w WHERE w.conversation_id=c.id AND (lower(w.email)=ANY(:em) OR w.phone=ANY(:ph)))))"
@@ -44,6 +47,7 @@ var dataParts = []dataPart{
 	{Key: "tasks", Label: "Tasks", Group: "Customers", From: "tasks t WHERE " + theirs, Cols: "t.title,t.kind,t.due_at,t.done_at,t.notes", Order: "t.id", How: "gone", Tables: "tasks", Erase: []string{"DELETE FROM tasks t WHERE " + theirs}},
 	{Key: "meetings", Label: "Meetings and bookings", Group: "Customers", From: "meetings t WHERE " + by("lower(t.guest->>'email')=ANY(:em) OR t.guest->>'phone'=ANY(:ph)"), Cols: "t.title,t.starts_at,t.ends_at,t.place,t.status,t.guest AS written_in_the_form,t.notes", Order: "t.starts_at", How: "gone", Tables: "meetings",
 		Erase: []string{"DELETE FROM meetings t WHERE " + by("lower(t.guest->>'email')=ANY(:em) OR t.guest->>'phone'=ANY(:ph)")}},
+	{Key: "files", Label: "Files about the person", Group: "Customers", From: "record_files t WHERE " + filesOf, Cols: "t.at,t.name,t.kind,t.note,t.ends_on,'files/kept-'||t.id||'-'||t.name AS file", Order: "t.id", How: "gone", Tables: "record_files", Erase: []string{"DELETE FROM record_files t WHERE " + filesOf}},
 	{Key: "deals", Label: "Deals", Group: "Customers", From: "deals t WHERE " + theirs, Cols: "t.title,t.amount,t.currency,(SELECT s.name FROM stages s WHERE s.id=t.stage_id) AS stage,t.notes,t.custom AS own_fields,t.created_at,t.closed_at", Order: "t.id", How: "blank", Tables: "deals",
 		Erase: []string{"UPDATE crm_pairs p SET base='{}' FROM deals t WHERE p.company_id=:co AND p.entity='deals' AND p.row_id=t.id AND " + theirs, "UPDATE deals t SET title=" + stranger + ",notes='',lost_note='',custom='{}',contact_id=NULL WHERE " + theirs}},
 	{Key: "quotes", Label: "Quotes", Group: "Customers", From: "quotes t WHERE " + theirs, Cols: "t.number,t.title,t.items,t.total,t.currency,t.status,t.to_email,t.sent_at,t.opened_at,t.answered_at,t.signer,t.signer_role,t.signer_ip,t.signer_device,t.reason,t.reason_note,t.notes,(SELECT jsonb_agg(jsonb_build_object('at',e.at,'kind',e.kind,'text',e.note) ORDER BY e.id) FROM quote_events e WHERE e.quote_id=t.id AND e.kind IN ('question','answer')) AS questions,t.created_at", Order: "t.id", How: "blank", Tables: "quotes",
@@ -59,7 +63,7 @@ var dataParts = []dataPart{
 			"UPDATE queue_log l SET data2='',data='' FROM calls t WHERE t.linkedid<>'' AND l.callid=t.linkedid AND l.event='ENTERQUEUE' AND " + callsOf, "DELETE FROM cdr l USING calls t WHERE t.linkedid<>'' AND l.linkedid=t.linkedid AND " + callsOf, "DELETE FROM cel l USING calls t WHERE t.linkedid<>'' AND l.linkedid=t.linkedid AND " + callsOf,
 			"DELETE FROM cdr l WHERE cardinality(:ph::text[])>0 AND (l.src=ANY(:ph) OR l.dst=ANY(:ph)) AND EXISTS (SELECT 1 FROM calls t WHERE t.linkedid=l.linkedid AND t.company_id=:co)",
 			"UPDATE calls t SET from_number=CASE WHEN t.direction='inbound' THEN '' ELSE t.from_number END,to_number=CASE WHEN t.direction='outbound' THEN '' ELSE t.to_number END,notes='',variables='{}',wa_ref='',contact_id=NULL WHERE " + callsOf}},
-	{Key: "recordings", Label: "Recordings and voicemails", Group: "Calls", From: "recordings r JOIN calls t ON t.id=r.call_id WHERE " + callsOf, Cols: "r.created_at,r.kind,r.seconds,'files/recording-'||r.id||'.wav' AS file", Order: "r.id", How: "gone",
+	{Key: "recordings", Label: "Recordings and voicemails", Group: "Calls", From: "recordings r JOIN calls t ON t.id=r.call_id WHERE " + callsOf, Cols: "r.created_at,r.kind,r.seconds,r.words AS text,r.gist AS in_short,'files/recording-'||r.id||'.wav' AS file", Order: "r.id", How: "gone",
 		Erase: []string{"DELETE FROM recordings r USING calls t WHERE t.id=r.call_id AND " + callsOf}},
 	{Key: "callbacks", Label: "Callbacks they asked for", Group: "Calls", From: "callbacks t WHERE " + by("t.phone=ANY(:ph)"), Cols: "t.phone,t.status,t.note,t.due_at,t.created_at", Order: "t.id", How: "gone", Tables: "callbacks", Erase: []string{"DELETE FROM callbacks t WHERE " + by("t.phone=ANY(:ph)")}},
 	{Key: "phonebook", Label: "Company phone book", Group: "Calls", From: "phonebook t WHERE t.company_id=:co AND t.phone=ANY(:ph)", Cols: "t.name,t.phone,t.note", Order: "t.id", How: "gone", Erase: []string{"DELETE FROM phonebook t WHERE t.company_id=:co AND t.phone=ANY(:ph)"}},

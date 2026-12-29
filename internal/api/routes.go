@@ -21,7 +21,7 @@ func (s *Server) changed(resource string, company int64) {
 		s.Hub.ToPerm(company, "outreach.view", "outreach", M{})
 		return
 	}
-	if isOwnType(resource) && s.Hub != nil { // no more than its name
+	if (isOwnType(resource) || resource == "record_files") && s.Hub != nil { // no more than its name
 		s.Hub.ToPerm(company, "", "changed", M{"res": resource})
 		return
 	}
@@ -204,7 +204,6 @@ func (s *Server) routes() {
 	h("GET /api/desk/directory", "agent.use", s.directory)
 	h("POST /api/desk/preview/{id}", "agent.use", s.previewNext)
 	h("DELETE /api/desk/preview/{entry}", "agent.use", s.previewSkip)
-	h("GET /api/desk/voicemails", "agent.use", s.voicemails)
 	h("GET /api/floor", "floor.view", func(r *http.Request, id *Ident) (any, error) { return s.PBX.Floor(r.Context(), id.Company) })
 	h("POST /api/floor/agents/{user}/state", "floor.control", s.setState)
 	h("POST /api/queue/calls/{id}", "floor.control", s.queueCall)
@@ -293,6 +292,9 @@ func (s *Server) routes() {
 	s.surveyRoutes()
 	s.eventRoutes()
 	s.blogRoutes()
+	s.helpRoutes()
+	s.fileRoutes()
+	s.voicemailRoutes()
 	s.searchRoutes()
 	s.rewardRoutes()
 	s.landingRoutes()

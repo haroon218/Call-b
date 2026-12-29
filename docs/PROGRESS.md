@@ -144,6 +144,7 @@ Round 11: closing gaps
 - [x] 89 Data of customers: requests on a public page, by the team or the API, a copy as a ZIP file, deletion from every table and the disk with a proof, people on hold, years for orders, nobody comes back with an old list, how long each kind of data stays
 - [x] 90 Website chat: window in five languages, own page with QR code, talk with team or AI, live page of the visitor, signed customers, missed answers by email, invitations, hours, report; SMS in the Inbox. Also repaired: times in the Inbox now follow the time zone of the company, like the days
 - [x] 91 Quotes: written with a live preview, templates, approval for high discounts, sending by email, SMS or chat, own page where the customer chooses, asks, signs, declines and pays, versions, signed PDF, reminders, end date, deal won by itself, report, API, events, automation
+- [x] 92 Help pages with search, languages, opinions, what nobody found, answers in the chat window and in the form for tickets, AI, report and API; files on contacts, companies, deals and own records with a last day, limits and API; voicemail as text with what the caller wants
 
 ## Not tested, because no accounts were available
 

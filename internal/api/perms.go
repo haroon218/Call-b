@@ -51,7 +51,7 @@ var Catalog = []Module{
 		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
-		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}}},
+		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}, {Key: "help.edit", Label: "Write help pages"}}},
 	{"calls", "Call centre", "Queues, live floor and softphone. Brings lines, phones and call flows.", []Perm{
 		{Key: "agent.use", Label: "Take and make calls"}, {Key: "floor.view", Label: "See the live floor"}, {Key: "floor.monitor", Label: "Listen, whisper and barge"}, {Key: "floor.control", Label: "Move calls and change agent state"},
 		{Key: "queues.view", Label: "See queues"}, {Key: "queues.edit", Label: "Change queues"}, {Key: "callbacks.view", Label: "See and plan callbacks, see missed calls"}, {Key: "callcentre.edit", Label: "Change ring groups, blocked callers and the phone book"}}},
@@ -74,6 +74,7 @@ var Catalog = []Module{
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
+	"help.edit":         helpMod,
 	"marketing.approve": mktMod, "rewards.give": mktMod, "events.door": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": chatMod + "|" + phoneMod, "inbox.reply": chatMod + "|" + phoneMod, "meta.edit": chatMod + "|" + phoneMod, // an AI on the phone sells with the same services and shops
@@ -102,7 +103,7 @@ var Menu = []MenuItem{
 	{"calls", "Call history", "history", "/calls", "Call centre", "Live", "reports|calls|dialer|robocall|outreach", "calls.view"},
 	{"missed", "Missed calls", "missed", "/missed", "Call centre", "Live", "calls", "callbacks.view"},
 	{"callbacks", "Callbacks", "callback", "/callbacks", "Call centre", "Live", "calls|dialer", "callbacks.view"},
-	{"voicemail", "Voicemail", "voicemail", "/voicemail", "Call centre", "Live", "calls", "agent.use"},
+	{"voicemail", "Voicemail", "voicemail", "/voicemail", "Call centre", "Live", "calls", "agent.use|recordings.listen"},
 	{"queues", "Queues", "gear", "/queues", "Call centre", "Queues", "calls|dialer", "queues.view"},
 	{"queue_agents", "Queue agents", "users", "/queue-agents", "Call centre", "Queues", "calls|dialer", "queues.view"},
 	{"queue-log", "Queue log", "history", "/queue-log", "Call centre", "Queues", "calls|dialer", "floor.view"},
@@ -136,6 +137,7 @@ var Menu = []MenuItem{
 	{"call_search", "Search in calls", "search", "/call-search", "Call centre", "Quality", speechMod, "calls.view"},
 	{"call_words", "Words in calls", "tag", "/call-words", "Call centre", "Quality", speechMod, "calls.view"},
 	{"rec-rules", "Recording rules", "record", "/recording-rules", "Call centre", "Quality", "calls|dialer", "telephony.view"},
+	{"voicemail-setup", "Voicemail settings", "gear", "/voicemail-settings", "Call centre", "Quality", "calls", "settings.edit"},
 	{"rec-pauses", "Recording pauses", "pause", "/recording-pauses", "Call centre", "Quality", "calls|dialer", "calls.view"},
 	{"call_text", "Written calls", "edit", "/written-calls", "Call centre", "Quality", speechMod, "settings.edit"},
 	{"r-calls", "Call report", "chart", "/reports/calls", "Call centre", "Reports", "calls", "reports.view"},
@@ -178,6 +180,7 @@ var Menu = []MenuItem{
 
 	{"contacts", "Contacts", "users", "/contacts", "Sales", "", "crm|outreach", "contacts.view"},
 	{"orgs", "Companies", "building", "/companies", "Sales", "", "crm", "contacts.view"},
+	{"files", "Files", "file", "/files", "Sales", "", "crm", "contacts.view|deals.view"},
 	{"deals", "Deals", "columns", "/deals", "Sales", "", "crm", "deals.view"},
 	{"quotes", "Quotes", "file", "/quotes", "Sales", "", "crm", "deals.view"},
 	{"quote-templates", "Quote templates", "list", "/quote-templates", "Sales", "Setup", "crm", "deals.edit"},
@@ -197,6 +200,11 @@ var Menu = []MenuItem{
 	{"r-meetings", "Meeting report", "chart", "/reports/meetings", "Sales", "Reports", "crm", "reports.view"},
 
 	{"tickets", "Tickets", "ticket", "/tickets", "Support", "", "crm", "tickets.view"},
+	{"help-articles", "Help articles", "book", "/help-articles", "Support", "Help pages", helpMod, helpSee},
+	{"help-topics", "Help topics", "tag", "/help-topics", "Support", "Help pages", helpMod, helpEdit},
+	{"help-asked", "What people look for", "search", "/help-searches", "Support", "Help pages", helpMod, helpEdit},
+	{"help-notes", "What readers say", "chat", "/help-feedback", "Support", "Help pages", helpMod, helpEdit},
+	{"help-setup", "Help page settings", "globe", "/help-settings", "Support", "Help pages", helpMod, helpEdit},
 	{"ticket-teams", "Support teams", "users", "/ticket-teams", "Support", "Setup", "crm", "settings.edit"},
 	{"ticket-kinds", "Categories", "list", "/ticket-categories", "Support", "Setup", "crm", "settings.edit"},
 	{"ticket-targets", "Answer times", "clock", "/answer-times", "Support", "Setup", "crm", "settings.edit"},
@@ -204,6 +212,7 @@ var Menu = []MenuItem{
 	{"ticket-boxes", "Support mailboxes", "mail", "/support-mailboxes", "Support", "Setup", "crm", "settings.edit"},
 	{"ticket-page", "Support page", "globe", "/support-page", "Support", "Setup", "crm", "settings.edit"},
 	{"ticket-setup", "Ticket settings", "gear", "/ticket-settings", "Support", "Setup", "crm", "settings.edit"},
+	{"r-help", "Help page report", "chart", "/reports/help", "Support", "Reports", helpMod, "reports.view"},
 	{"r-tickets", "Ticket report", "chart", "/reports/tickets", "Support", "Reports", "crm", "reports.view"},
 
 	{"inbox", "Inbox", "inbox", "/inbox", "Messages", "", chatMod, "inbox.view"},

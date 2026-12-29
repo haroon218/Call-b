@@ -765,16 +765,7 @@ func (s *Server) emailRoutes(mine func(*http.Request, *Ident) (*outreach, error)
 		return M{"id": n}, err
 	})
 	// A picture for an email.
-	h("POST /api/outreach-picture", evEdit, func(r *http.Request, id *Ident) (any, error) {
-		m, err := s.takeFile(r, id, false)
-		if err != nil {
-			return nil, err
-		}
-		if m.kind() != "image" {
-			return nil, badField("file", "Choose a picture: JPG, PNG or WebP.")
-		}
-		return M{"url": "/m/" + m.Token}, nil
-	})
+	h("POST /api/outreach-picture", evEdit, s.keepPicture)
 	h("GET /api/outreach-products", "outreach.view", func(r *http.Request, id *Ident) (any, error) {
 		out := M{}
 		return out, s.tenant(r, id, func(tx pgx.Tx) (err error) {
@@ -791,6 +782,18 @@ func (s *Server) emailRoutes(mine func(*http.Request, *Ident) (*outreach, error)
 			return
 		})
 	})
+}
+
+// keepPicture stores a picture for an email or an article.
+func (s *Server) keepPicture(r *http.Request, id *Ident) (any, error) {
+	m, err := s.takeFile(r, id, false)
+	if err != nil {
+		return nil, err
+	}
+	if m.kind() != "image" {
+		return nil, badField("file", "Choose a picture: JPG, PNG or WebP.")
+	}
+	return M{"url": "/m/" + m.Token}, nil
 }
 
 // outView shows a sent email as a page.

@@ -130,6 +130,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 20*time.Second, s.checkWake, s.checkTick)
 	go s.loop(ctx, 15*time.Second, s.rewardWake, s.rewardsTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.mentionTick)
+	go s.loop(ctx, 3*time.Second, nil, s.voicemailTick)
+	go s.loop(ctx, time.Hour, nil, s.fileTick)
 	go s.loop(ctx, 5*time.Second, nil, s.backTick)
 	go s.loop(ctx, 10*time.Second, nil, s.riskTick)
 	go s.loop(ctx, 30*time.Second, nil, s.remindTick)
@@ -195,6 +197,7 @@ func (s *Server) cleanup(ctx context.Context) {
 		"DELETE FROM webhook_deliveries WHERE created_at<now()-interval '30 days'",
 		"DELETE FROM emails WHERE created_at<now()-interval '180 days'",
 		"DELETE FROM password_links WHERE expires_at<now()-interval '1 day'",
+		"DELETE FROM help_finds WHERE day<current_date-400",
 		"DELETE FROM call_events WHERE at<now()-interval '180 days'",
 		"DELETE FROM queue_log WHERE at<now()-interval '180 days'",
 		"DELETE FROM crm_log WHERE at<now()-interval '45 days'",

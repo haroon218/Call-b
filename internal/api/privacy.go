@@ -246,18 +246,31 @@ func (s *Server) personFiles(ctx context.Context, tx pgx.Tx, p *person) (recs, m
 	}); err != nil {
 		return
 	}
+	clean := func(v string) string {
+		return strings.Map(func(r rune) rune {
+			if strings.ContainsRune(`/\:*?"<>|`, r) || r < 32 {
+				return '-'
+			}
+			return r
+		}, v)
+	}
+	q, args = p.sql("SELECT t.id,t.token,t.name FROM record_files t WHERE " + filesOf + " ORDER BY t.id")
+	if rows, err = tx.Query(ctx, q, args...); err != nil {
+		return
+	}
+	if _, err = pgx.ForEachRow(rows, []any{&id, &a, &b}, func() error {
+		media = append(media, personFile{fmt.Sprintf("kept-%d-%s", id, clean(b)), s.mediaPath(a)})
+		return nil
+	}); err != nil {
+		return
+	}
 	q, args = p.sql("SELECT t.id,m.token,m.name FROM messages t JOIN conversations c ON c.id=t.conversation_id JOIN media_files m ON m.token=t.media->>'file' AND m.company_id=t.company_id AND NOT m.library WHERE " + chatsOf +
 		" UNION ALL SELECT m.id,m.token,m.name FROM media_files m JOIN tickets t ON t.id=m.ticket_id WHERE " + ticketsOf)
 	if rows, err = tx.Query(ctx, q, args...); err != nil {
 		return
 	}
 	_, err = pgx.ForEachRow(rows, []any{&id, &a, &b}, func() error {
-		media = append(media, personFile{fmt.Sprintf("chat-%d-%s", id, strings.Map(func(r rune) rune {
-			if strings.ContainsRune(`/\:*?"<>|`, r) || r < 32 {
-				return '-'
-			}
-			return r
-		}, b)), s.mediaPath(a)})
+		media = append(media, personFile{fmt.Sprintf("chat-%d-%s", id, clean(b)), s.mediaPath(a)})
 		return nil
 	})
 	return

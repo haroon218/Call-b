@@ -167,7 +167,7 @@ def t_voicemail():
     "Outside opening hours or by choice: leave a message, the person sees it"
     quiet(); a = last_id(); call_in("922135550100", "vmail", "923005551007"); n = new_call(a); ended(n, 60)
     r = wait("the voicemail", lambda: sql(f"SELECT seconds FROM recordings WHERE call_id={n} AND kind='voicemail'")); assert int(r) >= 1, r
-    assert any(v["call_id"] == n for v in api("bilal", "GET", "/desk/voicemails")), "Bilal does not see it"
+    assert any(v["call_id"] == n for v in api("bilal", "GET", "/desk/voicemails")["rows"]), "Bilal does not see it"
 
 def t_callback():
     "A caller asks for a call back while waiting; the queue calls them when an agent is free"

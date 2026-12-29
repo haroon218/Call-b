@@ -68,6 +68,12 @@ func setup(t *testing.T) *env {
 			}
 		}
 		d.Sys.Exec(ctx, "DELETE FROM users WHERE email=$1", e.tag+"-super@t.test")
+		done := make(chan struct{}) // each test has its own connections, and the database only so many
+		go func() { d.App.Close(); d.Sys.Close(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second): // something in the background still reads
+		}
 	})
 	return e
 }

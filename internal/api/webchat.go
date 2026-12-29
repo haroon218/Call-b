@@ -52,7 +52,7 @@ func webResources() {
 			f("title", "Title", "text"), f("welcome", "First words", "long").D("Hello! How can we help you?"), f("away", "When nobody is there", "long").D("We are not here at the moment. Leave your message and your email address, and we answer you."),
 			f("accent", "Colour", "text"), f("look", "Look", "enum").E("auto", "light", "dark").D("auto"), f("side", "Side", "enum").E("right", "left").D("right"), f("label", "Words on the button", "text"), f("gap_side", "Distance from the side", "int").D(20).B(0, 200), f("gap_bottom", "Distance from the bottom", "int").D(20).B(0, 300), f("phones", "Show on phones", "bool").D(true),
 			f("lang", "Language", "enum").E("auto", "en", "ur", "ar", "es", "fr").D("auto"), f("words", "Own words", "json").D(map[string]any{}), f("ask", "Ask who it is", "enum").E("no", "away", "may", "must").D("away"), f("ask_fields", "Ask for", "tags").D([]string{"name", "email"}),
-			f("schedule_id", "Opening hours", "ref").To("schedules"), f("closed", "Outside the hours", "enum").E("message", "hide").D("message"), f("only_on", "Only on these pages", "tags").D([]string{}), f("not_on", "Not on these pages", "tags").D([]string{}), f("files", "Visitors may send files", "bool").D(true), f("names", "Names of agents", "enum").E("first", "full", "team").D("first"),
+			f("schedule_id", "Opening hours", "ref").To("schedules"), f("closed", "Outside the hours", "enum").E("message", "hide").D("message"), f("only_on", "Only on these pages", "tags").D([]string{}), f("not_on", "Not on these pages", "tags").D([]string{}), f("files", "Visitors may send files", "bool").D(true), f("help", "Answers from the help pages", "bool").D(true), f("names", "Names of agents", "enum").E("first", "full", "team").D("first"),
 			f("mail_unread", "Send missed answers by email", "bool").D(true), f("mail_minutes", "After (minutes)", "int").D(5).B(1, 1440), f("link_text", "Words of a link below", "text"), f("link_url", "Address of the link", "text")},
 		Before: webCheck, After: webSaved,
 		Remove: func(h *hook) error {
@@ -204,7 +204,7 @@ type webChat struct {
 	Public, Name, Title, Welcome, Away, Accent, Look, Side, Label, Lang, Ask string
 	Closed, Names, Secret, LinkText, LinkURL                                 string
 	GapSide, GapBottom, MailMinutes                                          int
-	Phones, Files, MailUnread, Rate                                          bool
+	Phones, Files, MailUnread, Rate, Help                                    bool
 	Domains, Fields, OnlyOn, NotOn                                           []string
 	Words                                                                    map[string]string
 	Schedule                                                                 *int64
@@ -219,9 +219,9 @@ func (s *Server) webChat(ctx context.Context, public string) (*webChat, error) {
 	}
 	x := &webChat{Public: public, at: time.Now()}
 	var enc string
-	err := s.DB.Sys.QueryRow(ctx, `SELECT t.id,t.company_id,t.account_id,t.name,t.title,t.welcome,t.away,t.accent,t.look,t.side,t.label,t.lang,t.ask,t.closed,t.names,t.secret_enc,t.link_text,t.link_url,t.gap_side,t.gap_bottom,t.mail_minutes,t.phones,t.files,t.mail_unread,t.domains,t.ask_fields,t.only_on,t.not_on,t.words,t.schedule_id,a.menu,a.rating_on
+	err := s.DB.Sys.QueryRow(ctx, `SELECT t.id,t.company_id,t.account_id,t.name,t.title,t.welcome,t.away,t.accent,t.look,t.side,t.label,t.lang,t.ask,t.closed,t.names,t.secret_enc,t.link_text,t.link_url,t.gap_side,t.gap_bottom,t.mail_minutes,t.phones,t.files,t.mail_unread,t.domains,t.ask_fields,t.only_on,t.not_on,t.words,t.schedule_id,a.menu,a.rating_on,t.help
 		FROM web_chats t JOIN meta_accounts a ON a.id=t.account_id JOIN companies c ON c.id=t.company_id AND c.status<>'suspended' AND 'webchat'=ANY(c.modules) WHERE t.public_id=$1 AND t.enabled`, public).
-		Scan(&x.ID, &x.Company, &x.Account, &x.Name, &x.Title, &x.Welcome, &x.Away, &x.Accent, &x.Look, &x.Side, &x.Label, &x.Lang, &x.Ask, &x.Closed, &x.Names, &enc, &x.LinkText, &x.LinkURL, &x.GapSide, &x.GapBottom, &x.MailMinutes, &x.Phones, &x.Files, &x.MailUnread, &x.Domains, &x.Fields, &x.OnlyOn, &x.NotOn, &x.Words, &x.Schedule, &x.Menu, &x.Rate)
+		Scan(&x.ID, &x.Company, &x.Account, &x.Name, &x.Title, &x.Welcome, &x.Away, &x.Accent, &x.Look, &x.Side, &x.Label, &x.Lang, &x.Ask, &x.Closed, &x.Names, &enc, &x.LinkText, &x.LinkURL, &x.GapSide, &x.GapBottom, &x.MailMinutes, &x.Phones, &x.Files, &x.MailUnread, &x.Domains, &x.Fields, &x.OnlyOn, &x.NotOn, &x.Words, &x.Schedule, &x.Menu, &x.Rate, &x.Help)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +270,7 @@ func (s *Server) webConfig(ctx context.Context, x *webChat, page bool) M {
 		by = s.brand(ctx, 0).Name
 	}
 	return M{"id": x.Public, "url": s.Cfg.PublicURL + "/c/" + x.Public, "title": first(x.Title, b.Customer), "welcome": x.Welcome, "away": x.Away, "light": readable(accent, "#ffffff", "#000000"), "dark": readable(accent, "#1b2436", "#ffffff"), "look": x.Look, "side": x.Side, "label": x.Label, "gx": x.GapSide, "gy": x.GapBottom, "phones": x.Phones,
-		"lang": x.Lang, "words": x.Words, "ask": x.Ask, "fields": x.Fields, "hide": x.Closed == "hide", "only": x.OnlyOn, "not": x.NotOn, "files": x.Files, "starters": starters, "items": items, "invites": x.Invites, "rate": x.Rate, "linkText": x.LinkText, "linkUrl": x.LinkURL, "by": by, "page": page}
+		"lang": x.Lang, "words": x.Words, "ask": x.Ask, "fields": x.Fields, "hide": x.Closed == "hide", "only": x.OnlyOn, "not": x.NotOn, "files": x.Files, "starters": starters, "items": items, "invites": x.Invites, "rate": x.Rate, "linkText": x.LinkText, "linkUrl": x.LinkURL, "by": by, "page": page, "help": s.webHelps(ctx, x)}
 }
 
 func (s *Server) webFile(w http.ResponseWriter, r *http.Request) error {
@@ -475,6 +475,8 @@ func (s *Server) webAct(w http.ResponseWriter, r *http.Request) error {
 		out, err = s.webHi(r, x, &in)
 	case "say":
 		out, err = s.webSay(r, x, &in)
+	case "help":
+		out, err = s.webHelp(r, x, &in)
 	case "live":
 		return s.webStream(w, r, x, &in)
 	case "invite":
@@ -1147,7 +1149,7 @@ func (s *Server) webRoutes() {
 			LinkText                                              string   `json:"link_text"`
 			LinkURL                                               string   `json:"link_url"`
 			Fields                                                []string `json:"ask_fields"`
-			Files                                                 bool
+			Files, Help                                           bool
 			Words                                                 map[string]string
 		}
 		if err := body(r, &in); err != nil {
@@ -1156,7 +1158,7 @@ func (s *Server) webRoutes() {
 		if in.Accent != "" && !hexColor.MatchString(in.Accent) {
 			in.Accent = ""
 		}
-		x := &webChat{Company: id.Company, Title: in.Title, Welcome: in.Welcome, Away: in.Away, Accent: in.Accent, Look: in.Look, Side: in.Side, Label: in.Label, Lang: in.Lang, Ask: in.Ask, LinkText: in.LinkText, LinkURL: in.LinkURL, Fields: in.Fields, Files: in.Files, Words: in.Words, GapSide: 20, GapBottom: 20, Phones: true, OnlyOn: []string{}, NotOn: []string{}, Invites: []webInvite{}}
+		x := &webChat{Company: id.Company, Title: in.Title, Welcome: in.Welcome, Away: in.Away, Accent: in.Accent, Look: in.Look, Side: in.Side, Label: in.Label, Lang: in.Lang, Ask: in.Ask, LinkText: in.LinkText, LinkURL: in.LinkURL, Fields: in.Fields, Files: in.Files, Help: in.Help, Words: in.Words, GapSide: 20, GapBottom: 20, Phones: true, OnlyOn: []string{}, NotOn: []string{}, Invites: []webInvite{}}
 		s.DB.Sys.QueryRow(r.Context(), "SELECT menu FROM meta_accounts WHERE id=$1 AND company_id=$2", in.Account, id.Company).Scan(&x.Menu)
 		return s.webConfig(r.Context(), x, false), nil
 	})

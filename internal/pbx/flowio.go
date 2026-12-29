@@ -203,7 +203,7 @@ func (e *Engine) voicemail(c *Call, x *Ext, p flow.Prompt) error {
 				c.result = "voicemail"
 			}
 			c.mu.Unlock()
-			e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,kind,path,seconds,extension_id,queue_id) VALUES($1,$2,'voicemail',$3,$4,nullif($5,0),nullif($6,0))", c.Company, c.ID, name+".wav", ev.Recording.Duration, ext, q)
+			e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,kind,path,seconds,extension_id,queue_id,text_state,text_next) SELECT $1,$2,'voicemail',$3,$4,nullif($5::bigint,0),nullif($6::bigint,0),CASE WHEN w THEN 'waiting' ELSE '' END,CASE WHEN w THEN now() END FROM (SELECT EXISTS (SELECT 1 FROM voicemail_setup WHERE company_id=$1 AND enabled) AS w) x", c.Company, c.ID, name+".wav", ev.Recording.Duration, ext, q)
 			c.log(e, "voicemail", map[string]any{"seconds": ev.Recording.Duration})
 			if x != nil && x.User != 0 {
 				e.Hub.ToUser(x.User, "notice", map[string]any{"text": "New voicemail from " + c.Outside() + "."})

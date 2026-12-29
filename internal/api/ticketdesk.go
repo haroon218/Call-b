@@ -553,7 +553,7 @@ func (s *Server) ticketHTML(w http.ResponseWriter, d M, code int) error {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'")
 	if d["T"] != nil {
 		h.Set("X-Robots-Tag", "noindex")
 	}
@@ -629,7 +629,17 @@ func (s *Server) supportPages() {
 		v := map[string]string{}
 		look := s.brand(ctx, co)
 		d := M{"S": set, "Look": look.page(), "Company": first(look.Customer, name), "Kinds": kinds, "V": v}
+		help, err := s.helpOf(ctx, co)
+		if err != nil {
+			return err
+		}
+		if help.Enabled { // answers while somebody writes
+			d["Find"], d["Help"], d["Words"] = s.helpPath(help, hostOf(r))+"/find", s.helpAt(help), helpWords["en"]
+		}
 		if r.Method != http.MethodPost {
+			if r.URL.Query().Get("help") != "" && !robotAgent.MatchString(r.UserAgent()) {
+				s.helpWay(ctx, co, "asked")
+			}
 			v["email"], v["name"] = cutRunes(r.URL.Query().Get("email"), 200), cutRunes(r.URL.Query().Get("name"), 150)
 			return s.ticketHTML(w, d, 200)
 		}
@@ -692,6 +702,9 @@ func (s *Server) supportPages() {
 		t, err := s.ticketMake(ctx, newTicket{Company: co, Source: "page", Contact: contact, Kind: k, Subject: v["subject"], Email: v["email"]}, ticketItem{Kind: "in", Via: "page", Who: cutRunes(v["name"], 150), Address: v["email"], Body: v["text"]}, files)
 		if err != nil {
 			return err
+		}
+		if help.Enabled {
+			s.helpWay(ctx, co, "wrote")
 		}
 		http.Redirect(w, r, "/ticket/"+t.Code+"?new=1", http.StatusSeeOther)
 		return nil

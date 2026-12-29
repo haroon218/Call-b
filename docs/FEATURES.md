@@ -539,6 +539,37 @@ Sources: [Dynamics 365 lead distribution](https://learn.microsoft.com/en-us/dyna
 
 Sources: [Zendesk answer times](https://support.zendesk.com/hc/en-us/articles/4408829459866-Defining-SLA-policies) · [how they work](https://support.zendesk.com/hc/en-us/articles/5600997516058-About-SLA-policies-and-how-they-work) · [pausing the clock](https://support.zendesk.com/hc/en-us/articles/4408825745690-Can-I-pause-the-SLA-timer-or-reset-it-under-certain-conditions) · [GitLab support metrics](https://handbook.gitlab.com/handbook/security/customer-support-operations/zendesk/metrics-definitions/) · [Freshdesk ticketing](https://www.freshworks.com/freshdesk/ticketing/) · [emails in the wrong ticket](https://support.zendesk.com/hc/en-us/articles/4408821051034-Why-do-emails-thread-to-the-wrong-ticket) · [Auto-Submitted](https://docs.whmcs.com/troubleshooting/troubleshoot-the-support-system/ticket-replies/auto-submitted-header-errors) · [mail loops](https://community.intercom.com/proactive-support-11/autoresponder-emails-from-customers-creating-ticket-loops-10850) · [numbers in emails](https://community.hubspot.com/t/help-desk-email-channel-should-issue-and-parse-its-own-thread-identifier/157990)
 
+## Help pages, files and voicemail
+
+### Help pages
+
+Pages: Support, Help pages (articles, topics, what people look for, what readers say, settings) and Reports, Help page report. They come with Sales or with Website chat.
+
+| What | Details |
+|---|---|
+| Writing | The editor of the blog with pictures, tables, films, questions and buttons. It saves by itself, changes to an article that is online wait until you put them online, 50 earlier versions, two people cannot overwrite each other |
+| Public pages | Own look, own address or own domain, topics with topics inside, 12 languages with links between them, a print and phone layout, data and a site map for search engines. An address that changed leads on |
+| Only for the team | An article that customers never see: not on the pages, not in the search, not in the chat, and the AI does not answer from it |
+| Search | While somebody types, with half words, words with an ending, and the other words that you write down for an article |
+| What nobody found | A list of what people looked for without an answer. One click starts the article. Email addresses and numbers in a search are never kept |
+| Did it help? | Yes or no, and what was missing. The team gets a list to work off |
+| Website chat | Answers before anybody writes, the article opens inside the window |
+| Form for a ticket | Shows answers while somebody writes, and counts how often that was enough |
+| Answers of the team | A button in the Inbox and in tickets puts the link into the answer. From a ticket one makes an article |
+| AI | Writes an article from a few notes or from a solved ticket, translates, makes it shorter. The AI in chats and calls answers from the public articles without a second copy to look after |
+| Report | Visits, opinions, searches without an answer, tickets that were not needed, by article and by place |
+| API | `/v1/help/articles`, `/v1/help/search`, events `help.published` and `help.feedback` |
+
+### Files on customers
+
+Contacts, companies, deals and your own kinds of records keep files: contracts, plans, photos. Who may see the record may open them, nobody else. A file can have a last day; the person who added it and the owner of the customer hear about it before. Programs are refused, a file is never opened inside the panel as a page, and the space per company is set by the platform. A copy of a person holds their files, deleting the person deletes them. API: `/v1/record-files`, events `file.added` and `file.ending`.
+
+### Voicemail as text
+
+Every message is written out, with what the caller wants in one line, the number or time for a call back, and whether it is urgent in the sense that you write down. It stands on the page, in the call and in the one email about it. Card and account numbers can be hidden. People of a queue have the messages of their queue. Without the service for listening the message still arrives, and the text follows when the service is back. Event: `voicemail.received`.
+
+Tests: `tests/help.py`, `tests/files.py`, `tests/vmtext.py` (real calls) and `tests/help.cjs`, `tests/files.cjs` in the frontend.
+
 ## Written calls
 | Feature | State |
 |---|---|

@@ -1069,12 +1069,12 @@ func (s *Server) blogAI(r *http.Request, id *Ident) (any, error) {
 		if err = need(read.Text, "body", "Choose the text that should change."); err != nil {
 			return nil, err
 		}
-		how := map[string]string{"clearer": "Say it more clearly, with simpler words and shorter sentences.", "shorter": "Make it about half as long. Keep what a reader needs.", "longer": "Explain it better, with one example or reason, but without new facts.", "friendly": "Make it warmer, as if you spoke to one person.", "translate": "Translate it into " + blogWords[lang]["name"] + "."}
-		if how[in.Style] == "" {
+		how := betterHow(in.Style, lang)
+		if how == "" {
 			return nil, badField("style", "Choose what should change.")
 		}
 		q.Effort, q.MaxTokens = "low", 6000
-		q.System = blogRules + facts + "\n\nThe request is a piece of an article, as HTML. " + how[in.Style] + " Keep links, pictures and elements with data-part as they are. Give back only the new HTML."
+		q.System = blogRules + facts + "\n\nThe request is a piece of an article, as HTML. " + how + " Keep links, pictures and elements with data-part as they are. Give back only the new HTML."
 		q.Schema = obj(M{"body": str("The new text, as HTML")})
 		ask = "<article>\n" + text + "\n</article>"
 	default:
@@ -1095,4 +1095,9 @@ func (s *Server) blogAI(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	return out, nil
+}
+
+// betterHow says how a piece of a text should change, or nothing for a wish we do not know.
+func betterHow(style, lang string) string {
+	return map[string]string{"clearer": "Say it more clearly, with simpler words and shorter sentences.", "shorter": "Make it about half as long. Keep what a reader needs.", "longer": "Explain it better, with one example or reason, but without new facts.", "friendly": "Make it warmer, as if you spoke to one person.", "translate": "Translate it into " + blogWords[lang]["name"] + "."}[style]
 }

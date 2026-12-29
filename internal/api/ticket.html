@@ -20,6 +20,7 @@ section{padding:20px 24px;border-top:1px solid #e6eaf2}
 label{display:block;font-weight:600;margin:14px 0 6px;font-size:15px}
 input,textarea,select{width:100%;min-height:48px;padding:0 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit}
 textarea{padding:12px 14px;min-height:88px;resize:vertical}
+#maybe{margin-top:12px;padding:14px 16px;border-radius:10px;background:var(--as,#eaf0ff)}#maybe strong{display:block;margin-bottom:6px}#maybe a{display:block;padding:8px 0;color:inherit;text-decoration:none;border-top:1px solid #0f172a1a}#maybe a b{color:var(--a,#1d4ed8)}#maybe a span{display:block;font-size:15px;color:#475569}#maybe button{margin-top:10px;min-height:44px}[hidden]{display:none!important}
 .hp{position:absolute;left:-9999px}
 button{width:100%;min-height:50px;margin-top:18px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 button:hover{background:var(--ah,#1a44bd)}
@@ -47,7 +48,7 @@ dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#4
 <label for="e">Email address</label><input id="e" name="email" type="email" maxlength="200" required autocomplete="email" value="{{index .V "email"}}">
 {{if .S.Phone}}<label for="p">Phone number <span style="font-weight:400;color:#475569">(if you like)</span></label><input id="p" name="phone" type="tel" maxlength="30" autocomplete="tel" value="{{index .V "phone"}}">{{end}}
 {{$k := index .V "kind"}}{{if .Kinds}}<label for="k">What is it about?</label><select id="k" name="kind" required><option value="">Choose</option>{{range .Kinds}}<option value="{{.ID}}"{{if eq (print .ID) $k}} selected{{end}}>{{.Name}}</option>{{end}}</select>{{end}}
-<label for="s">Subject</label><input id="s" name="subject" maxlength="200" required value="{{index .V "subject"}}">
-<label for="t">Your message</label><textarea id="t" name="text" maxlength="50000" required style="min-height:150px">{{index .V "text"}}</textarea>{{template "files" .}}
+<label for="s">Subject</label><input id="s" name="subject" maxlength="200" required value="{{index .V "subject"}}"{{if .Find}} autocomplete="off"{{end}}>
+{{if .Find}}<div id="maybe" role="status" data-find="{{.Find}}" data-head="{{.Words.maybe}}" data-solved="{{.Words.solved}}" data-thanks="{{.Words.thanks}}" hidden></div>{{end}}<label for="t">Your message</label><textarea id="t" name="text" maxlength="50000" required style="min-height:150px">{{index .V "text"}}</textarea>{{template "files" .}}
 <button>Send</button></form></section>{{end}}{{end}}
-</div></main></body></html>
+</div>{{if .Help}}{{if not .T}}<p style="text-align:center"><a style="color:var(--a,#1d4ed8)" href="{{.Help}}">Look in our help pages</a></p>{{end}}{{end}}</main>{{if .Find}}<script defer src="/help-page.js"></script>{{end}}</body></html>

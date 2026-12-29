@@ -170,6 +170,10 @@ def blog(p, t):
     said = {"title": "How high should a lamp hang over the table?", "summary": "Between 60 and 75 cm above the table: then the light reaches every plate, and nobody looks into the bulb.", "body": ("<p>Short: 60 to 75 cm.</p>" if len(p) == 1 else text) + "<script>alert(1)</script>"}
     return {n: said[n] if n in said else [{"title": f"Idea {i}: light for small rooms", "word": "light small room", "why": "People who just moved."} for i in range(1, 9)] if n == "ideas" else [{"q": f"Question {i}?", "a": "Yes, that works."} for i in range(1, 4)] if n == "questions" else shape(x, t) for n, x in p.items()}
 def shape(s, t):
+    if set(s.get("properties", {})) == {"gist", "wants", "call_back", "urgent"}: # a message on the voicemail
+        m = re.search(r"\+?\d[\d ]{6,}", t); return {"gist": t.strip().split(". ")[0].rstrip(".")[:90] + ".", "wants": "late delivery" if "delivery" in t.lower() else "question", "call_back": m[0].strip() if m else "", "urgent": "today" in t.lower()}
+    if set(s.get("properties", {})) == {"title", "summary", "body", "alike"}: # a help article
+        return {**blog({k: 1 for k in ("title", "summary", "body")}, t), "alike": ["gift card", "voucher"]}
     if s.get("type") == "object" and set(s["properties"]) in ({"body"}, {"title", "body"}, {"title", "summary", "body"}, {"ideas"}, {"questions"}): return blog(s["properties"], t)
     if "second_subject" in s.get("properties", {}): return letter(s, t)
     if s.get("enum"): return s["enum"][0]

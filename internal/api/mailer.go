@@ -633,6 +633,9 @@ func (s *Server) mailCall(ctx context.Context, company int64, data []byte) {
 		return
 	}
 	mailbox := rec != 0
+	if mailbox && s.voicemailOut(ctx, company, rec) {
+		return // voicemailTick comes back with the text
+	}
 	if ext != 0 {
 		var email string
 		var user int64
@@ -659,6 +662,21 @@ func (s *Server) mailCallTo(ctx context.Context, company, call, rec int64, email
 	if rec != 0 {
 		m.Kind, m.Subject, m.Button, m.Link = "voicemail", "Voicemail from "+first(name, from), "Open voicemail", s.Cfg.PublicURL+"/voicemail"
 		m.Text = strings.Replace(m.Text, "Nobody took this call.", "There is a new message for you.", 1) + fmt.Sprintf("\nLength: %d:%02d", secs/60, secs%60)
+		var words, gist, back string
+		var urgent bool
+		s.DB.Sys.QueryRow(ctx, "SELECT words,gist,call_back,urgent FROM recordings WHERE id=$1", rec).Scan(&words, &gist, &back, &urgent)
+		if urgent {
+			m.Subject = "Urgent: " + strings.ToLower(m.Subject[:1]) + m.Subject[1:]
+		}
+		if back != "" {
+			m.Text += "\nCall back: " + back
+		}
+		if gist != "" {
+			m.Text = gist + "\n\n" + m.Text
+		}
+		if words != "" {
+			m.Text += "\n\nWhat was said:\n" + words
+		}
 		if withFile {
 			m.Files = []mailFile{{Name: "voicemail-" + at.Format("2006-01-02-1504") + ".wav", Recording: rec}}
 			m.Text += "\n\nThe message is attached."
