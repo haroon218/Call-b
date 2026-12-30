@@ -228,7 +228,7 @@ func (x *callIO) Contact(ctx context.Context, create bool, vars map[string]strin
 	id := x.c.contact
 	x.c.mu.Unlock()
 	known := id != 0
-	if !known && create && len(x.c.Outside()) >= 5 {
+	if !known && create && x.c.Caller() != "anonymous" && len(x.c.Outside()) >= 5 {
 		phone := x.c.Outside()
 		name := vars["name"]
 		if name == "" {
@@ -286,7 +286,7 @@ func (x *callIO) WhatsApp(ctx context.Context, template int64, vars []string) er
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return x.e.SendTemplate(ctx, x.c.Company, template, x.c.Outside(), vars)
+	return x.e.SendTemplate(ctx, x.c.Company, template, x.c.Caller(), vars)
 }
 
 func (x *callIO) Order(ctx context.Context, status string) error {

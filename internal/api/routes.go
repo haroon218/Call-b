@@ -124,6 +124,7 @@ func (s *Server) routes() {
 	s.customerBillRoutes()
 	s.siteRoutes()
 	s.webRoutes()
+	s.lineRoutes()
 	s.brandRoutes()
 	s.billRoutes()
 	s.signupRoutes()

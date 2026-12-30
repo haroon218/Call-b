@@ -51,7 +51,8 @@ type arrival struct {
 	company, trunk int64
 	from, dialed   string
 	dest           Dest
-	wa             *WACall // came over WhatsApp
+	wa             *WACall  // came over WhatsApp
+	web            *WebCall // came from a website
 }
 
 func (e *Engine) arrive(l *Leg, a arrival) {
@@ -66,12 +67,17 @@ func (e *Engine) arrive(l *Leg, a arrival) {
 		reject("17") // busy
 		return
 	}
-	b, err := e.quote(co.ID, 0, a.trunk, "calls", "in", dialed)
-	if err != nil { // an inbound price that the balance cannot pay
-		reject("21")
-		return
+	var b *bill
+	if a.web == nil { // a call from the website uses no carrier and costs nothing
+		if b, err = e.quote(co.ID, 0, a.trunk, "calls", "in", dialed); err != nil { // an inbound price that the balance cannot pay
+			reject("21")
+			return
+		}
 	}
-	ban := e.blocked(co, from)
+	ban := ""
+	if a.web == nil || from != "anonymous" { // who calls from the website has no number to hide
+		ban = e.blocked(co, from)
+	}
 	if ban == "reject" || ban == "busy" {
 		reject(map[string]string{"reject": "21", "busy": "17"}[ban])
 		return
@@ -82,18 +88,26 @@ func (e *Engine) arrive(l *Leg, a arrival) {
 		return
 	}
 	c.cust = l
-	b.call = c.ID
-	e.meter(l, b)
+	if b != nil {
+		b.call = c.ID
+		e.meter(l, b)
+	}
 	e.ARI.Post(e.ctx, "/channels/"+l.ID+"/variable", Q{"variable": "CHANNEL(accountcode)", "value": fmt.Sprint(co.ID)})
-	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=$2, linkedid=$3 WHERE id=$1", c.ID, a.trunk, l.ID)
+	e.DB.Sys.Exec(e.ctx, "UPDATE calls SET trunk_id=nullif($2::bigint,0), linkedid=$3 WHERE id=$1", c.ID, a.trunk, l.ID)
 	about := map[string]any{"number": dialed, "from": from}
 	started := map[string]any{"id": c.ID, "direction": "inbound", "from": from, "to": dialed}
 	if a.wa != nil {
 		about["via"], started["via"] = "whatsapp", "whatsapp"
 	}
+	if a.web != nil {
+		about["via"], about["page"], about["topic"] = "web", a.web.Page, a.web.Topic
+		started["via"], started["page"], started["topic"], started["email"], started["name"] = "web", a.web.Page, a.web.Topic, a.web.Email, a.web.Who
+	}
 	c.log(e, "arrived", about)
 	if a.wa != nil {
 		e.withWhatsApp(c, a.wa)
+	} else if a.web != nil {
+		e.withWeb(c, a.web)
 	} else {
 		e.matchContact(c)
 	}
@@ -109,7 +123,7 @@ func (e *Engine) arrive(l *Leg, a arrival) {
 	}
 	if a.dest.Type == "" {
 		e.answer(c, l)
-		e.say(c, "", "This number is not in use yet. Goodbye.")
+		e.say(c, "", map[bool]string{true: "Nobody is here for this button yet. Goodbye.", false: "This number is not in use yet. Goodbye."}[a.web != nil])
 	}
 	e.route(c, a.dest)
 }

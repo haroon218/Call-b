@@ -41,6 +41,7 @@ var startSteps = []startStep{
 	{"hours", "hours", "Call centre", "Set your opening hours", "Outside of them callers hear a message, leave a voicemail or go somewhere else.", false, some("schedules", "")},
 	{"queue", "queues", "Call centre", "Make a queue and put agents into it", "Callers wait there until somebody is free.", true, some("queues", "EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=x.id)")},
 	{"flow", "flows", "Call centre", "Publish a call flow", "The welcome, the menu and what happens after each key. There are ready examples.", false, some("flows", "x.published IS NOT NULL")},
+	{"webcall", "web-lines", "Call centre", "Put a call button on your website", "Visitors talk to your team through the browser. It needs no phone number and costs no minutes.", false, some("web_lines", "x.seen_at IS NOT NULL")},
 	{"outcomes", "outcomes", "Call centre", "Check the call outcomes", "Agents choose one after each call, and the reports count them.", false, ""},
 	{"call", "calls", "Call centre", "Make a test call", "Call your own number from a mobile and look at it in the call history.", true, some("calls", "x.connected_at IS NOT NULL")},
 

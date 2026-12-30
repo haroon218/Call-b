@@ -43,6 +43,7 @@ type Server struct {
 	idents                                                                                              sync.Map // user id -> cachedIdent
 	siteCache                                                                                           sync.Map // public number -> website
 	boxCache                                                                                            sync.Map // website -> its pop-ups
+	lineCache                                                                                           sync.Map // public number -> call button on a website
 	webCache                                                                                            sync.Map // public number -> website chat
 	web                                                                                                 webLive
 	looks                                                                                               sync.Map // company -> look
@@ -136,7 +137,7 @@ func explain(err error) *Err {
 		return notFound()
 	}
 	if errors.Is(err, errNoMail) {
-		return conflict("No mail server is set up, so no email can go out. Add one under Settings, Email.")
+		return conflict("No mail server is set up, so no email can go out. Add one under Settings, Mail server.")
 	}
 	return &Err{500, "internal", "Something went wrong on the server. Try again.", ""}
 }
@@ -327,7 +328,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(p, "/api/") || p == "/app.webmanifest" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/my/") || strings.HasPrefix(p, "/my-messages/") || strings.HasPrefix(p, "/push/") || strings.HasPrefix(p, "/your-data/") || strings.HasPrefix(p, "/my-data/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/chat/") || strings.HasPrefix(p, "/confirm-email/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/invoice/") || strings.HasPrefix(p, "/brand/") || p == "/brand-host" || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || p == "/help" || p == "/help-page.js" || strings.HasPrefix(p, "/help/") || strings.HasPrefix(p, "/survey/") || strings.HasPrefix(p, "/event/") || strings.HasPrefix(p, "/events-of/") || strings.HasPrefix(p, "/pass/") || strings.HasPrefix(p, "/quote/") || strings.HasPrefix(p, "/bill/") || strings.HasPrefix(p, "/rewards/") || strings.HasPrefix(p, "/friend/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || strings.HasPrefix(p, "/sms-hook/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/lp/") || p == "/blog" || strings.HasPrefix(p, "/blog/") || strings.HasPrefix(p, "/blog-read") || p == "/robots.txt" || p == "/sitemap.xml" || p == "/sip-ws" || p == "/healthz" {
+		if strings.HasPrefix(p, "/api/") || p == "/app.webmanifest" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/my/") || strings.HasPrefix(p, "/my-messages/") || strings.HasPrefix(p, "/push/") || strings.HasPrefix(p, "/your-data/") || strings.HasPrefix(p, "/my-data/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/chat/") || strings.HasPrefix(p, "/webcall/") || strings.HasPrefix(p, "/call/") || strings.HasPrefix(p, "/confirm-email/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/invoice/") || strings.HasPrefix(p, "/brand/") || p == "/brand-host" || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || p == "/help" || p == "/help-page.js" || strings.HasPrefix(p, "/help/") || strings.HasPrefix(p, "/survey/") || strings.HasPrefix(p, "/event/") || strings.HasPrefix(p, "/events-of/") || strings.HasPrefix(p, "/pass/") || strings.HasPrefix(p, "/quote/") || strings.HasPrefix(p, "/bill/") || strings.HasPrefix(p, "/rewards/") || strings.HasPrefix(p, "/friend/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || strings.HasPrefix(p, "/sms-hook/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/lp/") || p == "/blog" || strings.HasPrefix(p, "/blog/") || strings.HasPrefix(p, "/blog-read") || p == "/robots.txt" || p == "/sitemap.xml" || p == "/sip-ws" || p == "/healthz" {
 			s.mux.ServeHTTP(w, r)
 			return
 		}

@@ -74,7 +74,7 @@ var Catalog = []Module{
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
-	"help.edit":         helpMod, "portal.edit": portalMod,
+	"help.edit": helpMod, "portal.edit": portalMod,
 	"marketing.approve": mktMod, "rewards.give": mktMod, "events.door": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": chatMod + "|" + phoneMod, "inbox.reply": chatMod + "|" + phoneMod, "meta.edit": chatMod + "|" + phoneMod, // an AI on the phone sells with the same services and shops
@@ -121,6 +121,7 @@ var Menu = []MenuItem{
 	{"audio", "Audio", "speaker", "/audio", "Call centre", "Call flows", "telephony|dialer|robocall|flows|outreach", "telephony.view"},
 	{"hold-music", "Hold music", "speaker", "/hold-music", "Call centre", "Call flows", "calls|telephony|dialer", "telephony.view"},
 	{"trunks", "Trunks", "database", "/trunks", "Call centre", "Lines", lineMods, "telephony.view"},
+	{"web-lines", "Website calls", "globe", "/website-calls", "Call centre", "Lines", "calls", "telephony.view"},
 	{"numbers", "Numbers", "keypad", "/numbers", "Call centre", "Lines", "telephony|dialer|robocall|flows|outreach", "telephony.view"},
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Call centre", "Lines", lineMods, "telephony.view"},
 	{"dial-codes", "Dial codes", "list", "/dial-codes", "Call centre", "Lines", "telephony|dialer", "telephony.view|agent.use"},
@@ -147,6 +148,7 @@ var Menu = []MenuItem{
 	{"rec-pauses", "Recording pauses", "pause", "/recording-pauses", "Call centre", "Quality", "calls|dialer", "calls.view"},
 	{"call_text", "Written calls", "edit", "/written-calls", "Call centre", "Quality", speechMod, "settings.edit"},
 	{"r-calls", "Call report", "chart", "/reports/calls", "Call centre", "Reports", "calls", "reports.view"},
+	{"r-webcalls", "Website call report", "chart", "/reports/web-calls", "Call centre", "Reports", "calls", "reports.view"},
 	{"r-queues", "Queue report", "chart", "/reports/queues", "Call centre", "Reports", "calls", "reports.view"},
 	{"r-agents", "Agent report", "chart", "/reports/agents", "Call centre", "Reports", "calls", "reports.view"},
 	{"r-flows", "Call flow report", "chart", "/reports/flows", "Call centre", "Reports", "flows", "reports.view"},

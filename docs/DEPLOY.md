@@ -53,7 +53,7 @@ Callers wait for every answer, so take services with a data centre near the serv
 
 ## Agents behind strict firewalls
 
-Audio goes directly to the server over UDP. Where offices block that, run a TURN server such as [coturn](https://github.com/coturn/coturn) and fill `TURN_SERVER`, `TURN_USER` and `TURN_PASSWORD` in `.env`, then `docker compose up -d`.
+Audio goes directly to the server over UDP. Where offices block that, run a TURN server such as [coturn](https://github.com/coturn/coturn) and fill `TURN_SERVER`, `TURN_USER` and `TURN_PASSWORD` in `.env`, then `docker compose up -d`. If you offer calls from websites, use `TURN_SECRET` instead of a name and a password: start coturn with `use-auth-secret` and the same `static-auth-secret`, and every caller gets a sign-in of their own that ends after twelve hours. A fixed password would be visible to every visitor.
 
 ## Meta, Shopify and WooCommerce
 

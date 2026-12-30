@@ -305,7 +305,7 @@ func (x *callIO) SMS(ctx context.Context, to, text string) error {
 	}
 	id, _ := x.who()
 	if to = strings.TrimSpace(to); to == "" {
-		to = x.c.Outside()
+		to = x.c.Caller()
 	} else {
 		id = 0
 	}

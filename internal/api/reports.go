@@ -2,7 +2,7 @@ package api
 
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
-	"speech": speechMod, "calls": "calls", "queues": "calls", "agents": "calls", "attendance": "calls|dialer", "hours": Core, "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
+	"speech": speechMod, "calls": "calls", "queues": "calls", "web-calls": "calls", "agents": "calls", "attendance": "calls|dialer", "hours": Core, "dialer": "dialer", "lists": "dialer", "callers": "dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
 	"email": smsMod, "website": smsMod, "credit": mktMod, "feedback": mktMod, "events": mktMod, "blog": mktMod, "help": helpMod, "search": mktMod, "rewards": mktMod, "customer-value": pointMod + "|robocall", "sms": smsMod, "push": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "quotes": "crm", "invoices": "crm", "tickets": "crm", "messages": chatMod, "website-chat": webMod, "chat-sales": sellMod, "payments": payMod, "parcels": parcelMod, "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
 }
 
@@ -109,6 +109,8 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		aiCallsReport(sp, one, list, grid)
 	case "customer-value":
 		customersReport(sp, one, list)
+	case "web-calls":
+		lineReport(sp, one, list, grid)
 	case "website-chat":
 		webReport(sp, one, list, grid)
 	case "website":

@@ -266,6 +266,9 @@ func (e *Engine) WAHangup(trunk int64) {
 
 // via says how the outside person reached us.
 func (c *Call) via() string {
+	if c.web != nil {
+		return "web"
+	}
 	if c.wa != nil {
 		return "whatsapp"
 	}

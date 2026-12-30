@@ -173,7 +173,7 @@ func (s *Server) desk(r *http.Request, id *Ident) (any, error) {
 		if out["campaigns"], err = db.List(ctx, tx, "SELECT c.id,c.name,c.mode,c.script,(SELECT json_object_agg(l.id,l.script) FROM dial_lists l WHERE l.campaign_id=c.id AND l.script<>'') AS scripts FROM campaigns c WHERE c.status='running' AND c.mode<>'broadcast' AND (c.queue_id IS NULL OR EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=c.queue_id AND m.user_id=$1)) ORDER BY c.name", id.User); err != nil {
 			return
 		}
-		out["recent"], err = db.List(ctx, tx, `SELECT c.id,c.direction,c.from_number,c.to_number,c.result,c.started_at,c.talk_seconds,c.contact_id,coalesce(k.name,(SELECT nullif(v.peer_name,'') FROM conversations v WHERE v.id=c.conversation_id)) AS name,c.via,c.conversation_id,c.disposition_id FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.agent_id=$1 AND c.ended_at IS NOT NULL ORDER BY c.id DESC LIMIT 15`, id.User)
+		out["recent"], err = db.List(ctx, tx, `SELECT c.id,c.direction,c.from_number,c.to_number,c.result,c.started_at,c.talk_seconds,c.contact_id,coalesce(k.name,(SELECT nullif(w.name,'') FROM web_calls w WHERE w.call_id=c.id),(SELECT nullif(v.peer_name,'') FROM conversations v WHERE v.id=c.conversation_id)) AS name,c.via,c.conversation_id,c.disposition_id FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id WHERE c.agent_id=$1 AND c.ended_at IS NOT NULL ORDER BY c.id DESC LIMIT 15`, id.User)
 		return
 	})
 	return out, err
@@ -193,14 +193,7 @@ func (s *Server) phone(r *http.Request, id *Ident) (any, error) {
 	if err := provision.SetPassword(r.Context(), s.DB.Sys, s.Box, ext, ep, pw); err != nil {
 		return nil, err
 	}
-	ice := []M{}
-	if s.Cfg.StunServer != "" {
-		ice = append(ice, M{"urls": "stun:" + s.Cfg.StunServer})
-	}
-	if s.Cfg.TurnServer != "" {
-		ice = append(ice, M{"urls": "turn:" + s.Cfg.TurnServer, "username": s.Cfg.TurnUser, "credential": s.Cfg.TurnPass})
-	}
-	return M{"kind": kind, "number": number, "user": ep, "password": pw, "realm": provision.Realm, "ice": ice}, nil
+	return M{"kind": kind, "number": number, "user": ep, "password": pw, "realm": provision.Realm, "ice": s.ice(ep)}, nil
 }
 
 func (s *Server) setState(r *http.Request, id *Ident) (any, error) {
@@ -456,7 +449,7 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 	}
 	if v := q.Get("q"); v != "" {
 		p := arg("%" + strings.NewReplacer("%", "", "_", "").Replace(v) + "%")
-		w = append(w, "(c.from_number ILIKE "+p+" OR c.to_number ILIKE "+p+" OR k.name ILIKE "+p+")")
+		w = append(w, "(c.from_number ILIKE "+p+" OR c.to_number ILIKE "+p+" OR k.name ILIKE "+p+" OR c.via='web' AND EXISTS (SELECT 1 FROM web_calls w WHERE w.call_id=c.id AND w.name ILIKE "+p+"))")
 	}
 	for k, op := range map[string]string{"from": ">=", "to": "<"} {
 		if t, err := time.Parse(time.RFC3339, q.Get(k)); err == nil {
@@ -472,7 +465,7 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 		if err = tx.QueryRow(r.Context(), "SELECT count(*)"+where, args...).Scan(&total); err != nil {
 			return
 		}
-		rows, err = db.List(r.Context(), tx, `SELECT c.id,c.direction,c.source,c.via,c.conversation_id,c.from_number,c.to_number,c.result,c.status,c.started_at,c.wait_seconds,c.talk_seconds,c.contact_id,k.name AS contact,c.agent_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,
+		rows, err = db.List(r.Context(), tx, `SELECT c.id,c.direction,c.source,c.via,c.conversation_id,c.from_number,c.to_number,c.result,c.status,c.started_at,c.wait_seconds,c.talk_seconds,c.contact_id,coalesce(k.name,(SELECT nullif(w.name,'') FROM web_calls w WHERE w.call_id=c.id)) AS contact,c.agent_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,
 			(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,c.tags,(SELECT count(*) FROM recordings x WHERE x.call_id=c.id) AS recordings,(SELECT max(score) FROM qa_reviews x WHERE x.call_id=c.id) AS score,(SELECT t.mood FROM call_texts t WHERE t.call_id=c.id) AS mood,(SELECT t.summary FROM call_texts t WHERE t.call_id=c.id) AS summary`+where+" ORDER BY c.id DESC LIMIT 50 OFFSET "+strconv.Itoa((page-1)*50), args...)
 		return
 	})
@@ -496,6 +489,10 @@ func (s *Server) callGet(r *http.Request, id *Ident) (any, error) {
 			return forbidden()
 		}
 		if out["call"], err = db.One(ctx, tx, `SELECT c.*,k.name AS contact,(SELECT name FROM users u WHERE u.id=c.agent_id) AS agent,(SELECT name FROM queues x WHERE x.id=c.queue_id) AS queue,(SELECT name FROM dispositions d WHERE d.id=c.disposition_id) AS disposition,(SELECT name FROM campaigns x WHERE x.id=c.campaign_id) AS campaign,CASE WHEN $2 THEN x.summary END AS summary,CASE WHEN $2 THEN x.mood END AS mood FROM calls c LEFT JOIN contacts k ON k.id=c.contact_id LEFT JOIN call_texts x ON x.call_id=c.id AND x.state='done' WHERE c.id=$1`, n, s.mayRead(r, id, agent)); err != nil {
+			return
+		}
+		if out["web"], err = db.One(ctx, tx, `SELECT w.name,w.phone,w.email,w.topic,w.page,w.page_title AS title,w.proved,w.phone_ok AS sure,concat_ws(', ',nullif(w.browser,''),nullif(w.device,'')) AS device,(SELECT x.name FROM web_lines x WHERE x.id=w.line_id) AS line,w.contact_id,k.id AS maybe,k.name AS maybe_name
+			FROM web_calls w LEFT JOIN LATERAL (SELECT k.id,k.name FROM contacts k WHERE w.contact_id IS NULL AND (w.email<>'' AND lower(k.email)=w.email OR w.phone<>'' AND k.phone_norm=w.phone) ORDER BY k.id LIMIT 1) k ON true WHERE w.call_id=$1`, n); err != nil && !db.NotFound(err) {
 			return
 		}
 		if out["events"], err = db.List(ctx, tx, "SELECT type,detail,at FROM call_events WHERE call_id=$1 ORDER BY id", n); err != nil {

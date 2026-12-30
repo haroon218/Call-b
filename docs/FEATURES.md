@@ -161,6 +161,26 @@ Research and sources are in [META.md](META.md). Built on the public documentatio
 
 It is a module of its own: a company can have only the website chat. Tests: `tests/webchat.py`, and in call-f `tests/webchat.cjs` with a small shop in a real browser.
 
+## Calls from the website
+
+A button on the website, a link or a QR code. The visitor talks through the browser, the call rings in the same queues as every other call.
+
+| Part | What it does |
+|---|---|
+| Button | One line of code. Colour, words, side, pages, phones on or off. Own links and buttons can start a call too, and can say what it is about |
+| Where it goes | A queue, call flow, ring group, one person, a conference room or a phone agent of the AI. Each topic can have its own queue |
+| Before the call | Name, number and email: no, may or must. Clear words when the microphone is blocked or missing |
+| During the call | Place in the line, name of the agent, time, mute, keypad, a warning for a weak connection. The window gets small while the visitor reads on |
+| After the call | One to five stars, call again |
+| Closed or busy | Take the number and call back (a person or the queue), only say so, or hide. It is due when you open again |
+| For the agent | Page, topic, device, and whether name and number are proved or only typed. "This may be ..." joins the call with the right contact in one click |
+| Who it is | A signature from your own website, the customer account, or the website chat. A number that was only typed never opens orders or data in call flows or for the AI |
+| Safety | One sign-in for one call, only from your own websites, limits for each address, number and button, a longest call |
+| Linked with | Website chat (button in the chat, the call is written into it), customer account, contacts, call history, recordings, summaries, missed calls, callbacks, call flows, webhooks, privacy export |
+| Report | Calls, talked, not answered, waiting time, rating, topics, pages, hours, devices |
+
+Tests: `tests/webcall.py`, and in call-f `tests/webcall.cjs` with a small shop, real sound and real queues.
+
 ## Quotes
 
 | Part | What it does |

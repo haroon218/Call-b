@@ -842,6 +842,11 @@ func (s *Server) portalHome(w http.ResponseWriter, r *http.Request, p *portal, g
 			}
 		}
 		d["Need"], d["More"] = need, s.portalMore(ctx, p, g)
+		var line, label string
+		s.DB.Sys.QueryRow(ctx, "SELECT l.public_id,l.label FROM web_lines l JOIN companies c ON c.id=l.company_id AND 'calls'=ANY(c.modules) WHERE l.company_id=$1 AND l.account AND l.enabled ORDER BY l.id LIMIT 1", p.Company).Scan(&line, &label)
+		if x, err := s.webLine(ctx, line); err == nil && line != "" && (x.Closed != "hide" || s.isOpen(ctx, x.Company, x.Schedule)) {
+			d["Call"] = M{"Path": "/call/" + line, "Name": first(label, "Call us")}
+		}
 		loc := hours.Zone(s.zone(ctx, p.Company))
 		for _, v := range l {
 			if v.Key == "meetings" && len(v.Rows) > 0 && v.Rows[0].at.After(time.Now()) && v.Rows[0].Tone == "done" {

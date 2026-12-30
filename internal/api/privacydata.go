@@ -36,11 +36,12 @@ const filesOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.deal_id IN (S
 const binOf = "t.company_id=:co AND EXISTS (SELECT 1 FROM bin_rows b WHERE b.bin_id=t.id AND (b.tab='contacts' AND b.was->>'id' IN (SELECT i::text FROM unnest(:ids::bigint[]) i) OR b.was->>'contact_id' IN (SELECT i::text FROM unnest(:ids::bigint[]) i) OR b.was->>'phone_norm'=ANY(:ph) OR b.was->>'phone'=ANY(:ph) OR lower(b.was->>'email')=ANY(:em)))"
 
 const (
-	talkOf    = "t.company_id=:co AND t.link_id IS NOT NULL AND (t.link_res='contacts' AND t.link_id=ANY(:ids) OR t.link_res='deals' AND t.link_id IN (SELECT id FROM deals WHERE contact_id=ANY(:ids)) OR t.link_res='tickets' AND t.link_id IN (SELECT id FROM tickets WHERE contact_id=ANY(:ids)) OR t.link_res='calls' AND t.link_id IN (SELECT id FROM calls WHERE contact_id=ANY(:ids)) OR t.link_res='conversations' AND t.link_id IN (SELECT id FROM conversations WHERE contact_id=ANY(:ids)) OR t.link_res='orders' AND t.link_id IN (SELECT id FROM orders WHERE contact_id=ANY(:ids)) OR t.link_res='chat_orders' AND t.link_id IN (SELECT id FROM chat_orders WHERE contact_id=ANY(:ids)) OR t.link_res='quotes' AND t.link_id IN (SELECT id FROM quotes WHERE contact_id=ANY(:ids)) OR t.link_res='bills' AND t.link_id IN (SELECT id FROM bills WHERE contact_id=ANY(:ids)))"
-	callsOf   = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (t.direction='inbound' AND t.from_number=ANY(:ph) OR t.direction='outbound' AND t.to_number=ANY(:ph)))"
-	chatsOf   = "c.company_id=:co AND (c.contact_id=ANY(:ids) OR c.contact_id IS NULL AND (c.peer_id=ANY(:ph) OR EXISTS (SELECT 1 FROM web_people w WHERE w.conversation_id=c.id AND (lower(w.email)=ANY(:em) OR w.phone=ANY(:ph)))))"
-	ticketsOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND lower(t.email)=ANY(:em))"
-	stranger  = "'Deleted person'"
+	talkOf     = "t.company_id=:co AND t.link_id IS NOT NULL AND (t.link_res='contacts' AND t.link_id=ANY(:ids) OR t.link_res='deals' AND t.link_id IN (SELECT id FROM deals WHERE contact_id=ANY(:ids)) OR t.link_res='tickets' AND t.link_id IN (SELECT id FROM tickets WHERE contact_id=ANY(:ids)) OR t.link_res='calls' AND t.link_id IN (SELECT id FROM calls WHERE contact_id=ANY(:ids)) OR t.link_res='conversations' AND t.link_id IN (SELECT id FROM conversations WHERE contact_id=ANY(:ids)) OR t.link_res='orders' AND t.link_id IN (SELECT id FROM orders WHERE contact_id=ANY(:ids)) OR t.link_res='chat_orders' AND t.link_id IN (SELECT id FROM chat_orders WHERE contact_id=ANY(:ids)) OR t.link_res='quotes' AND t.link_id IN (SELECT id FROM quotes WHERE contact_id=ANY(:ids)) OR t.link_res='bills' AND t.link_id IN (SELECT id FROM bills WHERE contact_id=ANY(:ids)))"
+	callsOf    = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (t.direction='inbound' AND t.from_number=ANY(:ph) OR t.direction='outbound' AND t.to_number=ANY(:ph)))"
+	webCallsOf = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (t.phone=ANY(:ph) OR lower(t.email)=ANY(:em)))"
+	chatsOf    = "c.company_id=:co AND (c.contact_id=ANY(:ids) OR c.contact_id IS NULL AND (c.peer_id=ANY(:ph) OR EXISTS (SELECT 1 FROM web_people w WHERE w.conversation_id=c.id AND (lower(w.email)=ANY(:em) OR w.phone=ANY(:ph)))))"
+	ticketsOf  = "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND lower(t.email)=ANY(:em))"
+	stranger   = "'Deleted person'"
 )
 
 var dataParts = []dataPart{
@@ -74,6 +75,8 @@ var dataParts = []dataPart{
 			"UPDATE queue_log l SET data2='',data='' FROM calls t WHERE t.linkedid<>'' AND l.callid=t.linkedid AND l.event='ENTERQUEUE' AND " + callsOf, "DELETE FROM cdr l USING calls t WHERE t.linkedid<>'' AND l.linkedid=t.linkedid AND " + callsOf, "DELETE FROM cel l USING calls t WHERE t.linkedid<>'' AND l.linkedid=t.linkedid AND " + callsOf,
 			"DELETE FROM cdr l WHERE cardinality(:ph::text[])>0 AND (l.src=ANY(:ph) OR l.dst=ANY(:ph)) AND EXISTS (SELECT 1 FROM calls t WHERE t.linkedid=l.linkedid AND t.company_id=:co)",
 			"UPDATE calls t SET from_number=CASE WHEN t.direction='inbound' THEN '' ELSE t.from_number END,to_number=CASE WHEN t.direction='outbound' THEN '' ELSE t.to_number END,notes='',variables='{}',wa_ref='',contact_id=NULL WHERE " + callsOf}},
+	{Key: "web_calls", Label: "Calls over the website", Group: "Calls", From: "web_calls t WHERE " + webCallsOf, Cols: "t.created_at,t.name,t.phone,t.email,t.topic,t.page,t.device,t.browser", Order: "t.id", How: "blank", Tables: "web_calls",
+		Erase: []string{"UPDATE web_calls t SET name='',phone='',email='',ip='',contact_id=NULL WHERE " + webCallsOf}},
 	{Key: "recordings", Label: "Recordings and voicemails", Group: "Calls", From: "recordings r JOIN calls t ON t.id=r.call_id WHERE " + callsOf, Cols: "r.created_at,r.kind,r.seconds,r.words AS text,r.gist AS in_short,'files/recording-'||r.id||'.wav' AS file", Order: "r.id", How: "gone",
 		Erase: []string{"DELETE FROM recordings r USING calls t WHERE t.id=r.call_id AND " + callsOf}},
 	{Key: "callbacks", Label: "Callbacks they asked for", Group: "Calls", From: "callbacks t WHERE " + by("t.phone=ANY(:ph)"), Cols: "t.phone,t.status,t.note,t.due_at,t.created_at", Order: "t.id", How: "gone", Tables: "callbacks", Erase: []string{"DELETE FROM callbacks t WHERE " + by("t.phone=ANY(:ph)")}},

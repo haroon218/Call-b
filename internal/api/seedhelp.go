@@ -64,6 +64,8 @@ func seedHelp(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box
 		run("SELECT set_config('app.company_id',$1::text,true)", fmt.Sprint(co))
 		run("UPDATE help_setup SET enabled=true,title='How can we help?',intro='Answers about delivery, orders, returns and care.',home_url='https://www.example.com',chat_id=(SELECT min(id) FROM web_chats WHERE company_id=$1) WHERE company_id=$1", co)
 		run("UPDATE web_chats SET help=true WHERE company_id=$1", co)
+		run(`INSERT INTO web_lines(company_id,name,domains,title,topics,ask,must,notice,dest_type,dest_id,chat_id,account,seen_at) SELECT $1,'Shop','{shop.example.com}','Northwind Trading',(SELECT jsonb_agg(jsonb_build_object('name',t.n,'queue_id',coalesce((SELECT id FROM queues WHERE company_id=$1 AND name=t.q),0))) FROM (VALUES ('Buying something','Sales'),('An order or a delivery','Support'),('Something else','')) t(n,q)),
+			'{name,phone}','{name}','We record calls to get better.','queue',q.id,(SELECT id FROM web_chats WHERE company_id=$1 ORDER BY id LIMIT 1),true,now() FROM (SELECT id FROM queues WHERE company_id=$1 ORDER BY (name='Support') DESC,id LIMIT 1) q`, co)
 		run(`INSERT INTO help_topics(company_id,name,slug,about,icon,position,names) VALUES($1,'Delivery','delivery','When it comes, what it costs and where it is.','truck',1,'{"ur":"ڈیلیوری"}'),($1,'Orders and payment','orders','Pay, change, cancel, invoices.','card',2,'{"ur":"آرڈر اور ادائیگی"}'),
 			($1,'Returns and refunds','returns','Send something back and get your money.','swap',3,'{"ur":"واپسی"}'),($1,'Care and assembly','care','Clean it, build it, repair it.','tool',4,'{}')`, co)
 		set.Enabled = true

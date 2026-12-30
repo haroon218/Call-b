@@ -208,6 +208,7 @@ type webChat struct {
 	Domains, Fields, OnlyOn, NotOn                                           []string
 	Words                                                                    map[string]string
 	Schedule                                                                 *int64
+	Line, LineLabel                                                          string // the call button in this chat
 	Menu                                                                     chatMenu
 	Invites                                                                  []webInvite
 	at                                                                       time.Time
@@ -230,6 +231,7 @@ func (s *Server) webChat(ctx context.Context, public string) (*webChat, error) {
 			return nil, err
 		}
 	}
+	s.DB.Sys.QueryRow(ctx, "SELECT l.public_id,l.label FROM web_lines l JOIN companies c ON c.id=l.company_id AND 'calls'=ANY(c.modules) WHERE l.chat_id=$1 AND l.enabled", x.ID).Scan(&x.Line, &x.LineLabel)
 	rows, err := s.DB.Sys.Query(ctx, "SELECT id,text,buttons,pages,not_pages,seconds,scroll,people,device,rest_days,only_open FROM web_invites WHERE company_id=$1 AND enabled AND (chat_ids='{}' OR $2=ANY(chat_ids)) ORDER BY position,id LIMIT 30", x.Company, x.ID)
 	if err != nil {
 		return nil, err
@@ -269,7 +271,13 @@ func (s *Server) webConfig(ctx context.Context, x *webChat, page bool) M {
 	if !b.White {
 		by = s.brand(ctx, 0).Name
 	}
-	return M{"id": x.Public, "url": s.Cfg.PublicURL + "/c/" + x.Public, "title": first(x.Title, b.Customer), "welcome": x.Welcome, "away": x.Away, "light": readable(accent, "#ffffff", "#000000"), "dark": readable(accent, "#1b2436", "#ffffff"), "look": x.Look, "side": x.Side, "label": x.Label, "gx": x.GapSide, "gy": x.GapBottom, "phones": x.Phones,
+	var call any
+	if x.Line != "" {
+		if l, err := s.webLine(ctx, x.Line); err == nil && (l.Closed != "hide" || s.isOpen(ctx, l.Company, l.Schedule)) {
+			call = M{"url": s.Cfg.PublicURL + "/call/" + x.Line + "?in=1", "label": first(x.LineLabel, "Call us")}
+		}
+	}
+	return M{"call": call, "id": x.Public, "url": s.Cfg.PublicURL + "/c/" + x.Public, "title": first(x.Title, b.Customer), "welcome": x.Welcome, "away": x.Away, "light": readable(accent, "#ffffff", "#000000"), "dark": readable(accent, "#1b2436", "#ffffff"), "look": x.Look, "side": x.Side, "label": x.Label, "gx": x.GapSide, "gy": x.GapBottom, "phones": x.Phones,
 		"lang": x.Lang, "words": x.Words, "ask": x.Ask, "fields": x.Fields, "hide": x.Closed == "hide", "only": x.OnlyOn, "not": x.NotOn, "files": x.Files, "starters": starters, "items": items, "invites": x.Invites, "rate": x.Rate, "linkText": x.LinkText, "linkUrl": x.LinkURL, "by": by, "page": page, "help": s.webHelps(ctx, x)}
 }
 
@@ -313,7 +321,7 @@ func (s *Server) webFull(w http.ResponseWriter, r *http.Request) error {
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data: blob:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data: blob:; media-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	return webTmpl.Execute(w, M{"Title": first(x.Title, b.Customer), "Script": "/c/" + x.Public + ".js?page=1", "Icon": b.Icon})
 }
 

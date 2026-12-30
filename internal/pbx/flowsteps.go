@@ -237,7 +237,7 @@ func (x *callIO) FindOrder(ctx context.Context, number string, own bool) (map[st
 	if x.e.Office == nil {
 		return nil, nil
 	}
-	got, err := x.e.Office.FindOrder(ctx, x.c.Company, Norm(x.c.Outside(), x.c.co.Country), number, own)
+	got, err := x.e.Office.FindOrder(ctx, x.c.Company, Norm(x.c.Caller(), x.c.co.Country), number, own)
 	if err != nil {
 		slog.Error("order for a call flow", "err", err)
 	}

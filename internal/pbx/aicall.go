@@ -21,7 +21,7 @@ type AICall struct {
 	ID, Company, Agent               int64
 	Contact, Order, Campaign         int64
 	Phone, Name, Dir, Source, Dialed string
-	Via                              string // phone or whatsapp
+	Via                              string // phone, whatsapp or web
 	Chat                             int64  // the conversation of a WhatsApp caller
 	Vars                             map[string]string
 	Sound                            *voice.Stream
@@ -143,10 +143,13 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	}
 	c.mu.Lock()
 	c.agent, c.bridge, c.ai, c.user = leg, bridge, name, 0
-	x := &AICall{ID: c.ID, Company: c.Company, Agent: agent, Contact: c.contact, Order: c.Order, Campaign: c.Campaign, Phone: c.Outside(), Name: c.name, Dir: c.Dir, Source: c.Source, Dialed: c.To, Via: "phone", Vars: map[string]string{}, Sound: snd, Keys: c.cust.digits, e: e, c: c}
+	x := &AICall{ID: c.ID, Company: c.Company, Agent: agent, Contact: c.contact, Order: c.Order, Campaign: c.Campaign, Phone: c.Caller(), Name: c.name, Dir: c.Dir, Source: c.Source, Dialed: c.To, Via: "phone", Vars: map[string]string{}, Sound: snd, Keys: c.cust.digits, e: e, c: c}
 	c.mu.Unlock()
 	if c.wa != nil {
 		x.Via, x.Chat = "whatsapp", c.wa.Conv
+	}
+	if c.web != nil {
+		x.Via, x.Chat = "web", c.web.Conv
 	}
 	if c.Dir == "outbound" {
 		x.Dialed = c.From

@@ -48,6 +48,9 @@ type Engine struct {
 	// WAArrived finds or makes the chat of a WhatsApp caller. WAEnded writes the call into that chat.
 	WAArrived func(w *WACall)
 	WAEnded   func(call int64, w *WACall, dir, result string, talk int, user int64)
+	// WebArrived finds or makes the contact of somebody who calls from the website. WebEnded writes the call into the chat it came from.
+	WebArrived func(w *WebCall, company int64)
+	WebEnded   func(call int64, w *WebCall, company int64, result string, talk int, user int64)
 
 	// AIReady says whether this agent of the AI can take the call now, its name, and whether it is recorded. free gives the place back.
 	AIReady func(ctx context.Context, company, agent, call int64) (name string, record bool, free func(), err error)
@@ -325,13 +328,15 @@ func (e *Engine) onStart(ev ari.Event) {
 		if e.leg(ev.Channel.ID) == nil { // Asterisk's own link to a conversation of several. We move the caller ourselves, see transferred
 			go func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) }()
 		}
-	case "trunk", "extension":
+	case "trunk", "extension", "web":
 		if e.leg(ev.Channel.ID) != nil { // a channel comes in once
 			return
 		}
 		l := e.newLeg(ev.Channel.ID, endpointOf(ev.Channel.Name))
 		if kind == "trunk" {
 			go e.guard(func() { e.fromTrunk(l, ev.Channel, arg) }, l)
+		} else if kind == "web" {
+			go e.guard(func() { e.fromWeb(l, ev.Channel) }, l)
 		} else {
 			go e.guard(func() { e.fromExtension(l, ev.Channel, arg) }, l)
 		}

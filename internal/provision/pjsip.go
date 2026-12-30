@@ -169,6 +169,21 @@ func Desk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) err
 	})
 }
 
+// Web lets the browser of one visitor make calls. It can only reach the server, which knows where the call belongs.
+func Web(ctx context.Context, sys *pgxpool.Pool, company int64, ep, name, number, pass string) error {
+	return pgx.BeginFunc(ctx, sys, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO ps_auths(id,auth_type,username,md5_cred,realm) VALUES($1,'md5',$1,$2,$3)", ep, digest(ep, pass), Realm); err != nil {
+			return err
+		}
+		if number == "" {
+			number = "anonymous"
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO ps_endpoints(id,auth,context,disallow,allow,webrtc,direct_media,rtp_symmetric,force_rport,rewrite_contact,dtmf_mode,accountcode,callerid,allow_transfer,identify_by,rtp_timeout,rtp_timeout_hold,rtcp_mux,ice_support)
+			VALUES($1,$1,'from-web','all','opus,ulaw,alaw','yes','no','yes','yes','yes','rfc4733',$2,$3,'no','username',30,600,'yes','yes')`, ep, fmt.Sprint(company), fmt.Sprintf(`"%s" <%s>`, plain(name), number))
+		return err
+	})
+}
+
 // SetPassword gives an extension a new SIP password. Asterisk uses it for the next registration.
 func SetPassword(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, ext int64, ep, pass string) error {
 	if _, err := sys.Exec(ctx, "UPDATE extensions SET secret_enc=$2 WHERE id=$1", ext, box.Seal(pass)); err != nil {

@@ -176,6 +176,7 @@ type Call struct {
 	onEnd                 func(c *Call)
 	priority              int
 	wa                    *WACall       // the call runs over WhatsApp
+	web                   *WebCall      // the call came from a website
 	keepSince             time.Time     // waiting time to carry into the next queue
 	left                  bool          // the agent hung up while the caller stays, for a survey
 	starterExt            int64         // the extension that made this call
@@ -379,7 +380,8 @@ type View struct {
 	RoomName  string            `json:"room,omitempty"`
 	Monitors  []int64           `json:"monitors"`
 	Vars      map[string]string `json:"vars"`
-	Via       string            `json:"via"` // phone or whatsapp
+	Via       string            `json:"via"` // phone, whatsapp or web
+	Web       *WebCall          `json:"web,omitempty"`
 	Chat      int64             `json:"conversation_id,omitempty"`
 	AI        string            `json:"ai,omitempty"`   // the AI that talks with the caller now
 	Note      string            `json:"note,omitempty"` // what the AI found out before
@@ -400,6 +402,9 @@ func (e *Engine) view(c *Call) View {
 		Campaign: c.Campaign, List: c.List, Facts: c.facts, Order: c.Order, Started: c.Started, Consult: c.consult, ConsultTo: c.consultTo, Members: c.members, Recording: c.recording, Slot: c.slot, Room: c.room, RoomName: c.roomName, Monitors: []int64{}, Vars: c.pub, Via: "phone", AI: c.ai, Note: c.note}
 	if c.wa != nil {
 		v.Via, v.Chat = "whatsapp", c.wa.Conv
+	}
+	if c.web != nil {
+		v.Via, v.Web, v.Chat = "web", c.web, c.web.Conv
 	}
 	if !c.queuedAt.IsZero() {
 		t := c.queuedAt
@@ -520,7 +525,7 @@ func (e *Engine) finish(c *Call, by string) {
 		}
 	}
 	if _, err := e.DB.Sys.Exec(e.ctx, `UPDATE calls SET status='ended', result=$2, ended_at=now(), hangup_by=$3, hangup_cause=$4, talk_seconds=$5, hold_seconds=$6, variables=$7, linkedid=$8,
-		wait_seconds=CASE WHEN queued_at IS NULL THEN 0 ELSE extract(epoch FROM coalesce(connected_at,now())-queued_at)::int END WHERE id=$1`, c.ID, res, hb, cause, talk, hold, vars, linked); err != nil {
+		wait_seconds=CASE WHEN queued_at IS NULL THEN 0 ELSE greatest(0,extract(epoch FROM coalesce(connected_at,now())-queued_at)::int) END WHERE id=$1`, c.ID, res, hb, cause, talk, hold, vars, linked); err != nil {
 		slog.Error("finish call", "err", err)
 	}
 	c.log(e, "ended", map[string]any{"by": hb, "result": res})
@@ -544,6 +549,15 @@ func (e *Engine) finish(c *Call, by string) {
 		out["via"], out["conversation_id"] = "whatsapp", c.wa.Conv
 		if e.WAEnded != nil {
 			e.WAEnded(c.ID, c.wa, c.Dir, res, talk, user)
+		}
+	}
+	if c.web != nil {
+		out["via"], out["page"], out["topic"] = "web", c.web.Page, c.web.Topic
+		if c.web.Conv != 0 {
+			out["conversation_id"] = c.web.Conv
+			if e.WebEnded != nil {
+				e.WebEnded(c.ID, c.web, c.Company, res, talk, user)
+			}
 		}
 	}
 	e.Emit(c.Company, "call.ended", out)

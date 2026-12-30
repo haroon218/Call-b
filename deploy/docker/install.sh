@@ -27,6 +27,7 @@ STUN_SERVER=
 TURN_SERVER=
 TURN_USER=
 TURN_PASSWORD=
+TURN_SECRET=
 ENV
 fi
 [ -d "${FRONTEND_DIR:-../../../Call-f}" ] || { [ -d ../../../call-f ] && export FRONTEND_DIR=../../../call-f; } || { echo "Clone the frontend next to this repository, or set FRONTEND_DIR."; exit 1; }

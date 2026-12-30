@@ -44,6 +44,7 @@ func staticSections(c *config.Config) []section {
 		{"musiconhold.conf", "default", []kv{{"mode", "files"}, {"directory", "moh"}, {"sort", "random"}}},
 		{"extensions.conf", "from-trunk", stasis("trunk")},
 		{"extensions.conf", "from-extension", stasis("extension")},
+		{"extensions.conf", "from-web", stasis("web")},
 		{"extensions.conf", "amd", []kv{{"exten", "s,1,AMD()"}, {"exten", "s,n,Stasis(" + App + ",amd,${AMDSTATUS})"}, {"exten", "s,n,Hangup()"}}},
 		{"extensions.conf", "desk-transfer", stasis("transfer")}, // a phone used its transfer button: the other side of the call arrives here
 		// A caller who waits is held by the server; this stand-in takes the place in Asterisk's queue, and what it hears goes to the caller.
