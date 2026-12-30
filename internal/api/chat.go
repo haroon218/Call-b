@@ -271,7 +271,7 @@ func (s *Server) sweepFiles(ctx context.Context) {
 		if i, err := e.Info(); err != nil || time.Since(i.ModTime()) < time.Hour || len(e.Name()) != 64 {
 			continue
 		}
-		if db.NotFound(s.DB.Sys.QueryRow(ctx, "SELECT true WHERE EXISTS (SELECT 1 FROM media_files WHERE token=$1) OR EXISTS (SELECT 1 FROM record_files WHERE token=$1) OR EXISTS (SELECT 1 FROM talk_messages WHERE token=$1) OR EXISTS (SELECT 1 FROM bin_rows WHERE was ? 'token' AND was->>'token'=$1)", e.Name()).Scan(&ok)) {
+		if db.NotFound(s.DB.Sys.QueryRow(ctx, "SELECT true WHERE EXISTS (SELECT 1 FROM media_files WHERE token=$1) OR EXISTS (SELECT 1 FROM record_files WHERE token=$1) OR EXISTS (SELECT 1 FROM talk_messages WHERE token=$1) OR EXISTS (SELECT 1 FROM papers WHERE token=$1 OR final_token=$1) OR EXISTS (SELECT 1 FROM bin_rows WHERE was ? 'token' AND was->>'token'=$1 OR tab='papers' AND was->>'final_token'=$1)", e.Name()).Scan(&ok)) {
 			os.Remove(s.mediaPath(e.Name()))
 		}
 	}

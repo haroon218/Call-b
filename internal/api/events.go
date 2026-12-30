@@ -130,6 +130,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 20*time.Second, nil, s.surveyTick)
 	go s.loop(ctx, 20*time.Second, nil, s.evTick)
 	go s.loop(ctx, 20*time.Second, nil, s.quoteTick)
+	go s.loop(ctx, 20*time.Second, nil, s.paperTick)
 	go s.loop(ctx, 20*time.Second, nil, s.customerBillTick)
 	go s.loop(ctx, 15*time.Second, nil, s.blogTick)
 	go s.loop(ctx, 10*time.Second, s.blogWake, s.blogBringTick)
@@ -370,6 +371,8 @@ type action struct {
 	Room     int64    `json:"room_id,omitempty"` // of the team chat
 	URL      string   `json:"url,omitempty"`     // of a notification
 	Image    string   `json:"image,omitempty"`
+	Paper    int64    `json:"paper_id,omitempty"` // template of a document
+	Way      string   `json:"way,omitempty"`      // how it goes out
 }
 
 // flatten gives nested values a name with dots: customer.address.city.
@@ -479,6 +482,19 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		return nil
 	case "team_chat":
 		return s.talkSay(ctx, company, a.Room, contact, text)
+	case "send_document":
+		if contact == 0 {
+			return errNoContact
+		}
+		var deal *int64
+		if n := atoi(vars["deal_id"]); n != 0 && s.DB.Sys.QueryRow(ctx, "SELECT id FROM deals WHERE id=$1 AND company_id=$2", n, company).Scan(&deal) != nil {
+			deal = nil
+		}
+		_, problems, err := s.paperFrom(ctx, company, a.Paper, contact, deal, nil, text, nil, a.Way, 0, "")
+		if err == nil && len(problems) > 0 {
+			err = errors.New(strings.Join(problems, " "))
+		}
+		return err
 	case "send_email":
 		m := outMail{Company: company, Kind: "automation", Subject: flow.Fill(a.Subject, vars), Text: text}
 		switch a.To {

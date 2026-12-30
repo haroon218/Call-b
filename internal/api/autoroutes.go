@@ -304,6 +304,14 @@ func (s *Server) checkSteps(h *hook, id *Ident, l []step, path, entity string, o
 			if !there("wa_templates", x.Template) {
 				return no("choose a template.")
 			}
+		case "send_document":
+			var ok bool
+			if x.Paper == 0 || h.Tx.QueryRow(ctx, "SELECT true FROM papers WHERE id=$1 AND template", x.Paper).Scan(&ok) != nil {
+				return no("choose a document template.")
+			}
+			if !slices.Contains([]string{"", "email", "sms", "chat"}, x.Way) {
+				return no("choose how the document goes out.")
+			}
 		}
 	}
 	return nil

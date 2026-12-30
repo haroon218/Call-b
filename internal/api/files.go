@@ -246,8 +246,8 @@ func (s *Server) fileAdd(r *http.Request, id *Ident, res string, row int64, sour
 	if err := os.MkdirAll(s.Cfg.MediaDir, 0o750); err != nil {
 		return nil, err
 	}
-	var used, most int64
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT coalesce((SELECT sum(size) FROM record_files WHERE company_id=$1),0)::bigint,files_mb::bigint*1048576 FROM companies WHERE id=$1", id.Company).Scan(&used, &most); err != nil {
+	used, most, err := s.fileSpace(ctx, id.Company)
+	if err != nil {
 		return nil, err
 	}
 	if used+total > most {
@@ -255,7 +255,7 @@ func (s *Server) fileAdd(r *http.Request, id *Ident, res string, row int64, sour
 	}
 	made, ids := []string{}, []int64{}
 	var token string
-	err := s.tenant(r, id, func(tx pgx.Tx) error {
+	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		col, err := s.fileOwner(ctx, tx, id, res, row, true)
 		if err != nil {
 			return err
@@ -400,10 +400,13 @@ func (s *Server) fileList(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var used int64
-	var most, days int
-	err = s.DB.Sys.QueryRow(ctx, "SELECT coalesce((SELECT sum(size) FROM record_files WHERE company_id=$1),0)::bigint,files_mb,file_days FROM companies WHERE id=$1", id.Company).Scan(&used, &most, &days)
-	out["used"], out["most"], out["file_days"] = used, int64(most)<<20, days
+	used, most, err := s.fileSpace(ctx, id.Company)
+	if err != nil {
+		return nil, err
+	}
+	var days int
+	err = s.DB.Sys.QueryRow(ctx, "SELECT file_days FROM companies WHERE id=$1", id.Company).Scan(&days)
+	out["used"], out["most"], out["file_days"] = used, most, days
 	return out, err
 }
 

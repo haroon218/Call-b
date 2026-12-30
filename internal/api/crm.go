@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,7 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 	}
 	col := "name"
 	switch res.Table {
-	case "deals", "records":
+	case "deals", "records", "papers":
 		col = "title"
 	case "tickets":
 		col = "subject"
@@ -98,6 +99,15 @@ func (s *Server) search(r *http.Request, id *Ident) (any, error) {
 	}
 	if id.Can("orders.view") {
 		parts = append(parts, "(SELECT 'order',id,number||' '||customer_name,status FROM orders WHERE number ILIKE $1 OR customer_name ILIKE $1 OR phone ILIKE $1 LIMIT 5)")
+	}
+	const whose = "coalesce((SELECT k.name FROM contacts k WHERE k.id=t.contact_id),'')"
+	for _, x := range [][3]string{ // type, what is shown, what is searched besides
+		{"organizations", "t.name", "t.city"},
+		{"quotes", "t.number||' '||t.title", whose}, {"bills", "coalesce(nullif(t.label,''),'Draft')||' '||t.title", whose}, {"papers", "t.title", whose},
+	} {
+		if res := resources[x[0]]; res != nil && id.Can(res.View) && id.hasRes(res) {
+			parts = append(parts, "(SELECT "+sqlText(x[0])+",t.id,"+x[1]+","+x[2]+" FROM "+res.Table+" t WHERE "+cmp.Or(res.Where, "true")+" AND ("+x[1]+" ILIKE $1 OR "+x[2]+" ILIKE $1) ORDER BY t.id DESC LIMIT 5)")
+		}
 	}
 	types, _ := s.recordTypes(r.Context(), id.Company)
 	for i := range types {
@@ -171,7 +181,7 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 		}
-		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "survey_answers", "reviews", "chat_orders", "chat_form_answers", "calls", "web_calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "bills", "bill_plans", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents", "push_people", "pushes", "mkt_event_people", "blog_leads", "coupon_codes", "coupon_uses", "product_waits", "record_files"} {
+		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "survey_answers", "reviews", "chat_orders", "chat_form_answers", "calls", "web_calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "bills", "bill_plans", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents", "push_people", "pushes", "mkt_event_people", "blog_leads", "coupon_codes", "coupon_uses", "product_waits", "record_files", "papers", "paper_people"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}

@@ -317,6 +317,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedPrices(ctx, d, co); err != nil {
 		return fmt.Errorf("demo price lists: %w", err)
 	}
+	if err = seedPapers(ctx, cfg, d, co); err != nil {
+		return fmt.Errorf("demo documents: %w", err)
+	}
 	if err = seedTime(ctx, d, co); err != nil {
 		return err
 	}

@@ -913,6 +913,15 @@ func sequenceRules(h *hook) error {
 					return no("this coupon does not exist any more.")
 				}
 			}
+			if x.Type == "send_document" {
+				var ok bool
+				if x.Paper == 0 || h.Tx.QueryRow(ctx, "SELECT true FROM papers WHERE id=$1 AND template", x.Paper).Scan(&ok) != nil {
+					return no("choose a document template.")
+				}
+				if !slices.Contains([]string{"", "email", "sms", "chat"}, x.Way) {
+					return no("choose how the document goes out.")
+				}
+			}
 			if x.Type == "send_template" {
 				var ok bool
 				acc, given := h.Vals["account_id"]

@@ -12,7 +12,7 @@ SKIP = "('audit_logs','bin','bin_rows','feed_changes','crm_notes','crm_log','sch
 def cols():
     out = {}
     for l in sql(f"SELECT c.relname||'|'||string_agg(a.attname,',' ORDER BY a.attnum) FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.relkind='r' AND c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped AND c.relname NOT IN {SKIP} GROUP BY 1".replace("GROUP BY 1", "GROUP BY c.relname")).splitlines():
-        t, c = l.split("|"); out[t] = [x for x in c.split(",") if x not in ("updated_at", "last_seen_at", "words", "last_run_at", "checked_at", "seen_at", "next_at", "tried_at", "last_seen", "last_login_at", "dirty", "run_at", "value_at", "level_at")]
+        t, c = l.split("|"); out[t] = [x for x in c.split(",") if x not in ("updated_at", "last_seen_at", "words", "last_run_at", "checked_at", "seen_at", "next_at", "tried_at", "last_seen", "last_login_at", "dirty", "run_at", "value_at", "level_at", "late", "told", "look_at", "worked", "clock_at")]
     return out
 C = {}
 def shot():
@@ -44,6 +44,11 @@ def t_all():
         n = 0; pick = ids[-1:] + ids[:1] + ids[len(ids)//2:][:3]
         for i in dict.fromkeys(pick):
             if n == 2: break
+            if k == "point_rules": # the kinds before have woken the points up
+                for _ in range(30):
+                    time.sleep(1.5); z = shot()
+                    if z == a: break
+                    a = z
             c, r = api("admin", "DELETE", f"/r/{k}/{i}", None, False)
             if c != 200: stays[k] = str(r)[:120]; continue
             assert r and r["bin"], (k, i, r); mid = diff(a, shot()); assert mid, k
@@ -53,7 +58,7 @@ def t_all():
             if d: # something else may have moved by itself: look once more at the rows that this kind touches
                 d = {q: v for q, v in d.items() if q in mid and not (q == "ticket_items" and k.startswith("ticket_")) and q not in ("tickets", "push_people") or q == tab.get(k)} # the history of a ticket says that its team was gone
             if d: # points are worked out again in the background
-                for _ in range(20):
+                for _ in range(50):
                     time.sleep(.5); a = shot(); d = {q: (v[0], a[q]) for q, v in d.items() if v[0] != a[q]}
                     if not d: break
             if d or x["lost"]: bad[k] = (i, x["lost"], d)

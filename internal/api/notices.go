@@ -107,7 +107,7 @@ type note struct {
 
 var notePaths = []struct{ kind, starts string }{
 	{"tickets", "/tickets"}, {"tasks", "/tasks /calendar"}, {"talk", "/team-chat"}, {"alerts", "/alerts"}, {"work", "/my-schedule /my-hours /shifts /leave /time- /my-commission /commissions"},
-	{"sales", "/quotes /deals /customer-invoices /repeating-invoices /payments"}, {"orders", "/orders /parcels /shops"}, {"calls", "/calls /voicemail"}, {"chats", "/inbox"}, {"customers", "/contacts /companies"},
+	{"sales", "/quotes /documents /deals /customer-invoices /repeating-invoices /payments"}, {"orders", "/orders /parcels /shops"}, {"calls", "/calls /voicemail"}, {"chats", "/inbox"}, {"customers", "/contacts /companies"},
 }
 
 // noteOf reads what the panel is told: where it leads, and what kind it is.

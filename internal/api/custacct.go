@@ -45,6 +45,7 @@ type portalPart struct {
 var portalParts = []portalPart{
 	{"tickets", "Requests", "Their tickets with the answers, and a button to write a new one.", "crm"},
 	{"quotes", "Quotes", "What you sent them. They read, sign or refuse there.", "crm"},
+	{"papers", "Documents", "What they signed, and what waits for them.", "crm"},
 	{"invoices", "Invoices", "What is open and what is paid, with the button to pay.", "crm|meta"},
 	{"orders", "Orders", "Orders and parcels, and where they are.", "robocall|meta|crm"},
 	{"meetings", "Appointments", "What they booked, events they come to, and your booking pages.", "crm|outreach|meta"},
@@ -731,7 +732,7 @@ func (s *Server) portalViews(ctx context.Context, p *portal, g *patron) (l []*po
 	for _, x := range []struct {
 		key string
 		f   func(context.Context, *portal, *patron, *time.Location) (*portalView, error)
-	}{{"tickets", s.portalTickets}, {"quotes", s.portalQuotes}, {"invoices", s.portalBills}, {"orders", s.portalBuys}, {"meetings", s.portalMeetings}, {"files", s.portalFiles}} {
+	}{{"tickets", s.portalTickets}, {"quotes", s.portalQuotes}, {"papers", s.portalPapers}, {"invoices", s.portalBills}, {"orders", s.portalBuys}, {"meetings", s.portalMeetings}, {"files", s.portalFiles}} {
 		if !p.shows(x.key) {
 			continue
 		}
@@ -815,7 +816,7 @@ func (s *Server) portalPages() {
 	s.public("POST /my/{code}/{page}", open(s.portalDo))
 }
 
-var portalPage = regexp.MustCompile(`^(tickets|quotes|invoices|orders|meetings|files|me)$`)
+var portalPage = regexp.MustCompile(`^(tickets|quotes|papers|invoices|orders|meetings|files|me)$`)
 
 func portalNext(v string) string {
 	if portalPage.MatchString(v) {
@@ -1377,4 +1378,51 @@ func (s *Server) portalTick(ctx context.Context) {
 			slog.Error("customer accounts", "err", err)
 		}
 	}
+}
+
+// portalPapers are the documents of this person: what they sign, and the signed files.
+func (s *Server) portalPapers(ctx context.Context, p *portal, g *patron, loc *time.Location) (*portalView, error) {
+	v := &portalView{Key: "papers", Name: "Documents", Empty: "There is no document for you yet."}
+	rows, err := s.DB.Sys.Query(ctx, `SELECT x.code,q.title,q.status,x.status,x.does,q.in_order AND EXISTS (SELECT 1 FROM paper_people y WHERE y.paper_id=q.id AND y.n<x.n AND y.does IN ('sign','approve') AND y.status<>'done'),coalesce(q.done_at,q.sent_at,q.created_at),q.ends_on,q.ends_on<(now() AT TIME ZONE $4)::date,
+		CASE WHEN x.contact_id=ANY($3) THEN '' ELSE x.name END FROM paper_people x JOIN papers q ON q.id=x.paper_id WHERE q.company_id=$1 AND NOT q.template AND x.contact_id=ANY($2) AND q.status IN ('sent','done','declined','expired') AND (x.does<>'copy' OR q.status='done') ORDER BY q.status<>'sent',coalesce(q.sent_at,q.created_at) DESC LIMIT 200`, p.Company, g.Whole, g.IDs, loc.String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x portalRow
+		var code, st, mine, does string
+		var later bool
+		var until *time.Time
+		var late *bool
+		if err = rows.Scan(&code, &x.Title, &st, &mine, &does, &later, &x.at, &until, &late, &x.Who); err != nil {
+			return nil, err
+		}
+		x.Link, x.Button = "/sign/"+code, "Open"
+		acts := does == "sign" || does == "approve"
+		switch {
+		case st == "done":
+			x.State, x.Tone = "Signed by everybody", "done"
+		case st == "declined":
+			x.State, x.Tone = "Declined", "off"
+		case !acts:
+			x.State, x.Tone, x.Button = "To read", "", "Read"
+		case mine == "done":
+			x.State, x.Tone = "You signed, others follow", "done"
+		case st == "expired" || late != nil && *late:
+			x.State, x.Tone = "Ended", "off"
+		case later:
+			x.State, x.Tone = "Somebody else signs first", ""
+		default:
+			x.State, x.Tone, x.Need, x.Button = "Waits for your signature", "need", true, "Read and sign"
+			if does == "approve" {
+				x.State, x.Button = "Waits for your approval", "Read and approve"
+			}
+			if until != nil {
+				x.Sub = "Open until " + until.Format("2 January 2006")
+			}
+		}
+		v.Rows = append(v.Rows, x)
+	}
+	return v, rows.Err()
 }

@@ -11,7 +11,7 @@ import (
 
 var sharedName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,40}$`)
 
-var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "give_points", "start_sequence", "send_email", "send_sms", "send_push", "robo_call", "team_chat"}
+var automationActions = []string{"add_tag", "set_stage", "create_task", "create_deal", "create_ticket", "add_to_campaign", "send_template", "notify", "add_score", "give_points", "start_sequence", "send_email", "send_sms", "send_push", "robo_call", "team_chat", "send_document"}
 
 func moreResources() {
 	define(&Resource{Name: "flows", Label: "Call flows", One: "call flow", Table: "flows", View: "flows.view", Edit: "flows.edit", Search: []string{"name", "description"}, Order: "t.name", Empty: "Draw what happens when someone calls.",
@@ -57,6 +57,7 @@ func moreResources() {
 	define(&Resource{Name: "products", Label: "Products", One: "product", Table: "products", View: "deals.view", Edit: "deals.edit", Search: []string{"name", "sku"}, Order: "t.name", Empty: "Add what you sell to use it in quotes.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("cost", "Costs you", "num").B(0, 1e11).N().Only("prices.edit").H("What you pay for it, in the same currency. Only people who may change price lists see this."), f("every", "Paid", "enum").E("", "month", "year").D("").L().H("Empty: once. A quote adds up what comes every month or every year on its own."), f("unit", "Unit", "text").H("For example: hour, piece, kg."), f("tax", "Tax (%)", "num").B(0, 100).N().H("Empty: the tax of the quote."), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})
 	quoteResources()
+	paperResources()
 	priceResources()
 	billResources()
 	define(&Resource{Name: "targets", Label: "Targets", One: "target", Table: "targets", View: "", Edit: "settings.edit", Order: "t.id", Empty: "Set a goal for a person or the whole team.",

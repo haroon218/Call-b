@@ -24,6 +24,11 @@ type dataPart struct {
 
 const theirs = "t.company_id=:co AND t.contact_id=ANY(:ids)"
 
+const (
+	paperParts = "t.title,t.does,t.status,t.fills,t.sent_at,t.done_at,t.hash,t.final_hash,CASE WHEN t.final_token<>'' OR t.token<>'' THEN 'files/document-'||t.id||'.pdf' END AS file,(SELECT jsonb_agg(jsonb_build_object('name',x.name,'role',x.part,'status',x.status,'opened_at',x.first_at,'seconds',x.seconds,'done_at',x.done_at,'ip',x.ip,'device',x.device,'answers',x.answers) ORDER BY x.n) FROM paper_people x WHERE x.paper_id=t.id AND x.contact_id=ANY(:ids)) AS parts,t.created_at"
+	inPapers   = "t.company_id=:co AND t.contact_id=ANY(:ids) AND NOT coalesce(p.contact_id=ANY(:ids),false)" // the document belongs to somebody else
+)
+
 // by also finds rows without a contact, by the number or the address in them.
 func by(where string) string {
 	return "t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.contact_id IS NULL AND (" + where + "))"
@@ -96,6 +101,12 @@ var dataParts = []dataPart{
 		Erase: []string{"DELETE FROM pushes t WHERE " + theirs, "DELETE FROM push_people t WHERE t.company_id=:co AND (t.contact_id=ANY(:ids) OR t.visitor_id IN (SELECT v.id FROM visitors v WHERE v.company_id=:co AND v.contact_id=ANY(:ids)))"}},
 	{Key: "tickets", Label: "Support tickets", Group: "Support", From: "tickets t WHERE " + ticketsOf, Cols: "t.number,t.subject,t.body AS text,t.status,t.created_at,t.resolved_at,t.custom AS own_fields,(SELECT jsonb_agg(CASE i.kind WHEN 'in' THEN 'You: ' ELSE 'We: ' END||i.body ORDER BY i.id) FROM ticket_items i WHERE i.ticket_id=t.id AND i.kind IN ('in','out')) AS messages,t.rating,t.rating_text", Order: "t.id", How: "gone", Tables: "tickets ticket_times", Erase: []string{"DELETE FROM tickets t WHERE " + ticketsOf}},
 
+	{Key: "papers", Label: "Signed documents", Group: "Customers", From: "papers t WHERE NOT t.template AND t.status='done' AND " + theirs, Cols: paperParts, Order: "t.id", How: "gone", Money: true, Tables: "papers", Erase: []string{"DELETE FROM papers t WHERE t.company_id=:co AND t.id=ANY(:rows)"}},
+	{Key: "papers_open", Label: "Documents that are not signed", Group: "Customers", From: "papers t WHERE NOT t.template AND t.status<>'done' AND " + theirs, Cols: paperParts, Order: "t.id", How: "gone", Tables: "papers", Erase: []string{"DELETE FROM papers t WHERE NOT t.template AND t.status<>'done' AND " + theirs}},
+	{Key: "paper_people", Label: "Part in documents of others", Group: "Customers", From: "paper_people t JOIN papers p ON p.id=t.paper_id WHERE " + inPapers, Cols: "p.title,t.part AS role,t.does,t.name,t.email,t.phone,t.status,t.sent_at,t.first_at,t.last_at,t.opens,t.seconds,t.answers,t.done_at,t.ip,t.device,t.reason", Order: "t.id", How: "blank", Tables: "paper_people",
+		Erase: []string{"UPDATE paper_log e SET who='',note='',ip='' FROM paper_people t JOIN papers p ON p.id=t.paper_id WHERE e.person_id=t.id AND " + inPapers,
+			"UPDATE paper_looks e SET device='' FROM paper_people t JOIN papers p ON p.id=t.paper_id WHERE e.person_id=t.id AND " + inPapers,
+			"UPDATE paper_people t SET name=" + stranger + ",email='',phone='',answers='{}',signature=NULL,initials=NULL,ip='',device='',reason='',code=replace(gen_random_uuid()::text,'-',''),contact_id=NULL FROM papers p WHERE p.id=t.paper_id AND " + inPapers}},
 	{Key: "orders", Label: "Orders to confirm", Group: "Orders and money", From: "orders t WHERE " + by("t.phone=ANY(:ph) OR lower(t.email)=ANY(:em)"), Cols: "t.number,t.customer_name AS name,t.phone,t.email,t.address,t.city,t.items,t.amount,t.currency,t.status,t.note,t.risk,t.created_at,t.decided_at", Order: "t.id", How: "blank", Money: true, Tables: "orders",
 		Erase: []string{"UPDATE orders t SET customer_name=" + stranger + ",phone='',email='',address='',old_address='',city='',note='',delivery_note='',variables='{}',contact_id=NULL,link=NULL,status=CASE WHEN t.status IN ('pending','calling','review','agent','change_requested') THEN 'cancelled' ELSE t.status END,decided_by=CASE WHEN t.status IN ('pending','calling','review','agent','change_requested') THEN 'privacy' ELSE t.decided_by END WHERE t.company_id=:co AND t.id=ANY(:rows)"}},
 	{Key: "chat_orders", Label: "Orders and bookings from chats", Group: "Orders and money", From: "chat_orders t WHERE " + by("t.phone=ANY(:ph)"), Cols: "t.id AS number,t.kind,t.name,t.phone,t.items,t.data AS answers,t.amount,t.currency,t.status,t.note,t.starts_at,t.created_at", Order: "t.id", How: "blank", Money: true, Tables: "chat_orders",

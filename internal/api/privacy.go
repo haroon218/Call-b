@@ -58,7 +58,7 @@ func (s *Server) privacy(ctx context.Context, company int64) (p privacySetup, er
 			err = scan()
 		}
 	}
-	p.Title, p.Words, p.MoneyWhy = first(p.Title, "Your data"), first(p.Words, "Ask what we know about you, have it corrected, or have it deleted. We answer by email."), first(p.MoneyWhy, "Tax law asks us to keep orders and payments.")
+	p.Title, p.Words, p.MoneyWhy = first(p.Title, "Your data"), first(p.Words, "Ask what we know about you, have it corrected, or have it deleted. We answer by email."), first(p.MoneyWhy, "The law asks us to keep orders, payments and signed agreements.")
 	return
 }
 
@@ -260,6 +260,16 @@ func (s *Server) personFiles(ctx context.Context, tx pgx.Tx, p *person) (recs, m
 	}
 	if _, err = pgx.ForEachRow(rows, []any{&id, &a, &b}, func() error {
 		media = append(media, personFile{fmt.Sprintf("kept-%d-%s", id, clean(b)), s.mediaPath(a)})
+		return nil
+	}); err != nil {
+		return
+	}
+	q, args = p.sql("SELECT t.id,coalesce(nullif(t.final_token,''),t.token),t.title FROM papers t WHERE NOT t.template AND t.final_token||t.token<>'' AND " + theirs + " ORDER BY t.id")
+	if rows, err = tx.Query(ctx, q, args...); err != nil {
+		return
+	}
+	if _, err = pgx.ForEachRow(rows, []any{&id, &a, &b}, func() error {
+		media = append(media, personFile{fmt.Sprintf("document-%d.pdf", id), s.mediaPath(a)})
 		return nil
 	}); err != nil {
 		return

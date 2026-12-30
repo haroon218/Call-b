@@ -28,7 +28,7 @@ func refCheck(ctx context.Context, tx pgx.Tx, g *flow.Graph) []flow.Problem {
 				continue
 			}
 			var ok bool
-			if tx.QueryRow(ctx, "SELECT true FROM "+x.table+" WHERE id=$1", x.id).Scan(&ok); !ok {
+			if tx.QueryRow(ctx, "SELECT true FROM "+x.table+" WHERE id=$1"+map[string]string{"papers": " AND template"}[x.table], x.id).Scan(&ok); !ok {
 				out = append(out, flow.Problem{Node: n.ID, Message: "The " + x.is + " you chose no longer exists."})
 			}
 		}
@@ -54,13 +54,13 @@ func actionProblem(ctx context.Context, tx pgx.Tx, raw json.RawMessage) string {
 	for _, x := range []struct {
 		typ, table, is string
 		id             int64
-	}{{"add_to_campaign", "campaigns", "campaign", a.Campaign}, {"send_template", "wa_templates", "template", a.Template}, {"start_sequence", "sequences", "message series", a.Sequence}} {
+	}{{"add_to_campaign", "campaigns", "campaign", a.Campaign}, {"send_template", "wa_templates", "template", a.Template}, {"start_sequence", "sequences", "message series", a.Sequence}, {"send_document", "papers", "document template", a.Paper}} {
 		if a.Type != x.typ {
 			continue
 		}
 		var ok bool
 		if x.id != 0 {
-			tx.QueryRow(ctx, "SELECT true FROM "+x.table+" WHERE id=$1", x.id).Scan(&ok)
+			tx.QueryRow(ctx, "SELECT true FROM "+x.table+" WHERE id=$1"+map[string]string{"papers": " AND template"}[x.table], x.id).Scan(&ok)
 		}
 		if !ok {
 			return "Choose a " + x.is + "."

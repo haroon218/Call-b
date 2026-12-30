@@ -29,6 +29,7 @@ var talkLinks = map[string]struct{ Table, Title, Perm, Mod, Name string }{
 	"organizations": {"organizations", "t.name", "contacts.view", "crm", "Company"},
 	"deals":         {"deals", "t.title", "deals.view", "crm", "Deal"},
 	"quotes":        {"quotes", "concat_ws(' ',nullif(t.number::text,''),t.title)", "deals.view", "crm", "Quote"},
+	"papers":        {"papers", "t.title", "papers.view", "crm", "Document"},
 	"bills":         {"bills", "coalesce(nullif(t.label,''),nullif(t.title,''),'Draft')", "bills.view", "crm", "Invoice"},
 	"tickets":       {"tickets", "'#'||t.number||' '||t.subject", "tickets.view", "crm", "Ticket"},
 	"calls":         {"calls", "coalesce((SELECT nullif(k.name,'') FROM contacts k WHERE k.id=t.contact_id),nullif(CASE t.direction WHEN 'inbound' THEN t.from_number ELSE t.to_number END,''),'Call')||', '||to_char(t.started_at,'DD Mon')", "calls.view|agent.use|floor.view", "", "Call"},

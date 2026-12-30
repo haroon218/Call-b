@@ -987,3 +987,20 @@ For other systems: `GET /v1/marketing/events`, `POST /v1/marketing/events/{id}/p
 | API | `GET /v1/products`, `GET /v1/prices`; quotes and invoices without a price take the one of the customer |
 
 The first list that has a price counts: the customer's own, the company's, groups, everybody. A list for groups or everybody counts only in its own currency. Costs are seen only with the permission “Change prices and see costs”. Tests: `tests/prices.py`, `internal/pricing`, and in call-f `tests/prices.cjs`. Not tested with the real rate services.
+
+## Documents to sign and to follow
+
+| Page | What it does |
+|---|---|
+| Sales, Documents | Agreements that people sign or approve online, and documents where you see who reads them. Boxes for draft, out, signed, declined and run out |
+| Writing one | From a template, as text (headings, lists, tables, blanks that fill themselves from the contact, company, deal), or an own PDF where places are put on the pages with the mouse or the keys. The page beside it is the real file |
+| Who signs | Up to ten people: the contact, a colleague, somebody else. All at once or one after the other. By email, SMS, in the chat, or with a link. An own signing page in English, Spanish or French |
+| The signing page | Made for phones: jumps to what is missing, drawn or typed signature, initials, ticks, choices, texts, dates. A code to the email or phone first, if you want. Refusing with a reason |
+| After sending | Seen at once when somebody opens it, how long they read each page, reminders by themselves, more time, somebody else instead, withdraw, copy, save as a template |
+| The signed PDF | With a last page: who, when, from where, how proved, and the number of the file. Everybody can check a file at `/sign/check` |
+| Documents to read | An own link per reader, or one link for everybody; who opens it leaves name and email and becomes a contact |
+| Everything else knows it | Contact, deal, history, search, customer portal, automations and message series, notifications, recycle bin, privacy copy and erasing, own rights |
+| Reports, Document report | Signed, declined and why, how long it takes, by template and person, what is read |
+| API | `GET/POST /v1/documents`, `GET /v1/document-templates` and more in the API guide; six `document.*` events |
+
+The proof is the SHA-256 number of the file, the log and the check page. It is not a qualified electronic signature with a certificate of a trust service. Tests: `tests/papers.py`, and in call-f `tests/papers.cjs`.
