@@ -162,6 +162,7 @@ Round 13: gaps found by a second look from start to end
 - [x] 103 Commissions: plans for won deals, invoices, payments, orders, chat sales, calls and meetings; percent or fixed, higher rates, goals, limits, team leads, waiting days; shared deals; own page with the way to the next step and questions; approve, pay, corrections in the next month; payroll file, report, API and events
 - [x] 104 Currencies and price lists: exchange rates by hand, from two public services or an own address, large changes wait for a person; own rates of a company; lists for customers, companies, groups or everybody, with rules, quantities, rounding, dates and lists on lists; costs and what is left; quotes, invoices, the customer's page and the API take the right price; import, file, report
 - [x] 105 Documents to sign and to follow: templates, own text with a live page, own PDFs with places, several signers in order, code, reminders, signed PDF with a log page and a public check, reading time per page, link for everybody, automations, portal, API and events, report. The search at the top now also finds companies, quotes, invoices and documents
+- [x] 106 Lists from Excel and CSV files, and back: companies, deals, tickets, tasks, products, extensions, phone book, team, saved replies, contacts and own records, with old dates, names instead of numbers, a check that changes nothing, a history with the way back; every list as Excel or CSV; a copy of all data of the company as one ZIP file, now or every week or month
 
 ## Not tested, because no accounts were available
 

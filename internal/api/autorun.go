@@ -203,6 +203,9 @@ func inside(ctx context.Context) *http.Request {
 
 // at tells hooks how deep automations have started each other, so that an endless loop ends.
 func (h *hook) emit(event string, m M) {
+	if h.ID.file.quiet() {
+		return
+	}
 	if h.ID.hops > 0 {
 		m["_hops"] = h.ID.hops
 	}

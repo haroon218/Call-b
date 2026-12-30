@@ -175,6 +175,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Second, nil, s.feedTick)
 	go s.loop(ctx, 15*time.Second, nil, s.clockTick)
 	go s.loop(ctx, time.Minute, nil, s.privacyTick)
+	go s.loop(ctx, time.Minute, nil, s.importTick)
+	go s.loop(ctx, 20*time.Second, s.copyWake, s.copyTick)
 	go s.loop(ctx, time.Hour, nil, s.keepSweep)
 	go s.loop(ctx, time.Hour, nil, s.cleanup)
 }

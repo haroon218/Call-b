@@ -260,6 +260,26 @@ func (s *Server) routes() {
 	h("POST /api/contacts/merge", "contacts.edit", s.merge)
 	h("POST /api/contacts/import", "contacts.edit", s.importContacts)
 	h("GET /api/contacts/export", "contacts.export", s.exportContacts)
+	h("GET /api/lists/{res}/export", "lists.export|contacts.export", s.listExport)
+	h("GET /api/lists/{res}/import", "", s.listForm)
+	h("POST /api/lists/{res}/import", "", s.fileImport)
+	h("POST /api/sheet", importSee, s.sheetRead)
+	h("GET /api/list-imports", importSee, s.listImports)
+	h("GET /api/list-imports/{id}", importSee, func(r *http.Request, id *Ident) (any, error) {
+		n, err := pathID(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		return s.oneImport(r.Context(), id, n)
+	})
+	h("GET /api/list-imports/{id}/rest", importSee, s.importRest)
+	h("POST /api/list-imports/{id}/undo", importSee, s.importUndo)
+	h("GET /api/company-copies", copyPerm, s.companyCopies)
+	h("POST /api/company-copies", copyPerm, s.copyStart)
+	h("PUT /api/company-copies/setup", copyPerm, s.copySetup)
+	h("POST /api/company-copies/{id}/open", copyPerm, s.copyOpen)
+	h("DELETE /api/company-copies/{id}", copyPerm, s.copyStop)
+	s.public("GET /api/company-copy/{key}", s.copyGet)
 	h("POST /api/campaigns/{id}/act/{act}", "campaigns.edit", s.campaignAct)
 	h("GET /api/campaigns/{id}/stats", "campaigns.view", s.campaignStats)
 

@@ -516,6 +516,11 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true),set_config('app.hops',$2,true)", itoa(id.User), strconv.Itoa(id.hops)); err != nil {
 			return err
 		}
+		if id.file.quiet() {
+			if _, err := tx.Exec(r.Context(), "SELECT set_config('app.quiet','1',true)"); err != nil {
+				return err
+			}
+		}
 		if err := ownFirst(h, res.Name); err != nil {
 			return err
 		}
@@ -573,6 +578,11 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 				return err
 			}
 		}
+		if id.file != nil {
+			if err := id.file.stamp(h, res); err != nil || id.file.dry {
+				return orElse(err, errDry)
+			}
+		}
 		var err error
 		out, err = db.One(r.Context(), tx, res.selectWith(s.ownOf(r.Context(), id, res))+" WHERE t.id=$1", h.Row)
 		return err
@@ -584,6 +594,10 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 		if err = res.Done(h); err != nil {
 			return nil, err
 		}
+	}
+	if id.file != nil { // the import says once what it did
+		id.file.row = h.Row
+		return nil, nil
 	}
 	changed := []string{}
 	for k := range h.Vals {
@@ -647,7 +661,7 @@ func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) (
 	}
 	var bin int64
 	err := s.within(r, id, res, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true)", itoa(id.User)); err != nil {
+		if _, err := tx.Exec(r.Context(), "SELECT set_config('app.user_id',$1,true),set_config('app.quiet',$2,true)", itoa(id.User), map[bool]string{true: "1"}[id.file.quiet()]); err != nil {
 			return err
 		}
 		if id.see != "" { // the recycle bin works with the rights of the server
@@ -682,6 +696,9 @@ func (s *Server) removeRow(r *http.Request, id *Ident, res *Resource, n int64) (
 		if err = res.Done(&hook{S: s, R: r, ID: id, Row: n}); err != nil {
 			return 0, err
 		}
+	}
+	if id.file != nil {
+		return bin, nil
 	}
 	s.audit(r, id, "deleted", res.Name, n, nil)
 	s.changed(res.Name, id.Company)

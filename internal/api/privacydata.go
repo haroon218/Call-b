@@ -146,6 +146,7 @@ var dataParts = []dataPart{
 var alsoErase = []string{
 	"DELETE FROM webhook_deliveries t WHERE t.company_id=:co AND (t.payload::text LIKE ANY(:like) OR t.payload->>'contact_id'=ANY(:ids::text[]) OR t.payload->>'record'='contacts' AND t.payload->>'id'=ANY(:ids::text[]) OR t.payload::text ~* :named)", "DELETE FROM api_replies t WHERE t.company_id=:co AND t.reply::text LIKE ANY(:like)",
 	"UPDATE crm_log t SET label='' WHERE t.company_id=:co AND t.entity='contacts' AND t.row_id=ANY(:ids)", "DELETE FROM crm_queue t WHERE t.company_id=:co AND t.entity='contacts' AND t.row_id=ANY(:ids)",
+	"UPDATE list_imports t SET rest='',problems='[]' WHERE t.company_id=:co AND (t.rest LIKE ANY(:like) OR t.problems::text LIKE ANY(:like))", // lines that stayed out of a list
 	"UPDATE audit_logs t SET detail='{\"erased\":true}' WHERE t.company_id=:co AND (t.entity='contacts' AND t.entity_id=ANY(:ids::text[]) AND t.detail::text<>'{}' OR t.detail::text LIKE ANY(:like))",
 	"DELETE FROM notices t WHERE t.company_id=:co AND (t.text ~* :named OR t.text LIKE ANY(:like))",
 	"DELETE FROM record_feed t WHERE t.company_id=:co AND (t.at=now() OR t.entity='contacts' AND t.row_id=ANY(:ids) OR t.title ~* :named)", // nobody hears the old name once more because it is deleted

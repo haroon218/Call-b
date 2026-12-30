@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -557,8 +556,8 @@ func (s *Server) recordRoutes() {
 	h("GET /api/records/{res}/{id}/view", "", s.recordView)
 	h("POST /api/records/{res}/{id}/notes", "", s.recordNote)
 	h("DELETE /api/records/{res}/{id}/notes/{note}", "", s.recordNoteDrop)
-	h("GET /api/records/{res}/export", "", s.recordExport)
-	h("POST /api/records/{res}/import", "", s.recordImport)
+	h("GET /api/records/{res}/export", "lists.export", s.listExport)
+	h("POST /api/records/{res}/import", "", s.fileImport)
 	h("GET /api/related/{res}/{id}", "", s.related)
 	s.recordAPI()
 
@@ -921,66 +920,6 @@ func (s *Server) related(r *http.Request, id *Ident) (any, error) {
 
 // ── lists in and out ──
 
-func (s *Server) recordExport(r *http.Request, id *Ident) (any, error) {
-	if !isOwnType(r.PathValue("res")) {
-		return nil, notFound()
-	}
-	res, err := s.res(r, id, false)
-	if err != nil {
-		return nil, err
-	}
-	where, args, own, err := s.where(r, id, res)
-	if err != nil {
-		return nil, err
-	}
-	s.audit(r, id, "exported", res.Name, "", nil)
-	return fileReply(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+strings.TrimPrefix(res.Name, "x_")+`.csv"`)
-		cw, loc := csv.NewWriter(w), s.loc(r.Context(), id.Company)
-		defer cw.Flush()
-		s.tenant(r, id, func(tx pgx.Tx) error {
-			rows, err := tx.Query(r.Context(), "SELECT row_to_json(x) FROM ("+res.selectWith(own)+" WHERE "+strings.Join(where, " AND ")+" ORDER BY t.id) x", args...)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			head := []string{}
-			for _, f := range res.Fields {
-				if f.Name != "custom" {
-					head = append(head, f.Label)
-				}
-			}
-			for _, c := range own {
-				if c.Entity == res.Name {
-					head = append(head, c.Name)
-				}
-			}
-			cw.Write(head)
-			for rows.Next() {
-				var x map[string]any
-				if err := rows.Scan(&x); err != nil {
-					return err
-				}
-				v := res.said(own, x, loc)
-				line := []string{}
-				for _, f := range res.Fields {
-					if f.Name != "custom" {
-						line = append(line, csvSafe(v[strings.TrimSuffix(f.Name, "_id")]))
-					}
-				}
-				for _, c := range own {
-					if c.Entity == res.Name {
-						line = append(line, csvSafe(v[c.Key]))
-					}
-				}
-				cw.Write(line)
-			}
-			return rows.Err()
-		})
-	}), nil
-}
-
 // said is a record in words: every field with its value, links and people by their name, steps by theirs.
 func (res *Resource) said(own []customField, x map[string]any, loc *time.Location) map[string]string {
 	out := map[string]string{"id": plain(x["id"])}
@@ -1154,84 +1093,4 @@ func (s *Server) rowIn(ctx context.Context, tx pgx.Tx, company int64, res *Resou
 		out["custom"] = custom
 	}
 	return out, nil
-}
-
-func (s *Server) recordImport(r *http.Request, id *Ident) (any, error) {
-	if !isOwnType(r.PathValue("res")) {
-		return nil, notFound()
-	}
-	res, err := s.res(r, id, true)
-	if err != nil {
-		return nil, err
-	}
-	var in struct {
-		CSV   string            `json:"csv"`
-		Map   map[string]string `json:"map"`
-		Match string            `json:"match"` // a record with the same value in this field is changed
-	}
-	if err = bigBody(r, &in); err != nil {
-		return nil, err
-	}
-	if in.Map["title"] == "" {
-		return nil, badField("map", "Choose the column for “"+res.field("title").Label+"”.")
-	}
-	own, err := s.customFields(r.Context(), s.DB.Sys, id.Company)
-	if err != nil {
-		return nil, err
-	}
-	match := ""
-	if in.Match != "" {
-		if match, _ = res.column(in.Match, own); match == "" || in.Map[in.Match] == "" {
-			return nil, badField("match", "Choose a field that is in the file.")
-		}
-	}
-	ctx := context.WithoutCancel(r.Context())
-	r = r.WithContext(ctx)
-	added, updated, skipped, line, problems := 0, 0, 0, 1, []string{}
-	err = readCSV(in.CSV, func(get func(string) string, _ map[string]string) error {
-		line++
-		vals := map[string]string{}
-		for k, h := range in.Map {
-			if x := ""; h != "" {
-				if x = get(h); x != "" {
-					vals[k] = x
-				}
-			}
-		}
-		if vals["title"] == "" || added+updated >= 50000 {
-			skipped++
-			return nil
-		}
-		var row int64
-		var was map[string]any
-		var full map[string]any
-		e := s.tenant(r, id, func(tx pgx.Tx) (err error) {
-			if match != "" && vals[in.Match] != "" {
-				err = tx.QueryRow(ctx, "SELECT t.id,t.custom FROM records t WHERE "+res.Where+" AND lower(("+match+")::text)=lower($1) ORDER BY t.id LIMIT 1", vals[in.Match]).Scan(&row, &was)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-			}
-			full, err = s.rowIn(ctx, tx, id.Company, res, own, vals, was)
-			return err
-		})
-		if e == nil {
-			_, e = s.saveRow(r, id, res, row, full)
-		}
-		var why *Err
-		switch {
-		case errors.As(e, &why):
-			if skipped++; len(problems) < 5 {
-				problems = append(problems, fmt.Sprintf("Line %d: %s", line, why.Message))
-			}
-		case e != nil:
-			return e
-		case row != 0:
-			updated++
-		default:
-			added++
-		}
-		return nil
-	})
-	return M{"added": added, "updated": updated, "skipped": skipped, "problems": problems}, err
 }

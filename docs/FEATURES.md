@@ -1004,3 +1004,22 @@ The first list that has a price counts: the customer's own, the company's, group
 | API | `GET/POST /v1/documents`, `GET /v1/document-templates` and more in the API guide; six `document.*` events |
 
 The proof is the SHA-256 number of the file, the log and the check page. It is not a qualified electronic signature with a certificate of a trust service. Tests: `tests/papers.py`, and in call-f `tests/papers.cjs`.
+
+## Lists from files, and a copy of everything
+
+| What | How |
+|---|---|
+| Import on every list | Companies, deals, tickets, tasks, products, extensions, phone book, team, saved replies, contacts and your own kinds of records. Excel (.xlsx, with the choice of the page) and CSV with commas, semicolons or tabs, up to 50,000 lines |
+| Columns | Found by themselves, also with the words that other programs use. A column can be the same value for every line |
+| Names, not numbers | Pipelines, stages, people, categories, companies and links are written as names. A contact or a company that is not here yet comes along |
+| Old records | The day a deal was opened and closed or a ticket was solved stays, so reports of last year are right |
+| Check first | Looks at the first 1,000 lines and says what would happen. Nothing is saved |
+| Again | Find what is here already by name, code, email or number, then change it or leave it |
+| Quiet | Nobody gets a message, and no automation, webhook or other CRM hears of it, unless you want it |
+| Lines with a problem | Stay out, with the line and the reason, and come back as a file to correct |
+| Settings, Imports | Every file, who brought it, what came of it, and the way back: new rows go to the recycle bin |
+| Export on every list | Excel or CSV, with the filters of the page and only what the person may see. Own right “Save lists as a file” |
+| Settings, Copy of all data | One ZIP file: every list with names for Excel, every table for other software, files and recordings, and a first page that explains it. Needs the password, colleagues with the same right hear of it, the link lives ten minutes and the file seven days. Or every week or month by itself |
+| Never in the copy | Passwords, keys, tokens, secrets of phones, PINs, what the platform pays for calls, and rows of other companies. A test looks at every column of the database |
+
+Tests: `tests/takeout.py`, `internal/api/companycopy_test.go`, and in call-f `tests/takeout.cjs`.

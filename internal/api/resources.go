@@ -301,7 +301,7 @@ func init() {
 			}
 			var ask bool
 			err := h.Tx.QueryRow(h.R.Context(), "SELECT g.kind='lost' AND p.ask_reason AND exists(SELECT 1 FROM lost_reasons) AND NOT exists(SELECT 1 FROM deals d WHERE d.id=$2 AND (d.lost_reason_id IS NOT NULL OR d.stage_id=g.id)) FROM stages g JOIN pipelines p ON p.id=g.pipeline_id WHERE g.id=$1::text::bigint", h.str("stage_id"), h.Row).Scan(&ask)
-			if err == nil && ask && h.ID.moduleOn("crm") {
+			if err == nil && ask && h.ID.moduleOn("crm") && h.ID.file == nil { // old deals from a file have no reason
 				return badField("lost_reason_id", "Choose why this deal was lost.")
 			}
 			return err
@@ -344,7 +344,7 @@ func init() {
 			if p := h.str("secret"); p != "" && len(p) < 12 {
 				return badField("secret", "Use at least 12 characters. Weak SIP passwords are attacked within hours.")
 			}
-			if !h.New { // a phone signs in again only when its way in changes, not when someone forwards their calls
+			if !h.New && (h.ID.file == nil || !h.ID.file.dry) { // a phone signs in again only when its way in changes, not when someone forwards their calls
 				kind, _ := h.Vals["kind"].(string)
 				on, set := h.Vals["enabled"].(bool)
 				h.S.DB.Sys.Exec(h.R.Context(), "DELETE FROM ps_contacts WHERE endpoint=(SELECT endpoint_id FROM extensions WHERE id=$1 AND company_id=$2 AND ($3 OR $4 OR ($5<>'' AND kind<>$5)))", h.Row, h.ID.Company, h.str("secret") != "", set && !on, kind)

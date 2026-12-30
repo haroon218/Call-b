@@ -51,6 +51,9 @@ func init() {
 			return err
 		},
 		Done: func(h *hook) error {
+			if h.ID.file.quiet() {
+				return nil
+			}
 			h.S.wakeTickets()
 			h.S.Hub.ToPerm(h.ID.Company, "tickets.view", "ticket", M{"id": h.Row, "by": h.ID.User})
 			return nil

@@ -290,7 +290,8 @@ func (s *Server) askPassword(r *http.Request, id *Ident, pw string) error {
 	if id.way != 0 {
 		return nil
 	}
-	if !s.limits.ok("pw:"+strconv.FormatInt(id.User, 10), 10, 10*time.Minute) {
+	key := "pw:" + strconv.FormatInt(id.User, 10)
+	if !s.limits.ok(key, 10, 10*time.Minute) {
 		return &Err{429, "slow_down", "Too many attempts. Wait a few minutes and try again.", ""}
 	}
 	var hash string
@@ -300,6 +301,7 @@ func (s *Server) askPassword(r *http.Request, id *Ident, pw string) error {
 	if !secure.CheckPassword(hash, pw) {
 		return badField("password", "The password is not right.")
 	}
+	s.limits.forgive(key) // only wrong ones count
 	return nil
 }
 

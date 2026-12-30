@@ -231,6 +231,7 @@ type importReq struct {
 	Also   bool              `json:"contacts"` // campaign import: also create contacts
 	Yes    []string          `json:"agreed"`   // ways over which these people agreed to get offers
 	From   string            `json:"agreed_from"`
+	File   string            `json:"file"`
 	Erased bool              `json:"erased_too"` // also people who asked to be deleted
 }
 
@@ -294,7 +295,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	added, updated, skipped, taken, erased := 0, 0, 0, 0, []string{}
+	added, updated, skipped, taken, erased, made := 0, 0, 0, 0, []string{}, []int64{}
 	asked, err := s.erasedBefore(r.Context(), id.Company)
 	if err != nil {
 		return nil, err
@@ -357,6 +358,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 			var n int64
 			err := tx.QueryRow(ctx, "INSERT INTO contacts(company_id,name,phone,phone_norm,email,organization,job_title,city,address,alt_phone,custom,tags,source,owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'import',$13) RETURNING id",
 				id.Company, v["name"], v["phone"], phone, v["email"], v["organization"], v["job_title"], v["city"], v["address"], v["alt_phone"], cj, tags, owner(id)).Scan(&n)
+			made = append(made, n)
 			if err == nil && yes != "" {
 				_, err = tx.Exec(ctx, "UPDATE contacts SET "+yes[1:]+" WHERE id=$1", n)
 			}
@@ -368,6 +370,9 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	}
 	if err == nil {
 		s.cameBack(r.Context(), id.Company, erased)
+	}
+	if err == nil { // the page Imports shows it, and can take it back
+		_, err = s.DB.Sys.Exec(r.Context(), "INSERT INTO list_imports(company_id,res,file,user_id,done_at,lines,seen,added,updated,skipped,made) VALUES($1,'contacts',$2,$3,now(),$4,$4,$5,$6,$7,$8)", id.Company, cutRunes(line(in.File), 200), owner(id), added+updated+skipped+taken+len(erased)/2, added, updated, skipped+taken+len(erased)/2, mustJSON(map[string][]int64{"contacts": made}))
 	}
 	return M{"added": added, "updated": updated, "skipped": skipped, "taken": taken, "erased": len(erased) / 2}, err
 }
