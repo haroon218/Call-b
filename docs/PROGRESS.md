@@ -158,6 +158,7 @@ Round 13: gaps found by a second look from start to end
 - [x] 99 Notices that stay, and the panel as an app: notices on phones and computers while it is closed, calls that ring there and are answered or declined from the lock screen, queues with the app closed, quiet hours, private lock screen
 - [x] 100 Customer accounts: one page with a code instead of a password, where customers see requests, quotes, invoices, orders, appointments and files, send files, and change their details; whole companies, invitations, blocking, links from a shop
 - [x] 101 Calls from the website: a button, link or QR code that calls a queue through the browser; topics, opening hours, callbacks, stars; proved and typed callers kept apart; button in the website chat and the customer account; report
+- [x] 102 AI agents call people in dialer campaigns: goal, first words, own questions with answers into the contact, outcomes, another call at the time the person wants, hand-over to a queue, voicemail, answers as numbers and as a file, report
 
 ## Not tested, because no accounts were available
 

@@ -83,10 +83,21 @@ def think(b):
     if re.search(r"\b(person|human|agent|angry|insan)\b", ask) and "hand_over" not in turn: return use("hand_over", reason="The customer asks for a person", summary="Asked: " + txt[-1][:150])
     out = lambda: (lambda t: t if isinstance(t, str) else " ".join(x.get("text", "") for x in t))(res[-1]["content"])
     if "end_call" in tools:  # on the phone
+        if "hand_over" in turn and "Not possible" in out(): return say(out().split(": ", 1)[1].split(". Say")[0].capitalize() + ". When may a colleague call you?")
         if "hand_over" in turn: return say("I connect you with a colleague now.") if ms[-2]["content"][0]["type"] == "tool_use" else []
         if "end_call" in turn: return []
         if turn and turn[-1] in ("confirm_request", "verify_caller"): return say(re.sub(r"^Done\. Say this to the caller in your own words: ", "", out()))
         if turn and turn[-1] == "order_decision": return say("Thank you, that is noted. Goodbye!") + use("end_call")
+        if "save_result" in tools:  # a call for a campaign: the words of the person decide
+            if turn and turn[-1] == "voicemail_reached": return say(out().split("nothing else: ")[1]) if "nothing else: " in out() else []
+            if turn and turn[-1] == "save_result": return say(out().split(". Now")[0]) if re.search("Not saved|did not fit|Not known yet", out()) else say("Thank you. Goodbye!") + use("end_call")
+            if turn and turn[-1] == "hand_over": return say(out())
+            sp = next(t for t in b["tools"] if t["name"] == "save_result")["input_schema"]["properties"]; low = txt[-1].lower()
+            if "leave a message" in low: return use("voicemail_reached")
+            k = "Do not call again" if "never call" in low else "Call back later" if "call me" in low else "Not interested" if "not interested" in low else "Interested" if "interested" in low else ""
+            if k:
+                at = re.search(r"call me at (\S+)", low); f = {n: next((v.strip() for g, v in re.findall(r"([\w ]+?): ([^,]+)", txt[-1]) if d.get("description", "").lower().startswith(g.strip().lower() + ".")), "") for n, d in sp.items() if n.startswith("answer_")}
+                return use("save_result", outcome=k, call_again=at[1].upper() if at else "", who="colleague" if "colleague" in low else "me", note="They said: " + txt[-1][:100], **f)
         if re.search(r"\b(bye|goodbye)\b", ask) and not turn: return say("Thank you for calling. Goodbye!") + use("end_call")
         m = re.search(r"\b(confirm|cancel|change) (it|the)\b", ask)
         if m and "order_decision" in tools and not turn: return use("order_decision", decision={"confirm": "confirmed", "cancel": "cancelled", "change": "change_requested"}[m[1]], note="another colour" if m[1] == "change" else "")
@@ -170,6 +181,8 @@ def blog(p, t):
     said = {"title": "How high should a lamp hang over the table?", "summary": "Between 60 and 75 cm above the table: then the light reaches every plate, and nobody looks into the bulb.", "body": ("<p>Short: 60 to 75 cm.</p>" if len(p) == 1 else text) + "<script>alert(1)</script>"}
     return {n: said[n] if n in said else [{"title": f"Idea {i}: light for small rooms", "word": "light small room", "why": "People who just moved."} for i in range(1, 9)] if n == "ideas" else [{"q": f"Question {i}?", "a": "Yes, that works."} for i in range(1, 4)] if n == "questions" else shape(x, t) for n, x in p.items()}
 def shape(s, t):
+    if "outcome" in s.get("properties", {}) and "mood" in s["properties"]: # they hung up before the result was saved
+        return {**{k: "" for k in s["properties"]}, "summary": "They hung up early.", "topic": "Offer", "mood": "neutral", "outcome": "Not interested" if "no time" in t.lower() else ""}
     if set(s.get("properties", {})) == {"gist", "wants", "call_back", "urgent"}: # a message on the voicemail
         m = re.search(r"\+?\d[\d ]{6,}", t); return {"gist": t.strip().split(". ")[0].rstrip(".")[:90] + ".", "wants": "late delivery" if "delivery" in t.lower() else "question", "call_back": m[0].strip() if m else "", "urgent": "today" in t.lower()}
     if set(s.get("properties", {})) == {"title", "summary", "body", "alike"}: # a help article

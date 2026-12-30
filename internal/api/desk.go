@@ -387,34 +387,15 @@ func (s *Server) wrapup(r *http.Request, id *Ident) (any, error) {
 			return err
 		}
 		phone := NormPhone(outside, s.countryOf(ctx, id.Company))
-		switch kind {
-		case "dnc":
-			if phone != "" {
-				if _, err := tx.Exec(ctx, "INSERT INTO dnc(company_id,phone,reason) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", id.Company, phone, "Asked on call "+strconv.FormatInt(call, 10)); err != nil {
-					return err
-				}
-				if _, err := tx.Exec(ctx, "UPDATE campaign_contacts SET status='dnc', result='do not call' WHERE (phone=$1 OR $1=ANY(alts) OR last_call_id=$2) AND status IN ('pending','dialing','done')", phone, call); err != nil {
-					return err
-				}
-			}
-		case "callback":
-			at, err := time.Parse(time.RFC3339, in.CallbackAt)
-			if err != nil || at.Before(time.Now().Add(-time.Minute)) {
+		o := &callOutcome{company: id.Company, call: call, contact: deref(contact), campaign: deref(campaign), user: id.User, phone: phone, kind: kind, again: again, note: in.Notes}
+		if kind == "callback" {
+			var err error
+			if o.at, err = time.Parse(time.RFC3339, in.CallbackAt); err != nil || o.at.Before(time.Now().Add(-time.Minute)) {
 				return badField("callback_at", "Choose when to call back.")
 			}
-			if _, err = tx.Exec(ctx, "INSERT INTO callbacks(company_id,phone,due_at,contact_id,user_id,note,call_id) VALUES($1,$2,$3,$4,$5,$6,$7)", id.Company, phone, at, contact, id.User, in.Notes, call); err != nil {
-				return err
-			}
-			if campaign != nil {
-				if _, err = tx.Exec(ctx, "UPDATE campaign_contacts SET status='pending', next_attempt_at=$3, attempts=greatest(attempts-1,0), result='callback', waits='' WHERE campaign_id=$1 AND last_call_id=$2", *campaign, call, at); err != nil {
-					return err
-				}
-			}
 		}
-		if campaign != nil && again > 0 && kind != "dnc" && kind != "callback" { // the same person once more, some day
-			if _, err := tx.Exec(ctx, "UPDATE campaign_contacts x SET status=CASE WHEN x.attempts>=c.max_attempts THEN 'failed' ELSE 'pending' END, next_attempt_at=now()+make_interval(mins=>$3), waits='' FROM campaigns c WHERE c.id=x.campaign_id AND x.campaign_id=$1 AND x.last_call_id=$2 AND x.status IN ('done','dialing')", *campaign, call, again); err != nil {
-				return err
-			}
+		if err := s.afterOutcome(ctx, tx, o); err != nil {
+			return err
 		}
 		if contact != nil && in.Notes != "" && in.Done {
 			if _, err := tx.Exec(ctx, "INSERT INTO notes(company_id,contact_id,user_id,body) VALUES($1,$2,$3,$4)", id.Company, *contact, id.User, in.Notes); err != nil {

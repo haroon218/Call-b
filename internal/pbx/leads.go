@@ -651,7 +651,12 @@ func (e *Engine) CampaignState(company, id int64) (map[string]any, error) {
 	out["zones"] = places
 
 	ready, signed := 0, 0
-	if c.Queue != nil && c.Mode != "broadcast" {
+	var dead error
+	if c.Mode == "ai" {
+		if dead = errors.New("choose the AI agent that calls"); c.Agent != nil && e.AIRoom != nil {
+			ready, dead = e.AIRoom(e.ctx, company, *c.Agent)
+		}
+	} else if c.Queue != nil && c.Mode != "broadcast" {
 		if q := e.queue(*c.Queue); q != nil {
 			e.loadMembers(q)
 			e.mu.Lock()
@@ -707,7 +712,12 @@ func (e *Engine) CampaignState(company, id int64) (map[string]any, error) {
 	if n.double > 0 {
 		say("info", many(n.double, "person is", "people are")+" in more than one list of this campaign. They are called once.", "")
 	}
-	if c.Mode != "broadcast" && c.Queue != nil && n.pending > 0 {
+	if dead != nil {
+		say("bad", "The AI cannot call: "+strings.TrimRight(dead.Error(), ".")+".", "/phone-agents")
+	} else if c.Mode == "ai" && ready == 0 && n.pending > 0 {
+		say("info", "All lines of the AI agent are busy right now.", "")
+	}
+	if c.Mode != "broadcast" && c.Mode != "ai" && c.Queue != nil && n.pending > 0 {
 		if signed == 0 {
 			say("warn", "Nobody is signed in to the queue of this campaign.", "/queue-agents")
 		} else if ready == 0 && c.Mode != "preview" {

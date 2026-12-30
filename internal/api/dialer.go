@@ -29,10 +29,14 @@ func dialerResources() {
 	nextCall.Read = false
 	define(&Resource{Name: "campaigns", Label: "Campaigns", One: "campaign", Table: "campaigns", View: "campaigns.view", Edit: "campaigns.edit", Search: []string{"name"}, Empty: "Create a campaign, load a list and start dialing.",
 		Extra: `(SELECT json_build_object('total',count(*),'pending',count(*) FILTER (WHERE x.status='pending'),'dialing',count(*) FILTER (WHERE x.status='dialing'),'done',count(*) FILTER (WHERE x.status='done'),'failed',count(*) FILTER (WHERE x.status IN ('failed','dnc'))) FROM campaign_contacts x WHERE x.campaign_id=t.id) AS stats,(SELECT count(*) FROM dial_lists x WHERE x.campaign_id=t.id) AS lists`,
-		Fields: []Field{f("name", "Name", "text").R().L(), f("mode", "Dialing", "enum").E("preview", "progressive", "power", "predictive", "broadcast").D("progressive").L(),
-			f("status", "Status", "enum").E("draft", "running", "paused", "finished").RO().L(), f("queue_id", "Agents from queue", "ref").To("queues").When("mode=preview|progressive|power|predictive"), f("flow_id", "Call flow", "ref").To("flows").When("mode=broadcast"),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("mode", "Dialing", "enum").E("preview", "progressive", "power", "predictive", "broadcast", "ai").D("progressive").L(),
+			f("status", "Status", "enum").E("draft", "running", "paused", "finished").RO().L(), f("agent_id", "AI agent", "ref").To("phone_agents").When("mode=ai").H("Its voice, knowledge and abilities are set under Phone agents."),
+			f("goal", "What the call should reach", "long").When("mode=ai").H("Say it like to a new colleague: why you call, what to offer, and when the call was a success. You can use the columns of your file, for example {{City}}."),
+			f("opening", "First words", "long").When("mode=ai").H("Say that an automated assistant calls. Many countries ask for it by law. Leave it empty and the AI finds its own words."),
+			f("questions", "What the AI asks", "json").D([]any{}).When("mode=ai").H("The answers are counted, go into a file and, if you like, into the contact."),
+			f("queue_id", "Agents from queue", "ref").To("queues").When("mode=preview|progressive|power|predictive|ai").H("With an AI agent: who wants a person goes to this queue."), f("flow_id", "Call flow", "ref").To("flows").When("mode=broadcast"),
 			f("dial_ratio", "Calls per free agent", "num").D(1.5).B(1, 10).When("mode=power|predictive"), f("abandon_cap", "Abandon limit (%)", "num").D(3).B(0.1, 20).When("mode=predictive"), f("max_channels", "Most calls at once", "int").D(5).B(1, 500),
-			f("priority", "Priority", "int").D(0).B(0, 100).H("When campaigns share agents, the one with the higher number calls first."), f("script", "Agent script", "long"),
+			f("priority", "Priority", "int").D(0).B(0, 100).H("When campaigns share agents, the one with the higher number calls first."), f("script", "Agent script", "long").When("mode=preview|progressive|power|predictive"),
 
 			f("window_start", "Call from", "time").D("09:00"), f("window_end", "Call until", "time").D("20:00"), f("days", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6}), f("by_zone", "Use the time where each person lives", "bool").D(true).H("The first digits of a phone number tell its time zone."),
 			f("timezone", "Time zone", "text").D("UTC").H("For everybody else, and for the limits of a day."), f("schedule_id", "Only while you are open", "ref").To("schedules").H("Leave it empty to call at any time that is allowed above."), f("start_at", "Begins", "ts"), f("stop_at", "Ends", "ts"),
@@ -44,7 +48,7 @@ func dialerResources() {
 			f("recycle", "Wait by result (minutes)", "json").D(map[string]any{}).H("For example busy after 10, no answer after 120."), f("tries", "Most calls by result", "json").D(map[string]any{}).H("For example stop after 2 answering machines."), f("alt_mode", "Other numbers of the person", "enum").E("off", "next", "after").D("off"),
 
 			f("caller_id", "Caller ID", "phone"), f("callers", "Several caller IDs", "tags").D([]string{}).H("The one with the fewest calls today is used."), f("caller_max", "Most calls a day with one caller ID", "int").D(0).B(0, 100000).H("0: no limit. Numbers that call too much are marked as spam by phone companies."), f("local_presence", "Use the caller ID closest to the customer's number", "bool").D(false),
-			f("ring_seconds", "Ring for (seconds)", "int").D(25).B(10, 90), f("amd", "Hang up on answering machines", "bool").D(false), f("machine_audio_id", "Message for answering machines", "ref").To("audio_files").When("amd=true"),
+			f("ring_seconds", "Ring for (seconds)", "int").D(25).B(10, 90), f("amd", "Hang up on answering machines", "bool").D(false), f("machine_audio_id", "Message for answering machines", "ref").To("audio_files").When("amd=true"), f("machine_text", "Words for answering machines", "long").When("mode=ai").H("The AI says this when it notices a recording. Leave it empty to hang up."),
 			f("agent_wait_seconds", "Wait for an agent (seconds)", "int").D(10).B(1, 60).When("mode=progressive|power|predictive").H("Then the person hears that nobody is free. The United States ask for 2 seconds: agents must answer at once."), f("abandon_audio_id", "Message when no agent is free", "ref").To("audio_files")},
 		Before: campaignRules})
 	about := func(col string) string { return fmt.Sprintf(ofContact, col) }
@@ -106,11 +110,21 @@ func moment(s string) time.Time {
 }
 
 func campaignRules(h *hook) error {
-	if h.New {
+	if h.str("mode") == "ai" && !h.ID.moduleOn("ai") {
+		return badField("mode", "The AI assistant is not part of your plan.")
+	}
+	h.together("campaigns", "mode", "agent_id", "flow_id", "queue_id")
+	if h.New || h.str("mode") != "" {
+		if h.str("mode") == "ai" {
+			var ok bool
+			if h.Tx.QueryRow(h.R.Context(), "SELECT true FROM ai_agents WHERE id=$1 AND kind='phone'", null(atoi(h.str("agent_id")))).Scan(&ok); !ok {
+				return badField("agent_id", "Choose the AI agent that calls.")
+			}
+		}
 		if h.str("mode") == "broadcast" && h.str("flow_id") == "" {
 			return badField("flow_id", "A broadcast needs a call flow to play.")
 		}
-		if h.str("mode") != "broadcast" && h.str("queue_id") == "" {
+		if h.str("mode") != "broadcast" && h.str("mode") != "ai" && h.str("queue_id") == "" {
 			return badField("queue_id", "Choose the queue whose agents take these calls.")
 		}
 	}
@@ -122,6 +136,9 @@ func campaignRules(h *hook) error {
 		if json.Unmarshal([]byte(v), &l); slices.ContainsFunc(l, func(x string) bool { return x == "" || !provision.ValidNumber(x) }) {
 			return badField("callers", "Enter digits only, with an optional +.")
 		}
+	}
+	if err := questionRules(h); err != nil {
+		return err
 	}
 	for _, k := range []string{"recycle", "tries"} {
 		if v, ok := h.Vals[k].(string); ok {
@@ -240,6 +257,8 @@ func (s *Server) dialerRoutes() {
 		})
 		return out, err
 	})
+	h("GET /api/campaigns/{id}/talks", "campaigns.view", s.campaignTalks)
+	h("GET /api/campaigns/{id}/talks.csv", "campaigns.view", s.campaignTalksFile)
 	h("POST /api/campaigns/{id}/people", "campaigns.view", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
@@ -646,7 +665,7 @@ func (s *Server) listStats(r *http.Request, id *Ident) (any, error) {
 		if out["list"], err = db.One(ctx, tx, resources["dial_lists"].selectSQL()+" WHERE t.id=$1", n); err != nil {
 			return
 		}
-		if out["totals"], err = db.One(ctx, tx, `SELECT count(*) AS calls,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr')) AS people,count(c.connected_at) AS talks,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk,
+		if out["totals"], err = db.One(ctx, tx, `SELECT count(*) AS calls,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr','ai')) AS people,count(c.connected_at) AS talks,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk,
 			coalesce((SELECT sum(g.price) FROM call_charges g JOIN calls k ON k.id=g.call_id WHERE k.list_id=$1 AND g.status='done'),0)::float8 AS cost FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.list_id=$1`, n); err != nil {
 			return
 		}

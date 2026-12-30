@@ -23,6 +23,7 @@ type AICall struct {
 	Phone, Name, Dir, Source, Dialed string
 	Via                              string // phone, whatsapp or web
 	Chat                             int64  // the conversation of a WhatsApp caller
+	Brief                            int64  // the campaign that tells what to say. Campaign is 0 in a test call
 	Vars                             map[string]string
 	Sound                            *voice.Stream
 	Keys                             <-chan string
@@ -52,6 +53,44 @@ func (x *AICall) Know(contact int64, name string) {
 		x.e.DB.Sys.Exec(x.e.ctx, "UPDATE calls SET contact_id=$2 WHERE id=$1", x.ID, contact)
 	}
 	x.e.show(x.c)
+}
+
+// Heard notes that the person said something.
+func (x *AICall) Heard() {
+	x.c.mu.Lock()
+	x.c.heard = true
+	x.c.mu.Unlock()
+}
+
+// Machine notes that an answering machine picked up.
+func (x *AICall) Machine() {
+	x.c.mu.Lock()
+	x.c.result = "machine"
+	x.c.mu.Unlock()
+	x.c.log(x.e, "machine_check", map[string]any{"result": "MACHINE", "by": "ai"})
+}
+
+// Somebody says whether a colleague is free for this call now. Only of a queue can this be known.
+func (x *AICall) Somebody() bool {
+	d := x.e.aiPerson(x.Company, x.Agent)
+	if x.Brief != 0 {
+		var q *int64
+		x.e.DB.Sys.QueryRow(x.e.ctx, "SELECT queue_id FROM campaigns WHERE id=$1 AND company_id=$2", x.Brief, x.Company).Scan(&q)
+		if q != nil {
+			d = Dest{Type: "queue", ID: *q}
+		}
+	}
+	if d.Type != "queue" {
+		return d.Type != ""
+	}
+	q := x.e.queue(d.ID)
+	if q == nil {
+		return false
+	}
+	x.e.loadMembers(q)
+	x.e.mu.Lock()
+	defer x.e.mu.Unlock()
+	return len(x.e.candidates(q, nil, true)) > len(q.waiting)
 }
 
 // Decide sets the result of the order that this call is about.
@@ -104,7 +143,10 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	if e.AI == nil {
 		return fail("not set up")
 	}
-	if c.aiTimes++; c.aiTimes > 5 { // a person who sends callers back to the AI
+	c.mu.Lock()
+	c.aiTimes++
+	c.mu.Unlock()
+	if c.aiTimes > 5 { // a person who sends callers back to the AI
 		return fail("the caller was sent to the AI too often")
 	}
 	name, record, free, err := e.AIReady(c.cust.ctx, c.Company, agent, c.ID)
@@ -143,7 +185,7 @@ func (e *Engine) toAI(c *Call, agent int64) (port string, err error) {
 	}
 	c.mu.Lock()
 	c.agent, c.bridge, c.ai, c.user = leg, bridge, name, 0
-	x := &AICall{ID: c.ID, Company: c.Company, Agent: agent, Contact: c.contact, Order: c.Order, Campaign: c.Campaign, Phone: c.Caller(), Name: c.name, Dir: c.Dir, Source: c.Source, Dialed: c.To, Via: "phone", Vars: map[string]string{}, Sound: snd, Keys: c.cust.digits, e: e, c: c}
+	x := &AICall{ID: c.ID, Company: c.Company, Agent: agent, Contact: c.contact, Order: c.Order, Campaign: c.Campaign, Brief: c.brief, Phone: c.Caller(), Name: c.name, Dir: c.Dir, Source: c.Source, Dialed: c.To, Via: "phone", Vars: map[string]string{}, Sound: snd, Keys: c.cust.digits, e: e, c: c}
 	c.mu.Unlock()
 	if c.wa != nil {
 		x.Via, x.Chat = "whatsapp", c.wa.Conv

@@ -79,6 +79,24 @@ Lists of music with several files in order, one main list, an own list or the ri
 
 Tests: `tests/dialer.py` with real calls, `internal/pbx/leads_test.go`, `internal/zones/zones_test.go`, and `tests/dialer.cjs` in the frontend. The laws about sales calls differ by country; the platform sets no rule by itself.
 
+### Campaigns in which the AI talks
+
+Mode "AI agent" of a campaign. It needs the modules Auto dialer and AI, and a phone agent (AI, Phone agents).
+
+| Feature | Where |
+|---|---|
+| The AI calls the people of a list, says who it is, talks about what you want to reach, and answers questions from your knowledge base | Campaign settings: AI agent, What the AI should reach, First words |
+| Your own questions: words, number, yes or no, one of several choices, date. Needed or only if it fits. An answer that does not fit is asked again | Campaign settings, Questions |
+| An answer can fill a field of the contact, also your own fields. What a person wrote there before is not replaced in the standard fields | Questions, Save into the contact |
+| Each talk ends with one of your outcomes. "Call me tomorrow at 11" plans the next call for that time; "do not call me" counts everywhere | Outcomes |
+| Who wants a person goes to the queue of the campaign. Nobody free: a colleague calls back at the time they choose | Campaign settings, Queue |
+| It notices a voicemail and leaves your words; who hangs up without a word is called again after your waiting time | Campaign settings |
+| Never more calls at once than the agent has lines. Rules for hours, days, numbers and "do not call" are the same as in every campaign | Campaign, Calling rules |
+| What people said: each question as numbers, the last talks, a file with a column for each question | Campaign |
+| Talks, successes, hand-overs, price for one success, best hour | AI campaign report |
+
+For other systems: `ai_call.ended` has `campaign_id`, `result`, `note` and `answers`. In many countries automated calls need the consent of the person: use lists of people who agreed.
+
 ## Sales CRM
 | Feature | Seen in | Status |
 |---|---|---|

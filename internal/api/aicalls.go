@@ -103,7 +103,7 @@ func (s *Server) aiCallGet(r *http.Request, id *Ident) (any, error) {
 	}
 	ctx, out := r.Context(), M{}
 	err = s.tenant(r, id, func(tx pgx.Tx) (err error) {
-		if out["call"], err = db.One(ctx, tx, `SELECT t.id,t.call_id,t.agent,t.agent_id,t.name,t.phone,t.direction,t.task,t.started_at,t.ended_at,t.seconds,t.outcome,t.reason,t.summary,t.topic,t.mood,t.questions,t.answers,t.cuts,t.wait_ms,t.tools,t.live,t.price::float8,t.currency,t.contact_id,c.status,c.result,c.via,c.order_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS person,c.talk_seconds
+		if out["call"], err = db.One(ctx, tx, `SELECT t.id,t.call_id,t.agent,t.agent_id,t.name,t.phone,t.direction,t.task,t.started_at,t.ended_at,t.seconds,t.outcome,t.reason,t.summary,t.topic,t.mood,t.questions,t.answers,t.cuts,t.wait_ms,t.tools,t.live,t.price::float8,t.currency,t.contact_id,t.replies,t.result AS decided,t.note,t.campaign_id,(SELECT name FROM campaigns k WHERE k.id=t.campaign_id) AS campaign,c.status,c.result,c.via,c.order_id,(SELECT name FROM users u WHERE u.id=c.agent_id) AS person,c.talk_seconds
 			FROM ai_calls t JOIN calls c ON c.id=t.call_id WHERE t.id=$1`, n); err != nil {
 			return
 		}

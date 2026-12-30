@@ -84,7 +84,7 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 	h.OnUser, eng.WAArrived, eng.WAEnded = eng.OnlineChanged, srv.WAArrived, srv.WAEnded
 	eng.WebArrived, eng.WebEnded = srv.WebArrived, srv.WebEnded
 	eng.Office = srv
-	eng.AIReady, eng.AI = srv.AIReady, srv.AICall
+	eng.AIReady, eng.AIRoom, eng.AI = srv.AIReady, srv.AIRoom, srv.AICall
 	if err = eng.Start(ctx); err != nil {
 		return err
 	}

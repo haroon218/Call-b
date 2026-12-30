@@ -161,8 +161,8 @@ func (e *Engine) withWeb(c *Call, w *WebCall) {
 
 // WebState tells the visitor what happens with their call.
 type WebState struct {
-	Talked bool `json:"talked,omitempty"` // somebody answered before the end
-	Status string `json:"status"` // calling, waiting, talking, held, ended
+	Talked bool   `json:"talked,omitempty"` // somebody answered before the end
+	Status string `json:"status"`           // calling, waiting, talking, held, ended
 	Place  int    `json:"place,omitempty"`
 	With   string `json:"with,omitempty"`
 }

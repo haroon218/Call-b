@@ -329,5 +329,6 @@ func seedPhoneAI(ctx context.Context, d *db.DB, co int64) (ferr error) {
 			run("INSERT INTO ai_call_lines(company_id,ai_call_id,at,who,text) VALUES($1,$2,now()-make_interval(mins=>$3)+make_interval(secs=>$4),$5,$6)", co, id, ago, n*secs/len(l), x.who, x.text)
 		}
 	}
+	seedAIDial(run, ins, co, g)
 	return ferr
 }

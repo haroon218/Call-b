@@ -183,6 +183,8 @@ type Call struct {
 	intercom              bool          // speak without ringing
 	starter               int64         // the colleague who made an internal call into a queue, group or room
 	forwards              int           // how often the call was forwarded
+	brief                 int64         // the campaign that tells the AI what to do
+	heard                 bool          // the person said something to the AI
 	aiTimes               int           // how often an AI answered it
 	grab                  chan *party   // a colleague takes the call while it rings
 	noAgentWithin         time.Duration // campaigns: play a message when no agent is free in time

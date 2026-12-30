@@ -745,7 +745,7 @@ func (r *report) money(ctx context.Context) {
 func (r *report) connections(ctx context.Context) {
 	e, area := r.e, "Dialer and connections"
 	n := len(r.c)
-	each(ctx, e, `SELECT c.id,c.name,string_agg(k.name,', '),count(*) FROM campaigns k JOIN companies c ON c.id=k.company_id WHERE k.status='running' AND k.mode<>'broadcast' AND NOT EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=k.queue_id AND m.signed_in) GROUP BY 1,2`, func(id int64, co, s string, k int) {
+	each(ctx, e, `SELECT c.id,c.name,string_agg(k.name,', '),count(*) FROM campaigns k JOIN companies c ON c.id=k.company_id WHERE k.status='running' AND k.mode NOT IN ('broadcast','ai') AND NOT EXISTS (SELECT 1 FROM queue_members m WHERE m.queue_id=k.queue_id AND m.signed_in) GROUP BY 1,2`, func(id int64, co, s string, k int) {
 		r.co(id, co, area, fmt.Sprintf("campq:%d", id), "warn", plural(k, "campaign runs", "campaigns run")+" without agents", cut(s)+". Nobody is signed in to the queue, so nothing is dialed.", "Sign agents in to the queue of the campaign.", "/queue-agents", "")
 	})
 	each(ctx, e, `SELECT c.id,c.name,'',count(*) FROM orders o JOIN companies c ON c.id=o.company_id WHERE o.status='calling' AND o.created_at<now()-interval '1 hour' GROUP BY 1,2`, func(id int64, co, _ string, k int) {

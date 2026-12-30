@@ -482,13 +482,13 @@ func (s *Server) campaignStats(r *http.Request, id *Ident) (any, error) {
 		if out["results"], err = db.List(ctx, tx, "SELECT CASE WHEN ended_at IS NULL THEN 'live' ELSE result END AS result,count(*) AS n FROM calls WHERE campaign_id=$1 GROUP BY 1 ORDER BY 2 DESC", n); err != nil {
 			return
 		}
-		if out["dispositions"], err = db.List(ctx, tx, "SELECT coalesce(d.name,'Not set') AS name,coalesce(d.kind,'') AS kind,count(*) AS n FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id=$1 AND c.connected_at IS NOT NULL GROUP BY 1,2 ORDER BY 3 DESC", n); err != nil {
+		if out["dispositions"], err = db.List(ctx, tx, "SELECT coalesce(d.name,'Not set') AS name,coalesce(d.kind,'') AS kind,count(*) AS n FROM calls c LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id=$1 AND (c.connected_at IS NOT NULL OR c.result='ai') GROUP BY 1,2 ORDER BY 3 DESC", n); err != nil {
 			return
 		}
 		if out["agents"], err = db.List(ctx, tx, "SELECT u.name,count(*) AS calls,coalesce(sum(c.talk_seconds),0) AS talk,count(*) FILTER (WHERE d.kind='success') AS wins FROM calls c JOIN users u ON u.id=c.agent_id LEFT JOIN dispositions d ON d.id=c.disposition_id WHERE c.campaign_id=$1 AND c.connected_at IS NOT NULL GROUP BY 1 ORDER BY 4 DESC,2 DESC", n); err != nil {
 			return
 		}
-		out["totals"], err = db.One(ctx, tx, `SELECT count(*) AS attempts,count(*) FILTER (WHERE result IN ('answered','abandoned','ivr')) AS people,count(*) FILTER (WHERE result='abandoned') AS abandoned,count(*) FILTER (WHERE ended_at IS NULL) AS live,coalesce(avg(talk_seconds) FILTER (WHERE connected_at IS NOT NULL),0)::int AS avg_talk FROM calls WHERE campaign_id=$1`, n)
+		out["totals"], err = db.One(ctx, tx, `SELECT count(*) AS attempts,count(*) FILTER (WHERE result IN ('answered','abandoned','ivr','ai')) AS people,count(*) FILTER (WHERE result='abandoned') AS abandoned,count(*) FILTER (WHERE ended_at IS NULL) AS live,coalesce(avg(talk_seconds) FILTER (WHERE connected_at IS NOT NULL),0)::int AS avg_talk FROM calls WHERE campaign_id=$1`, n)
 		return
 	})
 	return out, err

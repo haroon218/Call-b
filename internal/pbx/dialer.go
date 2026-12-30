@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haroon218/call-b/internal/flow"
 	"github.com/haroon218/call-b/internal/zones"
 	"github.com/jackc/pgx/v5"
 )
@@ -34,6 +35,8 @@ func Pace(p Pacing) int {
 	switch p.Mode {
 	case "broadcast":
 		want = room
+	case "ai": // each line of the AI is an agent that is always there
+		want = p.Free - p.Ringing
 	case "progressive":
 		want = p.Free - p.Ringing
 	case "power":
@@ -77,9 +80,11 @@ type campaign struct {
 	Tries           map[string]int // most calls with this result
 	KeepOpen        bool
 	Schedule        *int64
+	Agent           *int64 // the AI that talks
+	MachineText     string
 }
 
-const campaignSQL = `SELECT id,company_id,name,mode,queue_id,flow_id,caller_id,dial_ratio::float8,abandon_cap::float8,max_channels,ring_seconds,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI'),days,timezone,amd,abandon_audio_id,machine_audio_id,recycle,local_presence,agent_wait_seconds,by_zone,max_per_day,fresh_share,lead_order,mix,alt_mode,filter,start_at,stop_at,callers,caller_max,tries,keep_open,schedule_id FROM campaigns WHERE `
+const campaignSQL = `SELECT id,company_id,name,mode,queue_id,flow_id,caller_id,dial_ratio::float8,abandon_cap::float8,max_channels,ring_seconds,max_attempts,retry_minutes,to_char(window_start,'HH24:MI'),to_char(window_end,'HH24:MI'),days,timezone,amd,abandon_audio_id,machine_audio_id,recycle,local_presence,agent_wait_seconds,by_zone,max_per_day,fresh_share,lead_order,mix,alt_mode,filter,start_at,stop_at,callers,caller_max,tries,keep_open,schedule_id,agent_id,machine_text FROM campaigns WHERE `
 
 func (e *Engine) campaigns(where string, args ...any) []*campaign {
 	rows, err := e.DB.Sys.Query(e.ctx, campaignSQL+where, args...)
@@ -90,7 +95,7 @@ func (e *Engine) campaigns(where string, args ...any) []*campaign {
 	out := []*campaign{}
 	for rows.Next() {
 		c := &campaign{}
-		if rows.Scan(&c.ID, &c.Company, &c.Name, &c.Mode, &c.Queue, &c.Flow, &c.Caller, &c.Ratio, &c.Cap, &c.Max, &c.Ring, &c.Attempts, &c.Retry, &c.From, &c.To, &c.Days, &c.TZ, &c.AMD, &c.AbandonAudio, &c.MachineAudio, &c.Recycle, &c.Local, &c.Wait, &c.ByZone, &c.PerDay, &c.Fresh, &c.Order, &c.Mix, &c.Alt, &c.Filter, &c.StartAt, &c.StopAt, &c.Callers, &c.CallerMax, &c.Tries, &c.KeepOpen, &c.Schedule) == nil {
+		if rows.Scan(&c.ID, &c.Company, &c.Name, &c.Mode, &c.Queue, &c.Flow, &c.Caller, &c.Ratio, &c.Cap, &c.Max, &c.Ring, &c.Attempts, &c.Retry, &c.From, &c.To, &c.Days, &c.TZ, &c.AMD, &c.AbandonAudio, &c.MachineAudio, &c.Recycle, &c.Local, &c.Wait, &c.ByZone, &c.PerDay, &c.Fresh, &c.Order, &c.Mix, &c.Alt, &c.Filter, &c.StartAt, &c.StopAt, &c.Callers, &c.CallerMax, &c.Tries, &c.KeepOpen, &c.Schedule, &c.Agent, &c.MachineText) == nil {
 			out = append(out, c)
 		}
 	}
@@ -126,14 +131,23 @@ func (e *Engine) dialerLoop() {
 
 func (e *Engine) dialerTick() {
 	cs := e.campaigns("status='running' AND mode<>'preview' AND EXISTS (SELECT 1 FROM companies c WHERE c.id=company_id AND c.status<>'suspended' AND 'dialer'=ANY(c.modules)) ORDER BY priority DESC,id")
-	usedByQueue := map[int64]int{}
+	usedByQueue, usedByAI := map[int64]int{}, map[int64]int{}
 	for _, c := range cs {
 		if !e.running(c) {
 			continue
 		}
 		p := Pacing{Mode: c.Mode, Max: c.Max, Ratio: c.Ratio, Cap: c.Cap}
 		var q *Queue
-		if c.Mode != "broadcast" {
+		lines := 0
+		if c.Mode == "ai" {
+			if c.Agent == nil || e.AIRoom == nil {
+				continue
+			}
+			var err error
+			if lines, err = e.AIRoom(e.ctx, c.Company, *c.Agent); err != nil {
+				continue
+			}
+		} else if c.Mode != "broadcast" {
 			if c.Queue == nil {
 				continue
 			}
@@ -147,7 +161,7 @@ func (e *Engine) dialerTick() {
 			if k.Campaign == c.ID {
 				p.Live++
 				k.mu.Lock()
-				if k.answeredAt.IsZero() {
+				if k.answeredAt.IsZero() || c.Mode == "ai" && k.aiTimes == 0 { // on its way to an agent
 					p.Ringing++
 				}
 				k.mu.Unlock()
@@ -155,6 +169,8 @@ func (e *Engine) dialerTick() {
 		}
 		if q != nil {
 			p.Free = max(0, len(e.candidates(q, nil, true))-len(q.waiting)-usedByQueue[q.ID])
+		} else if c.Mode == "ai" {
+			p.Free = max(0, lines-usedByAI[*c.Agent])
 		}
 		e.mu.Unlock()
 		if c.Mode == "predictive" {
@@ -175,6 +191,8 @@ func (e *Engine) dialerTick() {
 		}
 		if q != nil {
 			usedByQueue[q.ID] += p.Ringing + max(n, 0)
+		} else if c.Mode == "ai" {
+			usedByAI[*c.Agent] += p.Ringing + max(n, 0)
 		}
 		if len(c.Callers) > 0 && n > 0 {
 			if free, used := e.callers(c); c.CallerMax > 0 {
@@ -307,6 +325,13 @@ func (e *Engine) TestCampaign(company, id int64, phone, name string) error {
 	}
 	c := *cs[0]
 	c.AMD = false
+	if c.Mode == "ai" {
+		if c.Agent == nil {
+			return errors.New("choose the AI agent of this campaign first")
+		} else if _, err := e.AIRoom(e.ctx, company, *c.Agent); err != nil {
+			return fmt.Errorf("the AI cannot call now: %w", err)
+		}
+	}
 	go e.guard(func() {
 		e.dialTarget(&c, &lead{phone: phone, name: name, vars: map[string]string{"name": name, "phone": phone}}, c.Caller)
 	})
@@ -318,13 +343,23 @@ func (e *Engine) dialTarget(c *campaign, t *lead, caller string) {
 	if t.id == 0 {
 		o.campaign, o.source = 0, "test"
 	}
-	if c.Mode == "broadcast" {
+	switch c.Mode {
+	case "ai":
+		if c.Agent == nil {
+			e.settleTarget(c, t, 0, "failed")
+			return
+		}
+		if c.MachineText != "" {
+			o.machine = &flow.Prompt{Text: flow.Fill(c.MachineText, t.vars)}
+		}
+		o.then = func(k *Call) error { return e.aiCampaign(k, c) }
+	case "broadcast":
 		if c.Flow == nil {
 			e.settleTarget(c, t, 0, "no call flow")
 			return
 		}
 		o.dest = Dest{Type: "flow", ID: *c.Flow}
-	} else {
+	default:
 		o.then = func(k *Call) error {
 			k.noAgentWithin = time.Duration(c.Wait) * time.Second
 			port, err := e.toQueue(k, *c.Queue, 10)
@@ -355,10 +390,37 @@ func (e *Engine) dialTarget(c *campaign, t *lead, caller string) {
 		return
 	}
 	res := k.result
-	if c.Mode == "broadcast" && res == "ivr" {
+	switch {
+	case c.Mode == "broadcast" && res == "ivr":
+		res = "answered"
+	case res == "ai" && k.heard:
+		res = "answered"
+	case res == "ai" && c.Mode == "ai": // picked up, and hung up without a word
+		res = "hung_up"
+	case res == "ai":
 		res = "answered"
 	}
 	e.settleTarget(c, t, k.ID, res)
+}
+
+// aiCampaign lets the AI of a campaign talk. When it cannot, or when it hands over, the queue of the campaign takes the call.
+func (e *Engine) aiCampaign(k *Call, c *campaign) error {
+	k.brief = c.ID
+	port, err := e.toAI(k, *c.Agent)
+	if err != nil || port == "done" {
+		return err
+	}
+	if c.Queue != nil {
+		return moved{Dest{Type: "queue", ID: *c.Queue, Priority: 10}}
+	}
+	if port == "person" {
+		return e.toPerson(k, *c.Agent)
+	}
+	k.mu.Lock()
+	k.result = "abandoned"
+	k.mu.Unlock()
+	e.say(k, "", "Hello. We called you, but nobody is free right now. We will try again later. Goodbye.")
+	return nil
 }
 
 // settleTarget stores the result of an attempt and plans the next one.

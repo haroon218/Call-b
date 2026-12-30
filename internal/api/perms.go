@@ -161,6 +161,7 @@ var Menu = []MenuItem{
 	{"dial-rules", "Calling rules", "clock", "/calling-rules", "Auto dialer", "", "dialer", "campaigns.view"},
 	{"dnc", "Do not call", "ban", "/do-not-call", "Auto dialer", "", "dialer|outreach", "campaigns.view|outreach.view"},
 	{"r-dialer", "Dialer report", "chart", "/reports/dialer", "Auto dialer", "Reports", "dialer", "reports.view"},
+	{"r-ai-campaigns", "AI campaign report", "chart", "/reports/ai-campaigns", "Auto dialer", "Reports", "ai+dialer", "reports.view"},
 	{"r-lists", "Lead list report", "chart", "/reports/lists", "Auto dialer", "Reports", "dialer", "reports.view"},
 	{"r-callers", "Caller ID report", "chart", "/reports/callers", "Auto dialer", "Reports", "dialer", "reports.view"},
 
