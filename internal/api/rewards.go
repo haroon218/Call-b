@@ -205,6 +205,9 @@ func (s *Server) rewardsRun(ctx context.Context, company int64) {
 		if err := exec("SELECT pg_advisory_xact_lock(7703,$1::int)", company); err != nil {
 			return err
 		}
+		if err := asCompany(ctx, tx, company); err != nil {
+			return err
+		}
 		// First, so that a change while this runs is counted again.
 		if err := exec("UPDATE reward_setup SET run_at=now() WHERE company_id=$1", company); err != nil {
 			return err
@@ -212,8 +215,8 @@ func (s *Server) rewardsRun(ctx context.Context, company int64) {
 		if err := tx.QueryRow(ctx, "SELECT NOT counted FROM reward_setup WHERE company_id=$1", company).Scan(&quiet); err != nil {
 			return err
 		}
-		if err := exec(`CREATE TEMP TABLE sold ON COMMIT DROP AS SELECT e.sale,e.contact_id,e.at,e.state,e.end_at,e.address,e.numbers,round(coalesce(e.amount,0)*coalesce((SELECT per_base FROM currencies WHERE code=$2)/nullif(c.per_base,0),1),2) AS amount
-			FROM sale_states($1) e LEFT JOIN currencies c ON c.code=e.currency JOIN contacts k ON k.id=e.contact_id AND k.company_id=$1`, company, u.Money); err != nil {
+		if err := exec(`CREATE TEMP TABLE sold ON COMMIT DROP AS SELECT e.sale,e.contact_id,e.at,e.state,e.end_at,e.address,e.numbers,round(coalesce(e.amount,0)*money_rate(e.currency,$2)::numeric,2) AS amount
+			FROM sale_states($1) e JOIN contacts k ON k.id=e.contact_id AND k.company_id=$1`, company, u.Money); err != nil {
 			return err
 		}
 		if err := exec("CREATE INDEX ON sold(sale); CREATE INDEX ON sold(contact_id); ANALYZE sold"); err != nil {

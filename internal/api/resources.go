@@ -31,6 +31,7 @@ func (x Field) E(v ...string) Field    { x.Enum = v; return x }
 func (x Field) B(lo, hi float64) Field { x.Min, x.Max = lo, hi; return x }
 func (x Field) O() Field               { x.Once = true; return x }
 func (x Field) N() Field               { x.Null = true; return x }
+func (x Field) Only(p string) Field    { x.For = p; return x }
 func (x Field) When(c string) Field    { x.If = c; return x }
 
 // HelpBy is a help text for each value of another field.
@@ -222,7 +223,7 @@ func init() {
 		Extra: "t.phone_norm, (SELECT max(started_at) FROM calls c WHERE c.contact_id=t.id) AS last_call_at",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email").L(), f("organization", "Company", "text").L(), f("org_id", "Company record", "ref").To("organizations").RO(), f("job_title", "Job title", "text"),
 			f("status", "Stage", "enum").E("new", "contacted", "qualified", "customer", "lost").D("new").L(), f("source", "Source", "enum").E("manual", "call", "import", "whatsapp", "messenger", "instagram", "website", "webchat", "sms", "leadads", "order", "email", "api", "crm").D("manual").L(),
-			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("sms_off_at", "No texts since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
+			f("owner_id", "Owner", "ref").To("users").L(), f("city", "City", "text"), f("price_list_id", "Price list", "ref").To("price_lists").Only("mod:crm").H("Empty: the list of the company, of a group, or the normal prices."), f("address", "Address", "long"), f("alt_phone", "Second phone", "phone"), f("tags", "Tags", "tags").D([]string{}), f("custom", "Extra fields", "json"), f("email_off_at", "No automatic emails since", "ts").RO(), f("sms_off_at", "No texts since", "ts").RO(), f("created_at", "Added", "ts").RO().L()},
 		After: func(h *hook) error {
 			if h.New || h.Vals["phone"] != nil {
 				_, err := h.Tx.Exec(h.R.Context(), "UPDATE contacts SET phone_norm=$2, updated_at=now() WHERE id=$1", h.Row, NormPhone(h.str("phone"), h.S.country(h)))
@@ -233,7 +234,7 @@ func init() {
 		}})
 	define(&Resource{Name: "organizations", Label: "Companies", One: "company", Table: "organizations", Module: "crm", View: "contacts.view", Edit: "contacts.edit", Search: []string{"name", "website", "phone", "email", "city"}, Order: "t.name", Empty: "Companies appear here when a contact has one, or when you add them.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("website", "Website", "text").L(), f("phone", "Phone", "phone").L(), f("email", "Email", "email"), f("industry", "Industry", "text").L(), f("size", "People who work there", "enum").E("1-10", "11-50", "51-200", "201-1000", "1000+"), f("city", "City", "text").L(), f("address", "Address", "long"),
-			f("owner_id", "Owner", "ref").To("users").L(), f("tags", "Tags", "tags").D([]string{}), f("about", "About", "long"), f("custom", "Extra fields", "json"), f("people", "People", "int").X("SELECT count(*) FROM contacts k WHERE k.org_id=t.id").L(), f("open_deals", "Open deals", "int").X("SELECT count(*) FROM deals d JOIN stages g ON g.id=d.stage_id AND g.kind='open' WHERE d.org_id=t.id").L(), f("created_at", "Added", "ts").RO()},
+			f("price_list_id", "Price list", "ref").To("price_lists").H("Everybody of this company pays these prices in quotes and invoices."), f("owner_id", "Owner", "ref").To("users").L(), f("tags", "Tags", "tags").D([]string{}), f("about", "About", "long"), f("custom", "Extra fields", "json"), f("people", "People", "int").X("SELECT count(*) FROM contacts k WHERE k.org_id=t.id").L(), f("open_deals", "Open deals", "int").X("SELECT count(*) FROM deals d JOIN stages g ON g.id=d.stage_id AND g.kind='open' WHERE d.org_id=t.id").L(), f("created_at", "Added", "ts").RO()},
 		Before: func(h *hook) error {
 			if h.Vals["name"] == nil {
 				return nil
@@ -810,6 +811,6 @@ var WebhookEvents = []string{"clock.in", "clock.out", "hours.approved", "hours.o
 // loud events come with every message. They go to webhooks, but start no automations: an automation that sends a message would start itself.
 var loud = []string{"message.sent", "message.status"}
 
-var scopeNames = []string{"hours", "commissions", "messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "quotes", "invoices", "outreach", "records", "articles", "help", "search", "privacy", "files"}
+var scopeNames = []string{"hours", "commissions", "messages", "contacts", "posts", "knowledge", "data", "events", "orders", "calls", "dialer", "payments", "parcels", "tickets", "quotes", "products", "invoices", "outreach", "records", "articles", "help", "search", "privacy", "files"}
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

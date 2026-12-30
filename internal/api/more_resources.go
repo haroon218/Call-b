@@ -55,8 +55,9 @@ func moreResources() {
 			return err
 		}})
 	define(&Resource{Name: "products", Label: "Products", One: "product", Table: "products", View: "deals.view", Edit: "deals.edit", Search: []string{"name", "sku"}, Order: "t.name", Empty: "Add what you sell to use it in quotes.",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("every", "Paid", "enum").E("", "month", "year").D("").L().H("Empty: once. A quote adds up what comes every month or every year on its own."), f("unit", "Unit", "text").H("For example: hour, piece, kg."), f("tax", "Tax (%)", "num").B(0, 100).N().H("Empty: the tax of the quote."), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})
+		Fields: []Field{f("name", "Name", "text").R().L(), f("sku", "SKU", "text").L(), f("price", "Price", "num").D(0).B(0, 1e12).L(), f("currency", "Currency", "text").D("USD").L(), f("cost", "Costs you", "num").B(0, 1e11).N().Only("prices.edit").H("What you pay for it, in the same currency. Only people who may change price lists see this."), f("every", "Paid", "enum").E("", "month", "year").D("").L().H("Empty: once. A quote adds up what comes every month or every year on its own."), f("unit", "Unit", "text").H("For example: hour, piece, kg."), f("tax", "Tax (%)", "num").B(0, 100).N().H("Empty: the tax of the quote."), f("description", "Description", "long"), f("active", "For sale", "bool").D(true).L()}})
 	quoteResources()
+	priceResources()
 	billResources()
 	define(&Resource{Name: "targets", Label: "Targets", One: "target", Table: "targets", View: "", Edit: "settings.edit", Order: "t.id", Empty: "Set a goal for a person or the whole team.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("user_id", "Person", "ref").To("users").L().H("Empty: the whole team."), f("metric", "Measure", "enum").E("won_amount", "won_deals", "calls", "talk_minutes", "orders_confirmed").D("won_amount").L(), f("period", "Every", "enum").E("day", "week", "month").D("month").L(), f("goal", "Goal", "num").R().B(0.01, 1e12).L()}})

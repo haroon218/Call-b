@@ -26,6 +26,7 @@ import (
 
 	"github.com/haroon218/call-b/internal/db"
 	"github.com/haroon218/call-b/internal/mail"
+	"github.com/haroon218/call-b/internal/pricing"
 	"github.com/haroon218/call-b/internal/secure"
 )
 
@@ -49,6 +50,11 @@ type quoteItem struct {
 	Change  bool     `json:"change,omitempty"`
 	Min     float64  `json:"min,omitempty"`
 	Max     float64  `json:"max,omitempty"`
+
+	// What the price lists say, written down when the line is saved.
+	List   *float64       `json:"list,omitempty"`
+	ListID int64          `json:"list_id,omitempty"`
+	Steps  []pricing.Step `json:"steps,omitempty"` // the customer pays these when the quantity changes
 }
 
 func (i *quoteItem) counts() bool { return i.Kind == "" && (!i.Option || i.On) }
@@ -145,6 +151,11 @@ func (d *quoteDoc) sums() (x quoteSums) {
 			n++
 			g.Net += line
 			g.List += i.Qty * i.Price
+			more := i.Price
+			if i.List != nil && *i.List > more { // a price below the list is a discount too
+				more = *i.List
+			}
+			list += i.Qty * more
 			rate := d.Tax
 			if i.Tax != nil {
 				rate = *i.Tax
@@ -175,8 +186,7 @@ func (d *quoteDoc) sums() (x quoteSums) {
 		}
 		slices.SortFunc(g.Taxes, func(a, b quoteTax) int { return int(math.Copysign(1, a.Rate-b.Rate)) })
 		g.Total = roundIn(g.Total, d.Currency)
-		list += g.List
-		off += g.List - (g.Net - g.Off)
+		off -= g.Net - g.Off
 		x.Total += g.Total
 		switch g.Every {
 		case "month":
@@ -191,7 +201,7 @@ func (d *quoteDoc) sums() (x quoteSums) {
 		x.Groups = append(x.Groups, g)
 	}
 	x.Total, x.Value = roundIn(x.Total, d.Currency), roundIn(x.Value, d.Currency)
-	if list > 0 && off > 0 {
+	if off += list; list > 0 && off > 0 {
 		x.Off = math.Round(off/list*10000) / 100
 	}
 	return x
@@ -284,6 +294,9 @@ func (d *quoteDoc) choose(f url.Values) {
 				hi = 1e6
 			}
 			i.Qty = math.Round(math.Max(lo, math.Min(hi, v))*1000) / 1000
+			if p, ok := pricing.At(i.Steps, i.Qty); ok {
+				i.Price, i.List = p, &p
+			}
 		}
 	}
 }
@@ -315,6 +328,10 @@ func (d *quoteDoc) hash() string {
 func (d *quoteDoc) print() string {
 	c := *d
 	c.Date, c.Number, c.Agree, c.Seller, c.To, c.Sender = "", "", "", quoteSide{}, quoteSide{}, quoteSide{}
+	c.Items = slices.Clone(d.Items)
+	for k := range c.Items {
+		c.Items[k].List, c.Items[k].ListID = nil, 0
+	}
 	return c.hash()[:32]
 }
 
@@ -850,6 +867,7 @@ var quoteTmpl = template.Must(template.New("quote.html").ParseFS(quoteFiles, "qu
 type quoteLine struct {
 	quoteItem
 	PriceT, SumT, QtyT, OffT, EveryT string
+	StepsT                           []string
 }
 
 // quoteView is what the page and the file show.
@@ -865,6 +883,9 @@ func (d *quoteDoc) view() M {
 			}
 			if i.Every != "" {
 				l.EveryT = d.t(i.Every)
+			}
+			for _, x := range i.Steps {
+				l.StepsT = append(l.StepsT, num2(max(x.From, 1))+"+ : "+cash(x.Price, d.Currency))
 			}
 		}
 		lines = append(lines, l)
@@ -1050,13 +1071,13 @@ func (s *Server) quotePublic() {
 		d.choose(r.PostForm)
 		v := d.view()
 		qty := M{}
-		lines := M{}
+		lines, prices := M{}, M{}
 		for _, l := range v["Lines"].([]quoteLine) {
 			if l.Kind == "" {
-				lines[l.ID], qty[l.ID] = l.SumT, l.Qty
+				lines[l.ID], qty[l.ID], prices[l.ID] = l.SumT, l.Qty, l.PriceT
 			}
 		}
-		writeJSON(w, 200, M{"lines": lines, "qty": qty, "groups": v["Groups"], "total": v["Total"], "now": v["Now"]})
+		writeJSON(w, 200, M{"lines": lines, "prices": prices, "qty": qty, "groups": v["Groups"], "total": v["Total"], "now": v["Now"]})
 		return nil
 	}))
 	s.public("POST /quote/{code}", open(func(w http.ResponseWriter, r *http.Request, q *salesQuote, d *quoteDoc, look bool) error {

@@ -110,29 +110,6 @@ func billingResources() {
 	}
 }
 
-func (s *Server) currencySave(r *http.Request, id *Ident) (any, error) {
-	var in struct {
-		Code    string
-		PerBase float64 `json:"per_base"`
-	}
-	if err := body(r, &in); err != nil {
-		return nil, err
-	}
-	in.Code = strings.ToUpper(strings.TrimSpace(in.Code))
-	if !regexp.MustCompile(`^[A-Z]{3}$`).MatchString(in.Code) {
-		return nil, badField("code", "Use the three letters of the currency, such as PKR.")
-	}
-	if in.PerBase <= 0 || in.PerBase > 1e9 || math.IsNaN(in.PerBase) {
-		return nil, badField("per_base", "Enter how much one US dollar is worth.")
-	}
-	if in.Code == "USD" && in.PerBase != 1 {
-		return nil, badField("per_base", "The US dollar is the base currency and stays 1.")
-	}
-	_, err := s.DB.Sys.Exec(r.Context(), "INSERT INTO currencies(code,per_base) VALUES($1,$2) ON CONFLICT (code) DO UPDATE SET per_base=excluded.per_base", in.Code, in.PerBase)
-	s.audit(r, id, "changed", "currencies", in.Code, M{"per_base": in.PerBase})
-	return nil, err
-}
-
 // ratesImport reads a provider's price list. Rows with the same prefix are replaced.
 func (s *Server) ratesImport(r *http.Request, id *Ident) (any, error) {
 	deck, err := pathID(r, "id")

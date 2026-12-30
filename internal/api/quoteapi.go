@@ -63,7 +63,8 @@ func quoteResources() {
 			ctx := h.R.Context()
 			d := &quoteDoc{}
 			var raw []byte
-			if err := h.Tx.QueryRow(ctx, "SELECT items,discount::float8,tax::float8,tax_in,currency FROM quotes WHERE id=$1", h.Row).Scan(&raw, &d.Discount, &d.Tax, &d.TaxIn, &d.Currency); err != nil {
+			var contact *int64
+			if err := h.Tx.QueryRow(ctx, "SELECT items,discount::float8,tax::float8,tax_in,currency,contact_id FROM quotes WHERE id=$1", h.Row).Scan(&raw, &d.Discount, &d.Tax, &d.TaxIn, &d.Currency, &contact); err != nil {
 				return err
 			}
 			if json.Unmarshal(raw, &d.Items) != nil {
@@ -74,6 +75,11 @@ func quoteResources() {
 			}
 			if d.Items == nil {
 				d.Items = []quoteItem{}
+			}
+			if pricesAgain(h) {
+				if _, _, err := listPrices(ctx, h.Tx, h.ID.Company, contact, d, false); err != nil {
+					return err
+				}
 			}
 			x := d.sums()
 			if h.New {
@@ -112,6 +118,9 @@ func quoteResources() {
 			}
 			if d.Currency = money; d.Items == nil {
 				d.Items = []quoteItem{}
+			}
+			for k := range d.Items { // a template is for no customer yet
+				d.Items[k].List, d.Items[k].ListID, d.Items[k].Steps = nil, 0, nil
 			}
 			_, err := h.Tx.Exec(ctx, "UPDATE quote_templates SET doc=doc||$2::text::jsonb WHERE id=$1", h.Row, mustJSON(M{"items": d.Items, "currency": d.Currency}))
 			return err
@@ -179,11 +188,15 @@ func (s *Server) quoteRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		out, x := M{"error": ""}, d.sums()
+		out := M{"error": ""}
 		if err := d.check(); err != nil {
 			out["error"] = err.Error()
 			d.Items = slices.DeleteFunc(d.Items, func(i quoteItem) bool { return i.Name == "" })
 		}
+		if err = s.previewPrices(r, id, in.Contact, d, out); err != nil {
+			return nil, err
+		}
+		x := d.sums()
 		v, err := s.quoteHTML(ctx, q, d, M{"Preview": true, "Open": len(d.Items) > 0, "Late": false, "Nonce": ""})
 		if err != nil {
 			return nil, err
@@ -616,7 +629,7 @@ func (s *Server) quoteAPI() {
 				}
 			}
 		}
-		if in["items"], err = s.v1Lines(ctx, k, items); err != nil {
+		if in["items"], err = s.v1Lines(ctx, k, items, contact, anyText(in["currency"])); err != nil {
 			return nil, err
 		}
 		out, err := s.saveRow(r, k.ident(), resources["quotes"], 0, in)
@@ -666,11 +679,12 @@ func (s *Server) v1Contact(ctx context.Context, k *apiKey, who string) (contact 
 	return contact, nil
 }
 
-// v1Lines completes lines that name only a product.
-func (s *Server) v1Lines(ctx context.Context, k *apiKey, items []any) ([]any, error) {
+// v1Lines completes lines that name only a product, with the price that this customer has.
+func (s *Server) v1Lines(ctx context.Context, k *apiKey, items []any, contact int64, cur string) ([]any, error) {
 	if items == nil {
 		return []any{}, nil
 	}
+	ask, at := []priced{}, []map[string]any{}
 	for i, x := range items {
 		m, ok := x.(map[string]any)
 		if !ok {
@@ -681,12 +695,11 @@ func (s *Server) v1Lines(ctx context.Context, k *apiKey, items []any) ([]any, er
 		}
 		if p := atoi(anyText(m["product_id"])); p != 0 {
 			var name, about, unit, every string
-			var price float64
 			var tax *float64
-			if s.DB.Sys.QueryRow(ctx, "SELECT name,description,unit,every,price::float8,tax::float8 FROM products WHERE company_id=$1 AND id=$2", k.Company, p).Scan(&name, &about, &unit, &every, &price, &tax) != nil {
+			if s.DB.Sys.QueryRow(ctx, "SELECT name,description,unit,every,tax::float8 FROM products WHERE company_id=$1 AND id=$2", k.Company, p).Scan(&name, &about, &unit, &every, &tax) != nil {
 				return nil, badField("items", fmt.Sprintf("Line %d: this product does not exist.", i+1))
 			}
-			for f, v := range map[string]any{"name": name, "text": about, "unit": unit, "every": every, "price": price} {
+			for f, v := range map[string]any{"name": name, "text": about, "unit": unit, "every": every} {
 				if m[f] == nil {
 					m[f] = v
 				}
@@ -694,9 +707,38 @@ func (s *Server) v1Lines(ctx context.Context, k *apiKey, items []any) ([]any, er
 			if m["tax"] == nil && tax != nil {
 				m["tax"] = *tax
 			}
+			if m["price"] == nil {
+				q, _ := strconv.ParseFloat(anyText(m["qty"]), 64)
+				ask, at = append(ask, priced{Product: p, Qty: q}), append(at, m)
+			}
 		}
 	}
-	return items, nil
+	if len(ask) == 0 {
+		return items, nil
+	}
+	if cur == "" {
+		u, err := s.quoteSetup(ctx, k.Company)
+		if err != nil {
+			return nil, err
+		}
+		cur = u.Currency
+	}
+	cur = strings.ToUpper(strings.TrimSpace(cur))
+	return items, s.DB.Tenant(ctx, k.Company, func(tx pgx.Tx) error {
+		if cur == "" {
+			tx.QueryRow(ctx, "SELECT home_currency($1)", k.Company).Scan(&cur)
+		}
+		if _, err := pricesFor(ctx, tx, k.Company, contact, 0, cur, ask); err != nil {
+			return err
+		}
+		for i, p := range ask {
+			if !p.Known {
+				return badField("currency", "There is no exchange rate from the currency of the product into "+cur+". Send a price, or add the rate under Currencies.")
+			}
+			at[i]["price"] = p.Price
+		}
+		return nil
+	})
 }
 
 func anyText(v any) string {

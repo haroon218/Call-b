@@ -314,6 +314,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedBills(ctx, d, co); err != nil {
 		return fmt.Errorf("demo invoices: %w", err)
 	}
+	if err = seedPrices(ctx, d, co); err != nil {
+		return fmt.Errorf("demo price lists: %w", err)
+	}
 	if err = seedTime(ctx, d, co); err != nil {
 		return err
 	}

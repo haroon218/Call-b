@@ -8,7 +8,7 @@ import oldblog, oidcmock, pushbox, searchmock
 from urllib.parse import parse_qs, urlencode, urlparse
 lock = threading.RLock(); S = {}
 APPS = {"g": {"g-client": "g-secret", "g-own": "g-own-secret"}, "li": {"li-client": "li-secret", "li-pages": "li-pages-secret"}, "tt": {"tt-client": "tt-secret"}}
-def reset(): S.clear(); S.update({"oidc": oidcmock.fresh(), "search": searchmock.fresh(), "log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
+def reset(): S.clear(); S.update({"oidc": oidcmock.fresh(), "search": searchmock.fresh(), "rates": {"USD": 1, "PKR": 281.4, "EUR": .915, "GBP": .785, "AED": 3.6725, "SAR": 3.75, "INR": 85.6, "JPY": 151.2, "TRY": 38.4, "CNY": 7.2, "KWD": .3075}, "log": [], "next": [], "codes": {}, "tokens": {}, "renew": {}, "fate": {}, "asked": {}, "rules": {"5123456": [{"id": 701, "name": "Old purchase", "type": "PURCHASE", "conversionMethod": "CONVERSIONS_API", "enabled": True}, {"id": 702, "name": "Pixel", "type": "LEAD", "conversionMethod": "INSIGHT_TAG", "enabled": True}, {"id": 703, "name": "Off", "type": "LEAD", "conversionMethod": "CONVERSIONS_API", "enabled": False}]}, "up": {}, "posts": [], "files": {}, "pages": {"5001": "Northwind Traders", "5002": "Northwind Outlet"}, "slow": 1,
     "creator": {"creator_username": "northwind", "creator_nickname": "Northwind Shop", "privacy_level_options": ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"], "comment_disabled": False, "duet_disabled": False, "stitch_disabled": True, "max_video_post_duration_sec": 300},
     "places": {"locations/701": ["Northwind Lahore", "Lahore"], "locations/702": ["Northwind Karachi", "Karachi"]}, "reviews": {}, "less": False, "norenew": False, "partner": False, "lives": 3600, "seq": 900})
 reset()
@@ -270,7 +270,14 @@ class H(http.server.BaseHTTPRequestHandler):
                     if n["times"] <= 0: S["next"].remove(n)
                     return s.out(n["status"], n.get("body", {"message": "Please try again later"}))
             try:
-                if p in ("/gtoken", "/litoken", "/tttoken"): r = token({"/gtoken": "g", "/litoken": "li", "/tttoken": "tt"}[p], d)
+                if p.startswith("/rates/"):
+                    x = S["rates"]
+                    if p == "/rates/open": r = 200, {"result": "success", "base_code": "USD", "rates": x}
+                    elif p == "/rates/ecb":
+                        e = x["EUR"]; return s.out(200, '<?xml version="1.0" encoding="UTF-8"?><gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref"><gesmes:subject>Reference rates</gesmes:subject><Cube><Cube time="2026-12-30">' + "".join(f'<Cube currency="{k}" rate="{v / e:.6f}"/>' for k, v in x.items() if k in ("USD", "GBP", "INR", "JPY")) + "</Cube></Cube></gesmes:Envelope>", None, "text/xml")
+                    elif p == "/rates/own": r = 200, {"base": "EUR", "data": {k: {"code": k, "value": round(v / x["EUR"], 8)} for k, v in x.items()}}
+                    else: r = 200, {"hello": "world"}
+                elif p in ("/gtoken", "/litoken", "/tttoken"): r = token({"/gtoken": "g", "/litoken": "li", "/tttoken": "tt"}[p], d)
                 elif up: r = upload(s.headers, p, raw)
                 elif p.startswith("/ttopen/"): r = content(s.headers, method, p[7:], q, d)
                 elif p.startswith("/gapi/webmasters/"): bearer(s.headers, "g", "https://www.googleapis.com/auth/webmasters"); r = searchmock.serve(method, p[5:], d, S["search"], lambda c, t: Stop(c, {"error": {"code": c, "message": t}}))

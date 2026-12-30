@@ -31,7 +31,12 @@ def t_all():
         g = {"nodes": [{"id": "s", "type": "start", "x": 0, "y": 0, "data": {}}, {"id": "h", "type": "hangup", "x": 0, "y": 90, "data": {}}], "edges": [{"from": "s", "port": "next", "to": "h"}]}
         for i in range(2):
             n("flow_values", name=f"bin_{i}", value="x"); n("flows", name=f"Bin {i}", draft=g); n("dial_rules", name=f"Bin {i}", window_start="09:00", window_end="18:00", days=[1, 2]); n("automations", name=f"Bin {i}", event="contact.created", actions=[{"type": "add_tag", "text": "x"}]); n("ai_actions", name=f"bin_{i}", description="Says when.", url="https://shop.example/x", inputs=[])
-    none, stays, bad, good, a = [], {}, {}, {}, shot()
+    api("admin", "GET", "/commissions"); a = shot() # numbers that are worked out in the background must be ready first
+    for _ in range(20):
+        time.sleep(3); b = shot()
+        if b == a: break
+        a = b
+    none, stays, bad, good = [], {}, {}, {}
     for k in KINDS + ([own] if own else []):
         t = tab.get(k, "records"); ids = sql(f"SELECT id FROM {t} WHERE company_id=1 " + ("" if t != "records" else "") + " ORDER BY id LIMIT 40").split()
         if k == "records": continue

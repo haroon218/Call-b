@@ -137,7 +137,7 @@ func billItems(in []quoteItem) []quoteItem {
 		if i.Kind == "" && i.Option && !i.On {
 			continue
 		}
-		i.Every, i.Option, i.On, i.Change, i.Min, i.Max = "", false, false, false, 0, 0
+		i.Every, i.Option, i.On, i.Change, i.Min, i.Max, i.Steps = "", false, false, false, 0, 0, nil
 		out = append(out, i)
 	}
 	return out

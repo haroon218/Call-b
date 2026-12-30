@@ -21,7 +21,8 @@ var billEvery = []string{"week", "month", "quarter", "half", "year"}
 func billChecked(h *hook, table string) error {
 	ctx, d := h.R.Context(), &quoteDoc{}
 	var raw []byte
-	if err := h.Tx.QueryRow(ctx, "SELECT items,discount::float8,tax::float8,tax_in,currency FROM "+table+" WHERE id=$1", h.Row).Scan(&raw, &d.Discount, &d.Tax, &d.TaxIn, &d.Currency); err != nil {
+	var contact *int64
+	if err := h.Tx.QueryRow(ctx, "SELECT items,discount::float8,tax::float8,tax_in,currency,contact_id FROM "+table+" WHERE id=$1", h.Row).Scan(&raw, &d.Discount, &d.Tax, &d.TaxIn, &d.Currency, &contact); err != nil {
 		return err
 	}
 	if json.Unmarshal(raw, &d.Items) != nil {
@@ -30,6 +31,11 @@ func billChecked(h *hook, table string) error {
 	d.Items = billItems(d.Items)
 	if err := d.check(); err != nil {
 		return err
+	}
+	if pricesAgain(h) {
+		if _, _, err := listPrices(ctx, h.Tx, h.ID.Company, contact, d, false); err != nil {
+			return err
+		}
 	}
 	_, err := h.Tx.Exec(ctx, "UPDATE "+table+" SET items=$2,currency=$3,total=$4,updated_at=now() WHERE id=$1", h.Row, mustJSON(d.Items), d.Currency, d.sums().Total)
 	return err
@@ -205,6 +211,9 @@ func (s *Server) customerBillRoutes() {
 		if err := d.check(); err != nil {
 			out["error"] = err.Error()
 			d.Items = slices.DeleteFunc(d.Items, func(i quoteItem) bool { return i.Name == "" })
+		}
+		if err = s.previewPrices(r, id, in.Contact, d, out); err != nil {
+			return nil, err
 		}
 		out["sums"], out["due"] = d.sums(), d.Due
 		out["html"], err = s.billHTML(ctx, b, d, M{"Preview": true, "Left": cash(d.sums().Total, d.Currency)})
@@ -623,7 +632,7 @@ func (s *Server) billAPI() {
 			in["contact_id"] = float64(contact)
 		}
 		items, _ := in["items"].([]any)
-		if in["items"], err = s.v1Lines(ctx, k, items); err != nil {
+		if in["items"], err = s.v1Lines(ctx, k, items, contact, anyText(in["currency"])); err != nil {
 			return nil, err
 		}
 		if v, ok := in["reference"]; ok {

@@ -73,7 +73,7 @@ func (s *Server) schema(r *http.Request, id *Ident) (any, error) {
 	out := M{}
 	for n, res := range resources {
 		if res.Platform && id.Super || !res.Platform && id.Company != 0 && id.Can(res.View) && id.hasRes(res) {
-			out[n] = M{"def": res, "can_edit": res.Platform || id.Can(res.Edit)}
+			out[n] = M{"def": id.fields(res), "can_edit": res.Platform || id.Can(res.Edit)}
 		}
 	}
 	mods, events, scopes := id.mods(), []string{}, []string{}
@@ -121,6 +121,8 @@ func (s *Server) routes() {
 	s.consentRoutes()
 	s.privacyRoutes()
 	s.quoteRoutes()
+	s.priceRoutes()
+	s.exchangeRoutes()
 	s.customerBillRoutes()
 	s.siteRoutes()
 	s.webRoutes()
@@ -271,7 +273,6 @@ func (s *Server) routes() {
 	h("POST /api/orders/{id}/retry", "orders.edit", s.orderRetry)
 
 	// money
-	h("PUT /api/platform/currencies", "super", s.currencySave)
 	h("POST /api/platform/decks/{id}/import", "super", s.ratesImport)
 	h("POST /api/platform/rates/try", "super", s.rateTry)
 	h("GET /api/platform/margin", "super", s.margin)

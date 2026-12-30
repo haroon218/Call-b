@@ -26,7 +26,7 @@
 {{range .Lines}}{{if eq .Kind "head"}}<tr class="head"><td colspan="4">{{.Name}}</td></tr>{{else if not (and .Option (not .On) (eq $q.Status "accepted"))}}<tr data-line="{{.ID}}"{{if and .Option (not .On)}} class="not"{{end}}>
 <td>{{if and .Option $.Open}}<label class="pick"><input type="checkbox" form="f" name="on_{{.ID}}" value="1" data-pick{{if .On}} checked{{end}} aria-label="{{.Name}}"><span>{{end}}<b>{{.Name}}</b>{{if .Option}}<span class="tag">{{$t.option}}</span>{{end}}{{with .Text}}<p>{{.}}</p>{{end}}{{with .OffT}}<small>{{.}}</small>{{end}}{{if and .Option $.Open}}</span></label>{{end}}</td>
 <td>{{if and .Change $.Open}}<input type="number" form="f" name="qty_{{.ID}}" value="{{.QtyT}}" step="any" {{if .Min}}min="{{.Min}}"{{else}}min="0"{{end}}{{if .Max}} max="{{.Max}}"{{end}} data-qty aria-label="{{$t.qty}}: {{.Name}}">{{else}}<span class="n">{{.QtyT}}</span>{{end}}{{with .Unit}} {{.}}{{end}}</td>
-<td><span class="n"><bdi>{{.PriceT}}</bdi></span></td><td><span class="n" data-sum><bdi>{{.SumT}}</bdi></span>{{with .EveryT}}<small>{{.}}</small>{{end}}</td></tr>{{end}}{{end}}
+<td><span class="n" data-price><bdi>{{.PriceT}}</bdi></span>{{if $.Open}}{{range .StepsT}}<small><bdi>{{.}}</bdi></small>{{end}}{{end}}</td><td><span class="n" data-sum><bdi>{{.SumT}}</bdi></span>{{with .EveryT}}<small>{{.}}</small>{{end}}</td></tr>{{end}}{{end}}
 </tbody></table>
 <div class="sums" id="sums" aria-live="polite">{{range .Groups}}<div>{{range .Rows}}<p><span>{{index . 0}}</span><bdi>{{index . 1}}</bdi></p>{{end}}<p class="big"><span>{{.Name}}</span><bdi>{{.Total}}</bdi></p></div>{{end}}</div>
 <p class="now" id="now">{{if ne $q.Status "accepted"}}{{.Now}}{{end}}</p>{{with .Paid}}<p class="now">{{$t.paid}}: <bdi>{{.}}</bdi></p>{{end}}
@@ -73,6 +73,7 @@
       const p = tr.querySelector('[data-pick]'), q = tr.querySelector('[data-qty]');
       tr.classList.toggle('not', !!p && !p.checked);
       tr.querySelector('[data-sum] bdi').textContent = r.lines[tr.dataset.line];
+      tr.querySelector('[data-price] bdi').textContent = r.prices[tr.dataset.line];
       if (q && q !== document.activeElement) q.value = r.qty[tr.dataset.line];
     }
     $('sums').replaceChildren(...r.groups.map((g) => { const d = el('div'); for (const [k, v, c] of [...g.Rows.map((x) => [x[0], x[1], '']), [g.Name, g.Total, 'big']]) { const p = el('p', null, c); p.append(el('span', k), el('bdi', v)); d.append(p); } return d; }));

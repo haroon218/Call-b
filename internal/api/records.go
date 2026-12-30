@@ -199,7 +199,7 @@ func (s *Server) resOf(ctx context.Context, id *Ident, name string) *Resource {
 	if name == "custom_fields" && id.Company != 0 {
 		res = s.withTypes(id, res, must(s.recordTypes(ctx, id.Company)))
 	}
-	return res
+	return id.fields(res)
 }
 
 // ownOf reads the own fields of a company, for a list that has some.

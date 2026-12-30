@@ -316,6 +316,9 @@ func (s *Server) commRun(ctx context.Context, company int64) error {
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7103,$1::int)", company); err != nil {
 		return err
 	}
+	if err = asCompany(ctx, tx, company); err != nil {
+		return err
+	}
 	n, err := s.commWork(ctx, tx, company)
 	if err != nil {
 		return err

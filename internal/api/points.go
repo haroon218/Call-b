@@ -366,11 +366,14 @@ func (s *Server) valueRun(ctx context.Context, company int64, quiet bool) {
 		if err := tx.QueryRow(ctx, "SELECT coalesce(nullif(settings->>'currency',''),'USD') FROM companies WHERE id=$1", company).Scan(&cur); err != nil {
 			return err
 		}
+		if err := asCompany(ctx, tx, company); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "SELECT 1 FROM point_setup WHERE company_id=$1 FOR UPDATE", company); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `WITH u AS (SELECT * FROM point_setup WHERE company_id=$1),
-			b AS (SELECT y.contact_id,count(*)::int AS orders,sum(coalesce(y.amount,0)*coalesce((SELECT per_base FROM currencies WHERE code=$2)/nullif(c.per_base,0),1)) AS spent,min(y.at) AS first_at,max(y.at) AS last_at FROM `+salesSQL+` y LEFT JOIN currencies c ON c.code=y.currency
+			b AS (SELECT y.contact_id,count(*)::int AS orders,sum(coalesce(y.amount,0)*money_rate(y.currency,$2)::numeric) AS spent,min(y.at) AS first_at,max(y.at) AS last_at FROM `+salesSQL+` y
 				WHERE y.company_id=$1 AND EXISTS (SELECT 1 FROM contacts k WHERE k.id=y.contact_id AND k.company_id=$1) GROUP BY 1),
 			g AS (SELECT *,CASE WHEN orders>1 THEN greatest(1,extract(epoch FROM last_at-first_at)/86400/(orders-1)) END AS own FROM b),
 			o AS (SELECT coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY own),60) AS usual FROM g),

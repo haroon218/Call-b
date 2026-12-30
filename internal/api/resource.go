@@ -60,6 +60,7 @@ type Field struct {
 	Null    bool     `json:"-"`              // a number that can be left empty
 	Expr    string   `json:"-"`              // worked out in SQL, may use t.
 	If      string   `json:"if,omitempty"`   // "field=value|value": show only then
+	For     string   `json:"-"`              // a permission, or "mod:crm": for everybody else the field is not there
 
 	By    string            `json:"by,omitempty"` // the field that decides which help is shown
 	Helps map[string]string `json:"helps,omitempty"`
@@ -74,6 +75,20 @@ func (f *Field) sql() string {
 		return "(" + f.Expr + ")"
 	}
 	return "t." + f.Name
+}
+
+// fields leaves out what this person may not see or their company does not use.
+func (id *Ident) fields(res *Resource) *Resource {
+	no := func(f Field) bool {
+		m, isMod := strings.CutPrefix(f.For, "mod:")
+		return f.For != "" && (isMod && !id.moduleOn(m) || !isMod && !id.Can(f.For))
+	}
+	if res == nil || !slices.ContainsFunc(res.Fields, no) {
+		return res
+	}
+	c := *res
+	c.Fields = slices.DeleteFunc(slices.Clone(res.Fields), no)
+	return &c
 }
 
 type hook struct {

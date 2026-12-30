@@ -972,3 +972,18 @@ Planning, leaderboards and alerts: [Genesys workforce management](https://help.g
 | Who registered, who was there, how early people register, new contacts, money | Event report |
 
 For other systems: `GET /v1/marketing/events`, `POST /v1/marketing/events/{id}/people`, and `event.registered`, `event.waiting`, `event.cancelled`, `event.came`, `event.missed`. The check-in needs an internet connection. The online room is a link of your own (Zoom, Meet, Teams): the system does not show videos itself.
+
+## Price lists and currencies
+
+| Page | What it does |
+|---|---|
+| Sales, Price lists | Who pays what: customers, companies, groups or everybody. The rule begins with the normal price, the cost, another list or nothing, with a percentage, rounding (9,990) and dates |
+| One price list | Every product with its normal price, cost, price here and what is left. Prices for quantities, search, import from CSV with a check first, file, copy |
+| Quotes and invoices | The price of the customer comes by itself and follows the quantity. A price below the list counts as a discount and can need approval. Another customer or currency: the lines change only after a yes |
+| The customer's page | Where a quantity can be changed, the prices for more are shown and used |
+| Settings, Currencies | What the company uses, own rates in place of the platform's, the last weeks, currencies without a rate |
+| Reports, Products and prices | Sales by product, list and person, how far below the list, what is left after costs |
+| Super admin, Currencies | By hand, ExchangeRate-API, European Central Bank or an own address; asked once a day; a change above a limit waits for a person; a rate can stay fixed |
+| API | `GET /v1/products`, `GET /v1/prices`; quotes and invoices without a price take the one of the customer |
+
+The first list that has a price counts: the customer's own, the company's, groups, everybody. A list for groups or everybody counts only in its own currency. Costs are seen only with the permission “Change prices and see costs”. Tests: `tests/prices.py`, `internal/pricing`, and in call-f `tests/prices.cjs`. Not tested with the real rate services.
