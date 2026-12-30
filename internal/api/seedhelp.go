@@ -137,6 +137,12 @@ func seedHelp(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box
 			}
 		}
 
+		// Customer accounts: the page is on, some people use it, and two of the files are for them.
+		run("INSERT INTO portal_setup(company_id,enabled,intro,home_url) VALUES($1,true,'Your requests, invoices, orders and files in one place.','https://www.example.com') ON CONFLICT (company_id) DO UPDATE SET enabled=true,intro=excluded.intro,home_url=excluded.home_url", co)
+		run(`INSERT INTO portal_people(contact_id,company_id,first_at,last_at,visits,whole,invited_at,invited_by) SELECT id,$1,CASE WHEN n%4<>3 THEN now()-make_interval(days=>20+n*3) END,CASE WHEN n%4<>3 THEN now()-make_interval(hours=>3+n*17) END,CASE WHEN n%4<>3 THEN 1+(n*5)%9 ELSE 0 END,n=1 AND org_id IS NOT NULL,CASE WHEN n%2=1 THEN now()-make_interval(days=>25+n*3) END,CASE WHEN n%2=1 THEN $2::bigint END
+			FROM (SELECT id,org_id,(row_number() OVER (ORDER BY id)-1)::int n FROM contacts WHERE company_id=$1 AND email<>'') k WHERE n<14`, co, bilal)
+		run("UPDATE record_files SET shared=true,got_at=CASE WHEN contact_id IS NOT NULL THEN now()-interval '2 days' END WHERE company_id=$1 AND kind IN ('Plan','Contract')", co)
+
 		// Messages on the voicemail. The voice is the one of the system.
 		say := tts.New(cfg.SoundsDir, cfg.TTSCommand)
 		for _, x := range []struct {

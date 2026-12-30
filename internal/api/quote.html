@@ -6,7 +6,7 @@
 <style>{{.CSS}}</style>{{.Look.Head}}
 </head>
 <body>{{if .Preview}}<div class="look">{{$t.preview}}</div>{{end}}
-<main><article class="paper">
+<main>{{with .My}}<style>@media print{.my{display:none}}</style><p class="my" style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<article class="paper">
 {{if .Done}}<div class="state" role="status"><b>{{.Done}}</b></div>{{end}}
 {{if .Quiet}}{{else if eq $q.Status "accepted"}}<div class="state" id="done" role="status"><b>{{$t.accepted}}</b>{{$t.accepted_t}}{{if $q.ToEmail}} {{$t.copy_mail}}{{end}}
 {{if .PayNow}}<form method="post" class="acts" style="margin-top:14px"><button class="go" name="act" value="pay">{{.PayNow}}</button></form>{{end}}</div>

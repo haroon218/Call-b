@@ -212,6 +212,38 @@ func (s *Server) pushService(endpoint string) (string, bool) {
 	return "https://" + u.Host, u.Scheme == "https" && u.Port() == "" && slices.ContainsFunc(pushHosts, func(k string) bool { return h == k || strings.HasSuffix(h, "."+k) })
 }
 
+// pushOut seals a message for one browser and brings it to the service of its maker. Code 0: it did not answer.
+func (s *Server) pushOut(ctx context.Context, u *pushSetup, service, endpoint, key, auth, topic, urgency string, left time.Duration, raw []byte) (code, wait int, err error) {
+	body, err := webpush.Seal(raw, key, auth)
+	if err != nil {
+		return
+	}
+	sign, err := webpush.Sign(service, s.Cfg.PublicURL, u.Public, u.enc, time.Now())
+	if err != nil {
+		return
+	}
+	r, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(body))
+	if err != nil {
+		return 0, 0, errors.New("the address of the browser is not valid")
+	}
+	r.Header.Set("Authorization", sign)
+	r.Header.Set("Content-Encoding", "aes128gcm")
+	r.Header.Set("Content-Type", "application/octet-stream")
+	r.Header.Set("TTL", strconv.Itoa(int(left.Seconds())))
+	r.Header.Set("Urgency", urgency)
+	if topic != "" {
+		h := sha256.Sum256([]byte(topic))
+		r.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(h[:18]))
+	}
+	res, e := s.Out.HTTP(20 * time.Second).Do(r)
+	if e == nil {
+		io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+		res.Body.Close()
+		code, wait = res.StatusCode, int(atoi(res.Header.Get("Retry-After")))
+	}
+	return
+}
+
 func (s *Server) onePush(ctx context.Context, m *waitingPush, u *pushSetup) {
 	fail := func(why string) {
 		s.DB.Sys.Exec(ctx, "UPDATE pushes SET status='failed',error=$2 WHERE id=$1", m.ID, why)
@@ -259,36 +291,10 @@ func (s *Server) onePush(ctx context.Context, m *waitingPush, u *pushSetup) {
 		x["tag"] = m.Topic
 	}
 	raw, _ := json.Marshal(x)
-	body, err := webpush.Seal(raw, m.Key, m.Auth)
+	code, wait, err := s.pushOut(ctx, u, service, m.Endpoint, m.Key, m.Auth, m.Topic, "normal", left, raw)
 	if err != nil {
 		fail(asText(err))
 		return
-	}
-	sign, err := webpush.Sign(service, s.Cfg.PublicURL, u.Public, u.enc, time.Now())
-	if err != nil {
-		fail(asText(err))
-		return
-	}
-	r, err := http.NewRequestWithContext(ctx, "POST", m.Endpoint, bytes.NewReader(body))
-	if err != nil {
-		fail("The address of the browser is not valid.")
-		return
-	}
-	r.Header.Set("Authorization", sign)
-	r.Header.Set("Content-Encoding", "aes128gcm")
-	r.Header.Set("Content-Type", "application/octet-stream")
-	r.Header.Set("TTL", strconv.Itoa(int(left.Seconds())))
-	r.Header.Set("Urgency", "normal")
-	if m.Topic != "" {
-		h := sha256.Sum256([]byte(m.Topic))
-		r.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(h[:18]))
-	}
-	code, wait := 0, 0
-	res, err := s.Out.HTTP(20 * time.Second).Do(r)
-	if err == nil {
-		io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
-		res.Body.Close()
-		code, wait = res.StatusCode, int(atoi(res.Header.Get("Retry-After")))
 	}
 	switch {
 	case code >= 200 && code < 300:

@@ -38,7 +38,7 @@ details summary{cursor:pointer;font-weight:620}
 @media(max-width:560px){section{padding:20px 16px}.top{padding:20px 16px}h1{font-size:21px}.sum .lv{text-align:left}.big,.got{padding:24px 16px}}
 </style>{{.Look.Head}}
 </head>
-<body><main><div class="card">
+<body><main>{{with .My}}<p style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<div class="card">
 {{if eq .Page "rest"}}<div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.U.Name}}</h1></div>
 <div class="big"><p>{{if .Blocked}}Your account is stopped at the moment. Please ask us, we are glad to help.{{else}}Our program rests at the moment. Nothing is lost: what you collected is still there when it goes on.{{end}}</p></div>
 

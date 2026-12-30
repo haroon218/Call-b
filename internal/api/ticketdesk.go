@@ -679,6 +679,10 @@ func (s *Server) supportPages() {
 		v := map[string]string{}
 		look := s.brand(ctx, co)
 		d := M{"S": set, "Look": look.page(), "Company": first(look.Customer, name), "Kinds": kinds, "V": v}
+		my, me := s.acctOf(r, co)
+		if d["My"] = my; me == nil {
+			d["Account"] = s.portalLink(ctx, co)
+		}
 		help, err := s.helpOf(ctx, co)
 		if err != nil {
 			return err
@@ -691,6 +695,9 @@ func (s *Server) supportPages() {
 				s.helpWay(ctx, co, "asked")
 			}
 			v["email"], v["name"] = cutRunes(r.URL.Query().Get("email"), 200), cutRunes(r.URL.Query().Get("name"), 150)
+			if me != nil {
+				me.fill(v)
+			}
 			return s.ticketHTML(w, d, 200)
 		}
 		again := func(msg string) error { d["Bad"] = msg; return s.ticketHTML(w, d, 400) }
@@ -784,6 +791,7 @@ func (s *Server) supportPages() {
 		open := t.Merged == nil && (t.Status != "resolved" || t.Resolved == nil || time.Since(*t.Resolved) < time.Duration(set.Reopen)*24*time.Hour)
 		look := s.brand(ctx, t.Company)
 		d := M{"S": set, "Look": look.page(), "Company": first(look.Customer, s.companyName(ctx, t.Company)), "T": t, "Ref": t.ref(), "Open": open, "New": r.URL.Query().Get("new") != "", "Thanks": r.URL.Query().Get("thanks") != "", "Rate": t.Status == "resolved" && set.Rate && t.Rating == nil && t.Merged == nil, "V": map[string]string{}}
+		d["My"], _ = s.acctOf(r, t.Company)
 		if r.Method == http.MethodPost {
 			err := form(w, r)
 			if r.MultipartForm != nil {

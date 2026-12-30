@@ -51,12 +51,17 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return cur.Load().Can(p) }, May: func(typ string, data any, ask bool) (bool, bool) { return s.maySee(cur.Load(), typ, data, ask) }}
 	s.Hub.Add(c)
 	defer s.Hub.Remove(c)
-	go func() { // the browser sends nothing but new tokens to stay signed in
+	go func() { // the browser says only whether somebody looks at it
 		defer safe.Catch()
 		defer cancel()
 		for {
-			if _, _, err := conn.Read(ctx); err != nil {
+			_, b, err := conn.Read(ctx)
+			if err != nil {
 				return
+			}
+			var in struct{ Seen *bool }
+			if json.Unmarshal(b, &in) == nil && in.Seen != nil {
+				c.Saw(*in.Seen)
 			}
 		}
 	}()

@@ -154,7 +154,7 @@ func (e *Engine) dialerTick() {
 			}
 		}
 		if q != nil {
-			p.Free = max(0, len(e.candidates(q, nil))-len(q.waiting)-usedByQueue[q.ID])
+			p.Free = max(0, len(e.candidates(q, nil, true))-len(q.waiting)-usedByQueue[q.ID])
 		}
 		e.mu.Unlock()
 		if c.Mode == "predictive" {

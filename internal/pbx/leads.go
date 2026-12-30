@@ -655,7 +655,7 @@ func (e *Engine) CampaignState(company, id int64) (map[string]any, error) {
 		if q := e.queue(*c.Queue); q != nil {
 			e.loadMembers(q)
 			e.mu.Lock()
-			ready = len(e.candidates(q, nil))
+			ready = len(e.candidates(q, nil, true))
 			e.mu.Unlock()
 		}
 		e.DB.Sys.QueryRow(e.ctx, "SELECT count(*) FROM queue_members WHERE queue_id=$1 AND signed_in", *c.Queue).Scan(&signed)

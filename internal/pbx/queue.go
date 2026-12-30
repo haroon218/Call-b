@@ -1,7 +1,6 @@
 package pbx
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"github.com/haroon218/call-b/internal/ari"
@@ -157,11 +156,12 @@ type candidate struct {
 	SkillLvl int
 }
 
-func (e *Engine) candidates(q *Queue, tried map[int64]int) []candidate { // caller holds e.mu
+// candidates are who can take a call now. here: only with a phone that is connected, for callers who cannot wait until an app woke up. Caller holds e.mu.
+func (e *Engine) candidates(q *Queue, tried map[int64]int, here bool) []candidate {
 	out := []candidate{}
 	for u, lvl := range q.members {
 		a := e.agents[u]
-		if a == nil || !a.free() || q.out[u] {
+		if a == nil || !a.free() || here && !a.Registered || q.out[u] {
 			continue
 		}
 		c := candidate{User: u, Level: lvl, Tried: tried[u], Idle: a.IdleFrom, Handled: a.Handled}
@@ -199,7 +199,7 @@ func (e *Engine) dispatch() {
 				continue
 			}
 			a := e.agents[n.only] // also someone on a break or outside the queue
-			if a == nil || a.State == "offline" || a.Ext == nil || !a.Registered || !n.until.IsZero() && (time.Now().After(n.until) || a.State == "break") {
+			if a == nil || a.State == "offline" || a.Ext == nil || !a.reach() || !n.until.IsZero() && (time.Now().After(n.until) || a.State == "break") {
 				n.only = 0
 				e.dirty[q.Company] = true
 				n.nudge()
@@ -237,7 +237,9 @@ func (e *Engine) ring(ctx context.Context, c *Call, ps []*party, secs int) *part
 		if p.out != nil {
 			continue
 		}
-		for i, d := range e.phones(p.ext) {
+		on := e.phones(p.ext)
+		p.late = len(on) == 0 && !c.intercom && c.Campaign == 0 && e.wakes(p.ext)
+		for i, d := range on {
 			if i == 0 {
 				p.at = d
 			} else {
@@ -245,26 +247,29 @@ func (e *Engine) ring(ctx context.Context, c *Call, ps []*party, secs int) *part
 			}
 		}
 	}
+	told := e.summon(c, ps, secs)
+	end := time.Now().Add(time.Duration(secs) * time.Second)
 	ch := make(chan res, len(ps))
 	for i, p := range ps {
 		if p.out != nil {
 			o := *p.out
 			o.timeout = secs
 			p.leg = e.originate(o)
-		} else {
-			hdr := map[string]string{}
-			if c.Campaign != 0 || c.intercom { // the customer is already waiting, so the phone answers by itself
-				hdr = e.auto(cmp.Or(p.at, p.ext.Endpoint))
-			}
-			hdr["X-Call-Id"] = fmt.Sprint(c.ID)
-			p.leg = e.originate(origin{endpoint: "PJSIP/" + cmp.Or(p.at, p.ext.Endpoint), callerID: c.callerIDForAgents(), account: c.Company, timeout: secs, headers: hdr})
+		} else if !p.late {
+			p.leg = e.ringLeg(c, p, secs)
 		}
 		go func() {
 			defer safe.Catch()
+			if p.late && !e.lateLeg(ctx, c, p, end) {
+				ch <- res{i, false}
+				return
+			}
 			select {
 			case <-p.leg.up:
 				ch <- res{i, p.out == nil || e.accepts(ctx, c, p.leg)}
 			case <-p.leg.Done():
+				ch <- res{i, false}
+			case <-p.no: // nil when nobody can refuse
 				ch <- res{i, false}
 			}
 		}()
@@ -285,11 +290,12 @@ wait:
 				win = r.i
 				break wait
 			}
-			e.hangup(ps[r.i].leg)
+			e.drop(ps[r.i])
 		case g := <-c.grab:
 			for _, p := range ps {
-				e.hangup(p.leg)
+				e.drop(p)
 			}
+			told(g)
 			c.log(e, "picked_up", map[string]any{"by": extNumber(g.ext)})
 			return g
 		case <-ctx.Done():
@@ -300,12 +306,14 @@ wait:
 	}
 	for i, p := range ps {
 		if i != win {
-			e.hangup(p.leg)
+			e.drop(p)
 		}
 	}
 	if win < 0 {
+		told(nil)
 		return nil
 	}
+	told(ps[win])
 	return ps[win]
 }
 
@@ -612,7 +620,7 @@ func (e *Engine) knownAgent(c *Call, q *Queue) int64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	a := e.agents[u]
-	if _, ok := q.members[u]; !ok || a == nil || q.out[u] || !a.Registered || a.State == "offline" || a.State == "break" {
+	if _, ok := q.members[u]; !ok || a == nil || q.out[u] || !a.reach() || a.State == "offline" || a.State == "break" {
 		return 0
 	}
 	return u
@@ -661,7 +669,7 @@ func (e *Engine) callbackLoop() {
 			}
 			e.loadMembers(q)
 			e.mu.Lock()
-			ok := len(q.waiting) == 0 && len(e.candidates(q, nil)) > 0
+			ok := len(q.waiting) == 0 && len(e.candidates(q, nil, true)) > 0
 			e.mu.Unlock()
 			if !ok {
 				continue

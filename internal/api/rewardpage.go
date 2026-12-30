@@ -28,6 +28,7 @@ func (s *Server) rewardHTML(w http.ResponseWriter, r *http.Request, u *rewardSet
 	b := s.brand(r.Context(), u.Company)
 	nonce, h := secure.Token(16), w.Header()
 	d["Nonce"], d["U"], d["Look"], d["Company"] = nonce, u, b.page(), first(b.Customer, s.companyName(r.Context(), u.Company))
+	d["My"], _ = s.acctOf(r, u.Company)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")

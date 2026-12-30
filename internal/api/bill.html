@@ -6,7 +6,7 @@
 <style>{{.CSS}}.due{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between}.due .n{font-size:27px;font-weight:650;letter-spacing:-.02em;display:block}.due form{margin:0}.facts{gap:20px 40px}</style>{{.Look.Head}}
 </head>
 <body>{{if .Preview}}<div class="look">{{$t.preview}}</div>{{end}}
-<main><article class="paper">
+<main>{{with .My}}<style>@media print{.my{display:none}}</style><p class="my" style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<article class="paper">
 {{if eq $b.Status "void"}}<div class="state no" role="status"><b>{{$t.is_void}}</b>{{$t.is_void_t}}</div>
 {{else if eq $b.Kind "credit"}}<div class="state" role="status"><b>{{$t.is_credit}}</b>{{$t.is_credit_t}}</div>
 {{else if eq $b.Status "paid"}}<div class="state" role="status"><b>{{$t.is_paid}}</b></div>

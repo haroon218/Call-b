@@ -31,7 +31,7 @@ func fileCol(res string) string {
 	return map[string]string{"contacts": "contact_id", "organizations": "organization_id", "deals": "deal_id"}[res]
 }
 
-const fileCols = "f.id,f.name,f.mime,f.size,f.kind,f.note,f.ends_on,f.at,f.source,(SELECT u.name FROM users u WHERE u.id=f.user_id) AS by"
+const fileCols = "f.id,f.name,f.mime,f.size,f.kind,f.note,f.ends_on,f.at,f.source,f.shared,f.got_at,(SELECT u.name FROM users u WHERE u.id=f.user_id) AS by"
 
 // fileOwner finds the record of a request and checks that this person may see or change it.
 func (s *Server) fileOwner(ctx context.Context, tx pgx.Tx, id *Ident, res string, n int64, write bool) (col string, err error) {
@@ -269,7 +269,7 @@ func (s *Server) fileAdd(r *http.Request, id *Ident, res string, row int64, sour
 			n, _ := io.ReadFull(f, start)
 			mime := fileMime(h.Header.Get("Content-Type"), start[:n])
 			var one int64
-			if err = tx.QueryRow(ctx, "INSERT INTO record_files(company_id,"+col+",name,mime,size,user_id,source) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,token", id.Company, row, cleanName(h.Filename), mime, h.Size, null(id.User), source).Scan(&one, &token); err == nil {
+			if err = tx.QueryRow(ctx, "INSERT INTO record_files(company_id,"+col+",name,mime,size,user_id,source,shared) VALUES($1,$2,$3,$4,$5,$6,$7,$7='customer') RETURNING id,token", id.Company, row, cleanName(h.Filename), mime, h.Size, null(id.User), source).Scan(&one, &token); err == nil {
 				if _, err = f.Seek(0, io.SeekStart); err == nil {
 					made = append(made, s.mediaPath(token))
 					err = keepFile(s.mediaPath(token), f)
@@ -290,7 +290,7 @@ func (s *Server) fileAdd(r *http.Request, id *Ident, res string, row int64, sour
 		return nil, err
 	}
 	for i, h := range list {
-		m := M{"file_id": ids[i], "name": cleanName(h.Filename), "size": h.Size, "on": res, "id": row}
+		m := M{"file_id": ids[i], "name": cleanName(h.Filename), "size": h.Size, "on": res, "id": row, "by_customer": source == "customer"}
 		s.audit(r, id, "added a file", res, row, M{"name": cleanName(h.Filename)})
 		s.Emit(id.Company, "file.added", m)
 	}

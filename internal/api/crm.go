@@ -160,6 +160,8 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 		// One member with the lines of both. What everybody gets once is not there twice.
 		for _, q := range []string{
 			"UPDATE reward_moves d SET state='gone' WHERE d.contact_id=$2 AND d.kind='way' AND d.act IN ('join','first','news','profile') AND d.state='good' AND EXISTS (SELECT 1 FROM reward_moves k WHERE k.contact_id=$1 AND k.act=d.act AND k.state='good')",
+			"UPDATE portal_people k SET blocked=k.blocked OR d.blocked,whole=k.whole OR d.whole,first_at=least(k.first_at,d.first_at),last_at=greatest(k.last_at,d.last_at),visits=k.visits+d.visits FROM portal_people d WHERE k.contact_id=$1 AND d.contact_id=$2",
+			"UPDATE portal_people SET contact_id=$1 WHERE contact_id=$2 AND NOT EXISTS (SELECT 1 FROM portal_people WHERE contact_id=$1)",
 			"DELETE FROM reward_members WHERE contact_id=$2 AND EXISTS (SELECT 1 FROM reward_members WHERE contact_id=$1)",
 			"UPDATE reward_moves SET contact_id=$1 WHERE contact_id=$2", "UPDATE reward_members SET contact_id=$1 WHERE contact_id=$2",
 			"UPDATE reward_friends SET contact_id=$1 WHERE contact_id=$2",

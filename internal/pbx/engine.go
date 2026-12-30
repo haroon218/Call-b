@@ -58,6 +58,12 @@ type Engine struct {
 	OnDesk      func(company int64)
 	SetGreeting func(company, ext int64, file string) error
 
+	// Reach says how a person can be reached while the app is closed: by calls to their own number, and by calls of their queues.
+	Reach func(user int64) (calls, stay bool)
+	// Ring shows a call on the devices of a person, and that it is over.
+	Ring  func(r Rings)
+	rings map[ringKey]chan struct{} // who can refuse which call, guarded by mu
+
 	lampsDue atomic.Bool
 	tries    map[string][]time.Time  // wrong codes, guarded by mu
 	mix      map[int64]map[int64]int // calls of a campaign by list, guarded by mu
@@ -89,7 +95,7 @@ type Engine struct {
 
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
 	return &Engine{ctx: context.Background(), AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
-		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{},
+		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{}, rings: map[ringKey]chan struct{}{},
 		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1), unsent: map[int64]bool{}, mirrorKick: make(chan struct{}, 1), mirrorAll: make(chan struct{}, 1)}
 }
 

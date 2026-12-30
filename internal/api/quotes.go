@@ -999,6 +999,9 @@ func (s *Server) quotePublic() {
 	}
 	s.public("GET /quote/{code}", open(func(w http.ResponseWriter, r *http.Request, q *salesQuote, d *quoteDoc, look bool) error {
 		m := M{"Preview": look}
+		if !look {
+			m["My"], _ = s.acctOf(r, q.Company)
+		}
 		if look {
 			m["Open"] = q.Status != "accepted" && len(d.Items) > 0
 			m["Late"] = false

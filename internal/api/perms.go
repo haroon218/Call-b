@@ -51,7 +51,7 @@ var Catalog = []Module{
 		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "bin.use", Label: "See the recycle bin and bring things back"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
-		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "bills.view", Label: "See invoices to customers"}, {Key: "bills.edit", Label: "Write and send invoices, write down payments"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}, {Key: "help.edit", Label: "Write help pages"}}},
+		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "bills.view", Label: "See invoices to customers"}, {Key: "bills.edit", Label: "Write and send invoices, write down payments"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}, {Key: "help.edit", Label: "Write help pages"}, {Key: "portal.edit", Label: "Set up customer accounts, invite and block customers"}}},
 	{"calls", "Call centre", "Queues, live floor and softphone. Brings lines, phones and call flows.", []Perm{
 		{Key: "agent.use", Label: "Take and make calls"}, {Key: "floor.view", Label: "See the live floor"}, {Key: "floor.monitor", Label: "Listen, whisper and barge"}, {Key: "floor.control", Label: "Move calls and change agent state"},
 		{Key: "queues.view", Label: "See queues"}, {Key: "queues.edit", Label: "Change queues"}, {Key: "callbacks.view", Label: "See and plan callbacks, see missed calls"}, {Key: "callcentre.edit", Label: "Change ring groups, blocked callers and the phone book"}}},
@@ -74,7 +74,7 @@ var Catalog = []Module{
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
-	"help.edit":         helpMod,
+	"help.edit":         helpMod, "portal.edit": portalMod,
 	"marketing.approve": mktMod, "rewards.give": mktMod, "events.door": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": chatMod + "|" + phoneMod, "inbox.reply": chatMod + "|" + phoneMod, "meta.edit": chatMod + "|" + phoneMod, // an AI on the phone sells with the same services and shops
@@ -98,6 +98,8 @@ var Menu = []MenuItem{
 	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", "", Core, ""},
 	{"my-hours", "My hours", "clock", "/my-hours", "Work", "", Core, ""},
 	{"boards", "Leaderboards", "star", "/leaderboards", "Work", "", Core, ""},
+	{"notices", "Notices", "bell", "/notices", "Work", "", Core, ""},
+	{"app", "App and devices", "sms", "/app-and-devices", "Work", "", Core, ""},
 	{"alerts", "Alerts", "bell", "/alerts", "Work", "", "calls|dialer|" + chatMod, "floor.view|meta.edit"},
 
 	{"floor", "Live floor", "activity", "/floor", "Call centre", "Live", "calls|dialer", "floor.view"},
@@ -213,6 +215,8 @@ var Menu = []MenuItem{
 	{"help-asked", "What people look for", "search", "/help-searches", "Support", "Help pages", helpMod, helpEdit},
 	{"help-notes", "What readers say", "chat", "/help-feedback", "Support", "Help pages", helpMod, helpEdit},
 	{"help-setup", "Help page settings", "globe", "/help-settings", "Support", "Help pages", helpMod, helpEdit},
+	{"customer-accounts", "Customer accounts", "user", "/customer-accounts", "Support", "", portalMod, portalEdit},
+	{"account-page", "Account page settings", "globe", "/account-page-settings", "Support", "Setup", portalMod, portalEdit},
 	{"ticket-teams", "Support teams", "users", "/ticket-teams", "Support", "Setup", "crm", "settings.edit"},
 	{"ticket-kinds", "Categories", "list", "/ticket-categories", "Support", "Setup", "crm", "settings.edit"},
 	{"ticket-targets", "Answer times", "clock", "/answer-times", "Support", "Setup", "crm", "settings.edit"},

@@ -22,6 +22,9 @@ type party struct {
 	at   string  // the device that rings, when the person has several
 	held *Leg    // Asterisk's queue sees this channel as the agent
 	in   *native // and this as the caller
+	late bool    // the phone is not there yet, the app was woken
+	over bool    // it must not ring any more; guarded by Engine.mu
+	no   chan struct{}
 }
 
 // talk connects the customer with an agent leg and handles everything that can happen during the conversation.

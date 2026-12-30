@@ -96,6 +96,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 5*time.Second, s.wake, s.deliver)
 	go s.loop(ctx, 10*time.Second, s.mailWake, s.mailTick)
 	go s.loop(ctx, time.Minute, nil, s.taskMails)
+	go s.loop(ctx, 20*time.Second, nil, s.noticeTick)
+	go s.loop(ctx, time.Hour, nil, s.portalTick)
 	go s.loop(ctx, time.Minute, nil, s.stuckDeals)
 	go s.loop(ctx, 4*time.Second, s.leadWake, s.leadTick)
 	go s.loop(ctx, 5*time.Second, s.ticketWake, s.ticketTick)

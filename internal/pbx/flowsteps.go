@@ -178,7 +178,7 @@ func (e *Engine) QueueLoad(ctx context.Context, company, id int64) (l flow.Load,
 	}
 	e.loadMembers(q)
 	e.mu.Lock()
-	l.Waiting, l.Free = len(q.waiting), len(e.candidates(q, nil))
+	l.Waiting, l.Free = len(q.waiting), len(e.candidates(q, nil, false))
 	for u := range q.members {
 		if a := e.agents[u]; a != nil && !q.out[u] && a.State != "offline" {
 			l.In++

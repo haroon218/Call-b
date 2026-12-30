@@ -213,7 +213,7 @@ func (s *Server) meetingTell(ctx context.Context, m *meeting, what string, by in
 		if u == by {
 			continue
 		}
-		s.Hub.ToUser(u, "notice", M{"text": line + ": " + who + ", " + when(m.Starts, m.Zone), "contact_id": m.Contact})
+		s.Hub.ToUser(u, "notice", M{"text": line + ": " + who + ", " + when(m.Starts, m.Zone), "contact_id": m.Contact, "about": "tasks"})
 		var to string
 		if s.DB.Sys.QueryRow(ctx, "SELECT email FROM users WHERE id=$1 AND company_id=$2 AND status='active' AND coalesce(prefs->'notify'->>'meeting','true')='true'", u, m.Company).Scan(&to) != nil {
 			continue
@@ -276,7 +276,7 @@ func (s *Server) meetingTick(ctx context.Context) {
 		if d.Team {
 			n := int(time.Until(m.Starts).Minutes()) + 1
 			for _, u := range append([]int64{m.User}, m.Others...) {
-				s.Hub.ToUser(u, "notice", M{"text": fmt.Sprintf("In %d minutes: %s", n, strings.TrimSuffix(m.Title+" with "+m.who(), " with ")), "contact_id": m.Contact})
+				s.Hub.ToUser(u, "notice", M{"text": fmt.Sprintf("In %d minutes: %s", n, strings.TrimSuffix(m.Title+" with "+m.who(), " with ")), "contact_id": m.Contact, "about": "tasks"})
 			}
 		}
 		if !d.Guest {

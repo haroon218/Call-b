@@ -840,7 +840,11 @@ func (s *Server) billPublic() {
 	}
 	s.public("GET /bill/{code}", open(func(w http.ResponseWriter, r *http.Request, b *bill, d *quoteDoc, look bool) error {
 		nonce := secure.Token(16)
-		page, err := s.billHTML(r.Context(), b, d, M{"Preview": look, "Nonce": nonce})
+		my := ""
+		if !look {
+			my, _ = s.acctOf(r, b.Company)
+		}
+		page, err := s.billHTML(r.Context(), b, d, M{"Preview": look, "Nonce": nonce, "My": my})
 		if err != nil {
 			return err
 		}

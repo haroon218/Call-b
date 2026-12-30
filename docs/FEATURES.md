@@ -769,6 +769,37 @@ Pages: Team, Teams; Team, Roles; the box “Shared with” on contacts, companie
 | No doubles | A number or an address of a customer that belongs to a colleague is refused with the name of the colleague. An import leaves those customers as they were and says how many |
 | Everywhere the same | The database keeps the limits: lists, search, reports, own dashboards, files, recordings, exports and live messages. Nobody can give a role more than they see themselves |
 
+## Notices and the app
+
+Pages: Work, Notices; Work, App and devices. Everybody has them, also the platform.
+
+| What | Details |
+|---|---|
+| Notices | What somebody was told stays for 60 days: missed calls, voicemail, messages of their customers, team chat, tickets, tasks that are due, orders, quotes and invoices, alerts, shifts. By kind, only what is not read, and each leads to what it is about. Ten messages of one customer are one line |
+| An app | The panel installs on phones and computers, with the name and picture of the company at its own address. Without the internet it says so |
+| Notices on devices | While nobody looks at the panel. Each person chooses the kinds, quiet hours, and whether names appear on the lock screen. A test for each device; removing one, or signing out there, ends it |
+| Calls while the app is closed | The device rings with the name of the caller. Answer opens the app, its phone connects, and the person talks. Decline sends the caller on at once. Nobody comes: the forwarding for “not connected” applies, and a missed call stays |
+| Queues while the app is closed | A choice of the agent. The dialer never counts such agents, because its customers cannot wait for an app |
+| Phone numbers in other programs | A tapped `tel:` number stands in the keypad of the app, ready to call |
+
+Messages to devices are sealed for the device (RFC 8291) and signed (RFC 8292); the services of the browser makers cannot read them. On an iPhone notices need the app on the home screen, and there the two buttons of a call are missing: a tap opens the app.
+
+Tests: `tests/app.py` with real calls to a phone that is not there yet; `tests/app.cjs` in the frontend.
+
+## Customer accounts
+
+One page of the company, `/my/<name>`, where a customer signs in and finds everything between both sides. There is no password.
+
+- **Signing in**: a code by email, or by SMS where the company wants to pay for it. It works once, for 15 minutes, with five tries. An invitation from the page of the contact works once for 7 days. A shop with its own sign-in sends its customer straight in with `POST /v1/account-links`. The answers never tell who is a customer.
+- **What is there**: requests with a form for a new one, quotes to read and sign, invoices and payments with what is still open, orders and parcels with the way to the courier, appointments and booking pages, files, points, and which messages the person wants. What waits for the customer stands on top. Each part can be switched off, and only parts of modules that the company has are offered.
+- **Never shown**: drafts, notes of the team, tickets the team wrote for itself, meetings that did not come from a booking page, and everything of other customers.
+- **For companies as customers**: one person can see the requests, quotes, invoices and files of all contacts of their company.
+- **Files both ways**: a file of the team is seen after **The customer sees it** is switched on, with a mark when it was opened. What a customer sends lands on the contact, and the owner gets a notice. Programs are refused.
+- **Own details**: name and address at once; a new email address or phone number after a code that goes there. Older sign-ins with the old address end.
+- **The team** sees the last visit on the contact, live, and the whole list under Support. Who is blocked is out at once.
+- The pages of a quote, invoice, ticket, order, booking and of the points lead back to the account, and the forms know who writes.
+- Events `account.opened` and `account.changed`, contacts from the page have the source `account`.
+
 ## Data of customers
 
 Pages: Settings, Data of customers. Four pages with an own permission, because they reach everything about a person.

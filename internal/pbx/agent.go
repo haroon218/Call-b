@@ -31,6 +31,7 @@ type Agent struct {
 	Skills        map[string]int
 	Ext           *Ext
 	Registered    bool
+	Stays         bool // calls come also while the app is closed: it is woken
 
 	State    string // offline available break wrapup
 	Reason   string
@@ -63,7 +64,7 @@ func (a *Agent) effective() string {
 }
 
 func (a *Agent) free() bool {
-	return a.State == "available" && a.call == 0 && a.ringing == 0 && a.Registered && a.Ext != nil
+	return a.State == "available" && a.call == 0 && a.ringing == 0 && a.reach() && a.Ext != nil
 }
 
 type AgentView struct {
@@ -76,6 +77,7 @@ type AgentView struct {
 	Since      time.Time  `json:"since"`
 	Next       string     `json:"next"`
 	Registered bool       `json:"registered"`
+	Stays      bool       `json:"stays"`
 	Call       int64      `json:"call_id"`
 	LastCall   int64      `json:"last_call_id"`
 	WrapUntil  *time.Time `json:"wrap_until,omitempty"`
@@ -86,7 +88,7 @@ type AgentView struct {
 }
 
 func (e *Engine) agentView(a *Agent) AgentView { // caller holds e.mu
-	v := AgentView{User: a.User, Name: a.Name, State: a.effective(), Chosen: a.State, Reason: a.Reason, Since: a.Since, Next: a.next, Registered: a.Registered, Call: a.call, LastCall: a.lastCall, Handled: a.Handled, TalkSec: int(a.Talk.Seconds()), Queues: []int64{}, Signed: []int64{}}
+	v := AgentView{User: a.User, Name: a.Name, State: a.effective(), Chosen: a.State, Reason: a.Reason, Since: a.Since, Next: a.next, Registered: a.Registered, Stays: a.Stays, Call: a.call, LastCall: a.lastCall, Handled: a.Handled, TalkSec: int(a.Talk.Seconds()), Queues: []int64{}, Signed: []int64{}}
 	if a.call == 0 {
 		v.Call = a.ringing
 	}
@@ -164,6 +166,10 @@ func (e *Engine) loadAgent(user int64) *Agent {
 	if ext != nil {
 		reg = e.connected(ext)
 	}
+	stay := false
+	if ext != nil && e.Reach != nil {
+		_, stay = e.Reach(user)
+	}
 	day := time.Now().In(co.Zone()).Format("2006-01-02")
 	var n, secs int
 	e.DB.Sys.QueryRow(e.ctx, "SELECT count(*),coalesce(sum(talk_seconds),0)::int FROM calls WHERE agent_id=$1 AND connected_at IS NOT NULL AND started_at >= ($2::date::timestamp AT TIME ZONE $3)", user, day, co.Zone().String()).Scan(&n, &secs)
@@ -174,7 +180,7 @@ func (e *Engine) loadAgent(user int64) *Agent {
 		a = &Agent{User: user, Company: company, State: "offline", shown: "offline", Since: time.Now()}
 		e.agents[user] = a
 	}
-	a.Name, a.Skills, a.Ext, a.Registered = name, map[string]int{}, ext, reg
+	a.Name, a.Skills, a.Ext, a.Registered, a.Stays = name, map[string]int{}, ext, reg, stay
 	a.Handled, a.Talk, a.day = n, time.Duration(secs)*time.Second, day
 	for k, v := range skills {
 		a.Skills[strings.ToLower(k)] = v
@@ -480,7 +486,7 @@ func (e *Engine) OnlineChanged(company, user int64, online bool) {
 		}
 		e.mu.Lock()
 		// Desk phones keep working without a browser.
-		web := a.Ext == nil || !a.Registered
+		web := a.Ext == nil || !a.reach()
 		skip := a.State == "offline" || !web
 		e.mu.Unlock()
 		if !skip {

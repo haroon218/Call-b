@@ -80,7 +80,7 @@ func (e *Engine) QueueCall(company, call, by int64, op string, priority int, use
 		}
 	case "give":
 		switch {
-		case a.Ext == nil || !a.Registered:
+		case a.Ext == nil || !a.reach():
 			e.mu.Unlock()
 			return errors.New("the phone of this person is not connected")
 		case a.State == "offline":

@@ -25,7 +25,7 @@ func (e *Engine) away(x *Ext) (target, port string) {
 		return x.OnBusy, "busy"
 	case e.taken(x.User):
 		return x.OnBusy, "busy"
-	case !e.connected(x) && x.Also == "":
+	case x.Also == "" && !e.connected(x) && !e.wakes(x):
 		return x.OnOffline, "offline"
 	}
 	return "", ""
@@ -50,9 +50,17 @@ func (e *Engine) toExtension(c *Call, x *Ext) (string, error) {
 	if why == "" {
 		port, err := e.ringExtension(c, x)
 		if err != nil || port == "after" {
+			if port == "" && errors.Is(err, errHangup) { // the caller gave up
+				e.missed(c, x)
+			}
 			return port, err
 		}
-		target, why = x.OnNoAnswer, "no_answer"
+		if target, why = x.OnNoAnswer, "no_answer"; x.OnOffline != "" && !e.connected(x) { // the app was woken and did not come
+			target, why = x.OnOffline, "offline"
+		}
+	}
+	if why != "always" {
+		e.missed(c, x)
 	}
 	if target == "" {
 		if why != "no_answer" {
@@ -165,6 +173,7 @@ func (e *Engine) toGroup(c *Call, id int64, follow bool) (string, error) {
 	try := func(ids []int64) (*party, error) {
 		ps := []*party{}
 		people := []int64{}
+		rung := []*Ext{}
 		for _, n := range ids {
 			x := e.ext("company_id=$1 AND id=$2", c.Company, n)
 			if x == nil || x.DND || !e.reserve(x.User, c.ID) {
@@ -172,11 +181,12 @@ func (e *Engine) toGroup(c *Call, id int64, follow bool) (string, error) {
 			}
 			if x.User != 0 {
 				people = append(people, x.User)
+				rung = append(rung, x)
 				v := e.view(c)
 				v.Status = "ringing"
 				e.Hub.ToUser(x.User, "call", v)
 			}
-			if e.connected(x) {
+			if e.connected(x) || e.wakes(x) {
 				ps = append(ps, &party{user: x.User, ext: x})
 			}
 			if m := e.mobile(c, x); m != nil {
@@ -191,6 +201,11 @@ func (e *Engine) toGroup(c *Call, id int64, follow bool) (string, error) {
 			e.release(u, c.ID)
 			if p == nil || p.user != u {
 				e.Hub.ToUser(u, "call_end", map[string]any{"id": c.ID, "result": map[bool]string{true: "missed", false: "taken"}[p == nil]})
+			}
+		}
+		if p == nil {
+			for _, x := range rung {
+				e.missed(c, x)
 			}
 		}
 		if !c.cust.Alive() {

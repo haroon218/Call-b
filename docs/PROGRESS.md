@@ -155,9 +155,12 @@ Round 12: the whole platform from start to end
 
 Round 13: gaps found by a second look from start to end
 - [x] 98 Teams, and which customers and records a role sees: everything, its teams or its own; customers nobody has, customers one is helping, sharing one record until a day. The database itself keeps the limits, so lists, reports, search, files, live messages and exports cannot differ
+- [x] 99 Notices that stay, and the panel as an app: notices on phones and computers while it is closed, calls that ring there and are answered or declined from the lock screen, queues with the app closed, quiet hours, private lock screen
+- [x] 100 Customer accounts: one page with a code instead of a password, where customers see requests, quotes, invoices, orders, appointments and files, send files, and change their details; whole companies, invitations, blocking, links from a shop
 
 ## Not tested, because no accounts were available
 
+- Notices on devices went to a stand-in for the services of Google, Mozilla, Apple and Microsoft that checks signature and sealing as the standards say. How fast a sleeping phone wakes for a call must be tried on real phones.
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
 - Encrypted lines were tried with a second Asterisk that plays the carrier. No real carrier was used.

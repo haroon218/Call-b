@@ -119,6 +119,8 @@ func (s *Server) endFamily(ctx context.Context, user int64, family string) {
 	if _, err := s.DB.Sys.Exec(context.WithoutCancel(ctx), "UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND family=$2::text::uuid AND revoked_at IS NULL", user, family); err != nil {
 		slog.Error("sign out", "err", err)
 	}
+	s.DB.Sys.Exec(context.WithoutCancel(ctx), "DELETE FROM app_devices WHERE user_id=$1 AND family=$2::text::uuid", user, family)
+	s.reachChanged(user)
 	s.idents.Delete(user)
 }
 

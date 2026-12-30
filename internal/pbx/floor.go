@@ -124,7 +124,7 @@ func (e *Engine) Floor(ctx context.Context, company int64) (*Floor, error) {
 			if a := e.agents[u]; a != nil && !q.out[u] {
 				switch a.effective() {
 				case "available":
-					if a.Registered {
+					if a.reach() {
 						v.Ready++
 					} else {
 						v.Paused++

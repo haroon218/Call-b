@@ -37,7 +37,7 @@ footer{text-align:center;color:#475569;font-size:14px;margin-top:18px}
 .logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
 </style>{{.Look.Head}}
 </head>
-<body><main><div class="card">
+<body><main>{{with .My}}<p style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<div class="card">
 <div class="top">{{.Look.Logo}}<p>{{.Shop}}</p><h1>Order {{.O.Number}}</h1><p>{{.O.Name}}</p></div>
 {{if .Bad}}<div class="bad" role="alert">{{.Bad}}</div>{{end}}
 {{if .Done}}<div class="state" role="status">{{.Done}}</div>

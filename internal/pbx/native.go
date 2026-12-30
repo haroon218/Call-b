@@ -182,7 +182,7 @@ func (e *Engine) chosen(id string, user, call int64) {
 	if c := e.calls[call]; c != nil {
 		q, n = e.entryOf(c.Company, call)
 	}
-	if n == nil || a == nil || n.done || n.ctx.Err() != nil || n.only != 0 || !a.free() || q.out[user] {
+	if n == nil || a == nil || n.done || n.ctx.Err() != nil || n.only != 0 || !a.free() || n.c.Campaign != 0 && !a.Registered || q.out[user] {
 		e.mu.Unlock()
 		refuse()
 		return
@@ -193,7 +193,7 @@ func (e *Engine) chosen(id string, user, call int64) {
 		return
 	}
 	if q.Strategy != "ring_all" && n.passed != user { // someone who just let it ring is asked again only after the others
-		for _, x := range e.candidates(q, n.tried) {
+		for _, x := range e.candidates(q, n.tried, n.c.Campaign != 0) {
 			if x.User != user && x.Tried < n.tried[user] && e.levelOpen(q, n, x.Level) {
 				n.passed = user // once: if Asterisk insists, there is a reason
 				e.mu.Unlock()
@@ -313,7 +313,7 @@ func (a *Agent) mirror() mirrored { // caller holds e.mu
 		m.state = "INUSE"
 	case a.ringing != 0:
 		m.state = "RINGING"
-	case a.State == "offline" || !a.Registered || a.Ext == nil:
+	case a.State == "offline" || !a.reach() || a.Ext == nil:
 		m.state = "UNAVAILABLE"
 	case a.State == "wrapup":
 		m.state = "BUSY"

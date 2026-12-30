@@ -36,7 +36,7 @@ func (s *Server) changed(resource string, company int64) {
 }
 
 // openLists are lists without a resource of their own, and who sees them.
-var openLists = map[string]string{"bin": binSee, "devices": "security.edit", "seo": blogSee, "mkt_checks": "outreach.view|meta.edit|marketing.approve", "posts": postEdit}
+var openLists = map[string]string{"bin": binSee, "portal_people": "contacts.view", "devices": "security.edit", "seo": blogSee, "mkt_checks": "outreach.view|meta.edit|marketing.approve", "posts": postEdit}
 
 // noisy lists change all the time, or have an event of their own.
 var noisy = map[string]bool{"calls": true, "carts": true, "visitors": true}
@@ -300,9 +300,11 @@ func (s *Server) routes() {
 	s.blogRoutes()
 	s.helpRoutes()
 	s.fileRoutes()
+	s.portalRoutes()
 	s.talkRoutes()
 	s.binRoutes()
 	s.seesRoutes()
+	s.noticeRoutes()
 	s.voicemailRoutes()
 	s.searchRoutes()
 	s.rewardRoutes()

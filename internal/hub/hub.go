@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"github.com/haroon218/call-b/internal/safe"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 type Client struct {
@@ -13,6 +15,16 @@ type Client struct {
 	May           func(typ string, data any, ask bool) (ok, sure bool) // whether they see what an event is about; only with ask it may look into the database
 	Out           chan []byte
 	Close         func()
+	seen          atomic.Int64 // when somebody last did something in this tab; 0 after it was hidden
+}
+
+// Saw notes that somebody looks at this tab now, or no longer.
+func (c *Client) Saw(on bool) {
+	if on {
+		c.seen.Store(time.Now().Unix())
+	} else {
+		c.seen.Store(0)
+	}
 }
 
 type Event struct {
@@ -25,6 +37,8 @@ type Hub struct {
 	clients map[*Client]struct{}
 	// OnUser runs when a user's first tab connects (true) or last tab disconnects (false).
 	OnUser func(company, user int64, online bool)
+	// OnNotice keeps what somebody was told: for one person, or for everybody of a company with a permission.
+	OnNotice func(company, user int64, perm string, data any)
 }
 
 func New() *Hub { return &Hub{clients: map[*Client]struct{}{}} }
@@ -61,6 +75,18 @@ func (h *Hub) Remove(c *Client) {
 
 func (h *Hub) Online(user int64) bool { h.mu.RLock(); defer h.mu.RUnlock(); return h.count(user) > 0 }
 
+// Awake says whether somebody looks at the panel now. Then a notice on their devices would only disturb.
+func (h *Hub) Awake(user int64) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if c.User == user && time.Now().Unix()-c.seen.Load() < 100 {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Hub) send(match func(*Client) bool, e Event) {
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -83,10 +109,16 @@ func (h *Hub) send(match func(*Client) bool, e Event) {
 // ToUser sends to all tabs of one user.
 func (h *Hub) ToUser(user int64, typ string, data any) {
 	h.send(func(c *Client) bool { return c.User == user }, Event{typ, data})
+	if typ == "notice" && h.OnNotice != nil {
+		h.OnNotice(0, user, "", data)
+	}
 }
 
 // ToPerm sends to everyone in the company who holds perm.
 func (h *Hub) ToPerm(company int64, perm, typ string, data any) {
+	if typ == "notice" && h.OnNotice != nil {
+		h.OnNotice(company, 0, perm, data)
+	}
 	slow := []*Client{}
 	h.send(func(c *Client) bool {
 		if c.Company != company || !c.Can(perm) {

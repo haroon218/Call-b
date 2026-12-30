@@ -406,7 +406,10 @@ func (s *Server) bookingRoutes() {
 				return gone(w)
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
-			return f(w, r, p, M{"P": p, "Company": p.Co, "Phone": p.NeedPhone, "Mail": p.NeedEmail, "V": map[string]string{}})
+			v := map[string]string{}
+			my, me := s.acctOf(r, p.Company)
+			me.fill(v)
+			return f(w, r, p, M{"P": p, "Company": p.Co, "Phone": p.NeedPhone, "Mail": p.NeedEmail, "V": v, "My": my})
 		}
 	}
 	s.public("GET /book/{code}", page(func(w http.ResponseWriter, r *http.Request, p *bookPage, d M) error {
@@ -518,6 +521,7 @@ func (s *Server) bookingRoutes() {
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 			can := p.On && m.Status == "planned" && time.Until(m.Starts) > time.Duration(p.Change)*time.Minute
 			d := M{"P": p, "Company": p.Co, "Meeting": m, "When": when(m.Starts, first(m.Guest.Zone, p.Zone)), "Where": m.where(), "Can": can, "Past": m.Starts.Before(time.Now()), "New": r.URL.Query().Get("new") != "", "V": map[string]string{}}
+			d["My"], _ = s.acctOf(r, p.Company)
 			return f(w, r, m, p, d)
 		}
 	}

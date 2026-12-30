@@ -545,6 +545,9 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 	}
 	s.web.tell(conv, "new")
 	s.Hub.ToPerm(company, "inbox.view", "inbox", M{"id": conv, "direction": dir, "text": last})
+	if dir == "in" {
+		s.wrote(company, conv, last)
+	}
 	if dir == "out" {
 		var id int64
 		var channel, to, vk string

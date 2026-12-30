@@ -243,6 +243,7 @@ func (s *Server) orderShow(w http.ResponseWriter, r *http.Request, o *orderShort
 		d["Paid"] = cash(o.Paid, o.Currency)
 	}
 	d["Look"] = s.brand(ctx, o.Company).page()
+	d["My"], _ = s.acctOf(r, o.Company)
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")

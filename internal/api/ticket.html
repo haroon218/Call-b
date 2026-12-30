@@ -33,7 +33,7 @@ dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#4
 @media(max-width:520px){.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
 </style>{{.Look.Head}}
 </head>
-<body><main><div class="card">
+<body><main>{{with .My}}<p style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<div class="card">
 {{define "files"}}{{if .S.Files}}<label for="f">Files <span style="font-weight:400;color:#475569">(if you like, together up to 20 MB)</span></label><input id="f" name="files" type="file" multiple>{{end}}{{end}}
 {{if .T}}<div class="top">{{.Look.Logo}}<p>{{.Company}}, request {{.Ref}}</p><h1>{{.T.Subject}}</h1><span class="pill">{{.Status}}</span></div>
 {{if .Bad}}<section><p class="bad" role="alert" style="margin:0">{{.Bad}}</p></section>{{end}}
@@ -51,4 +51,4 @@ dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#4
 <label for="s">Subject</label><input id="s" name="subject" maxlength="200" required value="{{index .V "subject"}}"{{if .Find}} autocomplete="off"{{end}}>
 {{if .Find}}<div id="maybe" role="status" data-find="{{.Find}}" data-head="{{.Words.maybe}}" data-solved="{{.Words.solved}}" data-thanks="{{.Words.thanks}}" hidden></div>{{end}}<label for="t">Your message</label><textarea id="t" name="text" maxlength="50000" required style="min-height:150px">{{index .V "text"}}</textarea>{{template "files" .}}
 <button>Send</button></form></section>{{end}}{{end}}
-</div>{{if .Help}}{{if not .T}}<p style="text-align:center"><a style="color:var(--a,#1d4ed8)" href="{{.Help}}">Look in our help pages</a></p>{{end}}{{end}}</main>{{if .Find}}<script defer src="/help-page.js"></script>{{end}}</body></html>
+</div>{{if .Help}}{{if not .T}}<p style="text-align:center"><a style="color:var(--a,#1d4ed8)" href="{{.Help}}">Look in our help pages</a></p>{{end}}{{end}}{{if and .Account (not .T)}}<p style="text-align:center"><a style="color:var(--a,#1d4ed8)" href="{{.Account}}">Sign in and see your earlier requests</a></p>{{end}}</main>{{if .Find}}<script defer src="/help-page.js"></script>{{end}}</body></html>

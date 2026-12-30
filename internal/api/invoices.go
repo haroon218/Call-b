@@ -663,11 +663,24 @@ func (s *Server) platformPayment(ctx context.Context, p *payment, what string) {
 }
 
 // tellOwner sends an email to the address of the platform, if there is one.
+// superTell writes a notice for everybody who runs the platform.
+func (s *Server) superTell(ctx context.Context, text, path string) {
+	rows, err := s.DB.Sys.Query(ctx, "SELECT id FROM users WHERE company_id IS NULL AND status='active'")
+	if err != nil {
+		return
+	}
+	l, _ := pgx.CollectRows(rows, pgx.RowTo[int64])
+	for _, u := range l {
+		s.keep(ctx, note{User: u, Kind: "other", Text: text, Path: path})
+	}
+}
+
 func (s *Server) tellOwner(ctx context.Context, subject, text, path string) {
 	u, err := s.setup(ctx)
 	if err != nil || first(u.SignupTell, u.Email) == "" {
 		return
 	}
+	s.superTell(ctx, subject, path)
 	if err = s.mail(ctx, outMail{Kind: "platform", To: first(u.SignupTell, u.Email), Subject: subject, Text: text, Button: "Open the panel", Link: s.Cfg.PublicURL + path}); err != nil && err != errNoMail {
 		slog.Warn("email to the platform", "err", err)
 	}

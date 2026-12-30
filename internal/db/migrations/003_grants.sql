@@ -56,3 +56,7 @@ GRANT SELECT ON invoices TO sy_app;
 REVOKE ALL ON signin_rules, signin_ways, signin_domains FROM sy_app;
 -- Requests about the data of a person, and the proof of a deletion, are written by the server only.
 REVOKE ALL ON privacy_setup, data_requests, erasures, erased_later, data_keep, data_swept FROM sy_app;
+-- What somebody was told is for them alone, and the addresses of their devices are for nobody.
+REVOKE ALL ON notices, app_devices, app_keys FROM sy_app;
+-- Codes, links and sign-ins of customers are made and checked by the server only.
+REVOKE ALL ON portal_keys, portal_sessions FROM sy_app;

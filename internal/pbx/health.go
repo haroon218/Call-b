@@ -591,7 +591,7 @@ func (r *report) phones(ctx context.Context, h *Health) {
 	type gone struct{ names []string }
 	by := map[int64]*gone{}
 	for _, a := range e.agents {
-		if a.State == "available" && !a.Registered && time.Since(a.Since) > 30*time.Second {
+		if a.State == "available" && !a.reach() && time.Since(a.Since) > 30*time.Second {
 			if by[a.Company] == nil {
 				by[a.Company] = &gone{}
 			}

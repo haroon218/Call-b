@@ -238,7 +238,9 @@ func (s *Server) tellPlan(ctx context.Context, company, user int64, text string)
 // tellPeople shows a notice, and writes an email to those who are not signed in and want it.
 func (s *Server) tellPeople(ctx context.Context, company int64, users []int64, pref, text, button, path string) {
 	for _, u := range users {
-		s.Hub.ToUser(u, "notice", M{"text": text, "path": path})
+		if pref != "talk" { // the message itself was one
+			s.Hub.ToUser(u, "notice", M{"text": text, "path": path})
+		}
 		s.Hub.ToUser(u, "changed", M{"res": "plan"})
 		if s.Hub.Online(u) {
 			continue

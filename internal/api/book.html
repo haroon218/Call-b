@@ -41,7 +41,7 @@ dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 18px}dt{color:#4
 .logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
 </style>{{.Look.Head}}
 </head>
-<body><main><div class="card">
+<body><main>{{with .My}}<p style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<div class="card">
 <div class="top">{{.Look.Logo}}<p>{{.Company}}</p><h1>{{.P.Name}}</h1><p>{{.P.Minutes}} minutes, {{if eq .P.Place "phone"}}by phone{{else if eq .P.Place "whatsapp"}}on WhatsApp{{else if eq .P.Place "video"}}by video{{else}}in person{{end}}</p>{{if and .P.Intro (not .Meeting)}}<p class="intro">{{.P.Intro}}</p>{{end}}</div>
 {{define "times"}}
 {{if .Bad}}<section><p class="bad" role="alert" style="margin:0">{{.Bad}}</p></section>{{end}}
