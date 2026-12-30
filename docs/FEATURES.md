@@ -199,6 +199,26 @@ A button on the website, a link or a QR code. The visitor talks through the brow
 
 Tests: `tests/webcall.py`, and in call-f `tests/webcall.cjs` with a small shop, real sound and real queues.
 
+## Commissions
+
+What people earn with their sales, worked out by the system and checked by both sides.
+
+| Part | What it does |
+|---|---|
+| Plans | What counts: won deals, invoices sent or paid, orders confirmed or delivered, orders in chats, successful calls, meetings. A company sees only what its modules have |
+| How much | A percentage or a fixed amount, higher rates from an amount, a number or a part of the goal on, for the part above or for everything. Month, quarter or year |
+| Who | Everybody, teams or people; own goals for some; the team lead gets a part on top |
+| Limits | Smallest sale, one pipeline, without tax, the most for one person, days to wait in case the customer sends it back |
+| Try it | What a plan would have brought in the last three months, before anybody sees it |
+| Shared sales | A deal or an invoice shared by percent |
+| My commission | Every line with its sale, the way to the next step, what open deals would bring, twelve months, own file. A question at any line |
+| All commissions | Everybody in one month, extra amounts and deductions, answers, approval, payment with a reference, file for the payroll |
+| Later changes | An approved month stays. A lost deal, a credit note or a return becomes a correction in the next open month |
+| Other currencies | Changed into the money of the company with the rate of that day |
+| Linked with | Deals, invoices, payments, orders, chats, calls, meetings, teams, notices, reports by email, privacy export, API and events |
+
+Nobody approves their own month, unless there is nobody else who may. Tests: `tests/commission.py`, and in call-f `tests/commission.cjs`.
+
 ## Quotes
 
 | Part | What it does |

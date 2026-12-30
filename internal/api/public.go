@@ -35,7 +35,7 @@ type apiKey struct {
 }
 
 // What each permission of a key needs. An empty module means that every company has it.
-var scopeModule = map[string]string{"hours": "", "help": helpMod, "files": "crm", "orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm|meta|outreach", "messages": chatMod, "posts": "meta", "payments": payMod, "parcels": "meta|crm|robocall", "outreach": smsMod, "tickets": "crm", "quotes": "crm", "invoices": "crm", "knowledge": "ai", "data": "", "events": "", "records": "", "privacy": "", "articles": mktMod, "search": mktMod}
+var scopeModule = map[string]string{"hours": "", "commissions": commMods, "help": helpMod, "files": "crm", "orders": "robocall", "calls": "calls", "dialer": "calls", "contacts": "crm|meta|outreach", "messages": chatMod, "posts": "meta", "payments": payMod, "parcels": "meta|crm|robocall", "outreach": smsMod, "tickets": "crm", "quotes": "crm", "invoices": "crm", "knowledge": "ai", "data": "", "events": "", "records": "", "privacy": "", "articles": mktMod, "search": mktMod}
 
 // v1 adds an address of the public API. One of the permissions in "a|b" is enough; an empty scope takes every key.
 func (s *Server) v1(pattern, scope string, h func(r *http.Request, k *apiKey) (any, error)) {

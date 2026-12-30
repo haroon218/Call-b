@@ -257,10 +257,11 @@ type modPart struct {
 }
 
 var repShapes = map[string][]modPart{
-	"calls":  {{"totals", "", "calls=Calls,inbound=Incoming,outbound=Outgoing,answered=Answered,abandoned=Hung up waiting,avg_wait=Average wait:secs,avg_talk=Average talk:secs"}, {"results", "How calls ended", "result=Result,n=Calls"}, {"dispositions", "Outcomes", "name=Outcome,n=Calls"}},
-	"queues": {{"rows", "Queues", "name=Queue,offered=Calls,answered=Answered,in_sla=In time,abandoned=Hung up,avg_wait=Average wait:secs,max_wait=Longest wait:secs,avg_talk=Average talk:secs"}},
-	"agents": {{"rows", "People", "name=Person,calls=Calls,inbound=Incoming,outbound=Outgoing,talk=Talk time:secs,avg_talk=Average talk:secs,hold=On hold:secs,wins=Success,qa=Score"}},
-	"hours":  {{"totals", "", "people=People,paid=Hours:mins,over=Overtime:mins,night=At night:mins,free=On holidays:mins,planned=Planned:mins"}, {"rows", "People", "name=Person,days=Days,paid=Hours:mins,normal=Normal:mins,over=Overtime of the day:mins,week=Overtime of the week:mins,night=At night:mins,rest=Breaks:mins,planned=Planned:mins"}},
+	"calls":       {{"totals", "", "calls=Calls,inbound=Incoming,outbound=Outgoing,answered=Answered,abandoned=Hung up waiting,avg_wait=Average wait:secs,avg_talk=Average talk:secs"}, {"results", "How calls ended", "result=Result,n=Calls"}, {"dispositions", "Outcomes", "name=Outcome,n=Calls"}},
+	"queues":      {{"rows", "Queues", "name=Queue,offered=Calls,answered=Answered,in_sla=In time,abandoned=Hung up,avg_wait=Average wait:secs,max_wait=Longest wait:secs,avg_talk=Average talk:secs"}},
+	"agents":      {{"rows", "People", "name=Person,calls=Calls,inbound=Incoming,outbound=Outgoing,talk=Talk time:secs,avg_talk=Average talk:secs,hold=On hold:secs,wins=Success,qa=Score"}},
+	"hours":       {{"totals", "", "people=People,paid=Hours:mins,over=Overtime:mins,night=At night:mins,free=On holidays:mins,planned=Planned:mins"}, {"rows", "People", "name=Person,days=Days,paid=Hours:mins,normal=Normal:mins,over=Overtime of the day:mins,week=Overtime of the week:mins,night=At night:mins,rest=Breaks:mins,planned=Planned:mins"}},
+	"commissions": {{"totals", "", "amount=Commission:money,base=Sales that count:money,items=Items,people=People,paid=Paid:money,approved=Approved:money,open=Not approved yet:money"}, {"rows", "People", "name=Person,items=Items,base=Sales:money,amount=Commission:money,lead=As team lead:money,fixed=Corrections:money,hand=Extra:money"}, {"plans", "Plans", "name=Plan:name,items=Items,base=Sales:money,amount=Commission:money"}},
 	"attendance": {{"rows", "People", "name=Person,days=Days,signed_in=Signed in:secs,talk=On calls:secs,free=Available:secs,wrapup=Wrap-up:secs,break=Breaks:secs,planned=Planned:secs,late=Came late,missed=Shifts missed,leave_days=Days of leave"},
 		{"breaks", "Breaks", "name=Reason,n=Times"}},
 	"speech": {{"totals", "", "calls=Calls written down,minutes=Minutes,unhappy=Unhappy customers,solved=Solved,score=Average score,reviews=Scored calls"}, {"topics", "Topics", "name=Topic,n=Calls,unhappy=Unhappy"}, {"rows", "People", "name=Person,calls=Calls,share=Talks (%),quiet=Silence (%),unhappy=Unhappy,score=Score"}},

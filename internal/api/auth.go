@@ -506,6 +506,9 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	} else if s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM clock_people p WHERE p.user_id=$1 AND NOT p.clocks AND NOT EXISTS(SELECT 1 FROM clock_entries e WHERE e.user_id=$1))", id.User).Scan(&never) == nil && never {
 		hidden["my-hours"] = true // who never clocks in has no hours to see
 	}
+	if id.Super || !s.commHas(r.Context(), id.Company, id.User) {
+		hidden["my-commission"] = true // nobody without a plan needs the page
+	}
 	if !talk {
 		hidden["talk"] = true
 	}

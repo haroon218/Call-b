@@ -126,6 +126,9 @@ func orderResources() {
 		Before: func(h *hook) error {
 			if h.str("status") != "" {
 				h.Vals["decided_by"], h.Vals["decided_at"] = "agent", nil
+				if _, err := h.Tx.Exec(h.R.Context(), "UPDATE orders SET by_user_id=CASE WHEN $2 THEN nullif($3::bigint,0) END WHERE id=$1", h.Row, h.str("status") == "confirmed", h.ID.User); err != nil { // who earns the commission
+					return err
+				}
 				if st := h.str("status"); st == "confirmed" || st == "cancelled" {
 					h.Vals["decided_at"] = time.Now().Format(time.RFC3339)
 				}

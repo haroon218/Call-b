@@ -2,19 +2,23 @@ package api
 
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
-	"speech": speechMod, "calls": "calls", "queues": "calls", "web-calls": "calls", "agents": "calls", "attendance": "calls|dialer", "hours": Core, "dialer": "dialer", "lists": "dialer", "callers": "dialer", "ai-campaigns": "ai+dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
+	"speech": speechMod, "calls": "calls", "queues": "calls", "web-calls": "calls", "agents": "calls", "attendance": "calls|dialer", "hours": Core, "commissions": commMods, "dialer": "dialer", "lists": "dialer", "callers": "dialer", "ai-campaigns": "ai+dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
 	"email": smsMod, "website": smsMod, "credit": mktMod, "feedback": mktMod, "events": mktMod, "blog": mktMod, "help": helpMod, "search": mktMod, "rewards": mktMod, "customer-value": pointMod + "|robocall", "sms": smsMod, "push": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "quotes": "crm", "invoices": "crm", "tickets": "crm", "messages": chatMod, "website-chat": webMod, "chat-sales": sellMod, "payments": payMod, "parcels": parcelMod, "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
 }
 
 type query func(key, sql string, args ...any)
 
-func moduleReport(kind string, out M, sp span, one, list query, calls func(cols string) string) {
-	const w = " c.started_at>=$1 AND c.started_at<$2 "
+// gridOf makes one row for each hour or day, also when nothing happened.
+func gridOf(sp span) func(cols, table, at, where string) string {
 	fm := sp.form()
-	// grid makes one row for each hour or day, also when nothing happened.
-	grid := func(cols, table, at, where string) string {
+	return func(cols, table, at, where string) string {
 		return "SELECT to_char(g,'" + fm + "') AS t," + cols + " FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 " + sp.step + "') g LEFT JOIN " + table + " x ON x." + at + ">=(g AT TIME ZONE $3) AND x." + at + "<((g+interval '1 " + sp.step + "') AT TIME ZONE $3) AND x." + at + "<$2" + where + " GROUP BY g ORDER BY g"
 	}
+}
+
+func moduleReport(kind string, out M, sp span, one, list query, calls func(cols string) string) {
+	const w = " c.started_at>=$1 AND c.started_at<$2 "
+	fm, grid := sp.form(), gridOf(sp)
 	switch kind {
 	case "dialer":
 		const sums = "count(*) AS attempts,count(*) FILTER (WHERE c.result IN ('answered','abandoned','ivr','ai')) AS people,count(c.connected_at) AS connected,count(*) FILTER (WHERE c.result='abandoned') AS abandoned,count(*) FILTER (WHERE c.result='machine') AS machines,count(*) FILTER (WHERE d.kind='success') AS wins,coalesce(sum(c.talk_seconds),0) AS talk"

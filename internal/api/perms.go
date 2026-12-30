@@ -47,7 +47,7 @@ const parcelMod = talkMod + "|crm|robocall"
 
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
-		{Key: "talk.use", Label: "Chat with colleagues"}, {Key: "talk.manage", Label: "Make and change open rooms in the team chat"}, {Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
+		{Key: "talk.use", Label: "Chat with colleagues"}, {Key: "talk.manage", Label: "Make and change open rooms in the team chat"}, {Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "commissions.view", Label: "See the commissions of everybody"}, {Key: "commissions.edit", Label: "Set up commissions, approve and pay them"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
 		{Key: "settings.edit", Label: "Change company settings"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "bin.use", Label: "See the recycle bin and bring things back"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
@@ -74,6 +74,7 @@ var Catalog = []Module{
 // shared lists what several modules need. Agents, their phones and the queues belong to the call centre and to the dialer alike,
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
+	"commissions.view": commMods, "commissions.edit": commMods,
 	"help.edit": helpMod, "portal.edit": portalMod,
 	"marketing.approve": mktMod, "rewards.give": mktMod, "events.door": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
@@ -96,6 +97,7 @@ var Menu = []MenuItem{
 	{"tasks", "Tasks", "check", "/tasks", "Work", "", "crm", "contacts.view"},
 	{"calendar", "Calendar", "calendar", "/calendar", "Work", "", "crm", "contacts.view"},
 	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", "", Core, ""},
+	{"my-commission", "My commission", "coins", "/my-commission", "Work", "", commMods, ""},
 	{"my-hours", "My hours", "clock", "/my-hours", "Work", "", Core, ""},
 	{"boards", "Leaderboards", "star", "/leaderboards", "Work", "", Core, ""},
 	{"notices", "Notices", "bell", "/notices", "Work", "", Core, ""},
@@ -372,6 +374,8 @@ var Menu = []MenuItem{
 	{"time-fixes", "Corrections", "edit", "/time-corrections", "Team", "Working hours", Core, "time.edit"},
 	{"time-people", "Contracts and pay", "users", "/contracts", "Team", "Working hours", Core, "time.setup"},
 	{"time-setup", "Time clock settings", "gear", "/time-clock-settings", "Team", "Working hours", Core, "time.setup"},
+	{"commissions", "All commissions", "coins", "/commissions", "Team", "Commission", commMods, "commissions.view"},
+	{"comm-plans", "Commission plans", "gear", "/commission-plans", "Team", "Commission", commMods, "commissions.edit"},
 	{"shifts", "Week plan", "calendar", "/shifts", "Team", "Planning", Core, "users.view"},
 	{"forecast", "Staff forecast", "activity", "/staff-forecast", "Team", "Planning", "calls", "plan.edit"},
 	{"leave", "Leave and swaps", "check", "/leave", "Team", "Planning", Core, "plan.edit"},
@@ -382,6 +386,7 @@ var Menu = []MenuItem{
 	{"breaks", "Breaks", "pause", "/breaks", "Team", "Planning", Core, "settings.edit"},
 	{"board-setup", "Leaderboard setup", "star", "/leaderboard-setup", "Team", "Planning", Core, "settings.edit"},
 	{"r-hours", "Hours report", "chart", "/reports/hours", "Team", "Reports", Core, "time.edit"},
+	{"r-commissions", "Commission report", "chart", "/reports/commissions", "Team", "Reports", commMods, "commissions.view"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "Reports", "calls|dialer", "reports.view"},
 
 	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.view"},

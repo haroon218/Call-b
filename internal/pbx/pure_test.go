@@ -21,6 +21,9 @@ func TestPace(t *testing.T) {
 		{"predictive slows down near the abandon limit", Pacing{Mode: "predictive", Free: 4, Ratio: 3, AnswerRate: .5, Abandoned: 1.5, Max: 50, Cap: 3}, 6},
 		{"predictive at the limit is progressive", Pacing{Mode: "predictive", Free: 4, Ratio: 3, AnswerRate: .2, Abandoned: 3, Max: 50, Cap: 3}, 4},
 		{"broadcast fills the lines", Pacing{Mode: "broadcast", Live: 3, Max: 10}, 7},
+		{"ai: every free line of the AI is one call, less what rings", Pacing{Mode: "ai", Free: 4, Ringing: 1, Live: 3, Max: 10}, 3},
+		{"ai: not above the limit of the campaign", Pacing{Mode: "ai", Free: 5, Live: 1, Max: 3}, 2},
+		{"ai: more ringing than lines free, nothing dialed", Pacing{Mode: "ai", Free: 1, Ringing: 2, Live: 2, Max: 10}, 0},
 		{"preview never dials by itself", Pacing{Mode: "preview", Free: 9, Max: 10}, 0},
 	} {
 		if got := Pace(c.p); got != c.want {
