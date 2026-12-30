@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lists from a file and back, and a copy of everything that a company has. Needs mailmock :9600. Usage: python3 tests/takeout.py [name ...]"""
+"""Lists from a file and back, and a copy of everything that a company has. Needs mailmock :9600. Not side by side: a company takes in one file at a time. Usage: python3 tests/takeout.py [name ...]"""
 import csv, http.server, io, json, os, re, sys, threading, time, traceback, uuid, zipfile
 import openpyxl
 from live import api, http_, sql, wait, tokens, ENV
@@ -109,7 +109,10 @@ def t_out():
     """Out: with the filters of the page, only what somebody may see, and no formulas that run in Excel."""
     n = api("admin", "POST", "/r/organizations", {"name": f"=HYPERLINK({U})", "city": f"Town{U}"})["id"]; api("admin", "POST", "/r/organizations", {"name": f"Other {U}"})
     l = out("organizations", f"?q=Town{U}"); assert len(l) == 1 and l[0]["Name"].startswith("'="), l; assert len(out("organizations")) == int(sql("SELECT count(*) FROM organizations WHERE company_id=1"))
-    for k in ("deals", "tickets", "tasks", "products", "extensions", "phonebook", "users", "quotes", "orders", "campaigns", "callbacks", "dnc", "queues", "numbers"): x = out(k); t = json.dumps(x).replace("Must change password", ""); assert "password" not in t.lower() and "$argon" not in t and "secret" not in t.lower(), k
+    real = {v for c, v in secrets_() if c != "media_files.token"}; assert len(real) > 50, len(real)
+    for k in ("deals", "tickets", "tasks", "products", "extensions", "phonebook", "users", "quotes", "orders", "campaigns", "callbacks", "dnc", "queues", "numbers"):
+        x = out(k); assert not [h for h in (x[0] if x else {}) if re.search("password|secret|token|hash", h, re.I) and h != "Must change password"], (k, x[0].keys())
+        cells = {v for r in x for v in r.values() if v}; assert not [v for v in real if any(v in c for c in cells)], k + " holds a real secret"
     c, _ = api("ayesha", "GET", "/lists/deals/export", ok=False); assert c == 403; c, _ = api("ayesha", "GET", "/lists/users/export", ok=False); assert c == 403; c, _ = api("admin", "GET", "/lists/companies/export", ok=False); assert c in (403, 404); c, _ = api("admin", "GET", "/lists/nothing/export", ok=False); assert c == 404
     sql(f"DELETE FROM organizations WHERE id={n} OR name='Other {U}'"); assert sql("SELECT count(*) FROM audit_logs WHERE action='exported' AND entity='organizations' AND created_at>now()-interval '1 minute'") != "0"
 
