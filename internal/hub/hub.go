@@ -15,7 +15,19 @@ type Client struct {
 	May           func(typ string, data any, ask bool) (ok, sure bool) // whether they see what an event is about; only with ask it may look into the database
 	Out           chan []byte
 	Close         func()
+	Guest         bool         // somebody of the platform inside a company
 	seen          atomic.Int64 // when somebody last did something in this tab; 0 after it was hidden
+}
+
+// DropGuests closes the panels of the platform inside a company. Whoever may still come in connects again.
+func (h *Hub) DropGuests(company int64) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients {
+		if c.Guest && c.Company == company {
+			go func() { defer safe.Catch(); c.Close() }()
+		}
+	}
 }
 
 // Saw notes that somebody looks at this tab now, or no longer.

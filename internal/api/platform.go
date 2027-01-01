@@ -167,7 +167,9 @@ func (s *Server) actAs(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	c := *id
-	c.Company = cid
+	if err = s.letIn(r.Context(), &c, cid); err != nil {
+		return nil, err
+	}
 	s.audit(r, &c, "opened_company", "companies", cid, nil)
 	return co, nil
 }

@@ -48,7 +48,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 	}
 	var cur atomic.Pointer[Ident] // other goroutines ask Can while this one refreshes it
 	cur.Store(id)
-	c := &hub.Client{Company: id.Company, User: id.User, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return cur.Load().Can(p) }, May: func(typ string, data any, ask bool) (bool, bool) { return s.maySee(cur.Load(), typ, data, ask) }}
+	c := &hub.Client{Company: id.Company, User: id.User, Guest: id.guest != nil, Out: make(chan []byte, 256), Close: cancel, Can: func(p string) bool { return cur.Load().Can(p) }, May: func(typ string, data any, ask bool) (bool, bool) { return s.maySee(cur.Load(), typ, data, ask) }}
 	s.Hub.Add(c)
 	defer s.Hub.Remove(c)
 	go func() { // the browser says only whether somebody looks at it
@@ -90,6 +90,11 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 			}
 		case <-check.C: // role changes and disabled accounts take effect on open connections
 			n, err := s.loadIdent(ctx, id.User)
+			if id.guest != nil && err == nil { // the time of a guest can end while nothing else happens
+				if e, bad := s.entryOf(ctx, id.Company); bad == nil && e.Why == "" {
+					return nil
+				}
+			}
 			if err == nil {
 				if n.family, n.way = id.family, id.way; slices.Contains(n.ended, n.family) || n.fromHere(s.ip(r)) != nil {
 					err = errAuth

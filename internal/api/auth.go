@@ -23,7 +23,7 @@ const (
 )
 
 // What stays open when a company is closed: the way to open it again.
-var openAnyway = map[string]bool{"self": true, "invoices.view": true, "invoices.edit": true}
+var openAnyway = map[string]bool{"self": true, "invoices.view": true, "invoices.edit": true, helpPerm: true}
 
 func closedErr(why string) *Err {
 	t := map[string]string{"trial": "The trial has ended. An administrator of your company can choose a plan.", "unpaid": "An invoice of your company is not paid. An administrator can pay it, then everything opens again.", "left": "This account has ended. An administrator of your company can open it again."}[why]
@@ -55,13 +55,14 @@ type Ident struct {
 	rule                *signRule // what the company wants from its people; nil for its customers
 	see                 string    // the limits of the role for the database, empty when it sees everything
 	sees                M         // the same for the panel
+	guest               *entry    // somebody of the platform inside a company, and what it allows them
 	ended               []string  // sign-ins that were ended while their tokens still live
 }
 
 var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
 
 func (id *Ident) Can(perm string) bool {
-	if id.MustTwo || id.Closed != "" && perm != "invoices.view" && perm != "invoices.edit" {
+	if id.MustTwo || id.Closed != "" && perm != "invoices.view" && perm != "invoices.edit" && perm != helpPerm {
 		return false
 	}
 	if id.Client != 0 {
@@ -237,11 +238,9 @@ func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, e
 	}
 	if id.Super && actAs != "" {
 		cid, _ := strconv.ParseInt(actAs, 10, 64)
-		var mods []string
-		if err = s.DB.Sys.QueryRow(ctx, "SELECT modules FROM companies WHERE id=$1", cid).Scan(&mods); err != nil {
-			return nil, notFound()
+		if err = s.letIn(ctx, id, cid); err != nil {
+			return nil, err
 		}
-		id.Company, id.Modules = cid, set(mods)
 	}
 	return id, nil
 }
@@ -477,6 +476,9 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	out["company"], out["sees"] = co, id.sees
+	if id.guest != nil {
+		out["guest"] = M{"why": id.guest.Why, "level": id.guest.Level, "until": id.guest.Until}
+	}
 	var side struct{ Order, Hidden []string }
 	if id.Role != 0 {
 		var raw json.RawMessage

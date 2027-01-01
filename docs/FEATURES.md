@@ -1023,3 +1023,21 @@ The proof is the SHA-256 number of the file, the log and the check page. It is n
 | Never in the copy | Passwords, keys, tokens, secrets of phones, PINs, what the platform pays for calls, and rows of other companies. A test looks at every column of the database |
 
 Tests: `tests/takeout.py`, `internal/api/companycopy_test.go`, and in call-f `tests/takeout.cjs`.
+
+## Help from the provider, and its access to a company
+
+A company writes to the people who run the platform under **Settings, Help from provider**: a topic, a few words, the page it happens on, screenshots and files. Every answer stays there and also comes by email. Who may set up the company sees all of its requests, everybody else their own. A company that is closed because it has not paid can still ask.
+
+The platform works on them under **Help, Help requests**: what waits for it, what waits for the company, who has it, notes that the company never sees, and the way into the account. **Help report** shows how much is asked, how fast the first answer comes, how long it takes, by company, topic and person. **Help settings** has the mailbox of the help team, the topics and the words above the page.
+
+**An administrator of the platform cannot open a company by itself.** One of these has to be true:
+
+- The company allowed it, for a time (one hour to 30 days), either for looking only or also for changing things. It can give less than was asked.
+- The company said that its provider may come in at any time.
+- Nobody of the company has signed in yet, so the platform still sets it up.
+- An emergency: with the own password and a reason, for one hour. The company is told at once. The platform can switch this off.
+- The platform set the rule "at any time" under Help settings. The companies see that this is the rule.
+
+Each visit is written down with its time and the number of changes, and both sides read the same list. The company ends a visit with one click, and the open panel closes at that moment. Somebody from the platform inside a company can never decide about access, and adding people to a company takes the right to change things. The team chat and the copy of all data stay closed in any case.
+
+Tests: `tests/provider.py`, and in call-f `tests/provider.cjs`.

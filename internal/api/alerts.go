@@ -463,13 +463,17 @@ func (s *Server) alertRoutes() {
 		if err == nil && id.Can("talk.use") {
 			out["talk"] = s.talkUnread(r.Context(), id)
 		}
+		if err == nil && !id.Super {
+			s.helpBadges(r.Context(), id, out)
+		}
 		if err == nil && id.Can("invoices.view") {
 			out["account"], err = s.accountNote(r.Context(), id.Company)
 		}
 		return out, err
 	})
 	h("GET /api/platform/todo", "super", func(r *http.Request, _ *Ident) (any, error) {
-		return db1(r.Context(), s, `SELECT (SELECT count(*) FROM signups WHERE status='waiting') AS "p-signups",(SELECT count(*) FROM payments WHERE company_id IS NULL AND status='check') AS "p-paid"`)
+		return db1(r.Context(), s, `SELECT (SELECT count(*) FROM signups WHERE status='waiting') AS "p-signups",(SELECT count(*) FROM payments WHERE company_id IS NULL AND status='check') AS "p-paid",
+			(SELECT count(*) FROM prov_requests WHERE status='open') AS "p-help"`)
 	})
 	h("GET /api/alerts", "floor.view|meta.edit", func(r *http.Request, id *Ident) (any, error) {
 		out := M{}

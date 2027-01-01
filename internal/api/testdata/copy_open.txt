@@ -27,6 +27,7 @@ parcels.number_key
 pay_methods.currencies
 payments.reference
 phone_keysets.keys
+prov_access.emergency
 qa_reviews.evidence
 quotes.signature
 reward_friends.code_id

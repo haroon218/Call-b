@@ -324,6 +324,8 @@ func (s *Server) routes() {
 	s.blogRoutes()
 	s.helpRoutes()
 	s.fileRoutes()
+	s.entryRoutes()
+	s.provHelpRoutes()
 	s.portalRoutes()
 	s.talkRoutes()
 	s.binRoutes()

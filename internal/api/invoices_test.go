@@ -107,7 +107,7 @@ func TestBrandColours(t *testing.T) {
 // A closed company reaches its plan and its invoices, and nothing else.
 func TestClosed(t *testing.T) {
 	for p := range openAnyway {
-		if !strings.HasPrefix(p, "invoices.") && p != "self" && p != "" {
+		if !strings.HasPrefix(p, "invoices.") && p != "self" && p != "" && p != helpPerm { // who is closed may still ask why
 			t.Errorf("%s is open for closed companies", p)
 		}
 	}

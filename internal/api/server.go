@@ -56,6 +56,7 @@ type Server struct {
 	tokens                                                                                              sync.Map      // access to Shopify shops, by address and key
 	aiSlots                                                                                             chan struct{}
 	graph                                                                                               *http.Client
+	visits                                                                                              sync.Map // who of the platform is inside which company -> when it was last written down
 	origins                                                                                             sync.Map // website -> when its permission was last checked
 
 	hearing sync.Map     // voice messages that are being written out
@@ -182,6 +183,9 @@ func (s *Server) handle(pattern, perm string, h handler) {
 		}
 		if err == nil && (chats && !id.moduleOn(chatMod) || meta && !chats && !id.moduleOn("meta")) && id.Company != 0 {
 			err = forbidden()
+		}
+		if err == nil {
+			err = id.mayChange(pattern, perm)
 		}
 		if err == nil {
 			err = s.seesPath(r, id, about)

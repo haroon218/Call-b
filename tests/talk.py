@@ -38,6 +38,7 @@ def t_direct():
     assert new(m) == 1 and new(b) == 0 and new(d) == 0; h = rooms(m)[r]; assert h["name"] == "Bea" and h["unread"] == 1 and h["last"]["who"] == "Bea" and h["last"]["body"] == "Hello Cem", h; assert rooms(b)[r]["last"]["who"] == "You"
     for p in (c, d): no(p, "GET", f"/talk/rooms/{r}", code=404); no(p, "POST", f"/talk/rooms/{r}/messages", {"body": "x"}, 404); no(p, "POST", f"/talk/rooms/{r}/join", {}, 404); assert p.do("GET", "/talk/search?q=Hello")["rows"] == [] and r not in rooms(p)
     s, x = api("admin", "GET", f"/talk/rooms/{r}", ok=False); assert s == 404, (s, x)
+    c.do("POST", "/provider-access", {"level": "change", "hours": 1, "reason": "To set the chat up"})  # even with permission the chats stay closed
     t = api("super", "GET", "/me") and tokens["super"][0]; s, x = http_("GET", f"/api/talk/rooms/{r}", None, {"Authorization": "Bearer " + t, "X-Company": str(c.id)}); assert s == 403 and b"alone" in x, (s, x)
     m.do("POST", f"/talk/rooms/{r}/read", {"to": n}); assert new(m) == 0 and read(b, r)["room"]["seen_to"] >= n; a = say(m, r, "Hi", reply=n); q = read(b, r)["messages"][-1]; assert q["reply"]["body"] == "Hello Cem" and q["reply"]["who"] == "Bea"
     m.do("POST", f"/talk/rooms/{r}/read", {"from": n}); assert new(m) == 1

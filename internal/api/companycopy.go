@@ -33,7 +33,7 @@ const copyPerm = "company.copy"
 
 // notInCopy are tables that only the machine needs, or that hold what must stay secret.
 var notInCopy = set(strings.Fields(`api_keys api_replies app_devices automation_seen bin blog_imports busy_times chat_drafts company_copies copy_setup crm_queue data_swept
-	erased_later erasures flow_tests kb_chunks landing_days lead_waiting list_imports net_logins net_states order_codes portal_keys portal_sessions push_people record_feed seo_bots seo_facts
+	erased_later erasures flow_tests kb_chunks landing_days lead_waiting list_imports net_logins net_states order_codes portal_keys portal_sessions prov_notes push_people record_feed seo_bots seo_facts
 	site_box_people stamps talk_members talk_messages talk_rooms web_invites web_people webhook_deliveries`))
 
 // secretCol finds columns that open something. A new column with such a name stays out until somebody decides (see the test).
@@ -160,6 +160,7 @@ func (s *Server) copyFiles(ctx context.Context, q db.Querier, company int64, fil
 		for _, x := range [][2]string{
 			{"SELECT id,token,name,created_at,size::bigint FROM media_files WHERE company_id=$1 ORDER BY id", "files/chats-and-library"},
 			{"SELECT id,token,name,at,size::bigint FROM record_files WHERE company_id=$1 ORDER BY id", "files/customers-and-deals"},
+			{"SELECT id,token,name,at,size::bigint FROM prov_files WHERE company_id=$1 AND message_id IS NOT NULL ORDER BY id", "files/help-from-the-provider"},
 			{"SELECT id,coalesce(nullif(final_token,''),token),title||'.pdf',created_at,0::bigint FROM papers WHERE company_id=$1 AND coalesce(final_token,'')||coalesce(token,'')<>'' ORDER BY id", "files/documents"},
 		} {
 			if err = take(x[0], x[1], s.mediaPath); err != nil {
@@ -441,7 +442,7 @@ func (c *copyRun) table(ctx context.Context, tx pgx.Tx, name string, cols []stri
 	if name == "leaves" { // a private kind of leave stays between the person and the planner
 		out = append(out, "note", "answer")
 	}
-	file := map[string]string{"media_files": "token", "record_files": "token", "papers": "final_token", "recordings": "path", "audio_files": "path"}[name]
+	file := map[string]string{"media_files": "token", "record_files": "token", "prov_files": "token", "papers": "final_token", "recordings": "path", "audio_files": "path"}[name]
 	pick := "''::text"
 	if file != "" {
 		pick = "t." + file + "::text"
