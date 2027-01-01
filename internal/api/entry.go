@@ -23,13 +23,14 @@ type entry struct {
 	Mods   []string
 }
 
-func (s *Server) entryOf(ctx context.Context, company int64) (*entry, error) {
+// seller is the reseller that wants to come in; 0 is the platform. What a company allows one of them does not open the door for the other.
+func (s *Server) entryOf(ctx context.Context, company, seller int64) (*entry, error) {
 	e := &entry{Level: "change"}
 	var rule, own, level *string
 	var used, emergency bool
 	var until *time.Time
 	err := s.DB.Sys.QueryRow(ctx, `SELECT c.modules,p.entry,h.entry,EXISTS(SELECT 1 FROM users u WHERE u.company_id=c.id AND u.client_id IS NULL AND u.last_login_at IS NOT NULL),coalesce(a.id,0),a.level,a.until,coalesce(a.emergency,false)
-		FROM companies c CROSS JOIN prov_platform p LEFT JOIN prov_setup h ON h.company_id=c.id LEFT JOIN prov_access a ON a.company_id=c.id AND a.state='live' AND a.until>now() WHERE c.id=$1`, company).
+		FROM companies c CROSS JOIN prov_platform p LEFT JOIN prov_setup h ON h.company_id=c.id LEFT JOIN prov_access a ON a.company_id=c.id AND a.state='live' AND a.until>now() AND coalesce(a.reseller_id,0)=$2 WHERE c.id=$1`, company, seller).
 		Scan(&e.Mods, &rule, &own, &used, &e.Access, &level, &until, &emergency)
 	if db.NotFound(err) {
 		return nil, notFound()
@@ -37,7 +38,7 @@ func (s *Server) entryOf(ctx context.Context, company int64) (*entry, error) {
 		return nil, err
 	}
 	switch {
-	case *rule == "free":
+	case *rule == "free" && seller == 0:
 		e.Why, e.Access = "free", 0
 	case own != nil && *own == "always":
 		e.Why, e.Access = "always", 0
@@ -55,15 +56,15 @@ func (s *Server) entryOf(ctx context.Context, company int64) (*entry, error) {
 var errEntry = &Err{403, "need_access", "This company has to allow it first. Ask for access on its page.", ""}
 
 // letIn puts somebody of the platform into a company, or refuses.
-func (s *Server) letIn(ctx context.Context, id *Ident, company int64) error {
-	e, err := s.entryOf(ctx, company)
+func (s *Server) letIn(ctx context.Context, id *Ident, company, seller int64) error {
+	e, err := s.entryOf(ctx, company, seller)
 	if err != nil {
 		return err
 	}
 	if e.Why == "" {
 		return errEntry
 	}
-	id.Company, id.Modules, id.guest = company, set(e.Mods), e
+	id.Company, id.Modules, id.guest, id.partner = company, set(e.Mods), e, seller
 	return s.visit(ctx, id)
 }
 
@@ -76,7 +77,7 @@ func (s *Server) visit(ctx context.Context, id *Ident) error {
 	e := id.guest
 	tag, err := s.DB.Sys.Exec(ctx, `UPDATE prov_visits SET last_at=now() WHERE id=(SELECT id FROM prov_visits WHERE company_id=$1 AND user_id=$2 AND access_id IS NOT DISTINCT FROM nullif($3::bigint,0) AND level=$4 ORDER BY id DESC LIMIT 1) AND NOT over AND last_at>now()-interval '30 minutes'`, id.Company, id.User, e.Access, e.Level)
 	if err == nil && tag.RowsAffected() == 0 {
-		_, err = s.DB.Sys.Exec(ctx, "INSERT INTO prov_visits(company_id,access_id,user_id,name,why,level) VALUES($1,nullif($2::bigint,0),$3,$4,$5,$6)", id.Company, e.Access, id.User, id.Name, e.Why, e.Level)
+		_, err = s.DB.Sys.Exec(ctx, "INSERT INTO prov_visits(company_id,access_id,user_id,name,why,level,reseller_id) VALUES($1,nullif($2::bigint,0),$3,$4,$5,$6,nullif($7::bigint,0))", id.Company, e.Access, id.User, id.Name, e.Why, e.Level, id.partner)
 		if s.Hub != nil {
 			s.Hub.ToPerm(id.Company, accessPerm, "changed", M{"res": "provider_access"})
 		}
@@ -177,20 +178,20 @@ func levelText(l string) string {
 	return map[string]string{"look": "look, but change nothing", "change": "look and make changes"}[l]
 }
 
-// accessList is what both sides see: now, before, and the visits with the number of changes.
-func (s *Server) accessList(ctx context.Context, company int64, out M) (err error) {
-	if out["rows"], err = db.List(ctx, s.DB.Sys, accessCols+"ORDER BY a.id DESC LIMIT 50", company); err != nil {
+// accessList is what both sides see: now, before, and the visits with the number of changes. A provider sees its own, the company (-1) all.
+func (s *Server) accessList(ctx context.Context, company, seller int64, out M) (err error) {
+	if out["rows"], err = db.List(ctx, s.DB.Sys, accessCols+"AND $2::bigint IN (-1,coalesce(a.reseller_id,0)) ORDER BY a.id DESC LIMIT 50", company, seller); err != nil {
 		return
 	}
 	out["visits"], err = db.List(ctx, s.DB.Sys, `SELECT v.id,v.name,v.why,v.level,v.at,v.last_at,NOT v.over AND v.last_at>now()-interval '1 minute' AS here,
-		(SELECT count(*) FROM audit_logs l WHERE l.company_id=v.company_id AND l.user_id=v.user_id AND l.created_at BETWEEN v.at AND v.last_at+interval '1 minute' AND l.action<>'opened_company') AS changes FROM prov_visits v WHERE v.company_id=$1 ORDER BY v.id DESC LIMIT 50`, company)
+		(SELECT count(*) FROM audit_logs l WHERE l.company_id=v.company_id AND l.user_id=v.user_id AND l.created_at BETWEEN v.at AND v.last_at+interval '1 minute' AND l.action<>'opened_company') AS changes FROM prov_visits v WHERE v.company_id=$1 AND $2::bigint IN (-1,coalesce(v.reseller_id,0)) ORDER BY v.id DESC LIMIT 50`, company, seller)
 	return
 }
 
 func (s *Server) entryRoutes() {
 	h := s.handle
 	refuse := func(id *Ident) error { // a guest does not decide about guests
-		if id.Super {
+		if id.outside() {
 			return &Err{403, "forbidden", "Only the company itself decides about this.", ""}
 		}
 		return nil
@@ -202,7 +203,8 @@ func (s *Server) entryRoutes() {
 			return nil, err
 		}
 		out["rule"], out["entry"] = rule, own
-		return out, s.accessList(r.Context(), id.Company, out)
+		out["by"] = s.brand(r.Context(), s.sellerOf(r.Context(), id.Company)).Customer
+		return out, s.accessList(r.Context(), id.Company, -1, out)
 	})
 	h("PUT /api/provider-access", accessPerm, func(r *http.Request, id *Ident) (any, error) {
 		var in struct{ Entry string }
@@ -258,11 +260,12 @@ func (s *Server) entryRoutes() {
 		case "refuse":
 			in.Answer = cutRunes(strings.TrimSpace(clean(in.Answer)), 1000)
 			var by *int64
-			if err = s.DB.Sys.QueryRow(r.Context(), "UPDATE prov_access SET state='refused',decided_by=$3,decided_name=$4,decided_at=now(),ended_at=now(),answer=$5 WHERE id=$1 AND company_id=$2 AND state='asked' RETURNING asked_by", n, id.Company, id.User, id.Name, in.Answer).Scan(&by); err != nil {
+			var seller int64
+			if err = s.DB.Sys.QueryRow(r.Context(), "UPDATE prov_access SET state='refused',decided_by=$3,decided_name=$4,decided_at=now(),ended_at=now(),answer=$5 WHERE id=$1 AND company_id=$2 AND state='asked' RETURNING asked_by,coalesce(reseller_id,0)", n, id.Company, id.User, id.Name, in.Answer).Scan(&by, &seller); err != nil {
 				return nil, gone(err)
 			}
 			s.audit(r, id, "refused", "provider_access", n, nil)
-			s.tellPlatform(r.Context(), by, id.Company, "does not allow access now.", in.Answer, "/platform/companies/"+itoa(id.Company))
+			s.tellProvider(r.Context(), by, seller, id.Company, "does not allow access now.", in.Answer, "/platform/companies/"+itoa(id.Company))
 		case "end":
 			var by *int64
 			if err = s.DB.Sys.QueryRow(r.Context(), "UPDATE prov_access SET state='over',ended_at=now(),ended_name=$3 WHERE id=$1 AND company_id=$2 AND state='live' RETURNING asked_by", n, id.Company, id.Name).Scan(&by); err != nil {
@@ -277,12 +280,12 @@ func (s *Server) entryRoutes() {
 		return nil, nil
 	})
 
-	h("GET /api/platform/companies/{id}/entry", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("GET /companies/{id}/entry", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
 		}
-		e, err := s.entryOf(r.Context(), n)
+		e, err := s.entryOf(r.Context(), n, id.seller())
 		if err != nil {
 			return nil, err
 		}
@@ -291,14 +294,14 @@ func (s *Server) entryRoutes() {
 		if err = s.DB.Sys.QueryRow(r.Context(), "SELECT emergency FROM prov_platform").Scan(&emergency); err != nil {
 			return nil, err
 		}
-		out["emergency"] = emergency
+		out["emergency"] = emergency && id.seller() == 0
 		out["deciders"], err = db.List(r.Context(), s.DB.Sys, "SELECT u.name FROM users u JOIN roles r ON r.id=u.role_id WHERE u.company_id=$1 AND u.status='active' AND $2=ANY(r.permissions) ORDER BY u.last_login_at DESC NULLS LAST LIMIT 5", n, accessPerm)
 		if err != nil {
 			return nil, err
 		}
-		return out, s.accessList(r.Context(), n, out)
+		return out, s.accessList(r.Context(), n, id.seller(), out)
 	})
-	h("POST /api/platform/companies/{id}/entry/{do}", "super", s.entryDo)
+	s.both("POST /companies/{id}/entry/{do}", s.entryDo)
 }
 
 // gone: somebody else decided in the meantime.
@@ -313,16 +316,22 @@ func gone(err error) error {
 func (s *Server) allowAccess(r *http.Request, id *Ident, n int64, in *accessAsk) error {
 	ctx := r.Context()
 	var by *int64
+	var seller int64
 	err := pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT 1 FROM companies WHERE id=$1 FOR UPDATE", id.Company); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT CASE WHEN r.may_enter THEN r.company_id END FROM resellers r WHERE r.company_id=c.reseller_id),0) FROM companies c WHERE id=$1 FOR UPDATE", id.Company).Scan(&seller); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE prov_access SET state='over',ended_at=now(),ended_name=$2 WHERE company_id=$1 AND state='live'", id.Company, id.Name); err != nil {
+		if n != 0 {
+			if err := tx.QueryRow(ctx, "SELECT coalesce(reseller_id,0) FROM prov_access WHERE id=$1 AND company_id=$2", n, id.Company).Scan(&seller); err != nil {
+				return gone(err)
+			}
+		}
+		if _, err := tx.Exec(ctx, "UPDATE prov_access SET state='over',ended_at=now(),ended_name=$2 WHERE company_id=$1 AND state='live' AND coalesce(reseller_id,0)=$3", id.Company, id.Name, seller); err != nil {
 			return err
 		}
 		if n == 0 {
-			return tx.QueryRow(ctx, `INSERT INTO prov_access(company_id,state,level,hours,reason,decided_by,decided_name,decided_at,until,request_id) VALUES($1,'live',$2,$3,$4,$5,$6,now(),now()+make_interval(hours=>$3),
-				(SELECT id FROM prov_requests WHERE id=$7 AND company_id=$1)) RETURNING id`, id.Company, in.Level, in.Hours, in.Reason, id.User, id.Name, in.Request).Scan(&n)
+			return tx.QueryRow(ctx, `INSERT INTO prov_access(company_id,state,level,hours,reason,decided_by,decided_name,decided_at,until,reseller_id,request_id) VALUES($1,'live',$2,$3,$4,$5,$6,now(),now()+make_interval(hours=>$3),nullif($8::bigint,0),
+				(SELECT id FROM prov_requests WHERE id=$7 AND company_id=$1)) RETURNING id`, id.Company, in.Level, in.Hours, in.Reason, id.User, id.Name, in.Request, seller).Scan(&n)
 		}
 		return gone(tx.QueryRow(ctx, "UPDATE prov_access SET state='live',level=$3,hours=$4,answer=$5,decided_by=$6,decided_name=$7,decided_at=now(),until=now()+make_interval(hours=>$4) WHERE id=$1 AND company_id=$2 AND state='asked' RETURNING asked_by",
 			n, id.Company, in.Level, in.Hours, in.Answer, id.User, id.Name).Scan(&by))
@@ -333,7 +342,7 @@ func (s *Server) allowAccess(r *http.Request, id *Ident, n int64, in *accessAsk)
 	s.audit(r, id, "allowed", "provider_access", n, M{"level": in.Level, "hours": in.Hours})
 	s.sendHome(id.Company) // with other rights, they come in again
 	s.Hub.ToPerm(id.Company, accessPerm, "changed", M{"res": "provider_access"})
-	s.tellPlatform(ctx, by, id.Company, "lets you in for "+hoursText(in.Hours)+": you may "+levelText(in.Level)+".", in.Answer, "/platform/companies/"+itoa(id.Company))
+	s.tellProvider(ctx, by, seller, id.Company, "lets you in for "+hoursText(in.Hours)+": you may "+levelText(in.Level)+".", in.Answer, "/platform/companies/"+itoa(id.Company))
 	return nil
 }
 
@@ -343,7 +352,8 @@ func (s *Server) entryDo(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.entryOf(ctx, n)
+	seller := id.seller()
+	e, err := s.entryOf(ctx, n, seller)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +385,7 @@ func (s *Server) entryDo(r *http.Request, id *Ident) (any, error) {
 			return nil, conflict("Nobody in this company may decide about it. Only the emergency entry is left.")
 		}
 		var a int64
-		err = s.DB.Sys.QueryRow(ctx, `INSERT INTO prov_access(company_id,state,level,hours,reason,asked_by,asked_name,request_id) VALUES($1,'asked',$2,$3,$4,$5,$6,(SELECT id FROM prov_requests WHERE id=$7 AND company_id=$1)) RETURNING id`, n, in.Level, in.Hours, in.Reason, id.User, id.Name, in.Request).Scan(&a)
+		err = s.DB.Sys.QueryRow(ctx, `INSERT INTO prov_access(company_id,state,level,hours,reason,asked_by,asked_name,reseller_id,request_id) VALUES($1,'asked',$2,$3,$4,$5,$6,nullif($8::bigint,0),(SELECT id FROM prov_requests WHERE id=$7 AND company_id=$1)) RETURNING id`, n, in.Level, in.Hours, in.Reason, id.User, id.Name, in.Request, seller).Scan(&a)
 		if dup(err) {
 			return nil, conflict("The company was asked already. Take that question back first.")
 		} else if err != nil {
@@ -388,13 +398,13 @@ func (s *Server) entryDo(r *http.Request, id *Ident) (any, error) {
 		if err = s.DB.Sys.QueryRow(ctx, "SELECT emergency FROM prov_platform").Scan(&on); err != nil {
 			return nil, err
 		}
-		if !on {
+		if !on || seller != 0 {
 			return nil, forbidden()
 		}
 		if err = s.askPassword(r, id, in.Password); err != nil {
 			return nil, err
 		}
-		if _, err = s.DB.Sys.Exec(ctx, "UPDATE prov_access SET state='over',ended_at=until WHERE company_id=$1 AND state='live' AND until<=now()", n); err != nil {
+		if _, err = s.DB.Sys.Exec(ctx, "UPDATE prov_access SET state='over',ended_at=until WHERE company_id=$1 AND state='live' AND until<=now() AND reseller_id IS NULL", n); err != nil {
 			return nil, err
 		}
 		var a int64
@@ -408,7 +418,7 @@ func (s *Server) entryDo(r *http.Request, id *Ident) (any, error) {
 		if do == "end" {
 			to, from = "over", "live"
 		}
-		tag, err := s.DB.Sys.Exec(ctx, "UPDATE prov_access SET state=$3,ended_at=now(),ended_name=$4 WHERE company_id=$1 AND state=$2", n, from, to, id.Name)
+		tag, err := s.DB.Sys.Exec(ctx, "UPDATE prov_access SET state=$3,ended_at=now(),ended_name=$4 WHERE company_id=$1 AND state=$2 AND coalesce(reseller_id,0)=$5", n, from, to, id.Name, seller)
 		if err != nil {
 			return nil, err
 		}

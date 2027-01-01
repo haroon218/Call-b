@@ -81,6 +81,11 @@ func (s *Server) brand(ctx context.Context, company int64) *look {
 		b.Customer = b.Name
 	} else if b.Name = first(b.Name, b.Customer); !b.White {
 		b.Name = s.brand(ctx, 0).Name
+		if x := s.sellerOf(ctx, company); x != 0 { // the panel wears the brand of the reseller
+			if y := s.brand(ctx, x); y.White {
+				b.Name = y.Name
+			}
+		}
 	}
 	s.looks.Store(company, b)
 	return b

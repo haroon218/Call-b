@@ -612,7 +612,7 @@ func (s *Server) copyPlans(ctx context.Context) {
 // ── the page ──
 
 func (s *Server) copyRights(id *Ident) error {
-	if id.Super {
+	if id.outside() {
 		return &Err{403, "forbidden", "Only people of the company itself can take a copy of its data.", ""}
 	}
 	return nil

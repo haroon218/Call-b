@@ -1041,3 +1041,31 @@ The platform works on them under **Help, Help requests**: what waits for it, wha
 Each visit is written down with its time and the number of changes, and both sides read the same list. The company ends a visit with one click, and the open panel closes at that moment. Somebody from the platform inside a company can never decide about access, and adding people to a company takes the right to change things. The team chat and the copy of all data stay closed in any case.
 
 Tests: `tests/provider.py`, and in call-f `tests/provider.cjs`.
+
+## Number shop
+
+The platform sorts its numbers into price groups, and companies take numbers by themselves.
+
+- Platform, Phone network, **Number prices**: switch the shop on, words above it, how many days a number rests after a company gave it back, and the most numbers one company may have. Each group has a country, a city, a kind, a currency, the setup price, the rent each month and what the number costs you. A group can ask for papers first.
+- Platform, **Numbers**: choose numbers and give them a group or an own price. **Number report**: rent, cost and what is left, by group and by company.
+- Company, **Get a number**: free numbers by country, city, kind or digits. The prices show before anything is taken. Right away it is under Numbers, ready for a call flow or a queue.
+- How it is paid follows the company: from its balance for calls, as a line on the invoice of its plan (the first invoice covers only the days until then), or on an invoice of its own each month.
+- Numbers that need papers go to the platform as a request with files. Somebody of the platform gives the number or refuses with a reason, in the same conversation.
+- A number is given back now or at the end of the month that is paid, and can be kept until then. A company cannot delete a number of the provider.
+- When a company is deleted, its numbers go back to the platform.
+
+Numbers still come from your carrier: you add them under Numbers. Ordering them automatically at a carrier is not built.
+
+## Resellers
+
+A company can sell the platform to companies of its own, under its own name and at its own prices.
+
+- Platform, Companies, **Resellers**: turn a company into a reseller and agree on the terms: percent off for plans, numbers, calls, messages and AI, a price list for calls of its own, which plans it may sell, how many companies, and whether it may open their accounts. A company can be moved to a reseller, or taken over from one, without losing data.
+- The reseller gets the group **Partner** in its sidebar: Overview, Companies, Invoices, Help requests, Prices, Partner settings, Sales and costs.
+- **Prices**: for each plan the own name and price, next to what the reseller pays and what stays. For calls and numbers a percentage on top. One company can have its own price, discount or percentage. Companies never see what the reseller pays.
+- **Invoices** of these companies carry the name, tax and number form of the reseller. They are paid over its own ways to pay. When nobody pays, its own rules remind and close the panel.
+- **What the reseller pays**: plans by the day, collected for one invoice each month. Calls, messages, AI and numbers are taken from the balance of the reseller when its companies use them. When that balance is used up, the calls and messages of all its companies wait.
+- **Help**: the reseller answers the questions of its companies, or leaves that to the platform. Opening an account follows the same rules as for the platform: the company allows it, and everything is written down.
+- A reseller with companies cannot be deleted or switched off.
+
+Sign-up under the own address of a reseller is not built: the reseller adds its companies itself.

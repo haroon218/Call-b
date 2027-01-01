@@ -93,7 +93,7 @@ func (g *agent) enabled(ctx context.Context, s *Server) (on bool) {
 // phonePrice is what a started minute costs the company, and what it can still spend.
 func (s *Server) phonePrice(ctx context.Context, company int64) (price float64, currency string, left float64) {
 	var on bool
-	if s.DB.Sys.QueryRow(ctx, "SELECT c.billing_on,coalesce(c.ai_phone_price,p.phone_price)::float8,c.billing_currency,(c.balance+c.credit_limit)::float8 FROM companies c,ai_platform p WHERE c.id=$1", company).Scan(&on, &price, &currency, &left) != nil || !on {
+	if s.DB.Sys.QueryRow(ctx, "SELECT c.billing_on,coalesce(c.ai_phone_price,p.phone_price)::float8,c.billing_currency,can_use(c.id)::float8 FROM companies c,ai_platform p WHERE c.id=$1", company).Scan(&on, &price, &currency, &left) != nil || !on {
 		price = 0
 	}
 	return

@@ -486,8 +486,9 @@ func (s *Server) passwordLink(ctx context.Context, user int64, purpose string) e
 		return err
 	}
 	life, token := 7*24*time.Hour, secure.Token(32)
-	m := outMail{Company: co, Kind: purpose, To: email, User: user, Subject: "Your sign-in for " + first(company, s.brand(ctx, 0).Name), Button: "Choose a password", Link: s.Cfg.PublicURL + "/set-password#" + token,
-		Text: "Hello " + name + ",\n\nyou can now work in the panel of " + first(company, s.brand(ctx, 0).Name) + ". Choose your own password first. You sign in with this email address.\n\nThe link works once, for 7 days."}
+	panel := s.panelLook(ctx, co).Name
+	m := outMail{Company: co, Kind: purpose, To: email, User: user, Subject: "Your sign-in for " + first(company, panel), Button: "Choose a password", Link: s.panelSite(ctx, co) + "/set-password#" + token,
+		Text: "Hello " + name + ",\n\nyou can now work in the panel of " + first(company, panel) + ". Choose your own password first. You sign in with this email address.\n\nThe link works once, for 7 days."}
 	if purpose == "reset" {
 		life = time.Hour
 		m.Subject, m.Text = "Choose a new password", "Hello "+name+",\n\nsomebody asked for a new password for this email address. The link works once, for one hour.\n\nIf it was not you, do nothing. Your password stays as it is."
@@ -598,7 +599,7 @@ func (s *Server) userLink(r *http.Request, id *Ident) (any, error) {
 	if err != nil {
 		return nil, notFound()
 	}
-	if !id.Super && !hasAll(id, perms) {
+	if !id.outside() && !hasAll(id, perms) {
 		return nil, &Err{403, "forbidden", "This person has more access than you, so you cannot change their account.", ""}
 	}
 	if err = s.passwordLink(r.Context(), n, map[bool]string{true: "reset", false: "invite"}[seen]); errors.Is(err, errNoMail) {

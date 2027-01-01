@@ -230,7 +230,7 @@ func (s *Server) aiGate(ctx context.Context, company, agent int64, call ...int64
 	var limit *int
 	var used int
 	var balance float64
-	err := s.DB.Sys.QueryRow(ctx, `SELECT p.enabled,p.effort,p.own_price::float8,'ai'=ANY(c.modules) AND c.status<>'suspended',coalesce(c.ai_price,p.price)::float8,coalesce(c.ai_month_limit,p.month_limit),c.billing_on,(c.balance+c.credit_limit)::float8,c.billing_currency,(SELECT count(*) FROM ai_runs r WHERE r.company_id=c.id AND r.error='' AND NOT r.own AND r.purpose NOT IN ('hear','speak','call') AND r.at>=date_trunc('month',now()))
+	err := s.DB.Sys.QueryRow(ctx, `SELECT p.enabled,p.effort,p.own_price::float8,'ai'=ANY(c.modules) AND c.status<>'suspended',coalesce(c.ai_price,p.price)::float8,coalesce(c.ai_month_limit,p.month_limit),c.billing_on,can_use(c.id)::float8,c.billing_currency,(SELECT count(*) FROM ai_runs r WHERE r.company_id=c.id AND r.error='' AND NOT r.own AND r.purpose NOT IN ('hear','speak','call') AND r.at>=date_trunc('month',now()))
 		FROM companies c,ai_platform p WHERE c.id=$1`, company).Scan(&on, &c.effort, &c.ownPrice, &module, &c.price, &limit, &c.billing, &balance, &c.currency, &used)
 	if err != nil {
 		return nil, err

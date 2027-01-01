@@ -59,6 +59,7 @@ type platformSetup struct {
 	PaysCalls    bool     `json:"signup_pays_calls"`
 	SignupCredit float64  `json:"signup_credit"`
 	SignupDeck   *int64   `json:"signup_deck_id"`
+	Reseller     int64    `json:"-" db:"-"` // who writes the invoices: 0 is the platform
 }
 
 const setupList = `legal_name,address,tax_id,email,phone,website,timezone,invoices_on,send_auto,number_format,next_number,due_days,ahead_days,tax_name,tax_rate::float8,tax_included,invoice_note,remind_days,lock_after,trial_remind,
@@ -200,12 +201,13 @@ type sub struct {
 	OwnTax                *float64
 	NeverLock             bool
 	Used                  int // people that work there now
+	Reseller              int64
 
 	plan *plan
 }
 
 const subCols = `c.id,c.name,c.status,c.lock_why,c.plan_id,c.cycle,c.next_invoice,c.bill_day,c.setup_paid,c.own_price::float8,c.discount::float8,c.discount_until,c.change_next,c.ends_on,c.max_users,c.max_channels,c.trial_ends_at,c.bill_name,c.bill_address,c.bill_tax_id,c.bill_email,c.own_tax_rate::float8,c.never_lock,
-	(SELECT count(*) FROM users u WHERE u.company_id=c.id AND u.status='active' AND u.client_id IS NULL)::int`
+	(SELECT count(*) FROM users u WHERE u.company_id=c.id AND u.status='active' AND u.client_id IS NULL)::int,coalesce(c.reseller_id,0)`
 
 func readSub(ctx context.Context, q db.Querier, company int64, lock bool) (*sub, error) {
 	sql := "SELECT " + subCols + " FROM companies c WHERE c.id=$1"
@@ -213,9 +215,9 @@ func readSub(ctx context.Context, q db.Querier, company int64, lock bool) (*sub,
 		sql += " FOR UPDATE OF c"
 	}
 	x := &sub{}
-	err := q.QueryRow(ctx, sql, company).Scan(&x.ID, &x.Name, &x.Status, &x.Lock, &x.PlanID, &x.Cycle, &x.Next, &x.Day, &x.SetupPaid, &x.Own, &x.Discount, &x.DiscountUntil, &x.Wish, &x.Ends, &x.Users, &x.Channels, &x.TrialEnds, &x.BillName, &x.BillAddress, &x.BillTax, &x.BillEmail, &x.OwnTax, &x.NeverLock, &x.Used)
+	err := q.QueryRow(ctx, sql, company).Scan(&x.ID, &x.Name, &x.Status, &x.Lock, &x.PlanID, &x.Cycle, &x.Next, &x.Day, &x.SetupPaid, &x.Own, &x.Discount, &x.DiscountUntil, &x.Wish, &x.Ends, &x.Users, &x.Channels, &x.TrialEnds, &x.BillName, &x.BillAddress, &x.BillTax, &x.BillEmail, &x.OwnTax, &x.NeverLock, &x.Used, &x.Reseller)
 	if err == nil && x.PlanID != nil {
-		x.plan, err = onePlan(ctx, q, *x.PlanID)
+		x.plan, err = planFor(ctx, q, x.Reseller, *x.PlanID)
 	}
 	return x, err
 }
@@ -305,9 +307,10 @@ type invoice struct {
 	PaidAt                                          *time.Time
 	PaidBy, Reference                               string
 	Reminded                                        []int
+	Reseller                                        *int64
 }
 
-const invoiceCols = `i.id,i.company_id,i.code,coalesce(i.number,''),i.kind,i.status,i.issued_on,i.due_on,i.from_on,i.to_on,i.currency,i.lines,i.plan,i.subtotal::float8,i.tax_name,i.tax_rate::float8,i.tax::float8,i.tax_included,i.total::float8,i.topup::float8,i.seller,i.bill_name,i.bill_address,i.bill_tax_id,i.bill_email,i.note,i.paid_at,i.paid_by,i.reference,i.reminded`
+const invoiceCols = `i.id,i.company_id,i.code,coalesce(i.number,''),i.kind,i.status,i.issued_on,i.due_on,i.from_on,i.to_on,i.currency,i.lines,i.plan,i.subtotal::float8,i.tax_name,i.tax_rate::float8,i.tax::float8,i.tax_included,i.total::float8,i.topup::float8,i.seller,i.bill_name,i.bill_address,i.bill_tax_id,i.bill_email,i.note,i.paid_at,i.paid_by,i.reference,i.reminded,i.reseller_id`
 
 func readInvoices(ctx context.Context, q db.Querier, where string, args ...any) ([]invoice, error) {
 	rows, err := q.Query(ctx, "SELECT "+invoiceCols+" FROM invoices i WHERE "+where, args...)
@@ -339,7 +342,9 @@ func (in *invoice) rows() (l []M) {
 	return
 }
 
-func (s *Server) invoiceURL(in *invoice) string { return s.Cfg.PublicURL + "/invoice/" + in.Code }
+func (s *Server) invoiceURL(in *invoice) string {
+	return s.site(deref(in.Reseller)) + "/invoice/" + in.Code
+}
 
 type newInvoice struct {
 	Kind     string
@@ -378,9 +383,9 @@ func makeInvoice(ctx context.Context, tx pgx.Tx, u *platformSetup, x *sub, d new
 		return 0, conflict("The sum of an invoice cannot be below 0.")
 	}
 	lines, _ := json.Marshal(d.Lines)
-	err = tx.QueryRow(ctx, `INSERT INTO invoices(company_id,code,kind,from_on,to_on,currency,lines,plan,subtotal,tax_name,tax_rate,tax,tax_included,total,topup,bill_name,bill_address,bill_tax_id,bill_email,note,made_by)
-		VALUES(nullif($1::bigint,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`, x.ID, shortCode()+shortCode()+shortCode(), d.Kind, d.From, d.To, first(cur, "USD"), lines, name,
-		sub, u.TaxName, rate, tax, u.TaxIncluded, total, d.Topup, first(x.BillName, x.Name), x.BillAddress, x.BillTax, x.BillEmail, d.Note, d.By).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO invoices(company_id,code,kind,from_on,to_on,currency,lines,plan,subtotal,tax_name,tax_rate,tax,tax_included,total,topup,bill_name,bill_address,bill_tax_id,bill_email,note,made_by,reseller_id)
+		VALUES(nullif($1::bigint,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,nullif($22::bigint,0)) RETURNING id`, x.ID, shortCode()+shortCode()+shortCode(), d.Kind, d.From, d.To, first(cur, "USD"), lines, name,
+		sub, u.TaxName, rate, tax, u.TaxIncluded, total, d.Topup, first(x.BillName, x.Name), x.BillAddress, x.BillTax, x.BillEmail, d.Note, d.By, u.Reseller).Scan(&id)
 	return
 }
 
@@ -388,7 +393,11 @@ func makeInvoice(ctx context.Context, tx pgx.Tx, u *platformSetup, x *sub, d new
 func issue(ctx context.Context, tx pgx.Tx, u *platformSetup, name string, id int64, due time.Time) error {
 	var n int
 	var form string
-	if err := tx.QueryRow(ctx, "UPDATE platform_setup SET next_number=next_number+1 RETURNING next_number-1,number_format").Scan(&n, &form); err != nil {
+	sql, args := "UPDATE platform_setup SET next_number=next_number+1 RETURNING next_number-1,number_format", []any{}
+	if u.Reseller != 0 {
+		sql, args = "UPDATE resellers SET next_number=next_number+1 WHERE company_id=$1 RETURNING next_number-1,number_format", []any{u.Reseller}
+	}
+	if err := tx.QueryRow(ctx, sql, args...).Scan(&n, &form); err != nil {
 		return err
 	}
 	on := u.today()
@@ -616,15 +625,17 @@ func (s *Server) invoicePaid(ctx context.Context, id int64, by, ref string, on *
 	s.Hub.ToPerm(*co, "invoices.view", "notice", M{"text": "Invoice " + number + " is paid. Thank you!", "path": "/invoices"})
 	if in, e := s.invoiceBy(ctx, "i.id=$1", id); e == nil {
 		s.invoiceMail(ctx, in, "paid")
-		s.tellOwner(ctx, "Paid: "+number+", "+in.sum()+" from "+name, name+" paid invoice "+number+" of "+in.sum()+" with "+by+".", "/platform/invoices?id="+itoa(id))
+		s.tellSeller(ctx, deref(in.Reseller), "Paid: "+number+", "+in.sum()+" from "+name, name+" paid invoice "+number+" of "+in.sum()+" with "+by+".", "/platform/invoices?id="+itoa(id))
 	}
 	return nil
 }
 
+// lockAfter is after how many days an open invoice i closes the panel: whoever wrote it decides.
+const lockAfter = "coalesce((SELECT lock_after FROM resellers y WHERE y.company_id=i.reseller_id),(SELECT lock_after FROM platform_setup))"
+
 // reopen lets a company in again that was closed for money.
 func reopen(ctx context.Context, tx pgx.Tx, company int64, planPaid bool) (bool, error) {
-	t, err := tx.Exec(ctx, `UPDATE companies c SET status='active',lock_why='',locked_at=NULL,trial_ends_at=NULL WHERE id=$1 AND status='suspended' AND (lock_why='unpaid' OR $2 AND lock_why IN ('trial','left'))
-		AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.company_id=c.id AND i.status='open' AND i.kind IN ('plan','change') AND i.due_on+(SELECT lock_after FROM platform_setup)<$3::date)`, company, planPaid, time.Now().UTC())
+	t, err := tx.Exec(ctx, "UPDATE companies c SET status='active',lock_why='',locked_at=NULL,trial_ends_at=NULL WHERE id=$1 AND status='suspended' AND (lock_why='unpaid' OR $2 AND lock_why IN ('trial','left')) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.company_id=c.id AND i.reseller_id IS NOT DISTINCT FROM c.reseller_id AND i.status='open' AND i.kind IN ('plan','change','numbers','reseller') AND i.due_on+"+lockAfter+"<$3::date)", company, planPaid, time.Now().UTC())
 	return err == nil && t.RowsAffected() > 0, err
 }
 
@@ -647,7 +658,7 @@ func (s *Server) payLink(ctx context.Context, in *invoice) (string, error) {
 	if p, err := s.paymentBy(ctx, "p.invoice_id=$1 AND p.status IN ('open','check') AND p.amount=$2 ORDER BY p.id DESC LIMIT 1", in.ID, in.Total); err == nil {
 		return s.payURL(p), nil
 	}
-	p, err := s.newPayment(ctx, 0, 0, payAsk{Invoice: in.ID, Amount: in.Total, Currency: in.Currency, About: "Invoice " + in.Number, Name: in.BillName, Email: in.BillEmail})
+	p, err := s.newPayment(ctx, deref(in.Reseller), 0, payAsk{Invoice: in.ID, Amount: in.Total, Currency: in.Currency, About: "Invoice " + in.Number, Name: in.BillName, Email: in.BillEmail})
 	if err != nil {
 		return "", err
 	}
@@ -659,7 +670,7 @@ func (s *Server) platformPayment(ctx context.Context, p *payment, what string) {
 	if strings.HasPrefix(what, "paid "+p.sum()) { // invoicePaid tells it
 		return
 	}
-	s.tellOwner(ctx, first(p.Name, "A company")+": "+p.About, first(p.Name, "A company")+" "+what, "/platform/payments")
+	s.tellSeller(ctx, p.Company, first(p.Name, "A company")+": "+p.About, first(p.Name, "A company")+" "+what, "/platform/payments")
 }
 
 // tellOwner sends an email to the address of the platform, if there is one.
@@ -702,12 +713,13 @@ func (s *Server) billTo(ctx context.Context, company int64, own string) []string
 }
 
 func (s *Server) companyMail(ctx context.Context, company int64, own, once, kind, subject, text, button, link string, files ...mailData) {
+	seller := s.sellerOf(ctx, company)
 	for _, to := range s.billTo(ctx, company, own) {
 		key := ""
 		if once != "" {
 			key = once + ":" + to
 		}
-		if err := s.mail(ctx, outMail{Kind: kind, To: to, Subject: subject, Text: text, Button: button, Link: link, Once: key, Attach: files}); err != nil {
+		if err := s.sellerMail(ctx, seller, outMail{Kind: kind, To: to, Subject: subject, Text: text, Button: button, Link: link, Once: key, Attach: files}); err != nil {
 			slog.Warn("email to a company", "company", company, "kind", kind, "err", err)
 			return
 		}
@@ -718,7 +730,7 @@ func (s *Server) invoiceMail(ctx context.Context, in *invoice, why string) {
 	if in.Company == nil || in.Status == "draft" {
 		return
 	}
-	brand := s.brand(ctx, 0).Name
+	brand := s.brand(ctx, deref(in.Reseller)).Customer
 	due := ""
 	if in.Due != nil {
 		due = dateText(*in.Due)
@@ -779,9 +791,23 @@ func (s *Server) billTick(ctx context.Context) {
 			s.companyMail(ctx, id, "", "", "account", "Your account has ended", "Hello,\n\nyour account ended today, as you asked. Your data is still here. If you want to come back, sign in and choose a plan.", "Sign in", s.Cfg.PublicURL+"/your-plan")
 		}
 	}
-	if u.InvoicesOn {
-		for _, id := range ids("SELECT id FROM companies WHERE status='active' AND plan_id IS NOT NULL AND next_invoice<=$1 AND (ends_on IS NULL OR next_invoice<ends_on) ORDER BY id LIMIT 200", today.AddDate(0, 0, u.AheadDays)) {
-			if err := s.nextInvoice(ctx, u, id); err != nil {
+	s.numberTick(ctx)
+	s.resellerTick(ctx, u)
+	who := map[int64]*platformSetup{0: u} // who writes the invoices
+	of := func(seller int64) *platformSetup {
+		if who[seller] == nil {
+			x := *u
+			if err := x.sellAs(ctx, s.DB.Sys, seller); err != nil {
+				slog.Error("invoices of a reseller", "company", seller, "err", err)
+				return u
+			}
+			who[seller] = &x
+		}
+		return who[seller]
+	}
+	{
+		for _, id := range ids("SELECT id FROM companies WHERE status='active' AND plan_id IS NOT NULL AND next_invoice<=$1::date+coalesce((SELECT ahead_days FROM resellers y WHERE y.company_id=reseller_id),$2::int) AND (ends_on IS NULL OR next_invoice<ends_on) AND (reseller_id IS NOT NULL OR $3) ORDER BY id LIMIT 200", today, u.AheadDays, u.InvoicesOn) {
+			if err := s.nextInvoice(ctx, of(s.sellerOf(ctx, id)), id); err != nil {
 				slog.Error("invoice of a period", "company", id, "err", err)
 			}
 		}
@@ -793,6 +819,7 @@ func (s *Server) billTick(ctx context.Context) {
 	}
 	for i := range open {
 		in := &open[i]
+		u := of(deref(in.Reseller))
 		late, told := days(*in.Due, today), slices.Clone(in.Reminded)
 		for _, d := range u.RemindDays {
 			if late >= d && !slices.Contains(told, d) {
@@ -813,11 +840,11 @@ func (s *Server) billTick(ctx context.Context) {
 				s.Hub.ToPerm(*in.Company, "invoices.view", "account", M{})
 			}
 		}
-		if u.LockAfter > 0 && late > u.LockAfter && (in.Kind == "plan" || in.Kind == "change") {
-			if t, err := s.DB.Sys.Exec(ctx, "UPDATE companies SET status='suspended',lock_why='unpaid',locked_at=now() WHERE id=$1 AND status='active' AND NOT never_lock", *in.Company); err == nil && t.RowsAffected() > 0 {
+		if u.LockAfter > 0 && late > u.LockAfter && (in.Kind == "plan" || in.Kind == "change" || in.Kind == "numbers" || in.Kind == "reseller") {
+			if t, err := s.DB.Sys.Exec(ctx, "UPDATE companies SET status='suspended',lock_why='unpaid',locked_at=now() WHERE id=$1 AND status='active' AND NOT never_lock AND coalesce(reseller_id,0)=$2", *in.Company, in.Reseller); err == nil && t.RowsAffected() > 0 {
 				s.forget(*in.Company)
 				s.companyMail(ctx, *in.Company, in.BillEmail, "", "account", "The panel is closed until invoice "+in.Number+" is paid", fmt.Sprintf("Hello,\n\ninvoice %s of %s is open since %s, so the panel and the calls are closed now. Your data is safe. As soon as the invoice is paid, everything works again.", in.Number, in.sum(), dateText(*in.Due)), "Pay now", s.invoiceURL(in))
-				s.tellOwner(ctx, in.BillName+" is closed: "+in.Number+" was not paid", in.BillName+" did not pay invoice "+in.Number+" of "+in.sum()+", which was due on "+dateText(*in.Due)+". The panel is closed for this company.", "/platform/invoices?id="+itoa(in.ID))
+				s.tellSeller(ctx, deref(in.Reseller), in.BillName+" is closed: "+in.Number+" was not paid", in.BillName+" did not pay invoice "+in.Number+" of "+in.sum()+", which was due on "+dateText(*in.Due)+". The panel is closed for this company.", "/platform/invoices?id="+itoa(in.ID))
 			}
 		}
 	}
@@ -866,7 +893,7 @@ func (s *Server) trialTick(ctx context.Context, u *platformSetup) {
 
 // nextInvoice charges the next period of a company.
 func (s *Server) nextInvoice(ctx context.Context, u *platformSetup, company int64) error {
-	name := s.brand(ctx, 0).Name
+	name := s.sellerName(ctx, u)
 	for range 24 { // more than one when the server was off, or when the start lies in the past
 		var id int64
 		done := false
@@ -880,7 +907,7 @@ func (s *Server) nextInvoice(ctx context.Context, u *platformSetup, company int6
 				return nil
 			}
 			if w := x.Wish; w != nil {
-				p, err := onePlan(ctx, tx, w.Plan)
+				p, err := planFor(ctx, tx, x.Reseller, w.Plan)
 				if err != nil {
 					return err
 				}
@@ -904,7 +931,11 @@ func (s *Server) nextInvoice(ctx context.Context, u *platformSetup, company int6
 			if x.plan.Setup > 0 && !x.SetupPaid {
 				l = append(l, billLine{"Setup, once", 1, x.plan.Setup, x.plan.Setup})
 			}
-			if sumOf(l) > 0 {
+			nums, err := rentLines(ctx, tx, x.ID, x.plan.Currency, to, "Every "+x.Cycle)
+			if err != nil {
+				return err
+			}
+			if l = append(l, nums...); sumOf(l) > 0 {
 				if id, err = makeInvoice(ctx, tx, u, x, newInvoice{Kind: "plan", Lines: l, From: &from, To: &to, By: "Every " + x.Cycle}); err != nil {
 					return err
 				}
@@ -964,8 +995,8 @@ func (s *Server) invoicePublic() {
 		}
 	}
 	show := func(w http.ResponseWriter, r *http.Request, in *invoice, bad string) error {
-		look := s.brand(r.Context(), 0)
-		d := M{"I": in, "Rows": in.rows(), "Subtotal": cash(in.Subtotal, in.Currency), "Tax": cash(in.Tax, in.Currency), "Total": in.sum(), "Look": look.page(), "Bad": bad, "Late": false, "Name": look.Name, "Rate": strconv.FormatFloat(in.TaxRate, 'f', -1, 64)}
+		look := s.brand(r.Context(), deref(in.Reseller))
+		d := M{"I": in, "Rows": in.rows(), "Subtotal": cash(in.Subtotal, in.Currency), "Tax": cash(in.Tax, in.Currency), "Total": in.sum(), "Look": look.page(), "Bad": bad, "Late": false, "Name": look.Customer, "Rate": strconv.FormatFloat(in.TaxRate, 'f', -1, 64)}
 		if in.Issued != nil {
 			d["Issued"] = dateText(*in.Issued)
 		}

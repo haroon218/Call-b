@@ -301,7 +301,7 @@ func (s *Server) payNotice(ctx context.Context, p *payment, what string) {
 }
 
 func (s *Server) payEvent(p *payment, ev string) {
-	if p.Company == 0 {
+	if p.Company == 0 || p.Invoice != nil { // the invoices of a provider are not the business of its shop
 		return
 	}
 	s.Emit(p.Company, ev, M{"payment_id": p.ID, "status": p.Status, "amount": p.Amount, "currency": p.Currency, "about": p.About, "order_id": p.Order, "conversation_id": p.Conv, "contact_id": p.Contact, "name": p.Name, "phone": p.Phone, "reference": p.Reference})
@@ -539,7 +539,7 @@ func (s *Server) payShow(w http.ResponseWriter, r *http.Request, p *payment, not
 	if company = first(look.Customer, company); p.Invoice == nil {
 		d["Look"] = look.page()
 	} else {
-		d["Look"] = s.brand(ctx, 0).page()
+		d["Look"] = s.brand(ctx, p.Company).page()
 	}
 	if p.Expires != nil && p.Status == "open" {
 		loc, err := time.LoadLocation(zone)

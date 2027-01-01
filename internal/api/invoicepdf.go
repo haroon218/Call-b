@@ -24,7 +24,7 @@ func rgb(c string) (int, int, int) {
 }
 
 func (s *Server) invoicePDF(ctx context.Context, in *invoice) ([]byte, error) {
-	look := s.brand(ctx, 0)
+	look := s.brand(ctx, deref(in.Reseller))
 	p := fpdf.New("P", "mm", "A4", "")
 	p.AddUTF8FontFromBytes("d", "", fontPlain)
 	p.AddUTF8FontFromBytes("d", "B", fontBold)

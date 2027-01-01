@@ -27,6 +27,9 @@ func seedPlatform(ctx context.Context, d *db.DB, co int64) error {
 		if err := seedProvider(ctx, tx, co); err != nil {
 			return err
 		}
+		if err := seedNumbers(ctx, tx); err != nil {
+			return err
+		}
 		u, err := readSetup(ctx, tx)
 		if err != nil {
 			return err

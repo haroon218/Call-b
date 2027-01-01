@@ -54,7 +54,7 @@ type talkRoom struct {
 
 // talker checks that this person may use the chat at all.
 func (s *Server) talker(ctx context.Context, id *Ident) error {
-	if id.Super || id.Client != 0 || id.key || id.Company == 0 {
+	if id.outside() || id.Client != 0 || id.key || id.Company == 0 {
 		return &Err{403, "private", "This chat belongs to the people of the company alone.", ""}
 	}
 	var on bool

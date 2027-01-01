@@ -305,7 +305,7 @@ func (s *Server) oneSMS(ctx context.Context, m waitingSMS, r *smsRecipe, enc, ho
 }
 
 // smsPrice is what one text over a service of the platform costs the company, in its own currency.
-const smsPrice = `SELECT (v.price*m.parts*coalesce(y.per_base,1))::float8,c.billing_on,c.balance::float8+c.credit_limit::float8 FROM sms m JOIN sms_services v ON v.id=m.service_id JOIN companies c ON c.id=m.company_id LEFT JOIN currencies y ON y.code=c.billing_currency WHERE m.id=$1`
+const smsPrice = `SELECT (v.price*m.parts*coalesce(y.per_base,1))::float8,c.billing_on,can_use(c.id)::float8 FROM sms m JOIN sms_services v ON v.id=m.service_id JOIN companies c ON c.id=m.company_id LEFT JOIN currencies y ON y.code=c.billing_currency WHERE m.id=$1`
 
 func (s *Server) smsMoney(ctx context.Context, m waitingSMS) error {
 	var price, left float64

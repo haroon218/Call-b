@@ -46,7 +46,7 @@ func (s *Server) companyPerson(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	// A new sign-in is a door into the company, so it takes the same permission.
-	if e, err := s.entryOf(r.Context(), n); err != nil {
+	if e, err := s.entryOf(r.Context(), n, 0); err != nil {
 		return nil, err
 	} else if e.Why == "" || e.Level != "change" {
 		return nil, &Err{403, "need_access", "The company adds its people itself. To do it for them, ask for access with the right to change things.", ""}

@@ -88,7 +88,7 @@ func validTZ(h *hook) error {
 }
 
 func hasAll(id *Ident, perms []string) bool {
-	if id.Super {
+	if id.outside() {
 		return true
 	}
 	for _, p := range perms {
@@ -121,7 +121,7 @@ func init() {
 				if n >= max {
 					return conflict(fmt.Sprintf("Your plan allows %d users. Disable someone or ask your provider for more.", max))
 				}
-			} else if !h.ID.Super {
+			} else if !h.ID.outside() {
 				// Nobody may edit an account that is more powerful than their own.
 				var cur []string
 				if err := h.Tx.QueryRow(ctx, "SELECT coalesce(r.permissions,'{}') FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=$1", h.Row).Scan(&cur); err != nil {
@@ -187,7 +187,7 @@ func init() {
 			if h.Row != 0 && h.Row == h.ID.Role {
 				return bad("You cannot change your own role. Ask another administrator.")
 			}
-			if !h.New && !h.ID.Super {
+			if !h.New && !h.ID.outside() {
 				var cur []string
 				if err := h.Tx.QueryRow(h.R.Context(), "SELECT permissions FROM roles WHERE id=$1", h.Row).Scan(&cur); err != nil {
 					return err
@@ -491,6 +491,14 @@ func init() {
 				return badField("dest_type", "Choose the kind of destination too.")
 			}
 			return nil
+		},
+		Remove: func(h *hook) error { // a number of the provider is given back, it does not disappear
+			var theirs bool
+			h.Tx.QueryRow(h.R.Context(), "SELECT n.group_id IS NOT NULL OR t.id IS NOT NULL AND t.company_id IS NULL FROM numbers n LEFT JOIN trunks t ON t.id=n.trunk_id WHERE n.id=$1", h.Row).Scan(&theirs)
+			if theirs && !h.ID.Super {
+				return conflict("This number belongs to your provider. Give it back under Get a number.")
+			}
+			return nil
 		}})
 	define(&Resource{Name: "outbound_routes", Module: lineMods, Label: "Outbound routes", One: "route", Table: "outbound_routes", View: "telephony.view", Edit: "telephony.edit", Order: "t.priority,length(t.prefix) DESC", Empty: "Add a route to choose the trunk for outgoing calls.",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("prefix", "Number starts with", "text").L().H("Empty matches every number."), f("trunk_id", "Trunk", "ref").To("trunks").R().L(), f("strip_digits", "Remove first digits", "int").D(0).B(0, 15), f("prepend", "Then add", "text"), f("caller_id", "Caller ID", "phone").L(), f("priority", "Priority", "int").D(10).L().H("Lower is tried first."), f("enabled", "Enabled", "bool").D(true).L()},
@@ -696,14 +704,21 @@ func init() {
 		Fields: []Field{f("name", "Name", "text").R().L(), f("price_month", "Price per month", "num").D(0).B(0, 1e9).L(), f("currency", "Currency", "text").D("USD"), f("max_users", "Users", "int").D(10).B(1, 100000).L(), f("max_channels", "Calls at once", "int").D(10).B(1, 100000).L(), f("modules", "Modules", "tags").D([]string{}).L()}})
 	define(&Resource{Name: "companies", Label: "Companies", One: "company", Table: "companies", Platform: true, Search: []string{"name", "slug"}, NoCreate: true, Order: "t.name", Empty: "Create your first customer.",
 		Extra: `(SELECT count(*) FROM users u WHERE u.company_id=t.id AND u.status='active' AND u.client_id IS NULL) AS users,(SELECT count(*) FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS calls_30d,
-			(SELECT coalesce(sum(talk_seconds),0)/60 FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS minutes_30d`,
+			(SELECT coalesce(sum(talk_seconds),0)/60 FROM calls c WHERE c.company_id=t.id AND c.started_at>now()-interval '30 days') AS minutes_30d,t.reseller_id,(SELECT y.name FROM companies y WHERE y.id=t.reseller_id) AS reseller`,
 		Fields: []Field{f("name", "Name", "text").R().L(), f("slug", "Short name", "text").RO().L(), f("status", "Status", "enum").E("trial", "active", "suspended").D("active").L(), f("plan_id", "Plan", "ref").To("plans").L(), f("modules", "Modules", "tags"), f("max_users", "Users", "int").B(1, 100000), f("max_channels", "Calls at once", "int").B(1, 100000), f("files_mb", "Space for files (MB)", "int").B(0, 10000000).H("Files on contacts, companies and deals. 0: no files."), f("timezone", "Time zone", "text"), f("country_code", "Country code", "text"), f("trial_ends_at", "Trial ends", "ts"), f("created_at", "Created", "ts").RO().L()},
 		Before: func(h *hook) error {
+			if cur := h.str("billing_currency"); cur != "" && !h.New {
+				var theirs int
+				h.Tx.QueryRow(h.R.Context(), "SELECT count(*) FROM companies c WHERE c.reseller_id=$1 AND c.billing_currency<>$2", h.Row, cur).Scan(&theirs)
+				if theirs > 0 {
+					return badField("billing_currency", "The customers of this reseller count in its currency. Move them first.")
+				}
+			}
 			if v, ok := h.Vals["modules"].(string); ok {
 				var m []string
 				json.Unmarshal([]byte(v), &m)
 				for _, x := range m {
-					if !slices.Contains(AllModules(), x) {
+					if x != sellerMod && !slices.Contains(AllModules(), x) {
 						return badField("modules", "Unknown module: "+x)
 					}
 				}
@@ -715,6 +730,14 @@ func init() {
 			h.Tx.QueryRow(h.R.Context(), "SELECT count(*) FROM companies WHERE id=$1 AND status<>'suspended'", h.Row).Scan(&live)
 			if live > 0 {
 				return conflict("Suspend the company first. Deleting removes all of its data.")
+			}
+			var theirs int
+			h.Tx.QueryRow(h.R.Context(), "SELECT count(*) FROM companies WHERE reseller_id=$1", h.Row).Scan(&theirs)
+			if theirs > 0 {
+				return conflict("This company is a reseller and has " + counted(theirs, "customer") + ". Move them first, under Resellers.")
+			}
+			if _, err := h.Tx.Exec(h.R.Context(), "WITH v AS (UPDATE invoices SET status='void' WHERE reseller_id=$1 AND status IN ('open','draft') RETURNING id) UPDATE payments SET status='cancelled' WHERE invoice_id IN (SELECT id FROM v) AND status IN ('open','check')", h.Row); err != nil {
+				return err
 			}
 			if h.S.PBX != nil {
 				h.S.PBX.EndCalls(h.Row)
@@ -738,7 +761,7 @@ func init() {
 				}
 			}
 			// Deals point at stages without cascade, and users at roles.
-			for _, q := range []string{"DELETE FROM deals WHERE company_id=$1", "UPDATE numbers n SET company_id=NULL,dest_type='',dest_id=NULL FROM trunks t WHERE t.id=n.trunk_id AND t.company_id IS NULL AND n.company_id=$1", "DELETE FROM numbers WHERE company_id=$1", "UPDATE users SET role_id=NULL WHERE company_id=$1"} {
+			for _, q := range []string{"DELETE FROM deals WHERE company_id=$1", "UPDATE numbers n SET company_id=NULL,dest_type='',dest_id=NULL WHERE n.company_id=$1 AND (n.group_id IS NOT NULL OR EXISTS (SELECT 1 FROM trunks t WHERE t.id=n.trunk_id AND t.company_id IS NULL))", "DELETE FROM numbers WHERE company_id=$1", "UPDATE users SET role_id=NULL WHERE company_id=$1"} {
 				if _, err := h.Tx.Exec(h.R.Context(), q, h.Row); err != nil {
 					return err
 				}

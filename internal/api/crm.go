@@ -302,7 +302,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 	}
 	err = s.tenant(r, id, func(tx pgx.Tx) error {
 		ctx := r.Context()
-		if err := sayWhy(ctx, tx, because{Source: "import", Detail: cutRunes(in.From, 300), User: map[bool]string{false: itoa(id.User)}[id.Super]}); err != nil {
+		if err := sayWhy(ctx, tx, because{Source: "import", Detail: cutRunes(in.From, 300), User: map[bool]string{false: itoa(id.User)}[id.outside()]}); err != nil {
 			return err
 		}
 		return readCSV(in.CSV, func(get func(string) string, rest map[string]string) error {
@@ -378,7 +378,7 @@ func (s *Server) importContacts(r *http.Request, id *Ident) (any, error) {
 }
 
 func owner(id *Ident) any {
-	if id.Super {
+	if id.outside() {
 		return nil
 	}
 	return id.User

@@ -734,7 +734,8 @@ func (r *report) money(ctx context.Context) {
 		}
 	}
 	rows.Close()
-	each(ctx, e, `SELECT c.id,c.name,'',0 FROM companies c WHERE c.billing_on AND c.status<>'suspended' AND c.price_deck_id IS NULL`, func(id int64, co, _ string, _ int) {
+	each(ctx, e, `SELECT c.id,c.name,'',0 FROM companies c WHERE c.billing_on AND c.status<>'suspended' AND c.price_deck_id IS NULL
+		AND NOT EXISTS (SELECT 1 FROM resellers s JOIN companies r ON r.id=s.company_id WHERE s.company_id=c.reseller_id AND coalesce(s.deck_id,r.price_deck_id) IS NOT NULL)`, func(id int64, co, _ string, _ int) {
 		r.co(id, co, area, fmt.Sprintf("noprice:%d", id), "bad", co+" has no price list", "The balance is used, but no price is known, so calls are refused or free.", "Choose a price list for the company.", "", "/platform/balances")
 	})
 	if len(r.c) == n {

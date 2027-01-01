@@ -951,7 +951,7 @@ func (s *Server) privacyRoutes() {
 		if err := s.checkRequest(r.Context(), id.Company, d); err != nil {
 			return nil, err
 		}
-		n, err := s.newRequest(r.Context(), id.Company, d, in.Words, in.Note, map[bool]int64{false: id.User}[id.Super])
+		n, err := s.newRequest(r.Context(), id.Company, d, in.Words, in.Note, map[bool]int64{false: id.User}[id.outside()])
 		if err != nil {
 			return nil, err
 		}
@@ -1164,7 +1164,7 @@ func (s *Server) privacyRoutes() {
 				return nil, err
 			}
 		}
-		_, err := s.DB.Sys.Exec(r.Context(), "UPDATE data_requests SET status=$2,answer=$3,done_at=now(),done_by=nullif($4,0) WHERE id=$1", d.ID, map[bool]string{true: "refused", false: "done"}[in.Refuse], in.Answer, map[bool]int64{false: id.User}[id.Super])
+		_, err := s.DB.Sys.Exec(r.Context(), "UPDATE data_requests SET status=$2,answer=$3,done_at=now(),done_by=nullif($4,0) WHERE id=$1", d.ID, map[bool]string{true: "refused", false: "done"}[in.Refuse], in.Answer, map[bool]int64{false: id.User}[id.outside()])
 		s.audit(r, id, map[bool]string{true: "refused", false: "finished"}[in.Refuse], "data_requests", d.ID, nil)
 		s.privacyChanged(id.Company)
 		return nil, err

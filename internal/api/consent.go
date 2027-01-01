@@ -72,7 +72,7 @@ func (s *Server) visitor(r *http.Request, source, detail, words string) because 
 
 func (id *Ident) because(detail string) because {
 	w := because{Source: "team", Detail: cutRunes(detail, 300)}
-	if id.User != 0 && !id.Super {
+	if id.User != 0 && !id.outside() {
 		w.User = itoa(id.User)
 	} else if id.User == 0 {
 		w.Source = "api"

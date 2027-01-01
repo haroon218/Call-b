@@ -91,7 +91,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 		case <-check.C: // role changes and disabled accounts take effect on open connections
 			n, err := s.loadIdent(ctx, id.User)
 			if id.guest != nil && err == nil { // the time of a guest can end while nothing else happens
-				if e, bad := s.entryOf(ctx, id.Company); bad == nil && e.Why == "" {
+				if e, bad := s.entryOf(ctx, id.Company, id.partner); bad == nil && e.Why == "" {
 					return nil
 				}
 			}
@@ -106,7 +106,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) error {
 				conn.Close(4401, "sign in again")
 				return nil
 			}
-			if !n.Super && !id.Dialer {
+			if !n.Super && n.partner == 0 && !id.Dialer {
 				cur.Store(n)
 			}
 		}

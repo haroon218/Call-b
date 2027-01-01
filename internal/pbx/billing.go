@@ -42,6 +42,7 @@ func (r Rate) Amount(secs int) float64 {
 var (
 	ErrBalance = errors.New("The balance is used up. Calls start again after a top-up.")
 	ErrNoPrice = errors.New("There is no price for this destination yet. Ask your provider to add it.")
+	errSeller  = sellerErr{}
 )
 
 // bill follows one outside leg from dialing to its charge.
@@ -51,6 +52,9 @@ type bill struct {
 	dest, prefix                 string
 	price, cost, sub             Rate // sub is what the company charges its own customer
 	hasPrice, hasCost            bool
+	seller                       int64 // the reseller of this company, when it pays for the call
+	whole                        Rate  // at this price
+	sellerCharged                bool
 	currency, costCurrency       string
 	charged, clientCharged       bool // taken from a balance
 	mu                           sync.Mutex
@@ -104,13 +108,15 @@ func (e *Engine) spent(company, client int64) (sum float64) {
 	e.mu.Lock()
 	list := []*bill{}
 	for _, l := range e.legs {
-		if b := l.bill; b != nil && b.company == company && (client == 0 || b.client == client) {
+		if b := l.bill; b != nil && (b.company == company && (client == 0 || b.client == client) || client == 0 && b.seller == company) {
 			list = append(list, b)
 		}
 	}
 	e.mu.Unlock()
 	for _, b := range list {
-		if client != 0 {
+		if b.company != company {
+			sum += b.running(b.whole, 0)
+		} else if client != 0 {
 			sum += b.running(b.sub, 0)
 		} else {
 			sum += b.running(b.price, 0)
@@ -132,6 +138,12 @@ func (e *Engine) left(company, client int64) (float64, bool) {
 	a := e.account(company, client)
 	return a.balance + a.credit - e.spent(company, client), a.on
 }
+
+// sellerErr is an empty balance of the reseller: everything waits as it does for the company's own balance.
+type sellerErr struct{}
+
+func (sellerErr) Error() string { return "Calls are not possible at the moment. Ask your provider." }
+func (sellerErr) Unwrap() error { return ErrBalance }
 
 // quote prices a call over a trunk. The error tells why the call may not start.
 func (e *Engine) quote(company, client, trunk int64, mod, dir, number string) (*bill, error) {
@@ -173,6 +185,11 @@ func (e *Engine) quote(company, client, trunk int64, mod, dir, number string) (*
 			b.price, b.hasPrice, b.prefix, b.dest = r, true, p, d
 		}
 	}
+	if !isOwn { // the customer of a reseller pays the wholesale price and what the reseller puts on top
+		if err = e.resale(b, n); err != nil {
+			return nil, err
+		}
+	}
 	if on && !b.hasPrice && dir == "out" && !(isOwn && own == nil) { // calls over the company's own trunk are free unless a price list says otherwise
 		return nil, ErrNoPrice
 	}
@@ -180,6 +197,11 @@ func (e *Engine) quote(company, client, trunk int64, mod, dir, number string) (*
 	if on && b.hasPrice && b.price.Amount(1) > 0 {
 		if left, _ := e.left(company, 0); left < b.price.Amount(1) {
 			return nil, ErrBalance
+		}
+	}
+	if b.sellerCharged && dir == "out" && b.whole.Amount(1) > 0 {
+		if left, _ := e.left(b.seller, 0); left < b.whole.Amount(1) {
+			return nil, errSeller
 		}
 	}
 	if client != 0 {
@@ -205,8 +227,8 @@ func (e *Engine) opened(b *bill) {
 		}
 		return n
 	}
-	if err := e.DB.Sys.QueryRow(e.ctx, `INSERT INTO call_charges(company_id,client_id,call_id,module,direction,number,trunk_id,destination,prefix,per_minute,connect_fee,first_block,next_block,currency,has_cost,has_price,cost_currency)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`, b.company, id(b.client), id(b.call), b.module, b.dir, b.number, id(b.trunk), b.dest, b.prefix, b.price.PerMinute, b.price.Fee, max(b.price.First, 1), max(b.price.Next, 1), b.currency, b.hasCost, b.hasPrice, b.costCurrency).Scan(&b.id); err != nil {
+	if err := e.DB.Sys.QueryRow(e.ctx, `INSERT INTO call_charges(company_id,client_id,call_id,module,direction,number,trunk_id,destination,prefix,per_minute,connect_fee,first_block,next_block,currency,has_cost,has_price,cost_currency,reseller_id,whole_minute,whole_fee)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`, b.company, id(b.client), id(b.call), b.module, b.dir, b.number, id(b.trunk), b.dest, b.prefix, b.price.PerMinute, b.price.Fee, max(b.price.First, 1), max(b.price.Next, 1), b.currency, b.hasCost, b.hasPrice, b.costCurrency, id(b.seller), b.whole.PerMinute, b.whole.Fee).Scan(&b.id); err != nil {
 		slog.Error("open charge", "call", b.call, "err", err)
 	}
 }
@@ -232,41 +254,54 @@ func (e *Engine) closed(b *bill) {
 	b.id = 0
 	e.Hub.ToPerm(b.company, "billing.view", "balance", map[string]any{})
 	if b.charged && b.hasPrice {
-		e.warnBalance(b, charge)
+		e.warnBalance(b.company, charge)
+	}
+	if b.sellerCharged {
+		e.Hub.ToPerm(b.seller, "billing.view", "balance", map[string]any{})
+		e.warnBalance(b.seller, charge)
 	}
 }
 
 // warnBalance tells the company once, when a call takes the balance under a line.
-func (e *Engine) warnBalance(b *bill, charge int64) {
+func (e *Engine) warnBalance(company, charge int64) {
 	var bal, credit, low, last float64
 	var cur string
-	if e.DB.Sys.QueryRow(e.ctx, "SELECT l.balance::float8,c.credit_limit::float8,c.low_balance::float8,-l.amount::float8,c.billing_currency FROM ledger l JOIN companies c ON c.id=l.company_id WHERE l.company_id=$1 AND l.client_id IS NULL AND l.charge_id=$2", b.company, charge).Scan(&bal, &credit, &low, &last, &cur) != nil {
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT l.balance::float8,c.credit_limit::float8,c.low_balance::float8,-l.amount::float8,c.billing_currency FROM ledger l JOIN companies c ON c.id=l.company_id WHERE l.company_id=$1 AND l.client_id IS NULL AND l.charge_id=$2", company, charge).Scan(&bal, &credit, &low, &last, &cur) != nil {
 		return
 	}
 	crossed := func(line float64) bool { return bal <= line && bal+last > line }
 	switch {
 	case crossed(-credit):
-		e.Emit(b.company, "balance.empty", map[string]any{"balance": bal, "currency": cur})
-		e.Hub.ToPerm(b.company, "billing.view", "notice", map[string]any{"text": "The balance is used up. Calls stop until it is topped up.", "kind": "error"})
+		e.Emit(company, "balance.empty", map[string]any{"balance": bal, "currency": cur})
+		e.Hub.ToPerm(company, "billing.view", "notice", map[string]any{"text": "The balance is used up. Calls stop until it is topped up.", "kind": "error"})
 	case low > 0 && crossed(low):
-		e.Emit(b.company, "balance.low", map[string]any{"balance": bal, "currency": cur})
-		e.Hub.ToPerm(b.company, "billing.view", "notice", map[string]any{"text": "The balance is low. Top up soon to keep calls going.", "kind": "warn"})
+		e.Emit(company, "balance.low", map[string]any{"balance": bal, "currency": cur})
+		e.Hub.ToPerm(company, "billing.view", "notice", map[string]any{"text": "The balance is low. Top up soon to keep calls going.", "kind": "warn"})
 	}
 }
 
 func (e *Engine) settleCharge(ctx context.Context, tx pgx.Tx, b *bill, secs int) error {
-	price, cost, sub := b.price.Amount(secs), b.cost.Amount(secs), 0.0
+	price, cost, sub, whole := b.price.Amount(secs), b.cost.Amount(secs), 0.0, 0.0
+	if b.seller != 0 {
+		whole = b.whole.Amount(secs)
+	}
 	if b.clientCharged {
 		sub = b.sub.Amount(secs)
 	}
 	tag, err := tx.Exec(ctx, `UPDATE call_charges SET status='done',seen_at=now(),seconds=$2,billed_seconds=$3,price=$4,client_price=$5,client_billed_seconds=$6,cost_billed_seconds=$7,cost=$8,
-		cost_base=$8::numeric/coalesce((SELECT per_base FROM currencies WHERE code=cost_currency),1), price_base=$4::numeric/coalesce((SELECT per_base FROM currencies WHERE code=currency),1) WHERE id=$1 AND status='open'`,
-		b.id, secs, b.price.Billed(secs), price, sub, map[bool]int{true: b.sub.Billed(secs)}[b.clientCharged], b.cost.Billed(secs), cost)
+		cost_base=$8::numeric/coalesce((SELECT per_base FROM currencies WHERE code=cost_currency),1), whole=$9,
+		price_base=CASE WHEN $10::bool THEN $9::numeric ELSE $4::numeric END/coalesce((SELECT per_base FROM currencies WHERE code=currency),1) WHERE id=$1 AND status='open'`,
+		b.id, secs, b.price.Billed(secs), price, sub, map[bool]int{true: b.sub.Billed(secs)}[b.clientCharged], b.cost.Billed(secs), cost, whole, b.seller != 0)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
 	if b.charged && price > 0 {
 		if _, err = Post(ctx, tx, Entry{Company: b.company, Kind: "call", Amount: -price, Charge: b.id, Note: b.number}); err != nil {
+			return err
+		}
+	}
+	if b.seller != 0 {
+		if err = Resell(ctx, tx, Sale{Customer: b.company, Kind: "call", Cost: whole, Sold: map[bool]float64{true: price}[b.charged], Currency: b.currency, Note: b.number, Charge: b.id}); err != nil {
 			return err
 		}
 	}
@@ -295,13 +330,99 @@ func Post(ctx context.Context, tx pgx.Tx, x Entry) (balance float64, err error) 
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO ledger(company_id,client_id,kind,amount,balance,charge_id,reference,note,user_name) VALUES($1,nullif($2::bigint,0),$3,$4,CASE WHEN $2::bigint=0 THEN (SELECT balance FROM companies WHERE id=$1) ELSE (SELECT balance FROM clients WHERE id=$2) END,nullif($5::bigint,0),$6,$7,$8)`,
 		x.Company, x.Client, x.Kind, x.Amount, x.Charge, x.Reference, x.Note, x.By)
+	if err == nil && x.Client == 0 && (x.Kind == "sms" || x.Kind == "ai") { // calls and numbers have a wholesale price of their own
+		var off float64
+		var cur string
+		if e := tx.QueryRow(ctx, "SELECT r.usage_off::float8,c.billing_currency FROM companies c JOIN resellers r ON r.company_id=c.reseller_id WHERE c.id=$1", x.Company).Scan(&off, &cur); e == nil {
+			err = Resell(ctx, tx, Sale{Customer: x.Company, Kind: x.Kind, Cost: -x.Amount * (1 - off/100), Sold: -x.Amount, Currency: cur, Note: x.Note})
+		} else if !errors.Is(e, pgx.ErrNoRows) {
+			err = e
+		}
+	}
 	return
+}
+
+// Sale is something that the customer of a reseller used: what the reseller pays the platform for it, and what the customer paid.
+type Sale struct {
+	Customer         int64
+	Kind, What, Note string
+	Cost, Sold       float64
+	Currency         string
+	Charge           int64
+	Day              time.Time // today when empty
+	Days             int
+}
+
+// Resell takes the wholesale price of a sale from the balance of the reseller, or keeps it for its next invoice. Plans always stand on the invoice.
+func Resell(ctx context.Context, tx pgx.Tx, x Sale) error {
+	var seller int64
+	var name, cur string
+	var on bool
+	var rate, usd float64
+	err := tx.QueryRow(ctx, `SELECT c.reseller_id,c.name,r.billing_on,r.billing_currency,coalesce((SELECT per_base FROM currencies WHERE code=r.billing_currency),1)::float8,coalesce((SELECT per_base FROM currencies WHERE code=$2),1)::float8
+		FROM companies c JOIN companies r ON r.id=c.reseller_id JOIN resellers s ON s.company_id=r.id WHERE c.id=$1`, x.Customer, x.Currency).Scan(&seller, &name, &on, &cur, &rate, &usd)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || x.Cost == 0 && x.Sold == 0 {
+		return err
+	}
+	var day any
+	if !x.Day.IsZero() {
+		day = x.Day
+	}
+	cost := x.Cost / usd * rate
+	if _, err = tx.Exec(ctx, `INSERT INTO reseller_costs AS o(company_id,customer_id,day,kind,amount,usd,sold) VALUES($1,$2,coalesce($3::date,platform_day()),$4,$5,$6,$7)
+		ON CONFLICT (company_id,customer_id,day,kind) DO UPDATE SET amount=o.amount+excluded.amount,usd=o.usd+excluded.usd,sold=o.sold+excluded.sold`, seller, x.Customer, day, x.Kind, cost, x.Cost/usd, x.Sold/usd*rate); err != nil || x.Cost == 0 {
+		return err
+	}
+	if on && x.Kind != "plan" && x.Kind != "setup" {
+		_, err = Post(ctx, tx, Entry{Company: seller, Kind: "customer", Amount: -cost, Charge: x.Charge, Reference: name, Note: x.Note})
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO reseller_items AS o(company_id,customer_id,customer,kind,what,month,days,amount,currency) VALUES($1,$2,$3,$4,$5,date_trunc('month',coalesce($6::date,platform_day())),$7,$8,$9)
+		ON CONFLICT (company_id,customer_id,kind,what,month) WHERE billed_id IS NULL DO UPDATE SET amount=o.amount+excluded.amount,days=o.days+excluded.days,customer=excluded.customer`, seller, x.Customer, name, x.Kind, x.What, day, x.Days, cost, cur)
+	return err
+}
+
+// resale finds the wholesale price of a call of a reseller's customer, in the currency of the customer, and makes the customer's price from it:
+// from the wholesale list of the reseller, or from the list that the reseller pays itself, with its discount.
+func (e *Engine) resale(b *bill, number string) error {
+	var seller int64
+	var deck *int64
+	var up, off, mine float64
+	var on bool
+	err := e.DB.Sys.QueryRow(e.ctx, `SELECT c.reseller_id,coalesce(s.deck_id,r.price_deck_id),coalesce(c.call_up,s.call_up)::float8,CASE WHEN s.deck_id IS NULL THEN s.usage_off ELSE 0 END::float8,r.billing_on,coalesce((SELECT per_base FROM currencies WHERE code=c.billing_currency),1)::float8
+		FROM companies c JOIN companies r ON r.id=c.reseller_id JOIN resellers s ON s.company_id=r.id WHERE c.id=$1`, b.company).Scan(&seller, &deck, &up, &off, &on, &mine)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b.seller, b.sellerCharged, b.hasPrice = seller, on, false
+	if deck == nil {
+		return nil
+	}
+	r, p, d, cur, ok := FindRate(e.ctx, e.DB.Sys, *deck, b.dir, number)
+	if !ok {
+		return nil
+	}
+	var theirs float64
+	if err = e.DB.Sys.QueryRow(e.ctx, "SELECT coalesce((SELECT per_base FROM currencies WHERE code=$1),1)::float8", cur).Scan(&theirs); err != nil {
+		return err
+	}
+	to := (1 - off/100) / theirs * mine
+	r.PerMinute, r.Fee = r.PerMinute*to, r.Fee*to
+	b.whole, b.price, b.hasPrice, b.prefix, b.dest = r, r, true, p, d
+	b.price.PerMinute, b.price.Fee = r.PerMinute*(1+up/100), r.Fee*(1+up/100)
+	return nil
 }
 
 // settleOld closes charges of calls that were open when the server stopped. seen_at is at most a few seconds old at that moment.
 func (e *Engine) settleOld() {
 	rows, err := e.DB.Sys.Query(e.ctx, `SELECT x.id,x.company_id,coalesce(x.client_id,0),x.direction,x.number,coalesce(x.trunk_id,0),x.per_minute::float8,x.connect_fee::float8,x.first_block,x.next_block,greatest(1,ceil(extract(epoch FROM x.seen_at-x.started_at)))::int,x.has_price,c.billing_on,
-		coalesce(t.cost_deck_id,0),coalesce(k.billing_on,false),coalesce(k.per_minute,0)::float8,coalesce(k.connect_fee,0)::float8,coalesce(k.first_block,30),coalesce(k.next_block,30),c.country_code
+		coalesce(t.cost_deck_id,0),coalesce(k.billing_on,false),coalesce(k.per_minute,0)::float8,coalesce(k.connect_fee,0)::float8,coalesce(k.first_block,30),coalesce(k.next_block,30),c.country_code,coalesce(x.reseller_id,0),coalesce(x.whole_minute,0)::float8,coalesce(x.whole_fee,0)::float8,x.currency
 		FROM call_charges x JOIN companies c ON c.id=x.company_id LEFT JOIN trunks t ON t.id=x.trunk_id LEFT JOIN clients k ON k.id=x.client_id WHERE x.status='open'`)
 	if err != nil {
 		slog.Error("open charges", "err", err)
@@ -317,7 +438,8 @@ func (e *Engine) settleOld() {
 	for rows.Next() {
 		o := &old{}
 		b := &o.b
-		if err = rows.Scan(&b.id, &b.company, &b.client, &b.dir, &b.number, &b.trunk, &b.price.PerMinute, &b.price.Fee, &b.price.First, &b.price.Next, &o.secs, &b.hasPrice, &b.charged, &o.deck, &b.clientCharged, &b.sub.PerMinute, &b.sub.Fee, &b.sub.First, &b.sub.Next, &o.country); err == nil {
+		if err = rows.Scan(&b.id, &b.company, &b.client, &b.dir, &b.number, &b.trunk, &b.price.PerMinute, &b.price.Fee, &b.price.First, &b.price.Next, &o.secs, &b.hasPrice, &b.charged, &o.deck, &b.clientCharged, &b.sub.PerMinute, &b.sub.Fee, &b.sub.First, &b.sub.Next, &o.country, &b.seller, &b.whole.PerMinute, &b.whole.Fee, &b.currency); err == nil {
+			b.whole.First, b.whole.Next = b.price.First, b.price.Next
 			list = append(list, o)
 		}
 	}
@@ -369,6 +491,9 @@ func (e *Engine) billingTick() {
 		if x.b.charged && x.b.hasPrice {
 			by[key{x.b.company, 0}] = append(by[key{x.b.company, 0}], x)
 		}
+		if x.b.sellerCharged {
+			by[key{x.b.seller, 0}] = append(by[key{x.b.seller, 0}], x)
+		}
 		if x.b.clientCharged {
 			by[key{x.b.company, x.b.client}] = append(by[key{x.b.company, x.b.client}], x)
 		}
@@ -387,6 +512,8 @@ func (e *Engine) billingTick() {
 			r := x.b.price
 			if k.client != 0 {
 				r = x.b.sub
+			} else if k.company != x.b.company {
+				r = x.b.whole
 			}
 			left -= x.b.running(r, 2*time.Second) // the next look is two seconds away
 		}
@@ -416,6 +543,12 @@ func (e *Engine) billingTick() {
 func (e *Engine) Blocked(company, client int64) bool {
 	if left, on := e.left(company, 0); on && left <= 0 {
 		return true
+	}
+	var seller int64
+	if e.DB.Sys.QueryRow(e.ctx, "SELECT reseller_id FROM companies WHERE id=$1 AND reseller_id IS NOT NULL", company).Scan(&seller) == nil {
+		if left, on := e.left(seller, 0); on && left <= 0 {
+			return true
+		}
 	}
 	if client != 0 {
 		if left, on := e.left(company, client); on && left <= 0 {

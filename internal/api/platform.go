@@ -32,6 +32,7 @@ type NewCompany struct {
 	AdminName            string   `json:"admin_name"`
 	AdminEmail           string   `json:"admin_email"`
 	AdminPassword        string   `json:"admin_password"`
+	Reseller             int64    `json:"-"`
 }
 
 // CreateCompany makes the company with its first administrator, roles and sensible defaults.
@@ -99,8 +100,8 @@ func CreateCompany(ctx context.Context, d *db.DB, in NewCompany) (id int64, pass
 			t := time.Now().AddDate(0, 0, in.TrialDays)
 			status, ends = "trial", &t
 		}
-		if e := tx.QueryRow(ctx, "INSERT INTO companies(name,slug,status,plan_id,modules,max_users,max_channels,timezone,country_code,trial_ends_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
-			in.Name, in.Slug, status, in.PlanID, in.Modules, in.MaxUsers, in.MaxChannels, in.Timezone, digitsOnly.ReplaceAllString(in.CountryCode, ""), ends).Scan(&id); e != nil {
+		if e := tx.QueryRow(ctx, "INSERT INTO companies(name,slug,status,plan_id,modules,max_users,max_channels,timezone,country_code,trial_ends_at,reseller_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11::bigint,0)) RETURNING id",
+			in.Name, in.Slug, status, in.PlanID, in.Modules, in.MaxUsers, in.MaxChannels, in.Timezone, digitsOnly.ReplaceAllString(in.CountryCode, ""), ends, in.Reseller).Scan(&id); e != nil {
 			return e
 		}
 		var admin int64
@@ -141,6 +142,10 @@ func (s *Server) createCompany(r *http.Request, id *Ident) (any, error) {
 	if err := body(r, &in); err != nil {
 		return nil, err
 	}
+	return s.newCompany(r, id, in)
+}
+
+func (s *Server) newCompany(r *http.Request, id *Ident, in NewCompany) (M, error) {
 	cid, pw, err := CreateCompany(r.Context(), s.DB, in)
 	if err != nil {
 		return nil, err
@@ -167,7 +172,7 @@ func (s *Server) actAs(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	c := *id
-	if err = s.letIn(r.Context(), &c, cid); err != nil {
+	if err = s.letIn(r.Context(), &c, cid, 0); err != nil {
 		return nil, err
 	}
 	s.audit(r, &c, "opened_company", "companies", cid, nil)

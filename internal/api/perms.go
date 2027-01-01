@@ -56,7 +56,7 @@ var Catalog = []Module{
 		{Key: "agent.use", Label: "Take and make calls"}, {Key: "floor.view", Label: "See the live floor"}, {Key: "floor.monitor", Label: "Listen, whisper and barge"}, {Key: "floor.control", Label: "Move calls and change agent state"},
 		{Key: "queues.view", Label: "See queues"}, {Key: "queues.edit", Label: "Change queues"}, {Key: "callbacks.view", Label: "See and plan callbacks, see missed calls"}, {Key: "callcentre.edit", Label: "Change ring groups, blocked callers and the phone book"}}},
 	{"telephony", "Phone system", "Lines, phones and call flows, without queues.", []Perm{
-		{Key: "telephony.view", Label: "See the phone system"}, {Key: "telephony.edit", Label: "Change the phone system"}}},
+		{Key: "telephony.view", Label: "See the phone system"}, {Key: "telephony.edit", Label: "Change the phone system"}, {Key: buyPerm, Label: "Take numbers from the shop, and give them back"}}},
 	{"flows", "Call flows", "Visual builder for inbound calls, without lines and phones.", []Perm{{Key: "flows.view", Label: "See call flows"}, {Key: "flows.edit", Label: "Build and publish call flows"}}},
 	{"dialer", "Auto dialer", "Outbound campaigns, with queues, lines and phones.", []Perm{{Key: "campaigns.view", Label: "See campaigns"}, {Key: "campaigns.edit", Label: "Run campaigns"}}},
 	{"robocall", "Order confirmation", "Calls customers to confirm online orders, with its own lines.", []Perm{{Key: "orders.view", Label: "See orders"}, {Key: "orders.edit", Label: "Change orders, stores and scripts"}, {Key: "clients.edit", Label: "Add customers, their connections and balance"}}},
@@ -67,6 +67,7 @@ var Catalog = []Module{
 	{webMod, "Website chat", "A chat window for your website, answered in the Inbox by your team or the AI.", []Perm{{Key: "webchat.edit", Label: "Set up website chats and invitations"}}},
 	{"outreach", "Email, SMS and robo calls", "Campaigns, reminders and landing pages, with its own lines.", []Perm{{Key: "outreach.view", Label: "See campaigns by email, SMS and robo call"}, {Key: "outreach.edit", Label: "Send campaigns, set up SMS services and landing pages"}, {Key: "marketing.approve", Label: "Approve campaigns, broadcasts and posts"}, {Key: "rewards.give", Label: "Give points and gifts to customers"}, {Key: "events.door", Label: "Check people in at events"}}},
 	{"ai", "AI assistant", "Answers customers from your knowledge base: in Meta channels, on the phone and through the API.", []Perm{{Key: "ai.use", Label: "Use AI help in the inbox"}, {Key: "ai.edit", Label: "Set up AI agents and the knowledge base"}, {Key: "aicalls.view", Label: "See and read the calls of the AI"}}},
+	{sellerMod, "Reseller", "Sells this platform to companies of its own, with own prices, invoices and help.", []Perm{{Key: sellPerm, Label: "Look after the companies that we sell to"}}},
 	{"reports", "Call history and quality", "Call history, recordings and quality scores.", []Perm{
 		{Key: "reports.view", Label: "See reports"}, {Key: "reports.build", Label: "Build reports and dashboards"}, {Key: "reports.mail", Label: "Send reports by email"}, {Key: "calls.view", Label: "See all calls"}, {Key: "recordings.listen", Label: "Play recordings"}, {Key: "recordings.delete", Label: "Delete recordings"}}},
 }
@@ -81,7 +82,7 @@ var shared = map[string]string{
 	"aicalls.view": phoneMod, "inbox.view": chatMod + "|" + phoneMod, "inbox.reply": chatMod + "|" + phoneMod, "meta.edit": chatMod + "|" + phoneMod, // an AI on the phone sells with the same services and shops
 	"payments.view": payMod, "payments.check": payMod, "payments.edit": payMod,
 	"parcels.view": parcelMod, "parcels.edit": parcelMod,
-	"telephony.view": "telephony|dialer|robocall|flows|outreach", "telephony.edit": "telephony|dialer|robocall|flows|outreach",
+	"telephony.view": "telephony|dialer|robocall|flows|outreach", "telephony.edit": "telephony|dialer|robocall|flows|outreach", buyPerm: "telephony|dialer|robocall|flows|outreach",
 	"calls.view": "reports|calls|dialer|robocall|outreach", "recordings.listen": "reports|calls|dialer|robocall|outreach", "recordings.delete": "reports|calls|dialer|robocall|outreach",
 	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai",
 	"reports.view": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|outreach|ai",
@@ -104,6 +105,14 @@ var Menu = []MenuItem{
 	{"app", "App and devices", "sms", "/app-and-devices", "Work", "", Core, ""},
 	{"alerts", "Alerts", "bell", "/alerts", "Work", "", "calls|dialer|" + chatMod, "floor.view|meta.edit"},
 
+	{"partner", "Overview", "activity", "/partner", "Partner", "Companies", sellerMod, sellPerm},
+	{"partner-companies", "Companies", "building", "/partner/companies", "Partner", "Companies", sellerMod, sellPerm},
+	{"partner-invoices", "Invoices", "file", "/partner/invoices", "Partner", "Companies", sellerMod, sellPerm},
+	{"partner-help", "Help requests", "chat", "/partner/help-requests", "Partner", "Companies", sellerMod, sellPerm},
+	{"partner-prices", "Prices", "coins", "/partner/prices", "Partner", "Setup", sellerMod, sellPerm},
+	{"partner-settings", "Partner settings", "gear", "/partner/settings", "Partner", "Setup", sellerMod, sellPerm},
+	{"partner-report", "Sales and costs", "chart", "/partner/report", "Partner", "Reports", sellerMod, sellPerm},
+
 	{"floor", "Live floor", "activity", "/floor", "Call centre", "Live", "calls|dialer", "floor.view"},
 	{"switchboard", "Switchboard", "swap", "/switchboard", "Call centre", "Live", "calls", "floor.view"},
 	{"control", "Queue control", "queue", "/queue-control", "Call centre", "Live", "calls", "floor.view"},
@@ -125,6 +134,7 @@ var Menu = []MenuItem{
 	{"trunks", "Trunks", "database", "/trunks", "Call centre", "Lines", lineMods, "telephony.view"},
 	{"web-lines", "Website calls", "globe", "/website-calls", "Call centre", "Lines", "calls", "telephony.view"},
 	{"numbers", "Numbers", "keypad", "/numbers", "Call centre", "Lines", "telephony|dialer|robocall|flows|outreach", "telephony.view"},
+	{"number-shop", "Get a number", "plus", "/number-shop", "Call centre", "Lines", "telephony|dialer|robocall|flows|outreach", "telephony.view"},
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Call centre", "Lines", lineMods, "telephony.view"},
 	{"dial-codes", "Dial codes", "list", "/dial-codes", "Call centre", "Lines", "telephony|dialer", "telephony.view|agent.use"},
 	{"storage", "Recording storage", "database", "/recording-storage", "Call centre", "Lines", lineMods, "telephony.view"},
@@ -530,7 +540,7 @@ func AllPerms() []string {
 func AllModules() []string {
 	out := []string{}
 	for _, m := range Catalog {
-		if m.Key != Core {
+		if m.Key != Core && m.Key != sellerMod { // a reseller is made under Resellers, no plan brings it
 			out = append(out, m.Key)
 		}
 	}

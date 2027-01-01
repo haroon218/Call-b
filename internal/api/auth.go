@@ -56,7 +56,23 @@ type Ident struct {
 	see                 string    // the limits of the role for the database, empty when it sees everything
 	sees                M         // the same for the panel
 	guest               *entry    // somebody of the platform inside a company, and what it allows them
+	partner             int64     // the reseller whose person is inside one of its customers
+	desk                bool      // speaks as the reseller, to the companies it sells to
 	ended               []string  // sign-ins that were ended while their tokens still live
+}
+
+// outside says that this person does not belong to the company it works in.
+func (id *Ident) outside() bool { return id.Super || id.partner != 0 }
+
+// provides says that this person speaks for the provider: the platform, or a reseller to its own customers.
+func (id *Ident) provides() bool { return id.Super || id.desk }
+
+// seller is the reseller somebody speaks for; 0 is the platform.
+func (id *Ident) seller() int64 {
+	if id.desk {
+		return id.Company
+	}
+	return 0
 }
 
 var errAuth = &Err{401, "signed_out", "Sign in to continue.", ""}
@@ -71,7 +87,7 @@ func (id *Ident) Can(perm string) bool {
 	if a, b, ok := strings.Cut(perm, "|"); ok { // one of them is enough
 		return id.Can(a) || id.Can(b)
 	}
-	return perm == "" || id.Super && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
+	return perm == "" || id.outside() && id.Company != 0 && id.moduleOn(permModule[perm]) || id.Perms[perm] && id.moduleOn(permModule[perm])
 }
 
 // moduleOn says whether the company has a module. For "calls|dialer" one of them is enough, for "meta+calls" both are needed.
@@ -238,8 +254,14 @@ func (s *Server) identToken(ctx context.Context, token, actAs string) (*Ident, e
 	}
 	if id.Super && actAs != "" {
 		cid, _ := strconv.ParseInt(actAs, 10, 64)
-		if err = s.letIn(ctx, id, cid); err != nil {
+		if err = s.letIn(ctx, id, cid, 0); err != nil {
 			return nil, err
+		}
+	} else if actAs != "" && !id.Dialer && id.Client == 0 && id.Can(sellPerm) { // a reseller inside one of its customers
+		if cid, _ := strconv.ParseInt(actAs, 10, 64); cid != id.Company {
+			if err = s.partnerIn(ctx, id, cid); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return id, nil
@@ -476,7 +498,7 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	out["company"], out["sees"] = co, id.sees
-	if id.guest != nil {
+	if out["partner"] = id.partner; id.guest != nil {
 		out["guest"] = M{"why": id.guest.Why, "level": id.guest.Level, "until": id.guest.Until}
 	}
 	var side struct{ Order, Hidden []string }
@@ -493,7 +515,7 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	var binDays int
 	s.DB.Sys.QueryRow(ctx, "SELECT talk_on,bin_days FROM companies WHERE id=$1", id.Company).Scan(&talk, &binDays)
 	out["bin"] = binDays // how long deleted things can come back
-	talk = talk && !id.Super && id.Can("talk.use")
+	talk = talk && !id.outside() && id.Can("talk.use")
 	out["talk"] = talk
 	perms := []string{}
 	for _, p := range AllPerms() {
@@ -509,7 +531,7 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	} else if s.DB.Sys.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM clock_people p WHERE p.user_id=$1 AND NOT p.clocks AND NOT EXISTS(SELECT 1 FROM clock_entries e WHERE e.user_id=$1))", id.User).Scan(&never) == nil && never {
 		hidden["my-hours"] = true // who never clocks in has no hours to see
 	}
-	if id.Super || !s.commHas(r.Context(), id.Company, id.User) {
+	if id.outside() || !s.commHas(r.Context(), id.Company, id.User) {
 		hidden["my-commission"] = true // nobody without a plan needs the page
 	}
 	if !talk {
@@ -524,7 +546,7 @@ func (s *Server) me(r *http.Request, id *Ident) (any, error) {
 	}
 	look := s.brand(ctx, id.Company)
 	if out["brand"] = look.shown(); !look.White {
-		out["brand"] = s.brand(ctx, 0).shown()
+		out["brand"] = s.panelLook(ctx, id.Company).shown()
 	}
 	out["menu"] = arrange(s.ownMenu(ctx, id), side.Order, func(m MenuItem) bool { return !hidden[m.Key] && id.Can(m.Perm) })
 	out["perms"] = perms

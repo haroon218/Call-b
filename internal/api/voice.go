@@ -41,7 +41,7 @@ func (s *Server) voiceGate(ctx context.Context, company int64, job string, call 
 	var own, us *int64
 	v := &voiceSetup{}
 	col := map[string]string{"hear": "hear_id", "speak": "speak_id"}[job]
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT p.enabled,'ai'=ANY(c.modules) AND c.status<>'suspended',c.billing_on,(c.balance+c.credit_limit)::float8,c.billing_currency,p.voice_price::float8,c.ai_languages,c.ai_words,CASE WHEN c.ai_own THEN c.ai_"+col+" END,p."+col+" FROM companies c,ai_platform p WHERE c.id=$1", company).
+	if err := s.DB.Sys.QueryRow(ctx, "SELECT p.enabled,'ai'=ANY(c.modules) AND c.status<>'suspended',c.billing_on,can_use(c.id)::float8,c.billing_currency,p.voice_price::float8,c.ai_languages,c.ai_words,CASE WHEN c.ai_own THEN c.ai_"+col+" END,p."+col+" FROM companies c,ai_platform p WHERE c.id=$1", company).
 		Scan(&on, &module, &billing, &balance, &v.currency, &v.price, &v.languages, &v.words, &own, &us); err != nil {
 		return nil, err
 	}

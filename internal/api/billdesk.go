@@ -102,7 +102,7 @@ func invoiceResources() {
 	}
 
 	fields := func() []Field {
-		return []Field{f("number", "Invoice", "text").RO().L(), f("kind", "For", "enum").E("plan", "change", "topup", "own").RO().L(), f("status", "State", "enum").E("draft", "open", "paid", "void", "returned").RO().L(), f("bill_name", "Company", "text").RO(), f("total", "Total", "num").RO().L(), f("currency", "Currency", "text").RO().L(),
+		return []Field{f("number", "Invoice", "text").RO().L(), f("kind", "For", "enum").E("plan", "change", "topup", "own", "numbers", "reseller").RO().L(), f("status", "State", "enum").E("draft", "open", "paid", "void", "returned").RO().L(), f("bill_name", "Company", "text").RO(), f("total", "Total", "num").RO().L(), f("currency", "Currency", "text").RO().L(),
 			f("issued_on", "Date", "date").RO().L(), f("due_on", "Due", "date").RO().L(), f("paid_at", "Paid", "ts").RO().L()}
 	}
 	const more = "t.code,t.plan,t.from_on,t.to_on,t.subtotal,t.tax,t.tax_name,t.tax_rate,t.tax_included,t.topup,t.note,t.paid_by,t.reference,t.lines,t.status='open' AND t.due_on<platform_day() AS late,(SELECT p.status FROM payments p WHERE p.invoice_id=t.id AND p.status='check' LIMIT 1) AS paying"
@@ -112,7 +112,7 @@ func invoiceResources() {
 	pf := fields()
 	pf = append(pf, f("company_id", "Company", "ref").To("companies").RO(), f("bill_address", "Address", "long").RO(), f("bill_email", "Email", "text").RO(), f("sent_at", "Sent", "ts").RO(), f("opened_at", "Opened", "ts").RO(), f("made_by", "Made by", "text").RO())
 	pf[3].List = true
-	define(&Resource{Name: "platform_invoices", Label: "Invoices", One: "invoice", Table: "invoices", Platform: true, NoCreate: true, NoDelete: true, Search: []string{"number", "bill_name", "reference"}, Order: "t.id DESC", Empty: "Invoices of all companies appear here.", Extra: more, Fields: pf, Marks: marks, Flags: flags})
+	define(&Resource{Name: "platform_invoices", Label: "Invoices", One: "invoice", Table: "invoices", Platform: true, Where: "t.reseller_id IS NULL", NoCreate: true, NoDelete: true, Search: []string{"number", "bill_name", "reference"}, Order: "t.id DESC", Empty: "Invoices of all companies appear here.", Extra: more, Fields: pf, Marks: marks, Flags: flags})
 
 	m := *resources["pay_methods"]
 	m.Name, m.Module, m.View, m.Edit, m.Platform, m.Where = "platform_pay_methods", "", "", "", true, "t.company_id IS NULL"
@@ -151,8 +151,8 @@ func (s *Server) billRoutes() {
 	h("PUT /api/platform/setup", "super", s.setupSave)
 	h("GET /api/platform/subscriptions", "super", s.subscriptions)
 	h("GET /api/platform/revenue", "super", s.revenue)
-	h("POST /api/platform/companies/{id}/plan", "super", s.platformPlan)
-	h("GET /api/platform/companies/{id}/subscription", "super", func(r *http.Request, _ *Ident) (any, error) {
+	s.both("POST /companies/{id}/plan", s.platformPlan)
+	s.both("GET /companies/{id}/subscription", func(r *http.Request, _ *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
@@ -213,15 +213,15 @@ func (s *Server) billRoutes() {
 		}
 		return nil, err
 	})
-	h("POST /api/platform/invoices", "super", s.invoiceWrite)
-	h("PUT /api/platform/invoices/{id}", "super", s.invoiceWrite)
-	h("POST /api/platform/invoices/{id}/{do}", "super", s.invoiceDo)
-	h("GET /api/platform/invoices/{id}/pdf", "super", func(r *http.Request, _ *Ident) (any, error) {
+	s.both("POST /invoices", s.invoiceWrite)
+	s.both("PUT /invoices/{id}", s.invoiceWrite)
+	s.both("POST /invoices/{id}/{do}", s.invoiceDo)
+	s.both("GET /invoices/{id}/pdf", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
 		}
-		in, err := s.invoiceBy(r.Context(), "i.id=$1", n)
+		in, err := s.invoiceBy(r.Context(), "i.id=$1 AND coalesce(i.reseller_id,0)=$2", n, id.seller())
 		if err != nil {
 			return nil, err
 		}
@@ -281,29 +281,19 @@ func (s *Server) billNow() {
 
 var webAddress = regexp.MustCompile(`^https?://[^\s]+\.[^\s]+$`)
 
-func (s *Server) setupSave(r *http.Request, id *Ident) (any, error) {
-	ctx := r.Context()
-	u, err := s.setup(ctx)
-	if err != nil {
-		return nil, err
-	}
-	was := *u
-	if err = body(r, u); err != nil {
-		return nil, err
-	}
-	if _, err := time.LoadLocation(u.Timezone); err != nil || u.Timezone == "" {
-		return nil, badField("timezone", "Use a time zone such as Asia/Karachi.")
-	}
+// check looks at what somebody entered. Numbers of invoices below next are used.
+func (u *platformSetup) check(next int) error {
 	for k, v := range map[string]*string{"email": &u.Email, "signup_tell": &u.SignupTell} {
 		if *v = strings.TrimSpace(*v); *v != "" {
+			var err error
 			if *v, err = mail.Address(*v); err != nil {
-				return nil, badField(k, "Enter one email address.")
+				return badField(k, "Enter one email address.")
 			}
 		}
 	}
 	for k, v := range map[string]*string{"terms_url": &u.TermsURL, "privacy_url": &u.PrivacyURL} {
 		if *v = strings.TrimSpace(*v); *v != "" && !webAddress.MatchString(*v) {
-			return nil, badField(k, "Enter a full address that starts with https://")
+			return badField(k, "Enter a full address that starts with https://")
 		}
 	}
 	if u.RemindDays == nil {
@@ -324,27 +314,46 @@ func (s *Server) setupSave(r *http.Request, id *Ident) (any, error) {
 	u.SignupBlock = block
 	switch {
 	case !strings.Contains(u.NumberFormat, "{{number}}") || len(u.NumberFormat) > 60:
-		return nil, badField("number_format", "The form of the number needs {{number}}.")
+		return badField("number_format", "The form of the number needs {{number}}.")
 	case u.NextNumber < 1:
-		return nil, badField("next_number", "Start with 1 or more.")
-	case u.NextNumber < was.NextNumber:
-		return nil, badField("next_number", fmt.Sprintf("Numbers up to %d are used already.", was.NextNumber-1))
+		return badField("next_number", "Start with 1 or more.")
+	case u.NextNumber < next:
+		return badField("next_number", fmt.Sprintf("Numbers up to %d are used already.", next-1))
 	case u.DueDays < 0 || u.DueDays > 180 || u.AheadDays < 0 || u.AheadDays > 60:
-		return nil, badField("due_days", "At most 180 days to pay, and at most 60 days before a period.")
+		return badField("due_days", "At most 180 days to pay, and at most 60 days before a period.")
 	case !(u.TaxRate >= 0 && u.TaxRate <= 100):
-		return nil, badField("tax_rate", "Between 0 and 100.")
+		return badField("tax_rate", "Between 0 and 100.")
 	case slices.ContainsFunc(u.RemindDays, func(d int) bool { return d < -60 || d > 180 }) || len(u.RemindDays) > 8:
-		return nil, badField("remind_days", "At most 8 reminders, up to 60 days before and 180 days after.")
+		return badField("remind_days", "At most 8 reminders, up to 60 days before and 180 days after.")
 	case slices.ContainsFunc(u.TrialRemind, func(d int) bool { return d < 1 || d > 90 }) || len(u.TrialRemind) > 8:
-		return nil, badField("trial_remind", "Between 1 and 90 days before the end.")
+		return badField("trial_remind", "Between 1 and 90 days before the end.")
 	case u.LockAfter < 0 || u.LockAfter > 365:
-		return nil, badField("lock_after", "Between 0 and 365 days.")
+		return badField("lock_after", "Between 0 and 365 days.")
 	case !(u.TopupMin > 0 && u.TopupMin <= 1e7):
-		return nil, badField("topup_min", "Enter an amount above 0.")
+		return badField("topup_min", "Enter an amount above 0.")
 	case !(u.SignupCredit >= 0 && u.SignupCredit <= 1e6):
-		return nil, badField("signup_credit", "Between 0 and 1,000,000.")
+		return badField("signup_credit", "Between 0 and 1,000,000.")
 	case u.InvoicesOn && strings.TrimSpace(u.LegalName) == "":
-		return nil, badField("legal_name", "Enter who writes the invoices first.")
+		return badField("legal_name", "Enter who writes the invoices first.")
+	}
+	return nil
+}
+
+func (s *Server) setupSave(r *http.Request, id *Ident) (any, error) {
+	ctx := r.Context()
+	u, err := s.setup(ctx)
+	if err != nil {
+		return nil, err
+	}
+	was := *u
+	if err = body(r, u); err != nil {
+		return nil, err
+	}
+	if _, err := time.LoadLocation(u.Timezone); err != nil || u.Timezone == "" {
+		return nil, badField("timezone", "Use a time zone such as Asia/Karachi.")
+	}
+	if err = u.check(was.NextNumber); err != nil {
+		return nil, err
 	}
 	if u.SignupOn {
 		if _, _, err := s.mailFrom(ctx, 0, true); err != nil {
@@ -416,7 +425,7 @@ func (s *Server) invoiceWrite(r *http.Request, id *Ident) (any, error) {
 		return nil, badField("lines", "The sum cannot be below 0.")
 	}
 	ctx := r.Context()
-	u, err := s.setup(ctx)
+	u, err := s.setupOf(ctx, s.DB.Sys, id.seller())
 	if err != nil {
 		return nil, err
 	}
@@ -430,12 +439,12 @@ func (s *Server) invoiceWrite(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	var n int64
-	name := s.brand(ctx, 0).Name
+	name := s.sellerName(ctx, u)
 	err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
 		kind := "own"
 		var from, to *time.Time
 		if old != 0 { // the draft is written again
-			v, err := readInvoices(ctx, tx, "i.id=$1 AND i.status='draft' FOR UPDATE", old)
+			v, err := readInvoices(ctx, tx, "i.id=$1 AND i.status='draft' AND coalesce(i.reseller_id,0)=$2 FOR UPDATE", old, id.seller())
 			if err != nil {
 				return err
 			}
@@ -448,7 +457,7 @@ func (s *Server) invoiceWrite(r *http.Request, id *Ident) (any, error) {
 			}
 		}
 		x, err := readSub(ctx, tx, in.Company, false)
-		if err != nil {
+		if err != nil || x.Reseller != id.seller() {
 			return badField("company_id", "Choose a company.")
 		}
 		if in.Cur = strings.ToUpper(in.Cur); in.Cur == "" {
@@ -485,7 +494,7 @@ func (s *Server) invoiceDo(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	ctx := r.Context()
-	v, err := s.invoiceBy(ctx, "i.id=$1", n)
+	v, err := s.invoiceBy(ctx, "i.id=$1 AND coalesce(i.reseller_id,0)=$2", n, id.seller())
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +508,7 @@ func (s *Server) invoiceDo(r *http.Request, id *Ident) (any, error) {
 	}
 	switch do {
 	case "issue":
-		u, e := s.setup(ctx)
+		u, e := s.setupOf(ctx, s.DB.Sys, id.seller())
 		if e != nil {
 			return nil, e
 		}
@@ -510,7 +519,7 @@ func (s *Server) invoiceDo(r *http.Request, id *Ident) (any, error) {
 		if v.From != nil {
 			from = maxTime(from, *v.From)
 		}
-		name := s.brand(ctx, 0).Name
+		name := s.sellerName(ctx, u)
 		if err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error { return issue(ctx, tx, u, name, n, from.AddDate(0, 0, u.DueDays)) }); err == nil {
 			s.issued(ctx, n)
 		}
@@ -521,7 +530,7 @@ func (s *Server) invoiceDo(r *http.Request, id *Ident) (any, error) {
 		if v.Company == nil {
 			return nil, conflict("The company was deleted.")
 		}
-		if _, _, e := s.mailFrom(ctx, 0, true); e != nil {
+		if !s.canMail(ctx, id.seller()) {
 			return nil, conflict("No mail server is set up yet, so no email can be sent.")
 		}
 		s.invoiceMail(ctx, v, map[bool]string{true: "paid", false: "new"}[v.Status == "paid"])
@@ -569,19 +578,15 @@ func (s *Server) invoiceDo(r *http.Request, id *Ident) (any, error) {
 // ── what a company sees ──
 
 func (s *Server) subPage(ctx context.Context, company int64, all bool) (any, error) {
-	u, err := s.setup(ctx)
-	if err != nil {
-		return nil, err
-	}
 	x, err := readSub(ctx, s.DB.Sys, company, false)
 	if err != nil {
 		return nil, notFound()
 	}
-	where := "p.public OR p.id=coalesce($1,0)"
-	if all {
-		where = "true OR p.id=$1"
+	u, err := s.setupOf(ctx, s.DB.Sys, x.Reseller)
+	if err != nil {
+		return nil, err
 	}
-	plans, err := readPlans(ctx, s.DB.Sys, where, x.PlanID)
+	plans, err := plansFor(ctx, s.DB.Sys, x.Reseller, deref(x.PlanID), all)
 	if err != nil {
 		return nil, err
 	}
@@ -598,7 +603,7 @@ func (s *Server) subPage(ctx context.Context, company int64, all bool) (any, err
 		}
 		n := x
 		if x.Wish != nil {
-			if p, e := onePlan(ctx, s.DB.Sys, x.Wish.Plan); e == nil {
+			if p, e := planFor(ctx, s.DB.Sys, x.Reseller, x.Wish.Plan); e == nil {
 				n = x.with(p, *x.Wish)
 			}
 		}
@@ -607,7 +612,7 @@ func (s *Server) subPage(ctx context.Context, company int64, all bool) (any, err
 		cur := x.lines(from, after(from, x.Cycle, x.Day))
 		out["each"] = sumOf(cur)
 	}
-	open, err := db.List(ctx, s.DB.Sys, "SELECT id,number,code,total::float8,currency,due_on,kind,due_on<$2::date AS late,(SELECT true FROM payments p WHERE p.invoice_id=i.id AND p.status='check' LIMIT 1) AS checking,CASE WHEN kind IN ('plan','change') AND $3>0 AND NOT (SELECT never_lock FROM companies c WHERE c.id=i.company_id) THEN due_on+$3+1 END AS closes_on FROM invoices i WHERE company_id=$1 AND status='open' ORDER BY due_on", company, u.today(), u.LockAfter)
+	open, err := db.List(ctx, s.DB.Sys, "SELECT id,number,code,total::float8,currency,due_on,kind,due_on<$2::date AS late,(SELECT true FROM payments p WHERE p.invoice_id=i.id AND p.status='check' LIMIT 1) AS checking,CASE WHEN kind IN ('plan','change','numbers','reseller') AND $3>0 AND NOT (SELECT never_lock FROM companies c WHERE c.id=i.company_id) THEN due_on+$3+1 END AS closes_on FROM invoices i WHERE company_id=$1 AND status='open' ORDER BY due_on", company, u.today(), u.LockAfter)
 	if err != nil {
 		return nil, err
 	}
@@ -629,18 +634,18 @@ type rollback struct{}
 func (rollback) Error() string { return "only a preview" }
 
 func (s *Server) choosePlan(ctx context.Context, company int64, in planAsk, by string, all bool) (*quote, error) {
-	u, err := s.setup(ctx)
+	u, err := s.setupOf(ctx, s.DB.Sys, s.sellerOf(ctx, company))
 	if err != nil {
 		return nil, err
 	}
-	name := s.brand(ctx, 0).Name
+	name := s.sellerName(ctx, u)
 	var q *quote
 	err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
 		x, err := readSub(ctx, tx, company, true)
 		if err != nil {
 			return notFound()
 		}
-		p, err := onePlan(ctx, tx, in.Plan)
+		p, err := planFor(ctx, tx, x.Reseller, in.Plan)
 		if err != nil {
 			return err
 		}
@@ -696,7 +701,7 @@ func (s *Server) ownSubscription() {
 		}
 		if !in.Preview {
 			s.audit(r, id, "chose", "plan", in.Plan, M{"cycle": in.Cycle, "users": in.Users, "total": q.Total})
-			s.tellOwner(r.Context(), "A plan was changed: "+s.companyName(r.Context(), id.Company), s.companyName(r.Context(), id.Company)+" changed its plan or its number of people.", "/platform/companies/"+itoa(id.Company))
+			s.tellSeller(r.Context(), s.sellerOf(r.Context(), id.Company), "A plan was changed: "+s.companyName(r.Context(), id.Company), s.companyName(r.Context(), id.Company)+" changed its plan or its number of people.", "/platform/companies/"+itoa(id.Company))
 			if q.Invoice != 0 && q.Total > 0 {
 				if v, e := s.invoiceBy(r.Context(), "i.id=$1", q.Invoice); e == nil {
 					link, e := s.payLink(r.Context(), v)
@@ -740,7 +745,7 @@ func (s *Server) ownSubscription() {
 		if err := body(r, &in); err != nil {
 			return nil, err
 		}
-		u, err := s.setup(r.Context())
+		u, err := s.setupOf(r.Context(), s.DB.Sys, s.sellerOf(r.Context(), id.Company))
 		if err != nil {
 			return nil, err
 		}
@@ -753,7 +758,7 @@ func (s *Server) ownSubscription() {
 		}
 		name := s.companyName(r.Context(), id.Company)
 		s.audit(r, id, "ends", "account", id.Company, M{"on": on.Format("2006-01-02"), "why": in.Why})
-		s.tellOwner(r.Context(), name+" wants to leave", name+" ends the account on "+dateText(on)+".\n\n"+first(strings.TrimSpace(in.Why), "No reason was given."), "/platform/companies/"+itoa(id.Company))
+		s.tellSeller(r.Context(), u.Reseller, name+" wants to leave", name+" ends the account on "+dateText(on)+".\n\n"+first(strings.TrimSpace(in.Why), "No reason was given."), "/platform/companies/"+itoa(id.Company))
 		s.companyMail(r.Context(), id.Company, "", "", "account", "Your account ends on "+dateText(on), "Hello,\n\nyou ended the account of "+name+". Everything works until "+dateText(on)+", and no more invoices are written. If you change your mind, you can take it back until then.", "Open my plan", s.Cfg.PublicURL+"/your-plan")
 		return M{"on": on}, nil
 	})
@@ -787,7 +792,7 @@ func (s *Server) ownSubscription() {
 			return nil, err
 		}
 		ctx := r.Context()
-		u, err := s.setup(ctx)
+		u, err := s.setupOf(ctx, s.DB.Sys, s.sellerOf(ctx, id.Company))
 		if err != nil {
 			return nil, err
 		}
@@ -800,7 +805,7 @@ func (s *Server) ownSubscription() {
 			return nil, &Err{429, "slow_down", "Too many attempts. Wait a while and try again.", ""}
 		}
 		var n int64
-		name := s.brand(ctx, 0).Name
+		name := s.sellerName(ctx, u)
 		err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
 			x, err := readSub(ctx, tx, id.Company, true)
 			if err != nil {
@@ -860,12 +865,17 @@ func (s *Server) platformPlan(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	ctx := r.Context()
+	if id.desk {
+		if err = s.maySell(ctx, id.Company, in.Plan); err != nil {
+			return nil, err
+		}
+	}
 	if in.Start != "" { // no invoice now; the first one is written on that day
 		d, e := time.Parse("2006-01-02", in.Start)
 		if e != nil || d.Before(time.Now().AddDate(-1, 0, 0)) || d.After(time.Now().AddDate(3, 0, 0)) {
 			return nil, badField("start", "Choose a day within the last year or the next three.")
 		}
-		p, e := onePlan(ctx, s.DB.Sys, in.Plan)
+		p, e := planFor(ctx, s.DB.Sys, s.sellerOf(ctx, n), in.Plan)
 		if e != nil {
 			return nil, e
 		}
@@ -907,14 +917,14 @@ func (s *Server) platformPlan(r *http.Request, id *Ident) (any, error) {
 // ── what the platform earns ──
 
 // monthly is what one company pays in a month, in US dollars, before tax.
-const monthly = `(CASE WHEN c.plan_id IS NULL OR c.next_invoice IS NULL OR c.status<>'active' THEN 0 ELSE (coalesce(c.own_price,CASE WHEN c.cycle='year' THEN coalesce(nullif(p.price_year,0),p.price_month*12) ELSE p.price_month END)/CASE WHEN c.cycle='year' THEN 12 ELSE 1 END
+const monthly = `(CASE WHEN c.reseller_id IS NOT NULL OR c.plan_id IS NULL OR c.next_invoice IS NULL OR c.status<>'active' THEN 0 ELSE (coalesce(c.own_price,CASE WHEN c.cycle='year' THEN coalesce(nullif(p.price_year,0),p.price_month*12) ELSE p.price_month END)/CASE WHEN c.cycle='year' THEN 12 ELSE 1 END
 	+greatest(0,c.max_users-p.max_users)*p.user_price+greatest(0,c.max_channels-p.max_channels)*p.channel_price)*(1-CASE WHEN c.discount_until IS NULL OR c.discount_until>=platform_day() THEN c.discount ELSE 0 END/100)/coalesce(cu.per_base,1) END)`
 
 const subFrom = " FROM companies c LEFT JOIN plans p ON p.id=c.plan_id LEFT JOIN currencies cu ON cu.code=p.currency "
 
 func (s *Server) subscriptions(r *http.Request, _ *Ident) (any, error) {
-	rows, err := db.List(r.Context(), s.DB.Sys, `SELECT c.id,c.name,c.status,c.lock_why,p.name AS plan,p.currency,c.cycle,c.next_invoice,c.ends_on,c.trial_ends_at,c.change_next IS NOT NULL AS changes,c.max_users,(SELECT count(*) FROM users u WHERE u.company_id=c.id AND u.status='active' AND u.client_id IS NULL) AS users,round(`+monthly+`,2)::float8 AS month_usd,
-		(SELECT json_agg(json_build_object('sum',x.sum,'currency',x.currency,'late',x.late)) FROM (SELECT currency,sum(total)::float8 AS sum,bool_or(due_on<platform_day()) AS late FROM invoices i WHERE i.company_id=c.id AND i.status='open' GROUP BY currency) x) AS owes`+subFrom+"ORDER BY c.name")
+	rows, err := db.List(r.Context(), s.DB.Sys, `SELECT c.id,c.name,c.status,(SELECT name FROM companies y WHERE y.id=c.reseller_id) AS reseller,c.lock_why,p.name AS plan,p.currency,c.cycle,c.next_invoice,c.ends_on,c.trial_ends_at,c.change_next IS NOT NULL AS changes,c.max_users,(SELECT count(*) FROM users u WHERE u.company_id=c.id AND u.status='active' AND u.client_id IS NULL) AS users,round(`+monthly+`,2)::float8 AS month_usd,
+		(SELECT json_agg(json_build_object('sum',x.sum,'currency',x.currency,'late',x.late)) FROM (SELECT currency,sum(total)::float8 AS sum,bool_or(due_on<platform_day()) AS late FROM invoices i WHERE i.company_id=c.id AND i.status='open' AND i.reseller_id IS NULL GROUP BY currency) x) AS owes`+subFrom+"ORDER BY c.name")
 	return M{"rows": rows}, err
 }
 
@@ -932,17 +942,17 @@ func (s *Server) revenue(r *http.Request, _ *Ident) (any, error) {
 		}
 	}
 	one("now", `SELECT coalesce(sum(`+monthly+`),0)::float8 AS mrr,count(*) FILTER (WHERE `+monthly+`>0) AS paying,count(*) FILTER (WHERE c.status='trial') AS trial,count(*) FILTER (WHERE c.lock_why='unpaid') AS closed,count(*) FILTER (WHERE c.ends_on IS NOT NULL AND c.status<>'suspended') AS leaving,
-		(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE status='open') AS open,(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE status='open' AND due_on<platform_day()) AS late,(SELECT count(*) FROM invoices WHERE status='open' AND due_on<platform_day()) AS late_count,
-		(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices WHERE status='paid' AND paid_at>=date_trunc('month',now())) AS paid_month`+subFrom)
-	list("months", `SELECT to_char(m,'YYYY-MM') AS t,(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.status IN ('open','paid') AND i.kind<>'topup' AND i.issued_on>=m AND i.issued_on<m+interval '1 month') AS billed,
-		(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.status='paid' AND i.kind<>'topup' AND i.paid_at>=m AND i.paid_at<m+interval '1 month') AS paid,(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.status='paid' AND i.kind='topup' AND i.paid_at>=m AND i.paid_at<m+interval '1 month') AS topup,
+		(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE reseller_id IS NULL AND status='open') AS open,(SELECT coalesce(sum(total/per_base),0)::float8 FROM invoices WHERE reseller_id IS NULL AND status='open' AND due_on<platform_day()) AS late,(SELECT count(*) FROM invoices WHERE reseller_id IS NULL AND status='open' AND due_on<platform_day()) AS late_count,
+		(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices WHERE reseller_id IS NULL AND status='paid' AND paid_at>=date_trunc('month',now())) AS paid_month`+subFrom)
+	list("months", `SELECT to_char(m,'YYYY-MM') AS t,(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.reseller_id IS NULL AND i.status IN ('open','paid') AND i.kind<>'topup' AND i.issued_on>=m AND i.issued_on<m+interval '1 month') AS billed,
+		(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.reseller_id IS NULL AND i.status='paid' AND i.kind<>'topup' AND i.paid_at>=m AND i.paid_at<m+interval '1 month') AS paid,(SELECT coalesce(sum(subtotal/per_base),0)::float8 FROM invoices i WHERE i.reseller_id IS NULL AND i.status='paid' AND i.kind='topup' AND i.paid_at>=m AND i.paid_at<m+interval '1 month') AS topup,
 		(SELECT count(*) FROM companies c WHERE c.created_at>=m AND c.created_at<m+interval '1 month') AS new,(SELECT count(*) FROM companies c WHERE c.lock_why IN ('left','unpaid') AND c.locked_at>=m AND c.locked_at<m+interval '1 month') AS lost
 		FROM generate_series(date_trunc('month',now())-interval '11 months',date_trunc('month',now()),interval '1 month') m`)
 	list("plans", "SELECT p.name,count(*) FILTER (WHERE c.status='active') AS companies,coalesce(sum("+monthly+"),0)::float8 AS month FROM plans p LEFT JOIN companies c ON c.plan_id=p.id LEFT JOIN currencies cu ON cu.code=p.currency GROUP BY p.id,p.name ORDER BY month DESC,p.name")
 	list("ages", `SELECT a.name,count(i.id) AS invoices,coalesce(sum(i.total/i.per_base),0)::float8 AS sum FROM (VALUES (1,'Not due yet',-100000,0),(2,'1 to 30 days late',1,30),(3,'31 to 60 days late',31,60),(4,'More than 60 days late',61,100000)) a(n,name,lo,hi)
-		LEFT JOIN invoices i ON i.status='open' AND platform_day()-i.due_on BETWEEN a.lo AND a.hi GROUP BY a.n,a.name ORDER BY a.n`)
+		LEFT JOIN invoices i ON i.status='open' AND i.reseller_id IS NULL AND platform_day()-i.due_on BETWEEN a.lo AND a.hi GROUP BY a.n,a.name ORDER BY a.n`)
 	one("signups", `SELECT count(*) AS all,count(*) FILTER (WHERE confirmed_at IS NOT NULL) AS confirmed,count(*) FILTER (WHERE status='open') AS open,count(*) FILTER (WHERE EXISTS (SELECT 1 FROM invoices i WHERE i.company_id=made_id AND i.status='paid')) AS paid FROM signups WHERE created_at>now()-interval '90 days'`)
-	list("owing", "SELECT i.company_id AS id,i.bill_name AS name,sum(i.total)::float8 AS sum,i.currency,max(platform_day()-i.due_on) AS days FROM invoices i WHERE i.status='open' AND i.due_on<platform_day() GROUP BY 1,2,4 ORDER BY max(i.total/i.per_base) DESC LIMIT 20")
+	list("owing", "SELECT i.company_id AS id,i.bill_name AS name,sum(i.total)::float8 AS sum,i.currency,max(platform_day()-i.due_on) AS days FROM invoices i WHERE i.reseller_id IS NULL AND i.status='open' AND i.due_on<platform_day() GROUP BY 1,2,4 ORDER BY max(i.total/i.per_base) DESC LIMIT 20")
 	list("reasons", "SELECT id,name,leave_why AS why,coalesce(ends_on,locked_at::date) AS on FROM companies WHERE leave_why<>'' OR lock_why='left' ORDER BY coalesce(ends_on,locked_at::date) DESC LIMIT 20")
 	return out, err
 }
@@ -950,7 +960,7 @@ func (s *Server) revenue(r *http.Request, _ *Ident) (any, error) {
 // accountNote is what the administrators see above every page: the most pressing thing about the account, or nothing.
 func (s *Server) accountNote(ctx context.Context, company int64) (any, error) {
 	l, err := db.One(ctx, s.DB.Sys, `SELECT * FROM (
-		SELECT 1 AS n,'late' AS kind,i.number AS what,i.due_on AS "on",CASE WHEN c.never_lock OR p.lock_after=0 OR i.kind NOT IN ('plan','change') THEN NULL ELSE i.due_on+p.lock_after+1 END AS closes FROM invoices i JOIN companies c ON c.id=i.company_id,platform_setup p
+		SELECT 1 AS n,'late' AS kind,i.number AS what,i.due_on AS "on",CASE WHEN c.never_lock OR `+lockAfter+`=0 OR i.kind NOT IN ('plan','change','numbers','reseller') THEN NULL ELSE i.due_on+`+lockAfter+`+1 END AS closes FROM invoices i JOIN companies c ON c.id=i.company_id,platform_setup p
 			WHERE i.company_id=$1 AND i.status='open' AND i.kind<>'topup' AND i.due_on<(now() AT TIME ZONE p.timezone)::date AND NOT EXISTS (SELECT 1 FROM payments y WHERE y.invoice_id=i.id AND y.status='check')
 		UNION ALL SELECT 2,'ends','',ends_on,ends_on FROM companies WHERE id=$1 AND ends_on IS NOT NULL
 		UNION ALL SELECT 3,'trial','',trial_ends_at::date,NULL FROM companies WHERE id=$1 AND status='trial' AND trial_ends_at<now()+interval '7 days') x ORDER BY n,"on" LIMIT 1`, company)

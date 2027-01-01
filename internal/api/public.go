@@ -954,7 +954,7 @@ func (s *Server) orderRetry(r *http.Request, id *Ident) (any, error) {
 // ── numbers on shared trunks, given out by the platform ──
 
 func (s *Server) platformNumbers(r *http.Request, _ *Ident) (any, error) {
-	return db.List(r.Context(), s.DB.Sys, "SELECT n.id,n.number,n.label,n.trunk_id,t.name AS trunk,n.company_id,c.name AS company,n.dest_type FROM numbers n LEFT JOIN trunks t ON t.id=n.trunk_id LEFT JOIN companies c ON c.id=n.company_id ORDER BY n.number LIMIT 2000")
+	return db.List(r.Context(), s.DB.Sys, "SELECT n.id,n.number,n.label,n.trunk_id,t.name AS trunk,n.company_id,c.name AS company,n.dest_type,n.group_id,g.name AS group_name,g.for_sale,g.currency,n.own_rent::float8 AS own_rent,g.rent::float8 AS rent,n.taken_on,n.paid_to,n.ends_on,CASE WHEN n.rest_until>platform_day() THEN n.rest_until END AS rest_until,EXISTS (SELECT 1 FROM num_orders o WHERE o.number_id=n.id AND o.state='asked') AS asked,t.company_id IS NOT NULL AS theirs FROM numbers n LEFT JOIN num_groups g ON g.id=n.group_id LEFT JOIN trunks t ON t.id=n.trunk_id LEFT JOIN companies c ON c.id=n.company_id ORDER BY n.number LIMIT 50000")
 }
 
 func (s *Server) platformNumberSave(r *http.Request, id *Ident) (any, error) {

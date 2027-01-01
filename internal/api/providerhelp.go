@@ -32,11 +32,12 @@ func (s *Server) tellOne(ctx context.Context, company, user int64, text, more, b
 	if on || s.DB.Sys.QueryRow(ctx, "SELECT email FROM users WHERE id=$1 AND company_id IS NOT DISTINCT FROM nullif($2::bigint,0) AND status='active'", user, company).Scan(&to) != nil {
 		return
 	}
-	s.helpMail(ctx, to, user, text, more, button, path)
+	s.helpMail(ctx, company, to, user, text, more, button, path)
 }
 
-func (s *Server) helpMail(ctx context.Context, to string, user int64, text, more, button, path string) {
-	if err := s.mail(ctx, outMail{Kind: "help", To: to, User: user, Subject: cutRunes(text, 150), Text: strings.TrimSpace(text + "\n\n" + more), Button: button, Link: s.Cfg.PublicURL + path}); err != nil && !errors.Is(err, errNoMail) {
+// helpMail writes to somebody of a company; 0 is the platform.
+func (s *Server) helpMail(ctx context.Context, company int64, to string, user int64, text, more, button, path string) {
+	if err := s.sellerMail(ctx, s.sellerOf(ctx, company), outMail{Kind: "help", To: to, User: user, Subject: cutRunes(text, 150), Text: strings.TrimSpace(text + "\n\n" + more), Button: button, Link: s.panelSite(ctx, company) + path}); err != nil && !errors.Is(err, errNoMail) {
 		slog.Warn("email about help", "err", err)
 	}
 }
@@ -61,12 +62,12 @@ func (s *Server) tellPlatform(ctx context.Context, one *int64, company int64, te
 		}
 	}
 	if one == nil && box != "" {
-		s.helpMail(ctx, box, 0, text, more, "Open it", path)
+		s.helpMail(ctx, 0, box, 0, text, more, "Open it", path)
 	}
 }
 
 // helpSeen: who may set up the company sees all of its requests, everybody else their own.
-func helpAll(id *Ident) bool { return id.Super || id.Can("settings.edit") || id.Can(accessPerm) }
+func helpAll(id *Ident) bool { return id.outside() || id.Can("settings.edit") || id.Can(accessPerm) }
 
 func (s *Server) helpBadges(ctx context.Context, id *Ident, out M) {
 	var n, a int
@@ -113,7 +114,7 @@ func (in *helpIn) check(fresh bool) error {
 // say adds a message with its files to a request.
 func (s *Server) helpSay(ctx context.Context, tx pgx.Tx, id *Ident, company, request int64, in *helpIn) error {
 	var m int64
-	if err := tx.QueryRow(ctx, "INSERT INTO prov_messages(company_id,request_id,provider,user_id,name,text) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", company, request, id.Super, id.User, id.Name, in.Text).Scan(&m); err != nil {
+	if err := tx.QueryRow(ctx, "INSERT INTO prov_messages(company_id,request_id,provider,user_id,name,text) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", company, request, id.provides(), id.User, id.Name, in.Text).Scan(&m); err != nil {
 		return err
 	}
 	if len(in.Files) == 0 {
@@ -144,8 +145,8 @@ func (s *Server) oneM(ctx context.Context, sql string, args ...any) (M, error) {
 func (s *Server) helpOne(ctx context.Context, id *Ident, n int64) (M, error) {
 	cols, where := helpReqCols+",r.status='answered' AND (r.seen_at IS NULL OR r.seen_at<r.changed_at) AS fresh", " WHERE r.id=$1 AND r.company_id=$2 AND ($3 OR r.user_id=$4)"
 	args := []any{n, id.Company, helpAll(id), id.User}
-	if id.Super {
-		cols, where, args = helpReqCols+",c.name AS company,c.status AS company_status,(SELECT name FROM plans p WHERE p.id=c.plan_id) AS plan,r.assigned_to,(SELECT name FROM users u WHERE u.id=r.assigned_to) AS person,(SELECT email FROM users u WHERE u.id=r.user_id) AS email", " JOIN companies c ON c.id=r.company_id WHERE r.id=$1", args[:1]
+	if id.provides() {
+		cols, where, args = helpReqCols+",c.name AS company,c.status AS company_status,(SELECT name FROM plans p WHERE p.id=c.plan_id) AS plan,r.assigned_to,(SELECT name FROM users u WHERE u.id=r.assigned_to) AS person,(SELECT email FROM users u WHERE u.id=r.user_id) AS email", " JOIN companies c ON c.id=r.company_id WHERE r.id=$1 AND coalesce(r.reseller_id,0)=$2", []any{n, id.seller()}
 	}
 	out, err := s.oneM(ctx, cols+" FROM prov_requests r"+where, args...)
 	if err != nil {
@@ -154,7 +155,7 @@ func (s *Server) helpOne(ctx context.Context, id *Ident, n int64) (M, error) {
 	if out["messages"], err = db.List(ctx, s.DB.Sys, `SELECT m.id,m.provider,m.name,m.text,m.at,m.user_id=$2 AS mine,coalesce((SELECT json_agg(json_build_object('id',f.id,'name',f.name,'mime',f.mime,'size',f.size) ORDER BY f.id) FROM prov_files f WHERE f.message_id=m.id),'[]') AS files FROM prov_messages m WHERE m.request_id=$1 ORDER BY m.id`, n, id.User); err != nil {
 		return nil, err
 	}
-	if id.Super {
+	if id.provides() {
 		out["notes"], err = db.List(ctx, s.DB.Sys, "SELECT id,name,text,at FROM prov_notes WHERE request_id=$1 ORDER BY id", n)
 	}
 	return out, err
@@ -239,16 +240,18 @@ func (s *Server) provSetup(ctx context.Context) (M, error) {
 func (s *Server) provHelpRoutes() {
 	h := s.handle
 	guest := func(id *Ident) error {
-		if id.Super {
+		if id.outside() {
 			return &Err{403, "forbidden", "This is the company's side. Answer from the platform.", ""}
 		}
 		return nil
 	}
 	h("GET /api/provider-help", helpPerm, func(r *http.Request, id *Ident) (any, error) {
-		out, err := s.oneM(r.Context(), "SELECT help_on,intro,topics FROM prov_platform")
+		seller, out, err := s.helpSetup(r.Context(), id.Company)
 		if err != nil {
 			return nil, err
 		}
+		delete(out, "email")
+		out["by"] = s.brand(r.Context(), seller).Customer
 		out["all"] = helpAll(id)
 		out["rows"], err = db.List(r.Context(), s.DB.Sys, helpReqCols+",r.status='answered' AND (r.seen_at IS NULL OR r.seen_at<r.changed_at) AS fresh FROM prov_requests r WHERE r.company_id=$1 AND ($2 OR r.user_id=$3) ORDER BY r.status='solved',r.changed_at DESC LIMIT 300", id.Company, helpAll(id), id.User)
 		return out, err
@@ -265,23 +268,23 @@ func (s *Server) provHelpRoutes() {
 		if err := in.check(true); err != nil {
 			return nil, err
 		}
-		var on bool
-		var topics []string
-		if err := s.DB.Sys.QueryRow(ctx, "SELECT help_on,topics FROM prov_platform").Scan(&on, &topics); err != nil {
+		seller, set, err := s.helpSetup(ctx, id.Company)
+		if err != nil {
 			return nil, err
 		}
-		if !on {
+		topics, _ := set["topics"].([]any)
+		if on, _ := set["help_on"].(bool); !on {
 			return nil, conflict("Your provider does not take requests here.")
 		}
-		if in.Topic != "" && !slices.Contains(topics, in.Topic) {
+		if in.Topic != "" && !slices.Contains(topics, any(in.Topic)) {
 			return nil, badField("topic", "Choose a topic from the list.")
 		}
 		if !s.limits.ok("help:"+itoa(id.User), 20, time.Hour) {
 			return nil, &Err{429, "slow_down", "That are many requests. Wait a little, or add to one that is open.", ""}
 		}
 		var n int64
-		err := pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
-			if err := tx.QueryRow(ctx, "INSERT INTO prov_requests(company_id,user_id,name,topic,subject,urgent,page,seen_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()) RETURNING id", id.Company, id.User, id.Name, in.Topic, in.Subject, in.Urgent, in.Page).Scan(&n); err != nil {
+		err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, "INSERT INTO prov_requests(company_id,user_id,name,topic,subject,urgent,page,seen_at,reseller_id) VALUES($1,$2,$3,$4,$5,$6,$7,now(),nullif($8::bigint,0)) RETURNING id", id.Company, id.User, id.Name, in.Topic, in.Subject, in.Urgent, in.Page, seller).Scan(&n); err != nil {
 				return err
 			}
 			return s.helpSay(ctx, tx, id, id.Company, n, &in)
@@ -291,7 +294,7 @@ func (s *Server) provHelpRoutes() {
 		}
 		s.audit(r, id, "asked", "provider_help", n, M{"subject": in.Subject})
 		s.helpChanged(id.Company)
-		s.tellPlatform(ctx, nil, id.Company, map[bool]string{false: "asks for help: ", true: "needs help urgently: "}[in.Urgent]+in.Subject, id.Name+" wrote: "+in.Text, "/platform/help-requests/"+itoa(n))
+		s.tellProvider(ctx, nil, seller, id.Company, map[bool]string{false: "asks for help: ", true: "needs help urgently: "}[in.Urgent]+in.Subject, id.Name+" wrote: "+in.Text, "/platform/help-requests/"+itoa(n))
 		return M{"id": n}, nil
 	})
 	h("GET /api/provider-help/{id}", helpPerm, func(r *http.Request, id *Ident) (any, error) {
@@ -299,9 +302,9 @@ func (s *Server) provHelpRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		if id.Super {
+		if id.outside() {
 			c := *id
-			c.Super, c.User = false, 0 // as the company sees it, without the notes
+			c.Super, c.partner, c.User = false, 0, 0 // as the company sees it, without the notes
 			id = &c
 			id.Perms = map[string]bool{"settings.edit": true}
 		}
@@ -339,7 +342,9 @@ func (s *Server) provHelpRoutes() {
 	h("GET /api/provider-help/files/{id}", helpPerm, func(r *http.Request, id *Ident) (any, error) {
 		return file(r, " AND r.company_id=$2 AND ($3 OR r.user_id=$4)", id.Company, helpAll(id), id.User)
 	})
-	h("GET /api/platform/help-files/{id}", "super", func(r *http.Request, _ *Ident) (any, error) { return file(r, "") })
+	s.both("GET /help-files/{id}", func(r *http.Request, id *Ident) (any, error) {
+		return file(r, " AND coalesce(r.reseller_id,0)=$2", id.seller())
+	})
 	h("POST /api/provider-help/{id}/{do}", helpPerm, func(r *http.Request, id *Ident) (any, error) {
 		ctx := r.Context()
 		if err := guest(id); err != nil {
@@ -351,7 +356,8 @@ func (s *Server) provHelpRoutes() {
 		}
 		var subject, status string
 		var to *int64
-		if err = s.DB.Sys.QueryRow(ctx, "SELECT subject,status,assigned_to FROM prov_requests WHERE id=$1 AND company_id=$2 AND ($3 OR user_id=$4)", n, id.Company, helpAll(id), id.User).Scan(&subject, &status, &to); err != nil {
+		var seller int64
+		if err = s.DB.Sys.QueryRow(ctx, "SELECT subject,status,assigned_to,coalesce(reseller_id,0) FROM prov_requests WHERE id=$1 AND company_id=$2 AND ($3 OR user_id=$4)", n, id.Company, helpAll(id), id.User).Scan(&subject, &status, &to, &seller); err != nil {
 			if db.NotFound(err) {
 				return nil, notFound()
 			}
@@ -377,7 +383,7 @@ func (s *Server) provHelpRoutes() {
 			}); err != nil {
 				return nil, err
 			}
-			s.tellPlatform(ctx, to, id.Company, "answered: "+subject, id.Name+" wrote: "+in.Text, "/platform/help-requests/"+itoa(n))
+			s.tellProvider(ctx, to, seller, id.Company, "answered: "+subject, id.Name+" wrote: "+in.Text, "/platform/help-requests/"+itoa(n))
 		case "solved":
 			if _, err = s.DB.Sys.Exec(ctx, "UPDATE prov_requests SET status='solved',solved_at=now(),changed_at=now(),seen_at=now() WHERE id=$1 AND status<>'solved'", n); err != nil {
 				return nil, err
@@ -405,31 +411,30 @@ func (s *Server) provHelpRoutes() {
 	s.helpDesk()
 }
 
-// helpDesk is the side of the platform.
+// helpDesk is the side of whoever answers: the platform, or a reseller for its own customers.
 func (s *Server) helpDesk() {
-	h := s.handle
-	h("GET /api/platform/help", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("GET /help", func(r *http.Request, id *Ident) (any, error) {
 		q := r.URL.Query()
-		out, err := s.oneM(r.Context(), "SELECT count(*) FILTER (WHERE status='open') AS open,count(*) FILTER (WHERE status='answered') AS answered,count(*) FILTER (WHERE status='solved') AS solved,count(*) FILTER (WHERE status='open' AND assigned_to=$1) AS mine FROM prov_requests", id.User)
+		out, err := s.oneM(r.Context(), "SELECT count(*) FILTER (WHERE status='open') AS open,count(*) FILTER (WHERE status='answered') AS answered,count(*) FILTER (WHERE status='solved') AS solved,count(*) FILTER (WHERE status='open' AND assigned_to=$1) AS mine FROM prov_requests WHERE coalesce(reseller_id,0)=$2", id.User, id.seller())
 		if err != nil {
 			return nil, err
 		}
-		if out["people"], err = db.List(r.Context(), s.DB.Sys, "SELECT id,name FROM users WHERE is_super AND status='active' ORDER BY name"); err != nil {
+		if out["people"], err = db.List(r.Context(), s.DB.Sys, "SELECT u.id,u.name FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.status='active' AND ($1=0 AND u.is_super OR u.company_id=$1 AND $2=ANY(r.permissions)) ORDER BY u.name", id.seller(), sellPerm); err != nil {
 			return nil, err
 		}
 		out["rows"], err = db.List(r.Context(), s.DB.Sys, helpReqCols+`,c.name AS company,(SELECT name FROM users u WHERE u.id=r.assigned_to) AS person FROM prov_requests r JOIN companies c ON c.id=r.company_id
-			WHERE ($1='' OR r.status=$1) AND ($2='' OR r.subject ILIKE '%'||$2||'%' OR c.name ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM prov_messages m WHERE m.request_id=r.id AND m.text ILIKE '%'||$2||'%')) AND ($3::bigint=0 OR r.company_id=$3) AND (NOT $4 OR r.assigned_to=$5)
-			ORDER BY r.status='solved',r.status='answered',r.urgent DESC,CASE WHEN r.status='open' THEN r.changed_at END,r.changed_at DESC LIMIT 300`, q.Get("status"), likeIn(q.Get("q")), atoi(q.Get("company")), q.Get("mine") == "1", id.User)
+			WHERE ($1='' OR r.status=$1) AND ($2='' OR r.subject ILIKE '%'||$2||'%' OR c.name ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM prov_messages m WHERE m.request_id=r.id AND m.text ILIKE '%'||$2||'%')) AND ($3::bigint=0 OR r.company_id=$3) AND (NOT $4 OR r.assigned_to=$5) AND coalesce(r.reseller_id,0)=$6
+			ORDER BY r.status='solved',r.status='answered',r.urgent DESC,CASE WHEN r.status='open' THEN r.changed_at END,r.changed_at DESC LIMIT 300`, q.Get("status"), likeIn(q.Get("q")), atoi(q.Get("company")), q.Get("mine") == "1", id.User, id.seller())
 		return out, err
 	})
-	h("GET /api/platform/help/{id}", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("GET /help/{id}", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
 		}
 		return s.helpOne(r.Context(), id, n)
 	})
-	h("POST /api/platform/help", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("POST /help", func(r *http.Request, id *Ident) (any, error) {
 		ctx := r.Context()
 		var in helpIn
 		if err := body(r, &in); err != nil {
@@ -443,7 +448,7 @@ func (s *Server) helpDesk() {
 		}
 		var n int64
 		err := pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
-			if err := tx.QueryRow(ctx, "INSERT INTO prov_requests(company_id,user_id,name,topic,subject,status,assigned_to,answered_at) SELECT id,NULL,$2,$3,$4,'answered',$5,now() FROM companies WHERE id=$1 RETURNING id", in.Company, id.Name, in.Topic, in.Subject, id.User).Scan(&n); err != nil {
+			if err := tx.QueryRow(ctx, "INSERT INTO prov_requests(company_id,user_id,name,topic,subject,status,assigned_to,answered_at,reseller_id) SELECT id,NULL,$2,$3,$4,'answered',$5,now(),nullif($6::bigint,0) FROM companies WHERE id=$1 AND ($6=0 OR reseller_id=$6) RETURNING id", in.Company, id.Name, in.Topic, in.Subject, id.User, id.seller()).Scan(&n); err != nil {
 				if db.NotFound(err) {
 					return badField("company_id", "Choose a company.")
 				}
@@ -461,7 +466,7 @@ func (s *Server) helpDesk() {
 		s.helpChanged(in.Company)
 		return M{"id": n}, nil
 	})
-	h("POST /api/platform/companies/{id}/help-files", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("POST /companies/{id}/help-files", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
@@ -471,7 +476,7 @@ func (s *Server) helpDesk() {
 		}
 		return s.helpFileAdd(r, id, n)
 	})
-	h("PATCH /api/platform/help/{id}", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("PATCH /help/{id}", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
@@ -486,7 +491,7 @@ func (s *Server) helpDesk() {
 		var was *int64
 		var company int64
 		var subject string
-		if err = s.DB.Sys.QueryRow(r.Context(), "SELECT assigned_to,company_id,subject FROM prov_requests WHERE id=$1", n).Scan(&was, &company, &subject); err != nil {
+		if err = s.DB.Sys.QueryRow(r.Context(), "SELECT assigned_to,company_id,subject FROM prov_requests WHERE id=$1 AND coalesce(reseller_id,0)=$2", n, id.seller()).Scan(&was, &company, &subject); err != nil {
 			if db.NotFound(err) {
 				return nil, notFound()
 			}
@@ -494,19 +499,19 @@ func (s *Server) helpDesk() {
 		}
 		if in.To != nil && *in.To != 0 {
 			var ok bool
-			if s.DB.Sys.QueryRow(r.Context(), "SELECT true FROM users WHERE id=$1 AND is_super AND status='active'", *in.To).Scan(&ok) != nil {
-				return nil, badField("assigned_to", "Choose somebody of the platform.")
+			if s.DB.Sys.QueryRow(r.Context(), "SELECT true FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND u.status='active' AND ($2=0 AND u.is_super OR u.company_id=$2 AND $3=ANY(r.permissions))", *in.To, id.seller(), sellPerm).Scan(&ok) != nil {
+				return nil, badField("assigned_to", "Choose somebody of your team.")
 			}
 		}
 		if _, err = s.DB.Sys.Exec(r.Context(), "UPDATE prov_requests SET assigned_to=CASE WHEN $2::bigint IS NULL THEN assigned_to ELSE nullif($2,0) END,urgent=coalesce($3,urgent) WHERE id=$1", n, in.To, in.Urgent); err != nil {
 			return nil, err
 		}
 		if in.To != nil && *in.To != 0 && *in.To != id.User && (was == nil || *was != *in.To) {
-			s.tellPlatform(r.Context(), in.To, company, "is yours now: "+subject, "", "/platform/help-requests/"+itoa(n))
+			s.tellProvider(r.Context(), in.To, id.seller(), company, "is yours now: "+subject, "", "/platform/help-requests/"+itoa(n))
 		}
 		return nil, nil
 	})
-	h("POST /api/platform/help/{id}/{do}", "super", func(r *http.Request, id *Ident) (any, error) {
+	s.both("POST /help/{id}/{do}", func(r *http.Request, id *Ident) (any, error) {
 		ctx := r.Context()
 		n, err := pathID(r, "id")
 		if err != nil {
@@ -515,7 +520,7 @@ func (s *Server) helpDesk() {
 		var company int64
 		var by *int64
 		var subject string
-		if err = s.DB.Sys.QueryRow(ctx, "SELECT company_id,user_id,subject FROM prov_requests WHERE id=$1", n).Scan(&company, &by, &subject); err != nil {
+		if err = s.DB.Sys.QueryRow(ctx, "SELECT company_id,user_id,subject FROM prov_requests WHERE id=$1 AND coalesce(reseller_id,0)=$2", n, id.seller()).Scan(&company, &by, &subject); err != nil {
 			if db.NotFound(err) {
 				return nil, notFound()
 			}
@@ -570,6 +575,7 @@ func (s *Server) helpDesk() {
 		s.helpChanged(company)
 		return nil, nil
 	})
+	h := s.handle
 	h("GET /api/platform/help-setup", "super", func(r *http.Request, _ *Ident) (any, error) { return s.provSetup(r.Context()) })
 	h("PUT /api/platform/help-setup", "super", func(r *http.Request, id *Ident) (any, error) {
 		var in struct {
@@ -614,9 +620,9 @@ func (s *Server) helpDesk() {
 		if n < 1 || n > 730 {
 			n = 30
 		}
-		const span = " FROM prov_requests r JOIN companies c ON c.id=r.company_id WHERE r.created_at>now()-make_interval(days=>$1) AND r.user_id IS NOT NULL"
+		const span = " FROM prov_requests r JOIN companies c ON c.id=r.company_id WHERE r.created_at>now()-make_interval(days=>$1) AND r.user_id IS NOT NULL AND r.reseller_id IS NULL"
 		const sums = "count(*) AS n,count(*) FILTER (WHERE r.status='open') AS open,count(*) FILTER (WHERE r.status='solved') AS solved,percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.answered_at-r.created_at)) AS answer,percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM r.solved_at-r.created_at)) AS done,count(*) FILTER (WHERE r.happy) AS happy,count(*) FILTER (WHERE NOT r.happy) AS unhappy"
-		out, err := s.oneM(ctx, "SELECT "+sums+",(SELECT count(*) FROM prov_visits WHERE at>now()-make_interval(days=>$1)) AS visits,(SELECT count(*) FROM prov_access WHERE emergency AND at>now()-make_interval(days=>$1)) AS emergencies"+span, n)
+		out, err := s.oneM(ctx, "SELECT "+sums+",(SELECT count(*) FROM prov_visits WHERE reseller_id IS NULL AND at>now()-make_interval(days=>$1)) AS visits,(SELECT count(*) FROM prov_access WHERE emergency AND at>now()-make_interval(days=>$1)) AS emergencies"+span, n)
 		if err != nil {
 			return nil, err
 		}
@@ -625,7 +631,7 @@ func (s *Server) helpDesk() {
 				return nil, err
 			}
 		}
-		out["days"], err = db.List(ctx, s.DB.Sys, "SELECT to_char(d,'YYYY-MM-DD') AS day,(SELECT count(*) FROM prov_requests r WHERE r.user_id IS NOT NULL AND r.created_at>=d AND r.created_at<d+interval '1 day') AS n,(SELECT count(*) FROM prov_requests r WHERE r.solved_at>=d AND r.solved_at<d+interval '1 day') AS solved FROM generate_series(current_date-($1-1),current_date,interval '1 day') d", n)
+		out["days"], err = db.List(ctx, s.DB.Sys, "SELECT to_char(d,'YYYY-MM-DD') AS day,(SELECT count(*) FROM prov_requests r WHERE r.reseller_id IS NULL AND r.user_id IS NOT NULL AND r.created_at>=d AND r.created_at<d+interval '1 day') AS n,(SELECT count(*) FROM prov_requests r WHERE r.reseller_id IS NULL AND r.solved_at>=d AND r.solved_at<d+interval '1 day') AS solved FROM generate_series(current_date-($1-1),current_date,interval '1 day') d", n)
 		return out, err
 	})
 }

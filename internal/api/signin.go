@@ -364,7 +364,7 @@ func (s *Server) ruleSave(r *http.Request, id *Ident, company int64) (any, error
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
-	mine := id.Super == (company == 0) // somebody of the platform who looks after a company is not bound by its rules
+	mine := id.outside() == (company == 0) // somebody of the provider who looks after a company is not bound by its rules
 	if in.Days < 0 || in.Days > 60 {
 		return nil, badField("two_step_days", "Choose 0 to 60 days.")
 	}

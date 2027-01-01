@@ -463,8 +463,12 @@ func (s *Server) alertRoutes() {
 		if err == nil && id.Can("talk.use") {
 			out["talk"] = s.talkUnread(r.Context(), id)
 		}
-		if err == nil && !id.Super {
+		if err == nil && !id.outside() {
 			s.helpBadges(r.Context(), id, out)
+		}
+		if err == nil && id.Can(sellPerm) && id.moduleOn(sellerMod) {
+			err = s.DB.Sys.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM prov_requests WHERE reseller_id=$1 AND status='open'),(SELECT count(*) FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE i.reseller_id=$1 AND p.status='check')", id.Company).Scan(&a, &l)
+			out["partner-help"], out["partner-invoices"] = a, l
 		}
 		if err == nil && id.Can("invoices.view") {
 			out["account"], err = s.accountNote(r.Context(), id.Company)
@@ -473,7 +477,7 @@ func (s *Server) alertRoutes() {
 	})
 	h("GET /api/platform/todo", "super", func(r *http.Request, _ *Ident) (any, error) {
 		return db1(r.Context(), s, `SELECT (SELECT count(*) FROM signups WHERE status='waiting') AS "p-signups",(SELECT count(*) FROM payments WHERE company_id IS NULL AND status='check') AS "p-paid",
-			(SELECT count(*) FROM prov_requests WHERE status='open') AS "p-help"`)
+			(SELECT count(*) FROM prov_requests WHERE status='open' AND reseller_id IS NULL) AS "p-help"`)
 	})
 	h("GET /api/alerts", "floor.view|meta.edit", func(r *http.Request, id *Ident) (any, error) {
 		out := M{}

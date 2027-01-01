@@ -373,5 +373,10 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 			return err
 		}
 	}
+	if co == 1 {
+		if err = seedResellers(ctx, d, password); err != nil {
+			return fmt.Errorf("demo resellers: %w", err)
+		}
+	}
 	return nil
 }

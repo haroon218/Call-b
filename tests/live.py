@@ -20,11 +20,11 @@ def http_(method, url, data=None, headers=None):
         with urllib.request.urlopen(r, timeout=30) as f: return f.status, f.read()
     except urllib.error.HTTPError as e: return e.code, e.read()
 
-def api(user, method, path, data=None, ok=True):
+def api(user, method, path, data=None, ok=True, company=0):
     if user not in tokens or time.time() - tokens[user][1] > 400:
         c, b = http_("POST", "/api/auth/login", {"email": user if "@" in user else user + ("@switchyard.test" if user == "super" else "@northwind.test"), "password": ENV["SEED_PASSWORD"]})
         tokens[user] = (json.loads(b)["access"], time.time())
-    c, b = http_(method, "/api" + path, data, {"Authorization": "Bearer " + tokens[user][0]})
+    c, b = http_(method, "/api" + path, data, {"Authorization": "Bearer " + tokens[user][0], **({"X-Company": str(company)} if company else {})})
     if ok and c != 200: raise ApiError(f"{method} {path}: {c} {b.decode()[:300]}")
     try: return json.loads(b) if ok else (c, json.loads(b))
     except ValueError: return b
