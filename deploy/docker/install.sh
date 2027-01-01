@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Installs or updates Switchyard on this server.
 #   ./install.sh calls.example.com            first time; asks for the administrator
-#   ./install.sh                              after "git pull" in both repositories
+#   ./install.sh                              after "git pull" in both repositories, or when an installation broke off
+# Without questions: set ADMIN_NAME, ADMIN_EMAIL and ADMIN_PASSWORD.
 set -euo pipefail
 cd "$(dirname "$0")"
 command -v docker >/dev/null || { echo "Install Docker first: https://docs.docker.com/engine/install/"; exit 1; }
-first=
 if [ ! -f .env ]; then
   [ $# -ge 1 ] || { echo "Usage: $0 <domain>"; exit 1; }
-  first=1; r() { openssl rand -hex 24; }
+  r() { openssl rand -hex 24; }
   umask 077
   cat > .env <<ENV
 DOMAIN=$1
@@ -34,8 +34,15 @@ fi
 docker compose build
 docker compose up -d --wait db server asterisk
 docker compose up -d caddy certs
-if [ -n "$first" ]; then
-  read -rp "Your name: " name; read -rp "Your email: " mail; read -rsp "Password (at least 10 characters): " pw; echo
-  ADMIN_PASSWORD="$pw" docker compose run --rm -e ADMIN_PASSWORD server super "$name" "$mail"
-fi
+# Asked as long as there is no administrator, also when an earlier run broke off.
+admins() { docker compose exec -T db psql -U sy_owner -d switchyard -Atc "SELECT count(*) FROM users WHERE is_super" < /dev/null; }
+while [ "$(admins)" = 0 ]; do
+  name="${ADMIN_NAME:-}"; mail="${ADMIN_EMAIL:-}"; pw="${ADMIN_PASSWORD:-}"
+  echo "The first administrator of the platform:"
+  [ -n "$name" ] || read -rp "Your name: " name; [ -n "$mail" ] || read -rp "Your email: " mail
+  [ -n "$pw" ] || { read -rsp "Password (at least 10 characters): " pw; echo; }
+  ADMIN_PASSWORD="$pw" docker compose run --rm -T -e ADMIN_PASSWORD server super "$name" "$mail" < /dev/null || {
+    [ -z "${ADMIN_PASSWORD:-}" ] || exit 1
+    echo "That did not work. Please try again, or stop with Ctrl+C and run this script once more."; }
+done
 echo "Ready: https://$(grep ^DOMAIN= .env | cut -d= -f2)"

@@ -89,7 +89,7 @@ Fifth round: selling in chat, for every kind of company, by configuration:
 - Daily work in the CRM: `tests/work.py` (turns and shares, office hours, a lead that nobody touched, mail to many with a stop link, reminders, two guests who want the same time, other calendars) and `call-f/tests/work.cjs`, where a guest books and moves a meeting on a phone.
 - Desk phones: `tests/phones.py` (settings files and who may read them, lamps, message light, transfers with keys and with the transfer button, shared desks and wrong codes, intercom, paging, opening hours, greetings, old recordings, another company) and `call-f/tests/phones.cjs`.
 - Security: every route without sign-in, without rights and from another company; hostile input (`tests/security.py`, `go test ./internal/api`).
-- The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup.
+- The Docker installation was started from nothing, took a browser call over HTTPS, and was restored from its backup. Repeated on 1 January 2027 with everything up to item 106, including a browser call before and after the restore.
 
 ## Round 7: the other modules
 

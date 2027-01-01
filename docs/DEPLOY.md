@@ -29,6 +29,10 @@ EXTERNAL_IP=203.0.113.10 LOCAL_NET=10.0.0.0/8 ./install.sh calls.example.com
 
 `EXTERNAL_IP` and `LOCAL_NET` are needed when the server has a private address behind NAT, as on AWS, Google Cloud and Azure. Without them callers hear nothing. The script writes `.env` with new passwords, builds, starts, and asks for the first administrator.
 
+Did it break off, for example because the network was away? Run `./install.sh` again: it goes on where it stopped and still asks for the administrator. To install without questions, set `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+
+Check the new, still empty system with a real call between two browsers, in call-f: `APP=https://calls.example.com WHO=you@example.com PASS=… node tests/fresh.cjs`. It adds a company to try things; close it afterwards.
+
 **Keep a copy of `.env`.** `SECRET_KEY` encrypts the access keys of your customers. Without it they cannot be read again.
 
 ## First steps
