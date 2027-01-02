@@ -10,14 +10,16 @@ class H(http.server.BaseHTTPRequestHandler):
 threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 9110), H).serve_forever, daemon=True).start()
 
 def t_webhook_and_automation():
+    for k in ("automations", "webhooks", "web_forms"): # of a run that failed
+        for i in sql(f"SELECT id FROM {k} WHERE company_id=1 AND name ~ '^[0-9a-f]{{8}}$'").split(): api("admin", "DELETE", f"/r/{k}/{i}")
     w = api("admin", "POST", "/r/webhooks", {"name": U, "url": "http://127.0.0.1:9110/x", "events": ["lead.received"]}); sec = w["secret"]
     stage = int(sql("SELECT id FROM stages WHERE company_id=1 ORDER BY id LIMIT 1")); bil = int(sql("SELECT id FROM users WHERE email='bilal@northwind.test'"))
     au = api("admin", "POST", "/r/automations", {"name": U, "event": "lead.received", "conditions": [{"field": "name", "op": "contains", "value": "form p"}], "actions": [{"type": "add_tag", "text": "hot-" + U}, {"type": "create_deal", "text": "Deal for {{name}}", "stage_id": stage, "amount": 500}, {"type": "create_task", "text": "Call {{name}}", "user_id": bil, "minutes": 30}]})["id"]
     f = api("admin", "POST", "/r/web_forms", {"name": U, "tag": "site"})["id"]; pub = sql(f"SELECT public_id FROM web_forms WHERE id={f}")
-    c, b = http_("POST", "/v1/forms/" + pub, {"name": "Form Person", "phone": "0301" + N, "email": "f@example.com"}); assert c == 200, b
+    c, b = http_("POST", "/v1/forms/" + pub, {"name": "Form Person", "phone": "0301" + N, "email": f"f{U}@example.com"}); assert c == 200, b
     cid = wait("the contact", lambda: sql(f"SELECT id FROM contacts WHERE phone_norm='92301{N}'"), 5)
     wait("the automation", lambda: sql(f"SELECT runs FROM automations WHERE id={au}") == "1", 5)
-    assert f"hot-{U}" in sql(f"SELECT tags::text FROM contacts WHERE id={cid}") and sql(f"SELECT title FROM deals WHERE contact_id={cid}") == "Deal for Form Person" and sql(f"SELECT title FROM tasks WHERE contact_id={cid}") == "Call Form Person", sql(f"SELECT last_error FROM automations WHERE id={au}")
+    wait("its last step", lambda: sql(f"SELECT 1 FROM tasks WHERE contact_id={cid}"), 8); assert f"hot-{U}" in sql(f"SELECT tags::text FROM contacts WHERE id={cid}") and sql(f"SELECT title FROM deals WHERE contact_id={cid}") == "Deal for Form Person" and sql(f"SELECT title FROM tasks WHERE contact_id={cid}") == "Call Form Person", sql(f"SELECT last_error FROM automations WHERE id={au}")
     http_("POST", "/v1/forms/" + pub, {"name": "Other", "phone": "0302" + N}); time.sleep(1); assert sql(f"SELECT runs FROM automations WHERE id={au}") == "1", "the condition"
     wait("a delivery", lambda: got, 8); sig, b = got[0]; t = sig.split(",")[0][2:]; assert sig.endswith(hmac.new(sec.encode(), t.encode() + b"." + b, hashlib.sha256).hexdigest())
     q = f"SELECT status FROM webhook_deliveries WHERE webhook_id={w['id']} ORDER BY id LIMIT 1"; first = sql(f"SELECT id FROM webhook_deliveries WHERE webhook_id={w['id']} ORDER BY id LIMIT 1")

@@ -14,7 +14,7 @@ class Co:
         self.kind, self.phone, self.k = kind, f"9239{R}{n}", 0; s = f"k{R}{kind}"; self.admin = f"admin@{s}.test"; self.staff = f"agent@{s}.test"
         r = api("super", "POST", "/platform/companies", {"name": f"Kind {kind} {R}", "slug": s, "timezone": "Asia/Karachi", "country_code": "92", "max_users": 5, "max_channels": 2, "modules": ["crm", "meta", "ai"], "admin_name": "Owner", "admin_email": self.admin}); self.id = r["id"]
         self.first(self.admin, r["admin_password"]); role = sql(f"SELECT id FROM roles WHERE company_id={self.id} AND permissions @> '{{inbox.reply}}' AND NOT permissions @> '{{meta.edit}}' ORDER BY id LIMIT 1")
-        p = api("super", "POST", f"/platform/companies/{self.id}/people", {"name": "Ali Agent", "email": self.staff, "role_id": int(role)}); self.first(self.staff, p["password"])
+        self.do("POST", "/r/users", {"name": "Ali Agent", "email": self.staff, "password": "First-Pass-11", "role_id": int(role)}); self.first(self.staff, "First-Pass-11")
         self.acc = self.do("POST", "/r/meta_accounts", {"channel": "whatsapp", "name": "WhatsApp", "external_id": NUM, "waba_id": "2000009", "token": "dev-token", "app_secret": "dev-app-secret"})["id"]; self.pub = sql(f"SELECT public_id FROM meta_accounts WHERE id={self.acc}")
     def first(self, mail, pw):
         c, b = http_("POST", "/api/auth/login", {"email": mail, "password": pw}); assert c == 200, b; t = json.loads(b)["access"]; h = {"Authorization": "Bearer " + t}

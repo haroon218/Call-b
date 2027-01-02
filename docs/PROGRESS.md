@@ -169,6 +169,23 @@ Round 13: gaps found by a second look from start to end
 - [x] 110 Fax: lines, receiving on a fax number, on a number for calls and in a call flow, sending with a preview, T.38 and sound, tries and continuing at the missing page, email, contact history, automations, API, report. Tried between two Asterisk servers, in both directions.
 - [x] 110b Own mailboxes in both directions: answers of contacts come in by themselves, private emails are never fetched, emails from the phone too, connecting with Google or Microsoft without a password (also the mail server and support mailboxes), the page Emails with AI draft and summary, reminders that an answer finishes, the event `email.received`, `GET /v1/emails`. Reading was also tried against a real Dovecot server.
 
+
+Round 14, from the market research in [MARKET.md](MARKET.md), one after the other:
+
+- [ ] 113 Video calls and meeting rooms
+- [ ] 114 One canvas for every workflow
+- [ ] 115 Chat flows
+- [ ] 116 Failed deliveries and returns
+- [ ] 117 Ask your data
+- [ ] 118 Practice calls with an AI customer
+- [ ] 119 The whole way of a customer
+- [ ] 120 Numbers that rest
+- [ ] 121 Areas, visits and projects
+- [ ] 122 RCS, LINE and Viber
+- [ ] 123 Search words, competitors, profile page, partners
+- [ ] 124 Looking at the same page together
+- [ ] 125 SCIM, test company, page about disturbances
+
 ## Not tested, because no accounts were available
 
 - Notices on devices went to a stand-in for the services of Google, Mozilla, Apple and Microsoft that checks signature and sealing as the standards say. How fast a sleeping phone wakes for a call must be tried on real phones.
