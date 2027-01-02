@@ -187,6 +187,16 @@ def t_api():
     i = x["return_id"]; api("bilal", "POST", f"/returns/{i}/decide", {"act": "approve"}); s, x = v1(k, "POST", f"/returns/R{i}/arrived", {"restock": True}); assert s == 200 and x["state"] == "arrived", x; assert v1(k, "GET", f"/returns/r{i}")[1]["state"] == "arrived" and v1(k, "GET", "/returns/R999999")[0] == 404; s, d = v1(k, "GET", "/data/returns?limit=3"); assert s == 200 and no in json.dumps(d), d
     r = api("admin", "GET", "/reports/customer-returns?days=30"); assert any(x["name"] == "Arc lamp" for x in r["products"]) and any(x["name"] == "Does not fit" for x in r["reasons"]) and r["series"], r
 
+def t_call():
+    """Nobody answers the message, so the customer is called with a real call; the answer reaches the courier. Needs Asterisk and tests/world/up.sh."""
+    if "asterisk" in BASE or sql("SELECT count(*) FROM extensions") == "0" or not any(l for l in http_("GET", "/healthz")[1].decode().split(",") if '"asterisk":true' in l): print("   no Asterisk here, left out"); return
+    path = api("admin", "POST", "/r/order_paths", {"name": "Bring it again?", "occasion": "undelivered", "act": "call", "position": -10})["id"]; put(call_on=True, call_minutes=0)
+    try:
+        for end, choice, said_ in (("43", "again", "RE-ATTEMPT"), ("44", "refuse", "RETURN")):
+            n, p, c = failed(chat=False, phone=f"92301{next(seq) + int(time.time()) % 90000:05d}{end}"); x = wait("the call", lambda: (y := case(n)).get("call_id") and y, 30); assert "call" in x["ways"] and one("orders", f"id={x['call_id']}")["kind"] == "undelivered", x
+            x = is_("case", n, "sent", 90); assert x["choice"] == choice and x["by_way"] == "call" and told()[-1]["action"] == said_, x; print("   ", end, choice, sql(f"SELECT status FROM orders WHERE id={x['call_id']}"))
+    finally: put(call_on=False, call_minutes=120); api("admin", "DELETE", f"/r/order_paths/{path}")
+
 def t_account():
     """In the customer account: what waits for an answer, and sending something back without proving who one is."""
     import account as A

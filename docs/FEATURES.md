@@ -1170,3 +1170,31 @@ Meetings run through Asterisk itself, as a bridge that passes every camera on. G
 - **Report** with time, people, stars, devices, and who left before anybody came. The price for each minute and person belongs to the plan of the company.
 
 Use case: a buyer asks in the chat if a sofa fits. The agent sends a link, sees the room through the camera, shows the plan on the screen and sends the quote. The minutes, the recording and the task for delivery stand at the contact.
+
+## Delivery problems and returns
+
+Two parts of Orders that save parcels and money. Both work for orders from shops, from the API and from the chat.
+
+### Delivery problems
+
+- **It starts by itself** when a courier says that a parcel was not handed over, whatever words the courier uses. Each parcel has one case, also after the third try of the driver.
+- **The customer is asked** in the open chat, by WhatsApp template, SMS or email, with a link that needs no account. Possible answers: bring it again on a chosen day, another address, another phone number, collect it, or send it back.
+- **Nobody answers?** The customer is called after the time you set. In the call they press a key, and the same answer is saved. After that your rule decides, or a person.
+- **The courier hears it** by a request to its API, by email, or from a list your team copies. You write the request in the panel, so a new courier needs no new code. When a courier does not answer, it is tried again.
+- **“That is not true.”** When the customer says that nobody came, it is counted for each courier and stands in the report.
+- **Linked with:** parcels, order paths (robot calls), chats and the AI, history of the contact, customer account, automations (`parcel.problem`, `parcel.answered`), API and webhooks.
+
+Use case: the courier reports “nobody at home” at 11:00. The customer taps “tomorrow” in WhatsApp at 11:04, and the courier has the new day at 11:05. Without an answer the robot calls at 13:00.
+
+### Returns
+
+- **The customer asks** on your return page, in the customer account, in the chat with the AI, or your team writes it down. They choose the products, a reason and a wish, and add photos.
+- **Limits** hold everywhere: days after the delivery (longer for some reasons), products that are never taken back, and what a customer may wish for.
+- **Your rules decide**, from top to bottom: yes, no, a person, or keep the goods and get a part of the money. Conditions use worth, reason, city, photo, earlier returns and more.
+- **On the way back** the customer sees the address, sends the number of the parcel, and gets reminders. What is not sent in time is closed.
+- **At the end** you give money back (with the way and the number of the transfer, and a correction of the bill), credit as a code that can be worth more than the money, or another product as a new order. Goods go back into the stock.
+- **Linked with:** orders, products and stock, coupons, bills, payments, risk of the buyer, chats, customer account, automations (`return.asked`, `return.changed`), API.
+
+Use case: a lamp is too small. The customer picks “another product” on the page, the rule says yes at once, and they see where to send it. When it arrives, one press makes the order for the bigger lamp.
+
+Money itself is moved by you or your payment service. The panel writes down how it went back.
