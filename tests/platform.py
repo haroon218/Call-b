@@ -2,12 +2,12 @@
 """The business of the platform from end to end: sign-up, trial, plans, invoices, payments, reminders, closing and opening, balance, brand, announcements.
 Needs mailmock and paymock. Arguments: names of single tests (they build on each other: use them from the start)."""
 import base64, datetime, json, os, re, signal, struct, sys, time, urllib.request, zlib
-from live import api, http_, sql, wait, ENV, tokens
+from live import api, http_, sql, wait, ENV, tokens, BASE
 from providers import refused
 from mail import box, got, platform as mailserver, clean as nomail
 from pay import page, gate, RECIPE
 U = str(int(time.time()))[-6:]; PW = ENV["SEED_PASSWORD"]; J = {"Content-Type": "application/json"}
-A, B = f"lena{U}@brightco.test", f"omar{U}@slowco.test"; me = {}; plan = {}; HOME = "http://localhost:8080"
+A, B = f"lena{U}@brightco.test", f"omar{U}@slowco.test"; me = {}; plan = {}; HOME = BASE.replace("127.0.0.1", "localhost")
 def pub(m, p, d=None, **h): c, b = http_(m, p, d, {**J, "X-Real-IP": f"203.0.113.{int(U) % 250 + 1}", **h}); return c, json.loads(b)
 def day(n=0): return (datetime.date.fromisoformat(api("super", "GET", "/platform/setup")["today"]) + datetime.timedelta(days=n)).isoformat()
 def setup(**d): api("super", "PUT", "/platform/setup", d)
@@ -175,7 +175,7 @@ def t_white():
 def t_money():
     "Subscriptions and revenue show the same as the invoices"
     r = api("super", "GET", "/platform/revenue"); s = api("super", "GET", "/platform/subscriptions")["rows"]; a = next(x for x in s if x["id"] == me["a"]); assert abs(a["month_usd"] - 25) < .01, a; assert abs(r["now"]["mrr"] - sum(x["month_usd"] for x in s)) < .05, (r["now"], s)
-    assert len(r["months"]) == 12 and r["signups"]["paid"] >= 1 and abs(r["now"]["open"] - float(sql("SELECT coalesce(sum(total/per_base),0) FROM invoices WHERE status='open'"))) < .01 and sum(x["invoices"] for x in r["ages"]) == int(sql("SELECT count(*) FROM invoices WHERE status='open'")), r
+    assert len(r["months"]) == 12 and r["signups"]["paid"] >= 1 and abs(r["now"]["open"] - float(sql("SELECT coalesce(sum(total/per_base),0) FROM invoices WHERE reseller_id IS NULL AND status='open'"))) < .01 and sum(x["invoices"] for x in r["ages"]) == int(sql("SELECT count(*) FROM invoices WHERE reseller_id IS NULL AND status='open'")), r
     q = api("super", "POST", "/platform/companies/2/plan", {"plan_id": plan["small"], "cycle": "month", "users": 12, "channels": 10, "start": day(30), "preview": True})["quote"]; assert q["subtotal"] == 30 + 10 * 10 + 8 * 5, q
 
 def t_news():

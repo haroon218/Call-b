@@ -39,7 +39,7 @@ def t_platform():
 
 def t_knowledge():
     global art
-    sql("DELETE FROM kb_sources WHERE company_id=1; DELETE FROM ai_agents WHERE company_id=1; DELETE FROM ai_questions WHERE company_id=1; DELETE FROM ai_actions WHERE company_id=1")
+    sql("DELETE FROM kb_sources WHERE company_id=1; UPDATE ai_agents SET enabled=false WHERE company_id=1; DELETE FROM ai_agents WHERE company_id=1 AND name NOT IN ('Noor','Zoya'); DELETE FROM ai_questions WHERE company_id=1; DELETE FROM ai_actions WHERE company_id=1")
     art = api("admin", "POST", "/r/kb_sources", {"kind": "article", "title": "Delivery and returns", "content": "# Delivery\nDelivery inside Lahore takes two days. Other cities take four days.\n\n# Returns\nReturns are free within 14 days when the furniture is unused.", "folder": "Shop"})["id"]
     api("admin", "POST", "/r/kb_sources", {"kind": "qa", "title": "Do you accept credit cards?", "content": "Yes, credit cards and cash on delivery are both accepted.", "folder": "Shop"})
     api("admin", "POST", "/r/kb_sources", {"kind": "article", "title": "Secret staff rules", "content": "Internal discount code for staff is ZIGZAG.", "folder": "Internal"})

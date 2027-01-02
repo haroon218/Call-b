@@ -20,7 +20,7 @@ func (s *Server) reportRoutes() {
 	h := s.handle
 	h("GET /api/report-data", "reports.view", s.repSets)
 	h("GET /api/report-data/{set}", "reports.view", s.repSets)
-	h("POST /api/report-run", "reports.build", s.repTry)
+	h("POST /api/report-run", "reports.build|reports.ask", s.repTry)
 	h("GET /api/report-ready", "reports.build", s.repReadyList)
 	h("POST /api/report-ready/{key}", "reports.build", s.repReadyUse)
 	h("GET /api/own-reports", "reports.view", s.repList)

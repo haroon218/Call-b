@@ -22,7 +22,7 @@ const binSee = "bin.use"
 // binKinds is what goes into the bin. Things that live in the telephone exchange, at Meta or at a mail service too are not in it:
 // they were taken away there, and a row in our database would only look as if they were back.
 var binKinds = []string{"contacts", "organizations", "deals", "tasks", "tickets", "notes", "products", "quotes", "quote_templates", "papers", "paper_templates", "price_lists", "bills", "bill_plans", "records", "orders", "callbacks",
-	"flows", "flow_values", "dispositions", "call_links", "break_reasons", "phonebook", "blocked_numbers", "qa_forms", "call_words", "schedules",
+	"flows", "flow_values", "dispositions", "call_links", "break_reasons", "phonebook", "blocked_numbers", "qa_forms", "call_words", "data_words", "schedules",
 	"campaigns", "dial_lists", "dial_rules", "robocall_templates", "order_paths", "order_offers",
 	"saved_replies", "chat_labels", "chat_rules", "chat_forms", "chat_services", "chat_shops", "ai_agents", "ai_actions", "ai_routes", "phone_agents", "kb_sources",
 	"email_texts", "mail_designs", "segments", "sequences", "outreach", "landing_pages", "web_forms", "site_boxes", "web_invites", "surveys", "coupons", "point_rules", "reward_ways", "reward_gifts", "reward_levels", "mentions", "mkt_plans", "mkt_costs",

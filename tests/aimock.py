@@ -2,6 +2,7 @@
 """A stand-in for the Claude API on :9200, and under /oai/v1 for services that speak the format of OpenAI, for development and tests. It checks requests like the real one and follows simple rules:
 the passages it is given are its knowledge, and words of the customer make it use tools. Requests are kept at GET /_log.
 POST /_next {"status":529} or {"stop":"refusal"} or {"wait":3} changes the next answer, {"times":2} the next two."""
+import os
 import base64, cmath, struct, http.server, json, re, subprocess, threading, time, urllib.parse
 log, lock, nxt, seq = [], threading.Lock(), [], [0]
 KEY = "sk-ant-dev-key"; OKEY = "sk-other-dev-key"; oai_log, oai_nxt, say, heard = [], [], [], []; tones, broken = {}, []
@@ -55,6 +56,33 @@ def check(b):
         s = t["input_schema"]
         if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", t["name"]) or s.get("type") != "object": raise Bad("tools: invalid")
         if t.get("strict") and (s.get("additionalProperties") is not False or set(s.get("required", [])) != set(s.get("properties", {}))): raise Bad("tools: strict schema")
+REPORT = {"name": "", "list": "", "show": "number", "numbers": [], "split_by": "", "step": "", "across": "", "across_step": "", "only": [], "time": "", "period": "30d", "from": "", "to": "", "order": "high", "top": 0, "compare": False, "columns": []}
+def num(what="count", field="", label="", only=(), by=""): return {"what": what, "field": field, "divide_by": by, "label": label, "only": list(only)}
+def data(ms, sysm, use, say):
+    """Questions about the numbers of a company. A question may also carry the report itself as JSON."""
+    q = [m for m in ms if m["role"] == "user" and any(x["type"] == "text" for x in m["content"])][-1]; i = ms.index(q); txt = " ".join(x["text"] for x in q["content"] if x["type"] == "text"); ask = txt.lower()
+    word = lambda x: x if isinstance(x, str) else " ".join(y.get("text", "") for y in x)
+    got = [(u, r) for m, n in zip(ms[i + 1:], ms[i + 2:]) if m["role"] == "assistant" for u in m["content"] if u["type"] == "tool_use" for r in n["content"] if r["type"] == "tool_result" and r["tool_use_id"] == u["id"]]
+    made = [(u, r) for u, r in got if u["name"] == "report"]
+    if "weather" in ask: return say("Your company does not record the weather, so I cannot count that.")
+    m = re.search(r"\{.*\}", txt, re.S); seen = [word(r["content"]) for u, r in got if u["name"] == "fields"]
+    if m: want = [json.loads(m[0])]
+    elif "city refused" in ask: want = [{"name": "Cancelled orders by city", "list": "orders", "show": "bars", "numbers": [num(label="Refused orders")], "split_by": "city", "only": [{"field": "status", "is": "is", "values": ["cancelled"]}], "period": "last_month"}]
+    elif "vip" in ask:
+        v = re.search(r"(?m)^VIP: .*?(\d+)", sysm); want = [{"name": "Orders of VIP", "list": "orders", "numbers": [num(label="Orders")], "only": [{"field": "amount", "is": "gt", "values": [v[1] if v else "1"]}], "period": "365d"}]
+    elif "how many calls did we miss" in ask: want = [{"name": "Missed calls", "list": "calls", "numbers": [num(label="Missed calls", only=[{"field": "result", "is": "is", "values": ["missed"]}]), num(label="All calls")], "period": "30d", "compare": True}, {"name": "Calls by hour", "list": "calls", "show": "columns", "numbers": [num(label="Calls")], "split_by": "started_at", "step": "clock", "period": "30d", "order": "name"}]
+    elif ask.startswith("and by "):
+        d = json.JSONDecoder().raw_decode(word(ms[i - 1]["content"]).split("made with ")[-1])[0]; f = ask.split("and by ")[1].strip("? ")
+        want = [{"name": "By " + f, "list": d["data"], "show": "bars", "numbers": [num(label="Refused orders")], "split_by": f, "only": [{"field": c["f"], "is": c["o"], "values": c["v"] if isinstance(c["v"], list) else [c["v"]]} for c in d["conds"]], "period": d["period"]}]
+    else: want = [{"name": "Orders", "list": "orders", "numbers": [num(label="Orders")]}]
+    if not seen: return use("fields", list=want[0]["list"])
+    if len(made) < len(want) and not (made and made[-1][1].get("is_error")): return use("report", **{**REPORT, **want[len(made)]})
+    if made[-1][1].get("is_error"): return say("This cannot be counted: " + word(made[-1][1]["content"]))
+    l = word(made[0][1]["content"]).splitlines()
+    if "city refused" in ask and len(l) > 2:
+        r = [x.split(" | ") for x in l[2:] if " | " in x and not x.startswith("Total")]; r = [x for x in r if len(x) == 2]; named = [x for x in r if x[0] != "None"]
+        if named: return say(f"{named[0][0]} refused the most orders last month: **{named[0][1]}**." + (f" {named[1][0]} follows with {named[1][1]}." if len(named) > 1 else "") + (f" {r[0][1]} orders have no city, so the real order may differ." if r[0][0] == "None" else ""))
+    return say("**" + l[0] + "**. " + " / ".join(l[1:4]))
 def think(b):
     tools = {t["name"] for t in b.get("tools", [])}; sysm = "".join(x["text"] for x in b.get("system", [])); ms = b["messages"]; last = ms[-1]["content"]
     use = lambda n, **k: [{"type": "tool_use", "id": f"toolu_{seq[0]}", "name": n, "input": k}]
@@ -62,6 +90,7 @@ def think(b):
     if "tools" not in b:
         t = "\n".join(x.get("text", "") for x in last)
         if "Translate the text" in sysm: return say("[" + re.search(r"into ([^.]+)\.", sysm)[1] + "] " + t)
+        if "first words of a report" in sysm: return say("In short: " + " ".join(t.split("\n\n", 1)[1].split())[:200])
         if "improve messages" in sysm: return say(t.strip().capitalize().rstrip(".") + ".")
         if "summarise" in sysm: return say("• " + " / ".join(l.split(": ", 1)[1] for l in t.splitlines() if " Customer: " in l)[:200])
         if "knowledge base of a company" in sysm:
@@ -73,6 +102,7 @@ def think(b):
         if "You read what was said in a phone call" in sysm: return say(json.dumps(note(b["output_config"]["format"]["schema"], t)))
         if (b.get("output_config") or {}).get("format"): return say(json.dumps(shape(b["output_config"]["format"]["schema"], t)))
         return say("The connection works.")
+    if {"fields", "report"} <= tools: return data(ms, sysm, use, say)
     done = [x for m in ms for x in m["content"] if x["type"] == "tool_use"]
     res = [x for x in last if x["type"] == "tool_result"]
     q = [m for m in ms if m["role"] == "user" and any(x["type"] == "text" for x in m["content"])][-1]
@@ -377,4 +407,4 @@ def chunks(r, b):
     yield d({}, c["finish_reason"])
     if b.get("stream_options"): yield out([], usage=r["usage"])
     yield "data: [DONE]\n\n"
-if __name__ == "__main__": http.server.ThreadingHTTPServer(("127.0.0.1", 9200), H).serve_forever()
+if __name__ == "__main__": http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ.get("PORT", "9200"))), H).serve_forever()

@@ -28,7 +28,8 @@ def only(a):
 DETAILS = "Name: Rabia Khan, Address: 5 Mall Road, City: Lahore"
 
 def prepare():
-    shop("/_reset", {}); sql("DELETE FROM ai_agents WHERE company_id=1; DELETE FROM ai_routes WHERE company_id=1; DELETE FROM chat_orders WHERE company_id=1; DELETE FROM chat_services WHERE company_id=1; DELETE FROM chat_shops WHERE company_id=1; DELETE FROM chat_rules WHERE company_id=1")
+    "The demo's own agents, services and shop are set aside, not deleted: phone suites need them."
+    shop("/_reset", {}); sql("UPDATE ai_agents SET enabled=false WHERE company_id=1; DELETE FROM ai_agents WHERE company_id=1 AND name NOT IN ('Noor','Zoya'); DELETE FROM ai_routes WHERE company_id=1; DELETE FROM chat_orders WHERE company_id=1; UPDATE chat_services SET enabled=false WHERE company_id=1; DELETE FROM chat_services WHERE company_id=1 AND name NOT IN ('Order','Showroom visit'); DELETE FROM chat_shops WHERE company_id=1 AND name<>'Northwind shop'; DELETE FROM chat_rules WHERE company_id=1")
     ai_ready(); api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": None, "ai_month_limit": None})
     if int(sql("SELECT count(*) FROM kb_sources WHERE company_id=1")) == 0: api("admin", "POST", "/r/kb_sources", {"kind": "article", "title": "Returns", "content": "Returns are free within 14 days when the goods are unused.", "folder": "Shop"})
 

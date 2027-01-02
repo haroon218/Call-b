@@ -16,6 +16,8 @@ ASK = {"method": "GET", "url": "http://127.0.0.1:9500/v1/track/{{number}}", "bod
 R = "/r/couriers"; cid = {}
 
 def prepare():
+    global CASES
+    CASES = api("admin", "GET", "/case-setup")["setup"]; api("admin", "PUT", "/case-setup", {**CASES, "enabled": False})  # with it, tests/returns.py
     S.prepare(); cour("/_reset", {}); sql("DELETE FROM parcels WHERE company_id=1; DELETE FROM couriers WHERE company_id=1; DELETE FROM parcel_texts WHERE company_id=1")
     for st, t in (("on_way", "Hi {{name}}, {{number}} is on the way with {{courier}}."), ("out", "It comes today, {{name}}."), ("failed", "Nobody was there. When are you at home?"), ("delivered", "Your parcel arrived.")): api("admin", "POST", "/r/parcel_texts", {"state": st, "enabled": True, "text": t})
 
@@ -101,4 +103,4 @@ if __name__ == "__main__":
         a = time.time()
         try: t(); print(f"ok   {t.__name__[2:]} ({time.time() - a:.0f}s)", flush=True)
         except Exception as e: bad += 1; print(f"FAIL {t.__name__[2:]}: line {e.__traceback__.tb_next.tb_lineno} {type(e).__name__} {str(e)[:900]}", flush=True)
-    sys.exit(bad > 0)
+    api("admin", "PUT", "/case-setup", CASES); sys.exit(bad > 0)

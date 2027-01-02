@@ -17,7 +17,7 @@ def outs(p): return [x["body"] for x in mock("/_log") if x["path"] == "1000001/m
 def t_setup():
     sql("UPDATE companies SET balance=greatest(balance,500) WHERE id=1")
     global p, ear, old, chat, say, say2, g
-    sql("DELETE FROM ai_providers WHERE kind='custom' AND base_url LIKE 'http://127.0.0.1%'; DELETE FROM ai_agents WHERE company_id=1; DELETE FROM kb_sources WHERE company_id=1 AND title='Return time'; UPDATE meta_accounts SET hear_all=false; UPDATE companies SET ai_languages='{}',ai_words='{}' WHERE id=1"); opus = ai_ready(); api("super", "PUT", "/platform/ai", {"hear_id": 0, "speak_id": 0, "voice_price": 0.5})
+    sql("DELETE FROM ai_providers WHERE kind='custom' AND base_url LIKE 'http://127.0.0.1%'; UPDATE ai_agents SET enabled=false WHERE company_id=1; DELETE FROM ai_agents WHERE company_id=1 AND name NOT IN ('Noor','Zoya'); DELETE FROM kb_sources WHERE company_id=1 AND title='Return time'; UPDATE meta_accounts SET hear_all=false; UPDATE companies SET ai_languages='{}',ai_words='{}' WHERE id=1"); opus = ai_ready(); api("super", "PUT", "/platform/ai", {"hear_id": 0, "speak_id": 0, "voice_price": 0.5})
     aim("/_tones", {}); aim("/_broken", {})  # what a test before this one may have left
     p = api("super", "POST", P("providers"), {"name": "Voices " + U, "kind": "custom", "base_url": B, "key": OKEY})["id"]
     ear, old, chat, say, say2 = speech(p, "ear-dev", "hear", input=2, output=4), speech(p, "ear-old", "hear", unit=0.006), speech(p, "ear-chat", "hear", input=1, output=1), speech(p, "say-dev", "speak", voice="coral", unit=15), speech(p, "say-old", "speak", voice="onyx", unit=15)

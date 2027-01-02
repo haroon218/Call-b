@@ -970,18 +970,41 @@ func asNumber(v any) float64 {
 
 // repSets lists what reports can be about, with the fields of one list and the words that are in use.
 func (s *Server) repSets(r *http.Request, id *Ident) (any, error) {
-	type set struct {
-		Key    string     `json:"key"`
-		Label  string     `json:"label"`
-		About  string     `json:"about"`
-		Group  string     `json:"group"`
-		At     string     `json:"at"`
-		See    bool       `json:"see"`
-		Fields []repField `json:"fields,omitempty"`
+	if one := r.PathValue("set"); one != "" {
+		return s.repSet(r.Context(), id, one)
 	}
-	one, l := r.PathValue("set"), []set{}
-	err := s.tenant(r, id, func(tx pgx.Tx) error {
-		ctx := r.Context()
+	l, err := s.repAllSets(r.Context(), id)
+	return M{"sets": l}, err
+}
+
+type repSetInfo struct {
+	Key    string     `json:"key"`
+	Label  string     `json:"label"`
+	About  string     `json:"about"`
+	Group  string     `json:"group"`
+	At     string     `json:"at"`
+	See    bool       `json:"see"`
+	Fields []repField `json:"fields,omitempty"`
+}
+
+func (s *Server) repAllSets(ctx context.Context, id *Ident) ([]repSetInfo, error) {
+	return s.repSetList(ctx, id, "")
+}
+
+func (s *Server) repSet(ctx context.Context, id *Ident, one string) (*repSetInfo, error) {
+	l, err := s.repSetList(ctx, id, one)
+	if err != nil {
+		return nil, err
+	}
+	if len(l) == 0 {
+		return nil, notFound()
+	}
+	return &l[0], nil
+}
+
+func (s *Server) repSetList(ctx context.Context, id *Ident, one string) ([]repSetInfo, error) {
+	l := []repSetInfo{}
+	err := s.tenantAs(ctx, id, func(tx pgx.Tx) error {
 		own, err := s.customFields(ctx, tx, id.Company)
 		if err != nil {
 			return err
@@ -1003,7 +1026,7 @@ func (s *Server) repSets(r *http.Request, id *Ident) (any, error) {
 			if !id.moduleOn(d.Module) || one != "" && d.Key != one {
 				continue
 			}
-			x := set{Key: d.Key, Label: d.Label, About: d.About, Group: first(repGroup[d.Key], "Your own records"), At: d.when(), See: repSees(id, d.Key)}
+			x := repSetInfo{Key: d.Key, Label: d.Label, About: d.About, Group: first(repGroup[d.Key], "Your own records"), At: d.when(), See: repSees(id, d.Key)}
 			if one != "" {
 				x.Fields = d.repFields(own)
 				table, _ := d.repTable()
@@ -1036,16 +1059,7 @@ func (s *Server) repSets(r *http.Request, id *Ident) (any, error) {
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if one != "" {
-		if len(l) == 0 {
-			return nil, notFound()
-		}
-		return l[0], nil
-	}
-	return M{"sets": l}, nil
+	return l, err
 }
 
 var repGroup = map[string]string{

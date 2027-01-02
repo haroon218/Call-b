@@ -814,6 +814,7 @@ func init() {
 	boardResources()
 	alertResources()
 	repResources()
+	askResources()
 	invoiceResources()
 	newsResources()
 	adsResources()

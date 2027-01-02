@@ -23,6 +23,13 @@ func seedReports(ctx context.Context, d *db.DB, co int64) error {
 				return err
 			}
 		}
+		for _, x := range [][3]string{{"robocall", "Refused", "An order with the status Cancelled."}, {"robocall", "Big order", "An order of at least 50,000 PKR."}, {"calls", "Lahore line", "Calls to the queue Sales."}} {
+			if id.Modules[x[0]] && id.Modules["ai"] {
+				if _, err := tx.Exec(ctx, "INSERT INTO data_words(company_id,word,means) VALUES($1,$2,$3)", id.Company, x[1], x[2]); err != nil {
+					return err
+				}
+			}
+		}
 		_, err := tx.Exec(ctx, "INSERT INTO report_mails(company_id,name,what,kind,period,every,days,at,people,file,owner_id,active) SELECT $1,'Calls of yesterday','module','calls','yesterday','day','{1,2,3,4,5}','08:10',ARRAY[$2::bigint],'none',$2,false WHERE 'calls'=ANY($3::text[])", co, id.User, mods)
 		return err
 	})

@@ -41,7 +41,7 @@ def agent(**k): return api("admin", "POST" if "id" not in k else "PATCH", "/r/ph
 
 def t_setup():
     sql("DELETE FROM kb_sources WHERE company_id=1 AND title='Delivery and returns'") # of tests/ai.py, the stand-in would answer from it
-    sql("UPDATE companies SET balance=5000,ai_phone_price=NULL WHERE id=1; DELETE FROM ai_providers WHERE kind='custom' AND base_url LIKE 'http://127.0.0.1%'; DELETE FROM numbers WHERE number='" + NUM + "'; DELETE FROM ai_agents WHERE company_id=1 AND name NOT IN ('Noor','Zoya'); DELETE FROM kb_sources WHERE company_id=1 AND title='Return time'"); ai_ready()
+    sql("UPDATE chat_services SET enabled=true WHERE company_id=1 AND name IN ('Order','Showroom visit'); UPDATE companies SET balance=5000,ai_phone_price=NULL WHERE id=1; DELETE FROM ai_providers WHERE kind='custom' AND base_url LIKE 'http://127.0.0.1%'; DELETE FROM numbers WHERE number='" + NUM + "'; DELETE FROM ai_agents WHERE company_id=1 AND name NOT IN ('Noor','Zoya'); DELETE FROM kb_sources WHERE company_id=1 AND title='Return time'"); ai_ready()
     p = api("super", "POST", P("providers"), {"name": "Phone voices " + U, "kind": "custom", "base_url": B, "key": OKEY})["id"]; g["p"] = p
     ear, say = speech(p, "ear-dev", "hear", input=2, output=4), speech(p, "say-dev", "speak", voice="coral", unit=15)
     api("super", "PUT", "/platform/ai", {"hear_id": ear, "speak_id": say, "voice_price": 0.5, "phone_price": 3})
@@ -96,7 +96,7 @@ def t_quiet():
 def go(**k): agent(id=g["a"], **k)
 def tool(n, name): return [l["text"] for l in lines(n) if l["who"] == "tool" and l["text"].startswith(name + ":")]
 def t_order():
-    ph = f"92335{U}"; sql("DELETE FROM chat_orders WHERE call_id IS NOT NULL AND company_id=1"); go(service_ids=[1, 2], shop_ids=[])
+    ph = f"92335{U}"; sql("DELETE FROM chat_orders WHERE call_id IS NOT NULL AND company_id=1"); go(service_ids=[int(x) for x in sql("SELECT id FROM chat_services WHERE company_id=1 AND name IN ('Order','Showroom visit')").split()], shop_ids=[])
     c = Caller(phone=ph); hears(c.id, "Welcome to"); c.say("I would like to buy a lamp for my home please.", heard=f"1 x Arc floor lamp\nName: Rabia Sheikh, Phone: +{ph}, Address: 12 Canal Road, City: Lahore, Payment: Cash on delivery")
     a = hears(c.id, "Is that right", secs=50); assert "18,500" in a or "18500" in a, a; assert not sql(f"SELECT id FROM chat_orders WHERE call_id={c.id}"), "nothing before the yes"
     m = json.dumps(raw()[-1]["body"]); assert "confirm_request" in m and "Say this in short words" in m

@@ -18,6 +18,7 @@ def order(phone, amount=4500, **k):
     return v1("POST", "/orders", {"id": i, "number": i, "customer_name": "Test Buyer", "phone": phone, "amount": amount, "currency": "PKR", "items": [{"name": "Lamp", "qty": 1, "price": amount}], "address": HOUSE, "city": "Lahore", **k})["order"]
 def row(i): return json.loads(sql(f"SELECT row_to_json(o) FROM orders o WHERE id={i}"))
 def why(i): return [w["name"] for w in row(i)["risk_why"]]
+CASES = None
 def setting(**k): return api("admin", "PUT", "/order-setup", k)
 def make(res, **k): i = api("admin", "POST", "/r/" + res, k)["id"]; made.setdefault(res, []).append(i); return i
 def path(name, conds=(), act="call", **k): return make("order_paths", name="T " + name, conds=list(conds), act=act, position=-10, **k)
@@ -157,6 +158,8 @@ def t_page():
 
 def t_back():
     "Parcels: a failed delivery is asked about, the answer reaches the shop, returns block a buyer, a file of the courier is read"
+    global CASES  # delivery problems with messages first are in tests/returns.py
+    CASES = api("admin", "GET", "/case-setup")["setup"]; api("admin", "PUT", "/case-setup", {**CASES, "enabled": False})
     path("first", [], "confirm"); make("order_paths", name="T again", occasion="undelivered", act="call", position=-10); setting(block_returns=2); got.clear()
     o = order(num("43"), callback_url="http://127.0.0.1:9111/cb"); v1("POST", f"/orders/{o['external_id']}/delivery", {"state": "failed", "note": "Nobody at home"}); k = int(wait("the question", lambda: sql(f"SELECT id FROM orders WHERE parent_id={o['id']}"), 5))
     wait("yes, again", lambda: row(k)["status"] == "confirmed", 70); wait("the callback", lambda: any(b.get("status") == "confirmed" and b["id"] == o["external_id"] and b["by"] == "call" for _, b, _ in got), 10); assert "wants the parcel again" in row(o["id"])["note"], row(o["id"])["note"]
@@ -228,4 +231,5 @@ if __name__ == "__main__":
             while tb.tb_next and tb.tb_next.tb_frame.f_code.co_filename.endswith("orders.py"): tb = tb.tb_next
             bad += 1; print(f"FAIL {n:10} line {tb.tb_lineno} {type(e).__name__}: {str(e)[-900:] if not isinstance(e, __import__("subprocess").CalledProcessError) else e.stderr}", flush=True)
         clean()
+    if CASES: api("admin", "PUT", "/case-setup", CASES)
     api("admin", "PUT", "/order-setup", before); finish(); sys.exit(bad > 0)

@@ -857,12 +857,13 @@ type repMail struct {
 	Emails                   []string
 	Note, File               string
 	SkipEmpty                bool
+	AIWords                  bool
 	Next                     *time.Time
 	Fails                    int
 	CompanyName, Zone        string
 }
 
-const repMailCols = "m.id,m.company_id,coalesce(m.owner_id,0),m.name,m.what,m.kind,m.period,coalesce(m.report_id,0),coalesce(m.board_id,0),m.every,m.days,m.month_day,to_char(m.at,'HH24:MI'),m.people,m.emails,m.note,m.file,m.skip_empty,m.next_at,m.fails,c.name,c.timezone FROM report_mails m JOIN companies c ON c.id=m.company_id"
+const repMailCols = "m.id,m.company_id,coalesce(m.owner_id,0),m.name,m.what,m.kind,m.period,coalesce(m.report_id,0),coalesce(m.board_id,0),m.every,m.days,m.month_day,to_char(m.at,'HH24:MI'),m.people,m.emails,m.note,m.file,m.skip_empty,m.ai_words,m.next_at,m.fails,c.name,c.timezone FROM report_mails m JOIN companies c ON c.id=m.company_id"
 
 // nextMail is the next time after a moment.
 func nextMail(every string, days []int32, monthDay int, at string, after time.Time) time.Time {
@@ -905,7 +906,7 @@ func repResources() {
 		Extra: "(SELECT o.name FROM own_reports o WHERE o.id=t.report_id) AS report_name,(SELECT b.name FROM report_boards b WHERE b.id=t.board_id) AS board_name,(SELECT u.name FROM users u WHERE u.id=t.owner_id) AS owner,ARRAY(SELECT u.name FROM users u WHERE u.id=ANY(t.people) ORDER BY u.name) AS people_names",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("what", "What", "enum").E("module", "own", "board").D("module").R(), f("kind", "Report", "enum").E(kinds...).When("what=module"), f("report_id", "Own report", "int").When("what=own"), f("board_id", "Dashboard", "int").When("what=board"),
 			f("period", "Which time", "enum").E(repPeriods[:len(repPeriods)-1]...).H("Leave it empty to use the time of the report itself."), f("every", "How often", "enum").E("day", "week", "month").D("day").R().L(), f("days", "On these days", "ints").D([]int{}), f("month_day", "Day of the month", "int").D(1).B(1, 31), f("at", "At", "time").D("08:00").R().L(),
-			f("people", "To these people", "ints").To("users").D([]int{}), f("emails", "To other addresses", "tags").D([]string{}), f("note", "Words above the report", "long"), f("file", "With a file", "enum").E("none", "csv", "xlsx").D("none").R(), f("skip_empty", "Only when there is something to report", "bool").D(false), f("active", "On", "bool").D(true).L(),
+			f("people", "To these people", "ints").To("users").D([]int{}), f("emails", "To other addresses", "tags").D([]string{}), f("note", "Words above the report", "long"), f("file", "With a file", "enum").E("none", "csv", "xlsx").D("none").R(), f("ai_words", "Some sentences by the AI on top", "bool").D(false).Only("mod:ai").H("The AI says what stands out. Each email costs one AI answer."), f("skip_empty", "Only when there is something to report", "bool").D(false), f("active", "On", "bool").D(true).L(),
 			f("next_at", "Next time", "ts").RO().L(), f("last_at", "Last time", "ts").RO().L(), f("state", "Last result", "text").RO(), f("error", "Problem", "text").RO(), f("sent", "Emails sent", "int").RO()},
 		Before: func(h *hook) error {
 			ctx := h.R.Context()
@@ -1144,15 +1145,21 @@ func (s *Server) repMailSend(ctx context.Context, m *repMail, only *Ident) (n in
 		mails.Attach = []mailData{{fileName(m.Name) + "." + m.File, mime, b}}
 	}
 	var t strings.Builder
-	if m.Note != "" {
-		t.WriteString(m.Note + "\n")
+	note := m.Note
+	if m.AIWords && id.moduleOn("ai") {
+		if w := s.reportWords(ctx, m.Company, m.Owner, m.Name, l); w != "" {
+			note = strings.TrimSpace(w + "\n\n" + note)
+		}
+	}
+	if note != "" {
+		t.WriteString(note + "\n")
 	}
 	for i := range l {
 		l[i].text(&t)
 	}
 	foot := "You receive this because " + id.Name + " set up “" + m.Name + "” for you."
 	mails.Text = strings.TrimSpace(t.String()) + "\n\n" + foot
-	mails.HTML, mails.Button, mails.Link = reportHTML(m.CompanyName, m.Name, m.Note, link, foot, l), "Open in the panel", link
+	mails.HTML, mails.Button, mails.Link = reportHTML(m.CompanyName, m.Name, note, link, foot, l), "Open in the panel", link
 	type to struct {
 		ID    int64
 		Email string
@@ -1251,6 +1258,9 @@ func (s *Server) repMailLook(r *http.Request, id *Ident) (any, error) {
 	sub := m.Name
 	if len(l) > 0 {
 		sub += ", " + l[0].Sub
+	}
+	if m.AIWords && id.moduleOn("ai") { // this look costs nothing
+		m.Note = strings.TrimSpace("(Here the AI says what stands out.)\n\n" + m.Note)
 	}
 	return M{"subject": sub, "html": reportHTML(m.CompanyName, m.Name, m.Note, link, "You receive this because "+id.Name+" set up “"+m.Name+"” for you.", l)}, nil
 }

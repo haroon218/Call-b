@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -35,7 +36,7 @@ type env struct {
 const pass = "Test-password-123"
 
 func setup(t *testing.T) *env {
-	raw, err := os.ReadFile("../../run/dev.env")
+	raw, err := os.ReadFile(cmp.Or(os.Getenv("SY_ENV"), "../../run/dev.env"))
 	if err != nil {
 		t.Skip("no development database: run scripts/dev-up.sh")
 	}

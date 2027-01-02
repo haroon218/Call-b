@@ -841,7 +841,7 @@ func (s *Server) billTick(ctx context.Context) {
 			}
 		}
 		if u.LockAfter > 0 && late > u.LockAfter && (in.Kind == "plan" || in.Kind == "change" || in.Kind == "numbers" || in.Kind == "reseller") {
-			if t, err := s.DB.Sys.Exec(ctx, "UPDATE companies SET status='suspended',lock_why='unpaid',locked_at=now() WHERE id=$1 AND status='active' AND NOT never_lock AND coalesce(reseller_id,0)=$2", *in.Company, in.Reseller); err == nil && t.RowsAffected() > 0 {
+			if t, err := s.DB.Sys.Exec(ctx, "UPDATE companies SET status='suspended',lock_why='unpaid',locked_at=now() WHERE id=$1 AND status='active' AND NOT never_lock AND reseller_id IS NOT DISTINCT FROM $2", *in.Company, in.Reseller); err == nil && t.RowsAffected() > 0 {
 				s.forget(*in.Company)
 				s.companyMail(ctx, *in.Company, in.BillEmail, "", "account", "The panel is closed until invoice "+in.Number+" is paid", fmt.Sprintf("Hello,\n\ninvoice %s of %s is open since %s, so the panel and the calls are closed now. Your data is safe. As soon as the invoice is paid, everything works again.", in.Number, in.sum(), dateText(*in.Due)), "Pay now", s.invoiceURL(in))
 				s.tellSeller(ctx, deref(in.Reseller), in.BillName+" is closed: "+in.Number+" was not paid", in.BillName+" did not pay invoice "+in.Number+" of "+in.sum()+", which was due on "+dateText(*in.Due)+". The panel is closed for this company.", "/platform/invoices?id="+itoa(in.ID))

@@ -788,6 +788,18 @@ Every module keeps its own report. On top of them each company builds its own, w
 
 Tests: `tests/reports.py` compares the results with the database, checks rights, files and emails; `tests/reports.cjs` in the frontend does it as people do.
 
+## Ask your data
+
+Reports, Ask your data. A question in plain words becomes an answer with a chart: "Which city refused the most orders last month?"
+
+- **The numbers never come from the AI.** It chooses the records, the fields and the time; the same engine as in Own reports counts. Under each answer stands how it was counted, and a click on a bar opens the records.
+- **Going on**: "and by courier?" keeps what was asked before. A question can lead to several reports side by side.
+- **Keeping it**: an answer becomes an own report, which goes on a dashboard, out by email, into the builder or into an Excel file.
+- **Rights**: people see only what their role sees. The right "Ask the data" is given by role. Only the person sees the own questions, and they are deleted after 90 days.
+- **Words of your company**: what "refused", "VIP" or "the Lahore line" means here. Answers that did not help are listed with the remark of the person, so that the missing word is found.
+- **Everywhere**: type a question into the search (Ctrl K), let a report by email begin with two or three sentences on what stands out, or ask through the API (`POST /v1/ask`).
+- **Without the AI** the page says why and leads to the report builder. Questions count into the AI use and limits of the company.
+
 ## The business of the platform
 
 Everything is set in the panel of the platform owner. Nothing here needs a change of code or files.
