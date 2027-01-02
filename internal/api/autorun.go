@@ -48,7 +48,7 @@ var autoEntities = map[string]struct {
 // eventRow says which record an event is about, and where its ID is.
 func eventRow(event string) (entity, key string) {
 	switch g, _, _ := strings.Cut(event, "."); g {
-	case "contact", "lead", "quote", "document":
+	case "contact", "lead", "quote", "document", "visit":
 		return "contacts", "contact_id"
 	case "deal":
 		return "deals", "id"

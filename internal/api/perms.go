@@ -51,7 +51,7 @@ var Catalog = []Module{
 		{Key: "lists.export", Label: "Save lists as a file"}, {Key: "company.copy", Label: "Take a copy of all data of the company"}, {Key: "settings.edit", Label: "Change company settings"}, {Key: helpPerm, Label: "Ask the provider for help"}, {Key: accessPerm, Label: "Let the provider into the account, and end it"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "bin.use", Label: "See the recycle bin and bring things back"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
-		{Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "prices.edit", Label: "Change price lists, see costs and margins"}, {Key: "papers.view", Label: "See documents to sign"}, {Key: "papers.edit", Label: "Write and send documents"}, {Key: "bills.view", Label: "See invoices to customers"}, {Key: "bills.edit", Label: "Write and send invoices, write down payments"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}, {Key: "help.edit", Label: "Write help pages"}, {Key: "portal.edit", Label: "Set up customer accounts, invite and block customers"}}},
+		{Key: roadSee, Label: "Make visits, and plan the own route"}, {Key: roadEdit, Label: "Plan visits of others, set up areas and regular visits"}, {Key: "deals.view", Label: "See deals"}, {Key: "deals.edit", Label: "Add and move deals, write quotes"}, {Key: "quotes.approve", Label: "Approve large discounts in quotes"}, {Key: "prices.edit", Label: "Change price lists, see costs and margins"}, {Key: "papers.view", Label: "See documents to sign"}, {Key: "papers.edit", Label: "Write and send documents"}, {Key: "bills.view", Label: "See invoices to customers"}, {Key: "bills.edit", Label: "Write and send invoices, write down payments"}, {Key: "tickets.view", Label: "See tickets"}, {Key: "tickets.edit", Label: "Work on tickets"}, {Key: "help.edit", Label: "Write help pages"}, {Key: "portal.edit", Label: "Set up customer accounts, invite and block customers"}}},
 	{"calls", "Call centre", "Queues, live floor and softphone. Brings lines, phones and call flows.", []Perm{
 		{Key: "agent.use", Label: "Take and make calls"}, {Key: "floor.view", Label: "See the live floor"}, {Key: "floor.monitor", Label: "Listen, whisper and barge"}, {Key: "floor.control", Label: "Move calls and change agent state"},
 		{Key: "queues.view", Label: "See queues"}, {Key: "queues.edit", Label: "Change queues"}, {Key: "callbacks.view", Label: "See and plan callbacks, see missed calls"}, {Key: "callcentre.edit", Label: "Change ring groups, blocked callers and the phone book"}}},
@@ -103,6 +103,7 @@ var Menu = []MenuItem{
 	{"talk", "Team chat", "talk", "/team-chat", "Work", "", Core, "talk.use"},
 	{"tasks", "Tasks", "check", "/tasks", "Work", "", "crm", "contacts.view"},
 	{"calendar", "Calendar", "calendar", "/calendar", "Work", "", "crm", "contacts.view"},
+	{"my-route", "My route", "route", "/my-route", "Work", "", "crm", roadSee},
 	{"my-plan", "My schedule", "clock", "/my-schedule", "Work", "", Core, ""},
 	{"my-commission", "My commission", "coins", "/my-commission", "Work", "", commMods, ""},
 	{"my-hours", "My hours", "clock", "/my-hours", "Work", "", Core, ""},
@@ -240,6 +241,12 @@ var Menu = []MenuItem{
 	{"products", "Products", "tag", "/products", "Sales", "", "crm", "deals.view"},
 	{"price-lists", "Price lists", "coins", "/price-lists", "Sales", "", "crm", "deals.view"},
 	{"forms", "Website forms", "form", "/website-forms", "Sales", "", "crm|outreach", "api.edit"},
+	{"visits", "Visits", "list", "/visits", "Sales", "On the road", "crm", roadSee},
+	{"road", "Who is where", "eye", "/on-the-road", "Sales", "On the road", "crm", roadEdit},
+	{"rhythms", "Regular visits", "refresh", "/regular-visits", "Sales", "On the road", "crm", roadEdit},
+	{"areas", "Areas", "globe", "/areas", "Sales", "On the road", "crm", roadSee},
+	{"visit-kinds", "Kinds of visits", "check", "/visit-kinds", "Sales", "On the road", "crm", roadEdit},
+	{"visit-settings", "Visit settings", "gear", "/visit-settings", "Sales", "On the road", "crm", roadEdit},
 	{"booking", "Booking pages", "globe", "/booking-pages", "Sales", "", "crm", "settings.edit"},
 	{"lead-rules", "Lead rules", "branch", "/lead-rules", "Sales", "Setup", "crm", "settings.edit"},
 	{"targets", "Targets", "target", "/targets", "Sales", "Setup", "crm", "users.view"},
@@ -253,6 +260,7 @@ var Menu = []MenuItem{
 	{"r-papers", "Document report", "chart", "/reports/documents", "Sales", "Reports", "crm", "reports.view"},
 	{"r-bills", "Invoice report", "chart", "/reports/invoices", "Sales", "Reports", "crm", "reports.view"},
 	{"r-products", "Products and prices", "chart", "/reports/products", "Sales", "Reports", "crm", "reports.view"},
+	{"r-visits", "Visit report", "chart", "/reports/visits", "Sales", "Reports", "crm", "reports.view"},
 	{"r-meetings", "Meeting report", "chart", "/reports/meetings", "Sales", "Reports", "crm", "reports.view"},
 
 	{"tickets", "Tickets", "ticket", "/tickets", "Support", "", "crm", "tickets.view"},
@@ -597,8 +605,8 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{helpPerm, "talk.use", "talk.manage", "bin.use", "users.view", "plan.edit", "time.edit", "practice.use", "practice.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "returns.view", "returns.edit", "fax.view", "fax.send", "video.view", "video.host", "video.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.ask", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "practice.use", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "returns.view", "fax.view", "fax.send", "video.view", "video.host", "ai.use"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{helpPerm, "talk.use", "talk.manage", "bin.use", "users.view", "plan.edit", "time.edit", "practice.use", "practice.edit", "contacts.view", "contacts.edit", roadSee, roadEdit, "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "returns.view", "returns.edit", "fax.view", "fax.send", "video.view", "video.host", "video.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.ask", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
+	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "practice.use", "contacts.view", "contacts.edit", roadSee, "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "returns.view", "fax.view", "fax.send", "video.view", "video.host", "ai.use"}},
 }
 
 // arrange puts the pages into the order that a role chose. Only the order inside a part is theirs, so that groups stay together.

@@ -183,6 +183,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.dataAskTick)
 	go s.loop(ctx, time.Minute, s.drillWake, s.drillTick)
 	go s.loop(ctx, time.Minute, s.journeyWake, s.journeyTick)
+	go s.loop(ctx, time.Minute, s.visitWake, s.visitTick)
 	go s.loop(ctx, 5*time.Minute, s.callerWake, s.callerTick)
 	go s.loop(ctx, time.Minute, s.billWake, s.billTick)
 	go s.loop(ctx, 20*time.Second, nil, s.newsTick)
@@ -395,6 +396,7 @@ type action struct {
 	Paper    int64    `json:"paper_id,omitempty"` // template of a document
 	Way      string   `json:"way,omitempty"`      // how it goes out
 	Fax      int64    `json:"fax_line_id,omitempty"`
+	Days     int      `json:"days,omitempty"` // from today
 }
 
 // flatten gives nested values a name with dots: customer.address.city.
@@ -562,6 +564,8 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		return err
 	case "send_video":
 		return s.videoStep(ctx, company, contact, a, text, vars)
+	case "plan_visit":
+		return s.visitStepRun(ctx, company, contact, a, text)
 	case "send_fax":
 		return s.faxStep(ctx, company, contact, a, text, vars)
 	case "send_telegram":

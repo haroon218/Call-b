@@ -56,7 +56,7 @@ type copyList struct {
 }
 
 // copyLists are the pages of the panel as tables with names instead of numbers.
-var copyLists = strings.Fields("contacts organizations deals tasks notes products tickets meetings quotes bills papers orders payments parcels parcel_cases returns campaigns campaign_contacts callbacks dnc blocked_numbers phonebook extensions queues numbers users roles leaves saved_replies coupons segments outreach topics wa_templates kb_sources help_articles surveys")
+var copyLists = strings.Fields("contacts organizations deals tasks notes products tickets meetings field_visits areas quotes bills papers orders payments parcels parcel_cases returns campaigns campaign_contacts callbacks dnc blocked_numbers phonebook extensions queues numbers users roles leaves saved_replies coupons segments outreach topics wa_templates kb_sources help_articles surveys")
 
 var copyMore = []copyList{
 	{"calls", "Calls", `SELECT t.id,t.started_at,t.direction,t.from_number,t.to_number,t.result,t.wait_seconds,t.talk_seconds,(SELECT name FROM queues q WHERE q.id=t.queue_id) AS queue,(SELECT name FROM users u WHERE u.id=t.agent_id) AS person,(SELECT name FROM contacts k WHERE k.id=t.contact_id) AS contact,(SELECT name FROM dispositions d WHERE d.id=t.disposition_id) AS outcome,t.notes FROM calls t`},

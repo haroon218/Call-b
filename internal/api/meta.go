@@ -537,6 +537,9 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 	if r := []rune(last); len(r) > 160 {
 		last = string(r[:160])
 	}
+	if m, ok := media.(M); ok && dir == "in" && kind == "location" {
+		s.placeFromChat(ctx, conv, m)
+	}
 	if dir == "in" {
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),last_inbound_at=now(),unread=unread+1,status='open',snoozed_until=NULL,closed_at=NULL WHERE id=$1", conv, last)
 	} else {

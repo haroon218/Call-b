@@ -1241,3 +1241,19 @@ Phone companies mark numbers that call much, and people stop answering them. The
 - **So that they do not get tired**: most calls a day for all numbers or for one, and a slow start for new and rested numbers.
 - **By hand**: let a number rest for some days, never let it rest, no automatic calls, or use another number in all campaigns, lists, call scripts and shops at once.
 - **Linked**: an alert when too few numbers may call, the events `number.resting` and `number.back` for automations and other software, the caller ID report, the state of a campaign, orders that wait say why, `GET /v1/caller-numbers`, and the number shop when a number is worn out.
+
+## Visits to customers (Sales, On the road)
+
+For companies whose people drive to customers: sellers, merchandisers, installers.
+
+- **Areas**: a part of the market by towns, words in the address, or a circle on the map, with the person who looks after it. Every contact finds its area when the address changes. The most exact rule wins: words, then the circle, then the town. New customers without an owner can go to the person of the area. An area chosen by hand stays.
+- **My route**: the stops of a day with times, kilometres and a drawing of the way. “Best way” finds the shortest order, comes to agreed times in time, and starts where the phone is. Stops also move by hand. The whole way opens in the map of the phone (the first ten stops, more is not possible there). At the end of the day people write down their kilometres.
+- **Planning**: from the route, the contact, many contacts at once, the API, an automation or a message series (step “Plan a visit”). Suggestions name customers near the other stops and those who were not visited for the longest time.
+- **A visit** is made on the phone: arriving (with the distance to the customer), the steps of its kind (tick, number, words, choice, photo, signature), an order that becomes a quote or an invoice with the prices of this customer, the result, notes and the next visit. What is written is kept at once. Photos are files of the customer. The first visit fills in where a customer is; a place sent in a chat does too.
+- **Kinds of visits** hold the steps and the usual length. **Regular visits** plan every customer of a group or an area once in so many days, on chosen weekdays, with a limit for each day, and not on days of leave.
+- **Who is where** shows the team on a day. The place is read only on arriving and leaving, never in between.
+- **Visit settings**: whether a place is needed, what counts as near, the start of the day, speed, money for a kilometre, telling the customer the day before (email, SMS), planning again when nobody was there, quote or invoice.
+- **Links**: history and box on the contact, customer account (appointments), customer groups (“Area”, “Was visited by us”), customer journeys, leaderboards, events `visit.started`, `visit.done`, `visit.nobody`, `visit.missed`, `GET` and `POST /v1/visits`, data of one person, recycle bin, copy of all data.
+- **Visit report**: made, went well, nobody there, sales, kilometres and money by person, customers reached by area, and the answers counted.
+- **Rights**: “Make visits, and plan the own route” and “Plan visits of others, set up areas and regular visits”.
+- Distances are straight lines with 30% added. There is no road map and no traffic in them.

@@ -31,36 +31,36 @@ import (
 )
 
 type Server struct {
-	dns                                                                                                            mail.Resolver
-	Cfg                                                                                                            *config.Config
-	DB                                                                                                             *db.DB
-	Box                                                                                                            *secure.Box
-	Hub                                                                                                            *hub.Hub
-	jwtKey                                                                                                         []byte
-	touch                                                                                                          touched
-	couponLocks                                                                                                    [64]sync.Mutex
-	limits                                                                                                         *limiter
-	idents                                                                                                         sync.Map // user id -> cachedIdent
-	siteCache                                                                                                      sync.Map // public number -> website
-	boxCache                                                                                                       sync.Map // website -> its pop-ups
-	lineCache                                                                                                      sync.Map // public number -> call button on a website
-	tgBusy                                                                                                         sync.Map // bots that we are asking for messages right now
-	webCache                                                                                                       sync.Map // public number -> website chat
-	web                                                                                                            webLive
-	looks                                                                                                          sync.Map // company -> look
-	mux                                                                                                            *http.ServeMux
-	wake                                                                                                           chan struct{}
-	kbWake                                                                                                         chan struct{}
-	shopWake, orderWake, parcelWake, caseWake, drillWake, journeyWake, callerWake, blogWake, seoWake, checkWake    chan struct{}
-	mailLocks                                                                                                      sync.Map
-	mailTokens                                                                                                     sync.Map // the sign-ins for mailboxes of Google and Microsoft
-	mailWake, leadWake, calWake, ticketWake, boxWake, textWake, videoWake, billWake, smsWake, rewardWake, pushWake chan struct{}
-	textSlots                                                                                                      chan struct{} // calls that are written down at the same time
-	tokens                                                                                                         sync.Map      // access to Shopify shops, by address and key
-	aiSlots                                                                                                        chan struct{}
-	graph                                                                                                          *http.Client
-	visits                                                                                                         sync.Map // who of the platform is inside which company -> when it was last written down
-	origins                                                                                                        sync.Map // website -> when its permission was last checked
+	dns                                                                                                                    mail.Resolver
+	Cfg                                                                                                                    *config.Config
+	DB                                                                                                                     *db.DB
+	Box                                                                                                                    *secure.Box
+	Hub                                                                                                                    *hub.Hub
+	jwtKey                                                                                                                 []byte
+	touch                                                                                                                  touched
+	couponLocks                                                                                                            [64]sync.Mutex
+	limits                                                                                                                 *limiter
+	idents                                                                                                                 sync.Map // user id -> cachedIdent
+	siteCache                                                                                                              sync.Map // public number -> website
+	boxCache                                                                                                               sync.Map // website -> its pop-ups
+	lineCache                                                                                                              sync.Map // public number -> call button on a website
+	tgBusy                                                                                                                 sync.Map // bots that we are asking for messages right now
+	webCache                                                                                                               sync.Map // public number -> website chat
+	web                                                                                                                    webLive
+	looks                                                                                                                  sync.Map // company -> look
+	mux                                                                                                                    *http.ServeMux
+	wake                                                                                                                   chan struct{}
+	kbWake                                                                                                                 chan struct{}
+	shopWake, orderWake, parcelWake, caseWake, drillWake, journeyWake, callerWake, visitWake, blogWake, seoWake, checkWake chan struct{}
+	mailLocks                                                                                                              sync.Map
+	mailTokens                                                                                                             sync.Map // the sign-ins for mailboxes of Google and Microsoft
+	mailWake, leadWake, calWake, ticketWake, boxWake, textWake, videoWake, billWake, smsWake, rewardWake, pushWake         chan struct{}
+	textSlots                                                                                                              chan struct{} // calls that are written down at the same time
+	tokens                                                                                                                 sync.Map      // access to Shopify shops, by address and key
+	aiSlots                                                                                                                chan struct{}
+	graph                                                                                                                  *http.Client
+	visits                                                                                                                 sync.Map // who of the platform is inside which company -> when it was last written down
+	origins                                                                                                                sync.Map // website -> when its permission was last checked
 
 	hearing sync.Map     // voice messages that are being written out
 	aiDown  sync.Map     // AI service -> until when it is left alone
@@ -89,7 +89,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{touch: touched{list: map[int64]map[int64]bool{}, sold: map[int64]bool{}, wake: make(chan struct{}, 1)}, phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), blogWake: make(chan struct{}, 1), seoWake: make(chan struct{}, 1), checkWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), caseWake: make(chan struct{}, 1), drillWake: make(chan struct{}, 1), journeyWake: make(chan struct{}, 1), callerWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), videoWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), rewardWake: make(chan struct{}, 1), pushWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), autoWake: make(chan struct{}, 1), copyWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP), dns: mail.DNS(cfg.DNSServer)}
+	s := &Server{touch: touched{list: map[int64]map[int64]bool{}, sold: map[int64]bool{}, wake: make(chan struct{}, 1)}, phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), visitWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), blogWake: make(chan struct{}, 1), seoWake: make(chan struct{}, 1), checkWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), caseWake: make(chan struct{}, 1), drillWake: make(chan struct{}, 1), journeyWake: make(chan struct{}, 1), callerWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), videoWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), rewardWake: make(chan struct{}, 1), pushWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), autoWake: make(chan struct{}, 1), copyWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP), dns: mail.DNS(cfg.DNSServer)}
 	s.OrderDecided = func(o int64, by string) { go func() { defer safe.Catch(); s.orderDone(o, by) }() }
 	s.routes()
 	return s
@@ -376,7 +376,7 @@ func (s *Server) static() http.Handler {
 		}
 		h := w.Header()
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Permissions-Policy", "microphone=(self), camera=(self), geolocation=()")
+		h.Set("Permissions-Policy", "microphone=(self), camera=(self), geolocation=(self)")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 		p := filepath.Clean("/" + r.URL.Path)
 		if st, err := os.Stat(filepath.Join(s.Cfg.StaticDir, p)); err != nil || st.IsDir() {

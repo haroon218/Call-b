@@ -646,6 +646,7 @@ func (s *Server) portalMeetings(ctx context.Context, p *portal, g *patron, loc *
 	rows, err := s.DB.Sys.Query(ctx, `SELECT * FROM (
 		SELECT m.title AS title,m.starts_at AS at,m.ends_at AS till,m.status AS state,CASE WHEN m.page_id IS NOT NULL THEN '/booked/'||m.code ELSE '' END AS link,m.place AS place,'m' AS what FROM meetings m WHERE m.company_id=$1 AND m.contact_id=ANY($2) AND m.kind<>'busy' AND (m.page_id IS NOT NULL OR m.invite)
 		UNION ALL SELECT o.name,o.starts_at,o.starts_at,o.status,'','','b' FROM chat_orders o WHERE o.company_id=$1 AND o.contact_id=ANY($2) AND o.kind='booking' AND o.starts_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM meetings m WHERE m.chat_order_id=o.id)
+		UNION ALL SELECT 'Visit by '||u.name,(f.day+coalesce(f.at,'12:00'))::timestamp AT TIME ZONE c.timezone,(f.day+1)::timestamp AT TIME ZONE c.timezone,f.status,'','',CASE WHEN f.at IS NULL THEN 'd' ELSE 'v' END FROM field_visits f JOIN users u ON u.id=f.user_id JOIN companies c ON c.id=f.company_id WHERE f.company_id=$1 AND f.contact_id=ANY($2) AND f.status IN ('planned','there','done') AND (f.told_at IS NOT NULL OR f.at IS NOT NULL)
 		UNION ALL SELECT e.name,e.starts_at,e.ends_at,x.state,'/pass/'||x.code,'','e' FROM mkt_event_people x JOIN mkt_events e ON e.id=x.event_id WHERE x.company_id=$1 AND x.contact_id=ANY($2)
 		) x ORDER BY till<now(),CASE WHEN till<now() THEN -extract(epoch FROM at) ELSE extract(epoch FROM at) END LIMIT 200`, p.Company, g.IDs)
 	if err != nil {
@@ -663,6 +664,9 @@ func (s *Server) portalMeetings(ctx context.Context, p *portal, g *patron, loc *
 			x.Title = "Booking"
 		}
 		x.Date, x.Sub = x.at.In(loc).Format("Monday, 2 January 2006, 15:04"), place
+		if what == "d" { // the day is known, the hour is not
+			x.Date = x.at.In(loc).Format("Monday, 2 January 2006")
+		}
 		if webURL(place) {
 			x.Sub = ""
 		}

@@ -225,6 +225,18 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			cond := map[string]string{"any": "true", "good": "x.stars>=4", "bad": "x.stars<=2", "none": "true"}[r.Op]
 			ok, not = cond != "", r.Op == "none"
 			sql = "EXISTS (SELECT 1 FROM reviews x WHERE x.contact_id=k.id AND " + cond + ")"
+		case "area":
+			if text == "0" {
+				sql = "k.area_id IS NULL"
+				break
+			}
+			var n string
+			n, ok = whole()
+			sql = "coalesce(k.area_id,0)=" + n
+		case "was_visited":
+			var n string
+			n, ok = whole()
+			sql, not = "EXISTS (SELECT 1 FROM field_visits x WHERE x.contact_id=k.id AND x.status='done' AND x.day>current_date-least("+n+",36500)::int)", r.Op == "before"
 		case "journey":
 			sql, ok = journeyRule(r.Op, text, add)
 		case "form", "link", "label", "sequence":
