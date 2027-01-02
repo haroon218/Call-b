@@ -77,7 +77,7 @@ def t_receive():
     api("admin", "POST", "/r/automations", {"name": "Fax " + U, "event": "fax.received", "conditions": [{"field": "phone", "op": "eq", "value": "+" + n}], "actions": [{"type": "add_tag", "text": "faxed" + U}]})
     a = last(); machine(FAXNO, n); r = came(a); assert r["status"] == "done" and r["pages"] == 2 and r["contact_id"] == k and r["station"] == "+92 21 35550177" and r["ours"] == FAXNO and not r["seen_at"], r
     assert text(r["id"]) == 2; m = got(to, "ax"); assert any(".pdf" in json.dumps(x, default=str) for x in [m]), m; l = api("admin", "GET", "/fax-list?dir=in&state=new"); assert r["id"] in [x["id"] for x in l["rows"]]
-    d = api("ayesha", "GET", f"/faxes/{r['id']}", ok=False); assert d[0] in (403, 404), d; api("admin", "GET", f"/faxes/{r['id']}"); assert row(r["id"])["seen_at"]; api("admin", "POST", f"/faxes/{r['id']}/unread", {}); assert not row(r["id"])["seen_at"]
+    d = api("admin@bluebird.test", "GET", f"/faxes/{r['id']}", ok=False); assert d[0] in (403, 404), d; assert not row(r["id"])["seen_at"]; api("admin", "GET", f"/faxes/{r['id']}"); assert row(r["id"])["seen_at"]; api("admin", "POST", f"/faxes/{r['id']}/unread", {}); assert not row(r["id"])["seen_at"]
     wait("the automation", lambda: "faxed" + U in sql(f"SELECT tags FROM contacts WHERE id={k}"))
     a = last(); machine(FAXNO, "anonymous", 1); r = came(a); assert r["status"] == "done" and r["number"] == "" and r["contact_id"] is None, r
     a = last(); machine(FAXNO, num("77"), 9, "faxcut"); r = came(a); assert r["status"] == "partly" and 0 < r["pages"] < 9 and r["problem"] and text(r["id"]) == r["pages"], r
