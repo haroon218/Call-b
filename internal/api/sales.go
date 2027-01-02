@@ -398,6 +398,8 @@ func (w *agentWork) sales(ctx context.Context) []ai.Tool {
 		}
 	}
 	l = append(l, w.trackTool(ctx)...)
+	l = append(l, w.caseTool(ctx)...)
+	l = append(l, w.returnTools(ctx)...)
 	if o := w.others(ctx); len(o) > 0 {
 		names, about := []string{}, []string{}
 		for _, x := range o {

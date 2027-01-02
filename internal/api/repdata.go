@@ -84,7 +84,7 @@ var (
 	// Whose records may be opened: the same right as for the page of the module.
 	repSee = map[string]string{
 		"contacts": "contacts.view", "organizations": "contacts.view", "meetings": "contacts.view", "tasks": "contacts.view", "deals": "deals.view", "tickets": "tickets.view", "conversations": "inbox.view", "messages": "inbox.view", "comments": "inbox.view", "chat_orders": "inbox.view", "form_answers": "inbox.view",
-		"leads": "ads.view|contacts.view", "ads": "ads.view", "posts": "meta.edit|ads.view", "broadcasts": "meta.edit", "payments": "payments.view", "event_people": evSee, "parcels": "parcels.view", "orders": "orders.view", "calls": "calls.view", "call_texts": "calls.view", "ai_calls": "aicalls.view", "call_scores": "reports.view", "agent_times": "floor.view|users.view",
+		"leads": "ads.view|contacts.view", "ads": "ads.view", "posts": "meta.edit|ads.view", "broadcasts": "meta.edit", "payments": "payments.view", "event_people": evSee, "parcels": "parcels.view", "parcel_cases": "parcels.view", "returns": "returns.view", "orders": "orders.view", "calls": "calls.view", "call_texts": "calls.view", "ai_calls": "aicalls.view", "call_scores": "reports.view", "agent_times": "floor.view|users.view",
 	}
 	repOff = &Err{409, "module", "This report needs a part of the system that your company does not have.", ""}
 )
@@ -1050,5 +1050,5 @@ func (s *Server) repSets(r *http.Request, id *Ident) (any, error) {
 
 var repGroup = map[string]string{
 	"calls": "Calls", "call_texts": "Calls", "call_scores": "Calls", "agent_times": "Team", "ai_calls": "AI calls", "contacts": "Sales", "organizations": "Sales", "deals": "Sales", "meetings": "Sales", "tasks": "Sales", "tickets": "Support", "orders": "Order confirmation",
-	"conversations": "Messages", "messages": "Messages", "comments": "Messages", "form_answers": "Messages", "chat_orders": "Messages", "broadcasts": "Marketing", "leads": "Marketing", "ads": "Marketing", "posts": "Marketing", "event_people": "Marketing", "payments": "Payments", "parcels": "Parcels",
+	"conversations": "Messages", "messages": "Messages", "comments": "Messages", "form_answers": "Messages", "chat_orders": "Messages", "broadcasts": "Marketing", "leads": "Marketing", "ads": "Marketing", "posts": "Marketing", "event_people": "Marketing", "payments": "Payments", "parcels": "Parcels", "parcel_cases": "Parcels", "returns": "Parcels",
 }

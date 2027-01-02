@@ -123,6 +123,14 @@ def think(b):
     m = re.search(r"cancel (\w+)", ask)
     if m and "cancel_request" in tools: return use("cancel_request", number=m[1].upper(), reason="")
     if "how can i pay" in ask and "payment_link" in tools: return use("payment_link", number="")
+    if turn and turn[-1] in ("parcel_choice", "return_ask"): return say(out())
+    if "bring it again" in ask and "parcel_choice" in tools: return use("parcel_choice", choice="again", day="", address="", city="", phone="", nobody_came="nobody came" in ask, note="")
+    if "send back" in ask and "return_look" in tools:
+        n = (re.search(r"\bc?\d+\b", ask) or [""])[0].upper()
+        if not turn: return use("return_look", order=n)
+        if "line 0" not in out(): return say(out())
+        why = next((x for x in re.search(r"why \((.*?)\)", out())[1].split(" | ") if x.lower() in ask), "I changed my mind")
+        return use("return_ask", order=n, items=[{"line": 0, "quantity": 1}], reason=why, wish=next((w for w in ("credit", "exchange", "keep") if w in ask), "refund"), instead="the same in blue" if "exchange" in ask else "", words=ask[:200])
     if "where is my parcel" in ask and "track_parcel" in tools: m = re.search(r"[a-z]{0,3}-?\d{6,}\w*", ask); return use("track_parcel", number=m[0].upper() if m else "")
     if "where is my" in ask and "my_requests" in tools: return use("my_requests")
     m = re.search(r"free on ([\d-]+)", ask); ft = [t for t in tools if t.startswith("free_times")]

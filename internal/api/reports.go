@@ -3,7 +3,7 @@ package api
 // Every module has its own reports. A report can be opened when the module is on and the role may see reports.
 var reportModule = map[string]string{
 	"speech": speechMod, "calls": "calls", "queues": "calls", "web-calls": "calls", "agents": "calls", "attendance": "calls|dialer", "hours": Core, "commissions": commMods, "dialer": "dialer", "lists": "dialer", "callers": "dialer", "ai-campaigns": "ai+dialer", "orders": "robocall", "customers": "robocall", "risk": "robocall", "offers": "robocall",
-	"chat-flows": chatMod, "email": smsMod, "website": smsMod, "credit": mktMod, "feedback": mktMod, "events": mktMod, "blog": mktMod, "help": helpMod, "search": mktMod, "rewards": mktMod, "customer-value": pointMod + "|robocall", "sms": smsMod, "push": smsMod, "telegram": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "quotes": "crm", "documents": "crm", "faxes": faxMod, "video": videoMod, "products": "crm", "invoices": "crm", "tickets": "crm", "messages": chatMod, "website-chat": webMod, "chat-apps": appsMod, "chat-sales": sellMod, "payments": payMod, "parcels": parcelMod, "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
+	"chat-flows": chatMod, "email": smsMod, "website": smsMod, "credit": mktMod, "feedback": mktMod, "events": mktMod, "blog": mktMod, "help": helpMod, "search": mktMod, "rewards": mktMod, "customer-value": pointMod + "|robocall", "sms": smsMod, "push": smsMod, "telegram": smsMod, "robo": smsMod, "sales": "crm", "leads": "crm", "meetings": "crm", "quotes": "crm", "documents": "crm", "faxes": faxMod, "video": videoMod, "products": "crm", "invoices": "crm", "tickets": "crm", "messages": chatMod, "website-chat": webMod, "chat-apps": appsMod, "chat-sales": sellMod, "payments": payMod, "parcels": parcelMod, "delivery-problems": parcelMod, "customer-returns": parcelMod, "whatsapp": "meta", "whatsapp-calls": "meta+calls", "marketing": "meta", "ads": "meta", "posts": "meta", "ai": "ai", "ai-calls": phoneMod, "lines": lineMods, "flows": "flows",
 }
 
 type query func(key, sql string, args ...any)
@@ -172,6 +172,10 @@ func moduleReport(kind string, out M, sp span, one, list query, calls func(cols 
 		waCallReport(sp, one, list)
 	case "parcels":
 		parcelReport(sp, one, list)
+	case "delivery-problems":
+		caseReport(sp, one, list)
+	case "customer-returns":
+		returnReport(sp, one, list)
 	case "leads":
 		leadReport(sp, one, list, grid)
 	case "meetings":

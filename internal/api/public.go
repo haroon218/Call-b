@@ -808,23 +808,37 @@ func (s *Server) orderDone(order int64, by string) {
 // againDone reports what a buyer said about a parcel that could not be handed over.
 func (s *Server) againDone(ctx context.Context, order int64, by string) {
 	var o orderShort
-	if s.shortOrder(ctx, order, &o) != nil || o.Parent == nil {
+	if s.shortOrder(ctx, order, &o) != nil {
 		return
 	}
-	word := map[string]string{"confirmed": "wants the parcel again", "cancelled": "does not want the parcel", "no_answer": "did not answer the call about the parcel", "change_requested": "wants something changed before the parcel comes again", "agent": "wants to talk to somebody about the parcel", "review": "could not get the parcel. Decide what happens", "failed": "could not be called about the parcel"}[o.Status]
+	if by != "rule" || o.Status == "review" {
+		s.caseCalled(ctx, &o)
+	}
+	if o.Parent != nil {
+		s.againTold(ctx, *o.Parent, o.Status, by, o.Address)
+	}
+}
+
+// againTold brings the answer about a parcel to its order, to the shop and to the team.
+func (s *Server) againTold(ctx context.Context, order int64, status, by, address string) {
+	word := map[string]string{"confirmed": "wants the parcel again", "cancelled": "does not want the parcel", "no_answer": "did not answer the call about the parcel", "change_requested": "wants something changed before the parcel comes again", "agent": "wants to talk to somebody about the parcel", "review": "could not get the parcel. Decide what happens", "failed": "could not be called about the parcel"}[status]
 	if word == "" {
 		return
 	}
 	var ext, callback string
-	if s.DB.Sys.QueryRow(ctx, "UPDATE orders SET note=trim(both E'\n' from note||E'\n'||$2),address=CASE WHEN $3<>'' THEN $3 ELSE address END WHERE id=$1 RETURNING external_id,callback_url", *o.Parent, "The buyer "+word+".", o.Address).Scan(&ext, &callback) != nil {
+	if s.DB.Sys.QueryRow(ctx, "UPDATE orders SET note=trim(both E'\n' from note||E'\n'||$2),address=CASE WHEN $3<>'' THEN $3 ELSE address END WHERE id=$1 RETURNING external_id,callback_url", order, "The buyer "+word+".", address).Scan(&ext, &callback) != nil {
 		return
 	}
-	event := map[string]string{"confirmed": "order.redeliver", "cancelled": "order.refused"}[o.Status]
+	var o orderShort
+	if s.shortOrder(ctx, order, &o) != nil {
+		return
+	}
+	event := map[string]string{"confirmed": "order.redeliver", "cancelled": "order.refused"}[status]
 	s.Hub.ToPerm(o.Company, "orders.edit", "notice", M{"text": o.Name + " " + word + " (order " + o.Number + ")."})
 	if event == "" {
 		return
 	}
-	data := M{"id": ext, "order_id": *o.Parent, "number": o.Number, "customer_name": o.Name, "phone": o.Phone, "address": o.Address, "city": o.City, "status": o.Status, "by": by, "client_id": o.Client, "contact_id": deref(o.Contact)}
+	data := M{"id": ext, "order_id": order, "number": o.Number, "customer_name": o.Name, "phone": o.Phone, "address": o.Address, "city": o.City, "status": status, "by": by, "client_id": o.Client, "contact_id": deref(o.Contact)}
 	s.Emit(o.Company, event, data)
 	if callback != "" {
 		b, _ := json.Marshal(data)

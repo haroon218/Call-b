@@ -527,6 +527,11 @@ var deliveryWords = map[string]string{"sent": "sent", "shipped": "sent", "out": 
 
 // delivered notes what became of the parcel. This is where the history of a buyer comes from.
 func (s *Server) delivered(ctx context.Context, company, order int64, state, note string) (bool, error) {
+	return s.deliveredBy(ctx, company, order, state, note, false)
+}
+
+// deliveredBy knows if a parcel brought the news. Then its delivery problem is open already.
+func (s *Server) deliveredBy(ctx context.Context, company, order int64, state, note string, parcel bool) (bool, error) {
 	var phone, name, kind string
 	var client int64
 	tag, err := s.DB.Sys.Exec(ctx, "UPDATE orders SET delivery=$3,delivery_at=now(),delivery_note=$4 WHERE id=$1 AND company_id=$2 AND kind='order' AND (delivery<>$3 OR $3='failed' AND delivery_note<>$4)", order, company, state, cutRunes(note, 300))
@@ -537,6 +542,9 @@ func (s *Server) delivered(ctx context.Context, company, order int64, state, not
 		return false, err
 	}
 	s.Hub.ToPerm(company, "orders.view", "order", M{"id": order})
+	if state == "delivered" || state == "returned" {
+		s.closeCase(ctx, 0, order, state)
+	}
 	s.DB.Sys.Exec(ctx, "UPDATE orders SET status='cancelled',decided_at=now(),decided_by='rule' WHERE parent_id=$1 AND status IN ('pending','review') AND $2<>'failed'", order, state) // the question is answered
 	switch state {
 	case "returned":
@@ -546,9 +554,22 @@ func (s *Server) delivered(ctx context.Context, company, order int64, state, not
 		}
 		return true, err
 	case "failed":
+		if u, err := s.caseSetup(ctx, company); err == nil && u.On { // the settings of the delivery problems say when to call
+			if !parcel {
+				s.openCase(ctx, company, nil, order, note)
+			}
+			return true, nil
+		}
 		return true, s.askAgain(ctx, company, order)
 	}
 	return true, nil
+}
+
+// againOrder makes the question about a parcel that could not be handed over. It is called like an order.
+func againOrder(ctx context.Context, tx pgx.Tx, order int64) (id int64, err error) {
+	err = tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,client_id,contact_id,parent_id,kind,external_id,number,customer_name,phone,amount,currency,items,address,city,email,variables,callback_url,link,delivery,delivery_note)
+		SELECT company_id,store_id,client_id,contact_id,id,'undelivered',external_id||' (parcel '||(SELECT count(*)+1 FROM orders WHERE parent_id=$1)||')',number,customer_name,phone,amount,currency,items,address,city,email,variables||jsonb_build_object('courier_said',delivery_note),callback_url,$2,'failed',delivery_note FROM orders WHERE id=$1 RETURNING id`, order, shortCode()+shortCode()).Scan(&id)
+	return
 }
 
 // askAgain calls a buyer whose parcel could not be handed over, when a path says so.
@@ -560,9 +581,8 @@ func (s *Server) askAgain(ctx context.Context, company, order int64) error {
 		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM order_paths WHERE active AND occasion='undelivered') AND NOT EXISTS(SELECT 1 FROM orders WHERE parent_id=$1 AND status IN ('pending','calling','review'))", order).Scan(&any); err != nil || !any {
 			return err
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO orders(company_id,store_id,client_id,contact_id,parent_id,kind,external_id,number,customer_name,phone,amount,currency,items,address,city,email,variables,callback_url,link,delivery,delivery_note)
-			SELECT company_id,store_id,client_id,contact_id,id,'undelivered',external_id||' (parcel '||(SELECT count(*)+1 FROM orders WHERE parent_id=$1)||')',number,customer_name,phone,amount,currency,items,address,city,email,variables||jsonb_build_object('courier_said',delivery_note),callback_url,$2,'failed',delivery_note FROM orders WHERE id=$1 RETURNING id`, order, shortCode()+shortCode()).Scan(&id)
-		if err != nil {
+		var err error
+		if id, err = againOrder(ctx, tx, order); err != nil {
 			return err
 		}
 		v, err = s.judge(ctx, tx, company, id)
@@ -594,7 +614,7 @@ func (s *Server) parcelOrder(ctx context.Context, p *parcel) {
 		id, _ = s.orderByNumber(ctx, p.Company, 0, p.OrderNo)
 	}
 	if id != 0 {
-		if _, err := s.delivered(ctx, p.Company, id, state, p.Words); err != nil {
+		if _, err := s.deliveredBy(ctx, p.Company, id, state, p.Words, true); err != nil {
 			slog.Warn("delivery of an order", "order", id, "err", err)
 		}
 	}

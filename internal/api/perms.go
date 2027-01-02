@@ -63,7 +63,8 @@ var Catalog = []Module{
 	{"meta", "Meta channels", "WhatsApp, Messenger, Instagram and ads.", []Perm{
 		{Key: "inbox.view", Label: "See the inbox"}, {Key: "inbox.reply", Label: "Reply to messages"}, {Key: "meta.edit", Label: "Manage accounts, templates and broadcasts"}, {Key: "ads.view", Label: "See ad campaigns"}, {Key: "ads.edit", Label: "Change ad campaigns"},
 		{Key: "payments.view", Label: "See payments and ask for one"}, {Key: "payments.check", Label: "Confirm money that arrived"}, {Key: "payments.edit", Label: "Change how customers pay"},
-		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"}}},
+		{Key: "parcels.view", Label: "See parcels and add them"}, {Key: "parcels.edit", Label: "Change couriers and parcel messages"},
+		{Key: "returns.view", Label: "See returns and ask for one"}, {Key: "returns.edit", Label: "Decide about returns and change their rules"}}},
 	{webMod, "Website chat", "A chat window for your website, answered in the Inbox by your team or the AI.", []Perm{{Key: "webchat.edit", Label: "Set up website chats and invitations"}}},
 	{appsMod, "Other chat apps", "Telegram bots and any other app, answered in the Inbox by your team or the AI.", []Perm{{Key: "chatapps.edit", Label: "Set up Telegram bots and own channels"}}},
 	{"outreach", "Email, SMS and robo calls", "Campaigns, reminders and landing pages, with its own lines.", []Perm{{Key: "outreach.view", Label: "See campaigns by email, SMS and robo call"}, {Key: "outreach.edit", Label: "Send campaigns, set up SMS services and landing pages"}, {Key: "marketing.approve", Label: "Approve campaigns, broadcasts and posts"}, {Key: "rewards.give", Label: "Give points and gifts to customers"}, {Key: "events.door", Label: "Check people in at events"}}},
@@ -84,7 +85,7 @@ var shared = map[string]string{
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
 	"aicalls.view": phoneMod, "inbox.view": chatMod + "|" + phoneMod, "inbox.reply": chatMod + "|" + phoneMod, "meta.edit": chatMod + "|" + phoneMod, // an AI on the phone sells with the same services and shops
 	"payments.view": payMod, "payments.check": payMod, "payments.edit": payMod,
-	"parcels.view": parcelMod, "parcels.edit": parcelMod,
+	"parcels.view": parcelMod, "parcels.edit": parcelMod, "returns.view": parcelMod, "returns.edit": parcelMod,
 	"telephony.view": "telephony|dialer|robocall|flows|outreach|fax", "telephony.edit": "telephony|dialer|robocall|flows|outreach|fax", buyPerm: "telephony|dialer|robocall|flows|outreach|fax",
 	"calls.view": "reports|calls|dialer|robocall|outreach", "recordings.listen": "reports|calls|dialer|robocall|outreach", "recordings.delete": "reports|calls|dialer|robocall|outreach",
 	"reports.build": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|chatapps|outreach|ai|fax|video", "reports.mail": "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|chatapps|outreach|ai|fax|video",
@@ -202,13 +203,22 @@ var Menu = []MenuItem{
 	{"pay-methods", "Ways to pay", "gear", "/ways-to-pay", "Orders", "Payments", payMod, "payments.edit"},
 	{"parcels", "Parcels", "truck", "/parcels", "Orders", "Parcels", parcelMod, "parcels.view"},
 	{"couriers", "Couriers", "gear", "/couriers", "Orders", "Parcels", parcelMod, "parcels.edit"},
+	{"parcel-cases", "Delivery problems", "alert", "/delivery-problems", "Orders", "Parcels", parcelMod, "parcels.view"},
 	{"parcel-texts", "Parcel messages", "chat", "/parcel-messages", "Orders", "Parcels", "meta", "parcels.edit"},
+	{"case-settings", "Delivery problem settings", "gear", "/delivery-problem-settings", "Orders", "Parcels", parcelMod, "parcels.edit"},
+	{"returns", "Returns", "undo", "/returns", "Orders", "Returns", parcelMod, "returns.view"},
+	{"return-rules", "Return rules", "route", "/return-rules", "Orders", "Returns", parcelMod, "returns.view"},
+	{"return-reasons", "Return reasons", "list", "/return-reasons", "Orders", "Returns", parcelMod, "returns.view"},
+	{"return-texts", "Return messages", "chat", "/return-messages", "Orders", "Returns", parcelMod, "returns.edit"},
+	{"return-settings", "Return settings", "gear", "/return-settings", "Orders", "Returns", parcelMod, "returns.edit"},
 	{"r-orders", "Order report", "chart", "/reports/orders", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-risk", "Returns report", "chart", "/reports/risk", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-offers", "Offer report", "chart", "/reports/offers", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-clients", "Client report", "chart", "/reports/customers", "Orders", "Reports", "robocall", "reports.view"},
 	{"r-payments", "Payment report", "chart", "/reports/payments", "Orders", "Reports", payMod, "reports.view"},
 	{"r-parcels", "Parcel report", "chart", "/reports/parcels", "Orders", "Reports", parcelMod, "reports.view"},
+	{"r-cases", "Delivery problem report", "chart", "/reports/delivery-problems", "Orders", "Reports", parcelMod, "reports.view"},
+	{"r-returns", "Customer returns report", "chart", "/reports/customer-returns", "Orders", "Reports", parcelMod, "reports.view"},
 
 	{"contacts", "Contacts", "users", "/contacts", "Sales", "", "crm|outreach", "contacts.view"},
 	{"orgs", "Companies", "building", "/companies", "Sales", "", "crm", "contacts.view"},
@@ -573,8 +583,8 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{helpPerm, "talk.use", "talk.manage", "bin.use", "users.view", "plan.edit", "time.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "fax.view", "fax.send", "video.view", "video.host", "video.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "fax.view", "fax.send", "video.view", "video.host", "ai.use"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{helpPerm, "talk.use", "talk.manage", "bin.use", "users.view", "plan.edit", "time.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "returns.view", "returns.edit", "fax.view", "fax.send", "video.view", "video.host", "video.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
+	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "returns.view", "fax.view", "fax.send", "video.view", "video.host", "ai.use"}},
 }
 
 // arrange puts the pages into the order that a role chose. Only the order inside a part is theirs, so that groups stay together.

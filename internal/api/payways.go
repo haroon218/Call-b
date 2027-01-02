@@ -168,6 +168,11 @@ func noEmpty(x any) any {
 	return x
 }
 
+// notJSON: the request worked, but nothing that we can read came back.
+type notJSON struct{ who string }
+
+func (e *notJSON) Error() string { return e.who + " did not answer with JSON" }
+
 func (s *Server) payCall(ctx context.Context, m *payMethod, method, u, body string, vals map[string]string) (any, error) {
 	return s.askWeb(ctx, "the payment service", payKindOf(m.Kind).auth, m.Enc, method, u, body, vals)
 }
@@ -229,7 +234,7 @@ func (s *Server) askWeb(ctx context.Context, who, auth, enc, method, u, body str
 		return nil, &webErr{code, who + " answered " + strconv.Itoa(code) + why}
 	}
 	if bad != nil {
-		return nil, errors.New(who + " did not answer with JSON")
+		return nil, &notJSON{who}
 	}
 	return x, nil
 }

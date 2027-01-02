@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -559,12 +560,18 @@ func (s *Server) portalBuys(ctx context.Context, p *portal, g *patron, loc *time
 	if u, err := s.orderSetup(ctx, p.Company); err == nil {
 		page = u.Page
 	}
+	back, err := s.returnSetup(ctx, p.Company)
+	if err != nil || !back.On {
+		back = nil
+	}
 	rows, err := s.DB.Sys.Query(ctx, `SELECT * FROM (
-		SELECT coalesce(nullif(o.external_number,''),'C'||o.id),o.items,o.amount::float8,o.currency,CASE o.status WHEN 'new' THEN 'got' WHEN 'accepted' THEN 'made' ELSE o.status END,o.created_at AS at,'',coalesce(o.tracking_url,''),coalesce((SELECT p.state||'|'||p.number||'|'||p.url FROM parcels p WHERE p.order_id=o.id ORDER BY p.id DESC LIMIT 1),'')
+		SELECT coalesce(nullif(o.external_number,''),'C'||o.id),o.items,o.amount::float8,o.currency,CASE o.status WHEN 'new' THEN 'got' WHEN 'accepted' THEN 'made' ELSE o.status END,o.created_at AS at,'',coalesce(o.tracking_url,''),coalesce((SELECT p.state||'|'||p.number||'|'||p.url FROM parcels p WHERE p.order_id=o.id ORDER BY p.id DESC LIMIT 1),''),
+			coalesce((SELECT k.code FROM parcel_cases k JOIN parcels p ON p.id=k.parcel_id WHERE p.order_id=o.id AND k.state='ask' LIMIT 1),''),coalesce((SELECT r.code||'|R'||r.id||'|'||r.state FROM returns r WHERE r.chat_order_id=o.id AND r.state<>'cancelled' ORDER BY r.id DESC LIMIT 1),'')
 			FROM chat_orders o WHERE o.company_id=$1 AND o.contact_id=ANY($2) AND o.kind='order'
 		UNION ALL
 		SELECT coalesce(nullif(o.number,''),o.external_id),o.items,o.amount::float8,o.currency,CASE WHEN o.delivery<>'' THEN o.delivery WHEN o.status IN ('pending','calling','no_answer','review') THEN 'ask' WHEN o.status IN ('confirmed','cancelled') THEN o.status ELSE 'got' END,o.created_at,coalesce(o.link,''),'',
-			coalesce((SELECT p.state||'|'||p.number||'|'||p.url FROM parcels p WHERE p.company_id=o.company_id AND p.order_number IN (o.number,o.external_id) AND p.order_number<>'' AND p.contact_id=ANY($2) ORDER BY p.id DESC LIMIT 1),'')
+			coalesce((SELECT p.state||'|'||p.number||'|'||p.url FROM parcels p WHERE p.company_id=o.company_id AND p.order_number IN (o.number,o.external_id) AND p.order_number<>'' AND p.contact_id=ANY($2) ORDER BY p.id DESC LIMIT 1),''),
+			coalesce((SELECT k.code FROM parcel_cases k WHERE k.order_id=o.id AND k.state='ask' LIMIT 1),''),coalesce((SELECT r.code||'|R'||r.id||'|'||r.state FROM returns r WHERE r.order_id=o.id AND r.state<>'cancelled' ORDER BY r.id DESC LIMIT 1),'')
 			FROM orders o WHERE o.company_id=$1 AND o.contact_id=ANY($2) AND o.kind='order' AND NOT EXISTS (SELECT 1 FROM chat_orders c WHERE c.robo_id=o.id)
 		) x ORDER BY at DESC LIMIT 200`, p.Company, g.IDs)
 	if err != nil {
@@ -573,10 +580,10 @@ func (s *Server) portalBuys(ctx context.Context, p *portal, g *patron, loc *time
 	defer rows.Close()
 	for rows.Next() {
 		var x portalRow
-		var no, cur, st, link, track, par string
+		var no, cur, st, link, track, par, prob, ret string
 		var items []OrderItem
 		var sum float64
-		if err = rows.Scan(&no, &items, &sum, &cur, &st, &x.at, &link, &track, &par); err != nil {
+		if err = rows.Scan(&no, &items, &sum, &cur, &st, &x.at, &link, &track, &par, &prob, &ret); err != nil {
 			return nil, err
 		}
 		x.Title, x.Sub, x.Track = "Order "+no, names(items), track
@@ -610,6 +617,17 @@ func (s *Server) portalBuys(ctx context.Context, p *portal, g *patron, loc *time
 			x.State, x.Tone = "Came back to us", "off"
 		case "cancelled":
 			x.State, x.Tone = "Cancelled", "off"
+		}
+		if prob != "" {
+			x.State, x.Tone, x.Need, x.Link, x.Button = "Nobody could take it. When should it come again?", "need", true, "/parcel/"+prob, "Tell us"
+		}
+		if f := strings.SplitN(ret, "|", 3); len(f) == 3 {
+			x.State, x.Link, x.Button = "Return "+f[1]+": "+returnSays[f[2]], "/send-back/r/"+f[0], "See the return"
+			if x.Tone = "done"; f[2] == "approved" {
+				x.Tone, x.Need = "need", true
+			}
+		} else if back != nil && (st == "done" || st == "delivered") && time.Since(x.at) < time.Duration(back.Days+30)*24*time.Hour {
+			x.Link, x.Button = "/send-back/"+back.Code+"?order="+url.QueryEscape(no), "Send something back"
 		}
 		if !webURL(x.Track) {
 			x.Track = ""

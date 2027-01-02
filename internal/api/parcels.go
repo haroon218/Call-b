@@ -43,6 +43,7 @@ type trackRecipe struct {
 	Expected string       `json:"expected_path,omitempty"`
 	Number   string       `json:"number_path,omitempty"` // in messages that the courier sends to us
 	Means    []parcelWord `json:"means,omitempty"`
+	Tell     *courierTell `json:"tell,omitempty"` // how the courier hears what the customer wants
 }
 
 type courier struct {
@@ -395,8 +396,9 @@ func (s *Server) seen(ctx context.Context, c *courier, p *parcel, v sighting) {
 // moveParcel writes what is new about a parcel, and tells the customer, the order and the team.
 func (s *Server) moveParcel(ctx context.Context, p *parcel, v sighting, by string) {
 	var was string
+	var seen *time.Time
 	err := pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, "SELECT state FROM parcels WHERE id=$1 FOR UPDATE", p.ID).Scan(&was); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT state,seen_at FROM parcels WHERE id=$1 FOR UPDATE", p.ID).Scan(&was, &seen); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE parcels SET state=$2,words=coalesce(nullif($3,''),words),place=coalesce(nullif($4,''),place),expected=coalesce(nullif($5,''),expected),seen_at=coalesce($6,CASE WHEN $2<>state OR $3<>words OR $4<>place THEN now() ELSE seen_at END),changed_at=CASE WHEN $2<>state THEN now() ELSE changed_at END,
@@ -413,18 +415,31 @@ func (s *Server) moveParcel(ctx context.Context, p *parcel, v sighting, by strin
 		return
 	}
 	if *p = *x; was == p.State {
+		// Nobody was there once more, and the courier never said “out for delivery” in between.
+		if was == "failed" && v.At != nil && seen != nil && v.At.Sub(*seen) > 6*time.Hour {
+			s.openCase(ctx, p.Company, p, 0, p.Words)
+		}
 		return
+	}
+	asked := false // the customer is asked about a parcel that could not be handed over, which is more than the message below
+	switch p.State {
+	case "failed":
+		if p.Seen == nil || time.Since(*p.Seen) < 7*24*time.Hour {
+			asked = s.openCase(ctx, p.Company, p, 0, p.Words)
+		}
+	case "delivered", "returned":
+		s.closeCase(ctx, p.ID, 0, p.State)
 	}
 	s.changed("parcels", p.Company)
 	moved := *p
 	go func() { defer safe.Catch(); s.parcelOrder(context.WithoutCancel(ctx), &moved) }()
 	s.Emit(p.Company, "parcel.moved", M{"parcel_id": p.ID, "number": p.Number, "courier": p.CourierName, "state": p.State, "before": was, "words": p.Words, "place": p.Place, "expected": p.Expected, "url": s.parcelPage(ctx, p), "order_id": p.Order, "order_number": p.OrderNo, "conversation_id": p.Conv, "contact_id": p.Contact, "name": p.Name, "phone": p.Phone})
-	if p.State == "failed" || p.State == "returned" {
+	if p.State == "failed" && !asked || p.State == "returned" {
 		s.Hub.ToPerm(p.Company, "parcels.view", "notice", M{"text": "Parcel " + p.Number + " of " + first(p.Name, p.Phone, "a customer") + map[string]string{"failed": " could not be delivered.", "returned": " comes back."}[p.State] + map[bool]string{true: " " + p.Words}[p.Words != ""], "conversation_id": p.Conv, "parcel_id": p.ID})
 	}
 	// The order goes along. When its chat service has its own message for this, the customer gets only that one.
 	order := map[string]string{"on_way": "sent", "out": "sent", "delivered": "done"}[p.State]
-	quiet := false
+	quiet := asked
 	if p.Order != nil && order != "" {
 		if o, e := s.chatOrderByID(ctx, *p.Order); e == nil && o.Status != "cancelled" {
 			if o.Service != nil && p.State != "out" {
@@ -704,6 +719,11 @@ func parcelResources() {
 }
 
 func (r *trackRecipe) check() error {
+	if r.Tell != nil {
+		if err := r.Tell.check(); err != nil {
+			return err
+		}
+	}
 	for _, m := range r.Means {
 		if !slices.Contains(parcelStates, m.State) {
 			return badField("means", "A meaning is not known: "+m.State+".")
@@ -715,8 +735,7 @@ func (r *trackRecipe) check() error {
 		}
 		return nil
 	}
-	u, err := url.Parse(payHole.ReplaceAllString(r.URL, "x"))
-	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || strings.Contains(strings.SplitN(strings.SplitN(r.URL, "://", 2)[1], "/", 2)[0], "{{") {
+	if !goodAsk(r.URL) {
 		return badField("url", "Enter the address of the request. It starts with https://, and the server name cannot be a value.")
 	}
 	if !strings.Contains(r.URL+r.Body, "{{number}}") {

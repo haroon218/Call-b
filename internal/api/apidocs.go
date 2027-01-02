@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // The guide in the panel and /v1/openapi.json come from this list. A test checks that every address of the API is in it.
@@ -101,6 +102,10 @@ var apiDocs = []apiDoc{
 	{"GET /v1/payments/{id}", "payments", gData, "Read one payment", "The state is open, check (a receipt waits for your team), paid, expired, cancelled or returned.", nil, "", `{"id":31,"url":"https://panel.example.com/pay/ab12","status":"paid","amount":18500,"currency":"PKR","about":"Order 1042","order_id":null,"conversation_id":null,"contact_id":null,"reference":"cs_a1b2","created_at":"2026-05-04T09:12:44Z"}`},
 	{"POST /v1/parcels", "parcels", gData, "Add or move a parcel", "Tell us the tracking number, and we ask the courier where it is and write to the customer. Without courier it is found by the number. Send the same number again to complete it. With state (booked, on_way, out, failed, delivered, returned) you say yourself where it is, for example with your own drivers.", nil, `{"number":"FC-20418","order":"1042","name":"Rabia Sheikh","phone":"923005551000","city":"Lahore"}`, `{"id":12,"number":"FC-20418","courier":"Fast Courier","order":"1042","state":"on_way","words":"Arrived at the hub","place":"Lahore","expected":"","url":"https://fast.example.com/t?n=FC-20418","name":"Rabia Sheikh","phone":"923005551000","conversation_id":null,"contact_id":97,"changed_at":"2026-05-04T09:12:44Z","created_at":"2026-05-03T16:40:10Z"}`},
 	{"GET /v1/parcels/{number}", "parcels", gData, "Read one parcel", "Where it is, in the words of the courier and as one of six states.", nil, "", `{"id":12,"number":"FC-20418","courier":"Fast Courier","order":"1042","state":"on_way","words":"Arrived at the hub","place":"Lahore","expected":"","url":"https://fast.example.com/t?n=FC-20418","name":"Rabia Sheikh","phone":"923005551000","conversation_id":null,"contact_id":97,"changed_at":"2026-05-04T09:12:44Z","created_at":"2026-05-03T16:40:10Z"}`},
+	{"POST /v1/parcels/{number}/answer", "parcels", gData, "Answer a delivery problem", "When your own page or bot asked the customer about a parcel that could not be handed over. choice is again, fetch or refuse. With again you can give a day, another address, city and phone number. We tell the courier.", nil, `{"choice":"again","day":"2026-05-06","address":"House 14, Street 7","city":"Lahore","phone":"","note":"Please call first","nobody_came":false}`, `{"case_id":7,"parcel_id":12,"number":"FC-20418","order_number":"1042","courier":"Fast Courier","name":"Rabia Sheikh","phone":"923005551000","contact_id":97,"conversation_id":0,"tries":1,"reason":"Nobody at home","words":"Customer not at home","state":"answered","choice":"again","day":"2026-05-06","address":"House 14, Street 7","city":"Lahore","new_phone":"","note":"Please call first","nobody_came":false,"by":"api","link":"https://panel.example.com/parcel/5f0c"}`},
+	{"POST /v1/returns", "parcels", gData, "Ask for a return", "For a customer of your own shop or app. order is the number of the order. Without items everything goes back; otherwise give the line of the order, starting with 0, and the quantity. reason is the name of one of your return reasons, wish is refund, exchange, credit or keep. Your return rules decide.", nil, `{"order":"1042","reason":"Arrived damaged","words":"The foot is bent","wish":"refund","items":[{"line":0,"quantity":1}]}`, `{"return_id":18,"number":"R18","order_number":"1042","state":"approved","items":[{"name":"Arc floor lamp","sku":"NW-204","quantity":1,"price":18500}],"reason":"Arrived damaged","words":"The foot is bent","wish":"refund","instead":"","amount":18500,"fee":0,"currency":"PKR","send_back":true,"why":"","tracking":"","paid_back":0,"credit_code":"","new_order_id":null,"name":"Rabia Sheikh","phone":"923005551000","email":"rabia@example.com","contact_id":97,"conversation_id":null,"link":"https://panel.example.com/send-back/r/5f0c","created_at":"2026-05-04T09:12:44Z"}`},
+	{"GET /v1/returns/{number}", "parcels", gData, "Read one return", "The state is asked, approved, sent, arrived, done, declined or cancelled.", nil, "", `{"return_id":18,"number":"R18","order_number":"1042","state":"approved","items":[{"name":"Arc floor lamp","sku":"NW-204","quantity":1,"price":18500}],"reason":"Arrived damaged","words":"The foot is bent","wish":"refund","instead":"","amount":18500,"fee":0,"currency":"PKR","send_back":true,"why":"","tracking":"","paid_back":0,"credit_code":"","new_order_id":null,"name":"Rabia Sheikh","phone":"923005551000","email":"rabia@example.com","contact_id":97,"conversation_id":null,"link":"https://panel.example.com/send-back/r/5f0c","created_at":"2026-05-04T09:12:44Z"}`},
+	{"POST /v1/returns/{number}/arrived", "parcels", gData, "Goods of a return arrived", "For your warehouse. With restock the pieces go back into the stock of a product list that is kept here.", nil, `{"restock":true,"note":"Box is fine"}`, `{"return_id":18,"number":"R18","order_number":"1042","state":"arrived","items":[{"name":"Arc floor lamp","sku":"NW-204","quantity":1,"price":18500}],"reason":"Arrived damaged","words":"The foot is bent","wish":"refund","instead":"","amount":18500,"fee":0,"currency":"PKR","send_back":true,"why":"","tracking":"","paid_back":0,"credit_code":"","new_order_id":null,"name":"Rabia Sheikh","phone":"923005551000","email":"rabia@example.com","contact_id":97,"conversation_id":null,"link":"https://panel.example.com/send-back/r/5f0c","created_at":"2026-05-04T09:12:44Z"}`},
 
 	{"GET /v1/tickets", "tickets", gPeople, "List tickets", page, [][2]string{{"status", "open, waiting, hold or resolved"}, {"email", "Tickets of one customer"}, {"contact_id", "Tickets of one contact"}, {"after", "“next” of the last answer"}, {"limit", "At most 200"}}, "", `{"tickets":[{"id":501,"number":"#118","subject":"Drawer does not close","status":"open","priority":"high"}],"next":null}`},
 	{"GET /v1/tickets/{id}", "tickets", gPeople, "Read one ticket", "With everything that was written in it.", nil, "", `{"ticket":{"id":501,"number":"#118","subject":"Drawer does not close","status":"open","priority":"high","category":"Repairs","assignee_email":"ayesha@example.com","contact_id":97,"email":"rabia@example.com","due_at":"2026-05-04T11:00:00Z","late":false},"messages":[{"id":1,"written_by":"customer","name":"Rabia Sheikh","text":"The left drawer is stuck.","files":[],"at":"2026-05-04T09:00:00Z"}]}`},
@@ -187,6 +192,19 @@ type eventDoc struct {
 }
 
 const phoneMods = "calls|dialer|robocall"
+
+func caseSample(choice string) M {
+	c := &parcelCase{ID: 7, Number: "FC-20418", OrderNo: "1042", Name: "Rabia Sheikh", Phone: "923005551000", City: "Lahore", Amount: 18500, Currency: "PKR", Tries: 1, Reason: "Nobody at home", Words: "Customer not at home", State: "ask", CourierName: "Fast Courier"}
+	if choice != "" {
+		d := time.Date(2026, 5, 6, 0, 0, 0, 0, time.UTC)
+		c.State, c.Choice, c.Day, c.By = "answered", choice, &d, "page"
+	}
+	return c.data("https://panel.example.com/parcel/5f0c")
+}
+
+func returnSample(state string) M {
+	return M{"return_id": 18, "number": "R18", "order_number": "1042", "state": state, "items": []M{{"name": "Arc floor lamp", "sku": "NW-204", "quantity": 1, "price": 18500}}, "reason": "Arrived damaged", "words": "The foot is bent", "wish": "refund", "instead": "", "amount": 18500, "fee": 0, "currency": "PKR", "send_back": true, "why": "", "tracking": "", "paid_back": 0, "credit_code": "", "new_order_id": 0, "name": "Rabia Sheikh", "phone": "923005551000", "email": "rabia@example.com", "contact_id": 97, "conversation_id": 0, "link": "https://panel.example.com/send-back/r/5f0c", "created_at": "2026-05-04T09:12:44Z"}
+}
 
 func orderSample(status string) M {
 	return M{"id": "1001", "order_id": 55, "number": "1001", "customer_name": "Rabia Sheikh", "phone": "923005551000", "amount": 2499, "currency": "PKR", "status": status, "by": "customer", "contact_id": 97}
@@ -343,6 +361,10 @@ var eventInfo = map[string]eventDoc{
 	"order.changed":            {"The address was corrected, or the customer took an offer. what is address or offer.", "robocall", M{"id": "1001", "order_id": 55, "number": "1001", "what": "address", "amount": 2499, "currency": "PKR", "address": "House 12, Street 4, Gulberg", "city": "Lahore"}},
 	"order.paid":               {"The customer paid a cash on delivery order before the delivery.", "robocall", M{"id": "1001", "order_id": 55, "number": "1001", "paid": 2250, "amount": 2499, "currency": "PKR", "contact_id": 97}},
 	"order.redeliver":          {"A parcel could not be handed over, and the customer wants it again.", "robocall", orderSample("confirmed")},
+	"parcel.problem":           {"A parcel could not be handed over.", parcelMod, caseSample("")},
+	"parcel.answered":          {"The customer, a person or a rule said what happens with a parcel that could not be handed over.", parcelMod, caseSample("again")},
+	"return.asked":             {"A customer wants to send something back.", parcelMod, returnSample("asked")},
+	"return.changed":           {"A return was decided, is on its way, arrived or is finished.", parcelMod, returnSample("approved")},
 	"order.refused":            {"A parcel could not be handed over, and the customer does not want it any more.", "robocall", orderSample("cancelled")},
 	"record.created":           {"A record was added: a contact, a company, a deal, a ticket, a task, a meeting, an order, or a record of a kind that you made. “record” is the kind.", "", M{"record": "vehicles", "id": 88, "title": "LEB-1234", "user_id": 5}},
 	"record.changed":           {"A record was changed. “changes” has each field with its old and its new value.", "", M{"record": "vehicles", "id": 88, "title": "LEB-1234", "user_id": 5, "changes": M{"step": M{"from": "waiting", "to": "ready"}}}},

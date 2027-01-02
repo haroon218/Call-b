@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Parcel {{.Title}}, {{.Shop}}</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:460px;margin:0 auto;padding:28px 16px 40px}
+.card{background:#fff;border:1px solid #dbe1ec;border-radius:14px;overflow:hidden}
+.top{padding:26px 24px 22px;background:#101d38;color:#fff}
+.top p{margin:0;color:#b9c5de}
+h1{margin:4px 0 2px;font-size:28px;line-height:1.2;letter-spacing:-.02em;font-weight:650}
+h2{margin:0 0 10px;font-size:16px}
+section{padding:20px 24px;border-top:1px solid #e6eaf2}
+section p{margin:0 0 12px}
+.line{display:flex;justify-content:space-between;gap:16px;padding:4px 0}
+.line span:first-child{color:#475569}
+.sum{font-weight:650;border-top:1px solid #e6eaf2;margin-top:8px;padding-top:10px}
+.sum span:first-child{color:inherit}
+form{margin:0}form+form{margin-top:10px}
+button{width:100%;min-height:50px;padding:10px 18px;border:0;border-radius:10px;background:var(--a,#1d4ed8);color:#fff;font:inherit;font-weight:600;line-height:1.3;cursor:pointer}
+button:hover{background:var(--ah,#1a44bd)}
+button.second{background:#fff;color:var(--a,#1d4ed8);border:1px solid var(--a,#1d4ed8)}
+button.stop{background:#fff;color:#991b1b;border:1px solid #e2b4b4}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+label{display:block;font-weight:600;margin:0 0 6px;font-size:15px}
+textarea,input{width:100%;padding:12px 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit;margin-bottom:14px}
+textarea{min-height:88px;resize:vertical}
+summary{cursor:pointer;color:var(--a,#1d4ed8);font-weight:600}
+details[open] summary{margin-bottom:14px}
+.state{padding:18px 24px;border-left:5px solid var(--a,#1d4ed8);background:var(--as,#eaf0ff)}
+.state.no{border-color:#b45309;background:#fff5e6}
+.bad{padding:16px 24px;background:#fdecec;color:#991b1b}
+.addr{white-space:pre-line;overflow-wrap:anywhere}
+footer{text-align:center;color:#475569;font-size:14px;margin-top:18px}
+.logo{display:block;height:46px;max-width:210px;object-fit:contain;object-position:left center;background:#fff;border-radius:8px;padding:7px 11px;margin:0 0 14px}
+.pick{display:flex;gap:12px;align-items:flex-start;padding:13px 14px;border:1px solid #cbd5e1;border-radius:10px;margin-bottom:10px;cursor:pointer;font-weight:600}
+.pick:has(input:checked){border-color:var(--a,#1d4ed8);background:var(--as,#eaf0ff)}
+.pick input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:var(--a,#1d4ed8)}
+.pick small,.hint{display:block;font-weight:400;color:#475569;font-size:14px}
+.hint{margin:-8px 0 14px}
+select{width:100%;padding:12px 14px;border:1px solid #94a3b8;border-radius:10px;font:inherit;background:#fff;color:inherit;margin-bottom:14px}
+select:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}
+.item{display:grid;grid-template-columns:1fr 92px;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid #e6eaf2}.item:last-of-type{border:0}.item select{margin:0}.item small{display:block;color:#475569}
+.big{font-size:22px;font-weight:650;letter-spacing:.01em}
+dl{display:grid;grid-template-columns:130px 1fr;gap:8px 12px;margin:0}dt{color:#475569}dd{margin:0;overflow-wrap:anywhere}
+.days{display:none}form:has(input[value=again]:checked) .days{display:block}
+</style>{{.Look.Head}}
+</head>
+<body><main>{{with .My}}<p style="margin:0 0 12px"><a href="{{.}}" style="color:var(--a,#1d4ed8);font-weight:600;text-decoration:none">← My account</a></p>{{end}}<div class="card">
+<div class="top">{{.Look.Logo}}<p>{{.Shop}}</p><h1>Your parcel</h1><p>{{.Title}}{{if .C.Name}}, {{.C.Name}}{{end}}</p></div>
+{{if .Bad}}<div class="bad" role="alert">{{.Bad}}</div>{{end}}
+{{if eq .C.State "done"}}<div class="state">{{if eq .C.Outcome "delivered"}}Your parcel was delivered.{{else if eq .C.Outcome "returned"}}Your parcel went back to us.{{else}}This is settled. Write to us if you need anything.{{end}}</div>
+{{else if .Edit}}<div class="state no">{{.Courier}} could not hand over your parcel{{if .C.Reason}}: {{.C.Reason}}{{end}}. What should we do?</div>
+{{if .U.PageText}}<section><p class="addr">{{.U.PageText}}</p></section>{{end}}
+<section><form method="post">
+<label class="pick"><input type="radio" name="choice" value="again"{{if eq .In.Choice "again"}} checked{{end}}><span>Bring it again<small>On a day that suits you</small></span></label>
+{{if .U.Fetch}}<label class="pick"><input type="radio" name="choice" value="fetch"{{if eq .In.Choice "fetch"}} checked{{end}}><span>I collect it myself<small class="addr">{{.U.FetchAt}}</small></span></label>{{end}}
+{{if .U.Refuse}}<label class="pick"><input type="radio" name="choice" value="refuse"{{if eq .In.Choice "refuse"}} checked{{end}}><span>I do not want it any more<small>The parcel goes back</small></span></label>{{end}}
+<div class="days"><label for="d" style="margin-top:20px">When?</label><select id="d" name="day"><option value="">The next possible day</option>{{$in := .In}}{{range .Days}}<option value="{{.V}}"{{if eq .V $in.Day}} selected{{end}}>{{.L}}</option>{{end}}</select>
+{{if .U.Move}}<label for="a">Address</label><textarea id="a" name="address" maxlength="500" autocomplete="street-address">{{.Address}}</textarea><label for="c">City</label><input id="c" name="city" maxlength="100" value="{{.City}}" autocomplete="address-level2">{{end}}
+<label for="p">Another phone number for the driver</label><input id="p" name="phone" type="tel" maxlength="30" value="{{.Phone}}" placeholder="Only if it is not the usual one" autocomplete="off">
+<label class="pick"><input type="checkbox" name="missed" value="1"{{if .In.Missed}} checked{{end}}><span>Nobody came or called me<small>Tell us, so that we can speak with the courier</small></span></label></div>
+<label for="n" style="margin-top:16px">Anything else we should know?</label><input id="n" name="note" maxlength="500" value="{{.In.Note}}" placeholder="For example: the door is next to the pharmacy">
+<button>Send my answer</button></form></section>
+{{else}}<div class="state">Thank you, we have your answer.{{if eq .C.State "sent"}} The courier knows it too.{{end}}</div>
+<section><dl><dt>Your wish</dt><dd>{{if eq .C.Choice "again"}}Bring it again{{else if eq .C.Choice "fetch"}}I collect it myself{{else}}I do not want it any more{{end}}</dd>{{if eq .C.Choice "again"}}<dt>Day</dt><dd>{{if .Day}}{{.Day}}{{else}}The next possible day{{end}}</dd>{{if .Address}}<dt>Address</dt><dd class="addr">{{.Address}}{{if .City}}, {{.City}}{{end}}</dd>{{end}}{{if .C.NewPhone}}<dt>Phone</dt><dd>+{{.C.NewPhone}}</dd>{{end}}{{end}}{{if and (eq .C.Choice "fetch") .U.FetchAt}}<dt>Where</dt><dd class="addr">{{.U.FetchAt}}</dd>{{end}}{{if .C.Note}}<dt>Note</dt><dd>{{.C.Note}}</dd>{{end}}</dl>
+{{if .May}}<p style="margin:18px 0 0"><a href="?change=1" style="color:var(--a,#1d4ed8);font-weight:600">Change my answer</a></p>{{end}}</section>{{end}}
+</div><footer>Only people with this link see this page.</footer></main></body>
+</html>

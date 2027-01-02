@@ -30,7 +30,7 @@ var codeShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{2,39}$`)
 const couponNums = `(SELECT count(*) FROM coupon_codes c WHERE c.coupon_id=t.id AND c.given_at IS NOT NULL) AS given,(SELECT count(*) FROM coupon_uses u WHERE u.coupon_id=t.id) AS used,(SELECT coalesce(sum(u.amount),0)::float8 FROM coupon_uses u WHERE u.coupon_id=t.id) AS sales,(SELECT count(*) FROM coupon_codes c WHERE t.kind='list' AND c.coupon_id=t.id AND c.given_at IS NULL) AS left`
 
 func couponResources() {
-	define(&Resource{Name: "coupons", Module: smsMod, Label: "Coupons", One: "coupon", Table: "coupons", View: "outreach.view|contacts.view", Edit: "outreach.edit", Search: []string{"name", "code"}, Order: "t.enabled DESC,t.id DESC", Empty: "Give each customer an own code, and see what it sold.",
+	define(&Resource{Name: "coupons", Module: smsMod, Label: "Coupons", One: "coupon", Table: "coupons", View: "outreach.view|contacts.view", Edit: "outreach.edit", Search: []string{"name", "code"}, Where: "NOT t.for_return", Order: "t.enabled DESC,t.id DESC", Empty: "Give each customer an own code, and see what it sold.",
 		Extra: "t.external_id," + couponNums,
 		Fields: []Field{f("name", "Name", "text").R().L(), f("kind", "Kind", "enum").E("personal", "shared", "list").D("personal").O().L(), f("shop_id", "Shop", "ref").To("chat_shops").O(), f("code", "Code", "text").O(), f("prefix", "Codes start with", "text").O(),
 			f("worth", "Discount", "enum").E("percent", "amount", "shipping", "other").D("percent").O().L(), f("value", "Worth", "num").D(0).B(0, 1e11).O().L(), f("currency", "Currency", "text").O(), f("min_amount", "From an order of", "num").D(0).B(0, 1e11).O(), f("note", "What it gives", "text"),

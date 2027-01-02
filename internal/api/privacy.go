@@ -157,6 +157,7 @@ func (s *Server) waits(ctx context.Context, tx pgx.Tx, p *person) (l []M, call b
 		{"chat_orders", "%d order from a chat is not finished", "SELECT count(*) FROM chat_orders t WHERE t.status IN ('new','accepted') AND " + by("t.phone=ANY(:ph)")},
 		{"payments", "%d payment is still open", "SELECT count(*) FROM payments t WHERE t.status IN ('open','check') AND " + by("t.phone=ANY(:ph) OR lower(t.email)=ANY(:em)")},
 		{"parcels", "%d parcel is on its way", "SELECT count(*) FROM parcels t WHERE t.state IN ('booked','on_way','out','failed') AND t.created_at>now()-interval '60 days' AND " + by("t.phone=ANY(:ph)")},
+		{"returns", "%d return is not finished", "SELECT count(*) FROM returns t WHERE t.state IN ('asked','approved','sent','arrived') AND " + by("t.phone=ANY(:ph) OR lower(t.email)=ANY(:em)")},
 		{"tickets", "%d ticket is open", "SELECT count(*) FROM tickets t WHERE t.status NOT IN ('resolved','closed') AND " + ticketsOf},
 		{"meetings", "%d meeting is planned", "SELECT count(*) FROM meetings t WHERE t.status='planned' AND t.starts_at>now() AND " + theirs},
 	} {
@@ -275,6 +276,7 @@ func (s *Server) personFiles(ctx context.Context, tx pgx.Tx, p *person) (recs, m
 		return
 	}
 	q, args = p.sql("SELECT t.id,m.token,m.name FROM messages t JOIN conversations c ON c.id=t.conversation_id JOIN media_files m ON m.token=t.media->>'file' AND m.company_id=t.company_id AND NOT m.library WHERE " + chatsOf +
+		" UNION ALL SELECT m.id,m.token,m.name FROM media_files m JOIN returns t ON t.company_id=m.company_id AND m.id=ANY(t.photos) WHERE " + by("t.phone=ANY(:ph) OR lower(t.email)=ANY(:em)") +
 		" UNION ALL SELECT m.id,m.token,m.name FROM media_files m JOIN tickets t ON t.id=m.ticket_id WHERE " + ticketsOf +
 		" UNION ALL SELECT t.id,m.token,CASE WHEN m.id=t.file_id THEN 'fax-.pdf' ELSE 'fax-.tif' END FROM media_files m JOIN faxes t ON m.id IN (t.file_id,t.picture_id) WHERE " + faxesOf)
 	if rows, err = tx.Query(ctx, q, args...); err != nil {

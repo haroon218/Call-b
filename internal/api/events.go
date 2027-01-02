@@ -169,6 +169,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 10*time.Second, nil, s.chatOrderTick)
 	go s.loop(ctx, 10*time.Second, nil, s.payTick)
 	go s.loop(ctx, 15*time.Second, s.parcelWake, s.parcelTick)
+	go s.loop(ctx, 10*time.Second, s.caseWake, s.caseTick)
+	go s.loop(ctx, 30*time.Second, nil, s.returnTick)
 	go s.loop(ctx, time.Minute, nil, s.waCallTick)
 	go s.loop(ctx, time.Hour, nil, s.socialTick)
 	go s.loop(ctx, time.Hour, nil, s.adsTick)
