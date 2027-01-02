@@ -151,6 +151,7 @@ func (s *Server) routes() {
 	s.journeyRoutes()
 	s.callerRoutes()
 	s.visitRoutes()
+	s.projectRoutes()
 	s.callTextRoutes()
 	s.planRoutes()
 	s.boardRoutes()

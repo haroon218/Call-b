@@ -155,6 +155,12 @@ func stopClock(ctx context.Context, tx pgx.Tx, user int64, note *string) error {
 	if _, err := tx.Exec(ctx, "DELETE FROM ticket_times WHERE user_id=$1 AND seconds IS NULL AND now()-started_at<interval '10 seconds'", user); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, "DELETE FROM project_hours WHERE user_id=$1 AND seconds IS NULL AND now()-started_at<interval '10 seconds'", user); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE project_hours SET seconds=least(86400,extract(epoch FROM now()-started_at))::int,note=coalesce(left($2,1000),note) WHERE user_id=$1 AND seconds IS NULL", user, note); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, "UPDATE ticket_times SET seconds=least(86400,extract(epoch FROM now()-started_at))::int,note=coalesce(left($2,1000),note) WHERE user_id=$1 AND seconds IS NULL", user, note)
 	return err
 }

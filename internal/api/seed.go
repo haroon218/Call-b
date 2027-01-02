@@ -371,6 +371,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedPractice(ctx, d, co); err != nil {
 		return fmt.Errorf("demo practice: %w", err)
 	}
+	if err = seedProjects(ctx, d, co); err != nil {
+		return fmt.Errorf("demo projects: %w", err)
+	}
 	if err = seedVisits(ctx, d, co); err != nil {
 		return fmt.Errorf("demo visits: %w", err)
 	}

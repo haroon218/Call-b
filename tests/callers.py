@@ -83,12 +83,13 @@ def t_phones():
     clear(); rules(); sql(f"UPDATE caller_states SET state='off' WHERE company_id=1 AND number NOT IN ('{A}','{B}')"); free = [x["number"] for x in api("admin", "GET", "/caller-numbers")["rows"] if x["number"] not in (A, B) and x["state"] != "off"]
     for n in free: act(n, "off")
     try:
-        act(A, "rest", days=1); k = api("admin", "POST", "/r/campaigns", {"name": "TC rest", "mode": "broadcast", "flow_id": int(sql("SELECT id FROM flows WHERE company_id=1 AND enabled ORDER BY id LIMIT 1")), "caller_id": A})["id"]
+        act(A, "rest", days=1); k = api("admin", "POST", "/r/campaigns", {"name": "TC rest", "mode": "broadcast", "flow_id": int(sql("SELECT id FROM flows WHERE company_id=1 AND published IS NOT NULL ORDER BY id LIMIT 1")), "caller_id": A})["id"]
         a = last_id(); api("admin", "POST", f"/campaigns/{k}/test", {"phone": "923005551009", "name": "T"}); n = new_call(a, "direction='outbound'"); assert sql(f"SELECT from_number FROM calls WHERE id={n}") == B and "other_caller" in events(n), (sql(f"SELECT from_number FROM calls WHERE id={n}"), events(n)); ended(n, 90)
         st = api("admin", "GET", f"/campaigns/{k}/state"); assert any("rests" in w["text"] and B in w["text"] for w in st["why"]), st
         # all rest, and the company wants to wait
         act(B, "rest", days=1); rules(none="wait"); st = api("admin", "GET", f"/campaigns/{k}/state"); assert any(w["level"] == "bad" and "Every caller number" in w["text"] for w in st["why"]), st["why"]
-        o = int(sql(f"INSERT INTO orders(company_id,number,name,phone,amount,currency,status,caller_id,next_attempt_at) VALUES(1,'TC-{U}','T','923005551009',100,'PKR','pending','',now()) RETURNING id") or 0) if sql("SELECT 1 FROM information_schema.columns WHERE table_name='orders' AND column_name='caller_id'") else 0
+        sql(f"INSERT INTO orders(company_id,external_id,number,customer_name,phone,amount,currency,template_id,next_attempt_at) SELECT 1,'TC-{U}','TC-{U}','T','923005551009',100,'PKR',(SELECT id FROM robocall_templates WHERE company_id=1 ORDER BY id LIMIT 1),now()-interval '1 minute'")
+        wait("the order waits for a number", lambda: sql(f"SELECT hold FROM orders WHERE external_id='TC-{U}'") == "callers", 40); sql(f"DELETE FROM orders WHERE external_id='TC-{U}'")
         rules(none="go")
     finally:
         for n in free: act(n, "ok")

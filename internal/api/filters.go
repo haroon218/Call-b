@@ -258,6 +258,7 @@ func (res *Resource) filter(l []cond, own []customField, user int64, zone string
 	out := []string{}
 	for _, c := range l {
 		if sql, ok := res.Marks[c.F]; ok {
+			sql = strings.ReplaceAll(sql, ":me", itoa(user))
 			if c.O == "not" {
 				sql = "NOT (" + sql + ")"
 			}

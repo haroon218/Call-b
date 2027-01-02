@@ -43,6 +43,12 @@ func (s *Server) Emit(company int64, event string, data any) {
 			s.touchRewards(ctx, company)
 		}
 		s.tellRaw(ctx, company, event, b)
+		if event == "deal.won" {
+			var d struct{ ID int64 }
+			if json.Unmarshal(b, &d) == nil && d.ID != 0 {
+				go func() { defer safe.Catch(); s.projectWon(context.WithoutCancel(ctx), company, d.ID) }()
+			}
+		}
 		if event == "call.started" {
 			go func() { defer safe.Catch(); s.crmCaller(context.WithoutCancel(ctx), company, b) }()
 		}
@@ -184,6 +190,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, s.drillWake, s.drillTick)
 	go s.loop(ctx, time.Minute, s.journeyWake, s.journeyTick)
 	go s.loop(ctx, time.Minute, s.visitWake, s.visitTick)
+	go s.loop(ctx, time.Minute, s.projWake, s.projectTick)
 	go s.loop(ctx, 5*time.Minute, s.callerWake, s.callerTick)
 	go s.loop(ctx, time.Minute, s.billWake, s.billTick)
 	go s.loop(ctx, 20*time.Second, nil, s.newsTick)
@@ -564,6 +571,8 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		return err
 	case "send_video":
 		return s.videoStep(ctx, company, contact, a, text, vars)
+	case "start_project":
+		return s.projectStepRun(ctx, company, contact, a, text)
 	case "plan_visit":
 		return s.visitStepRun(ctx, company, contact, a, text)
 	case "send_fax":

@@ -50,6 +50,7 @@ var portalParts = []portalPart{
 	{"invoices", "Invoices", "What is open and what is paid, with the button to pay.", "crm|meta"},
 	{"orders", "Orders", "Orders and parcels, and where they are.", "robocall|meta|crm"},
 	{"meetings", "Appointments", "What they booked, events they come to, and your booking pages.", "crm|outreach|meta"},
+	{"projects", "Projects", "The steps of their projects, and what comes next. Only projects that you show.", "crm"},
 	{"files", "Files", "Files that you share with them, and what they send you.", "crm"},
 	{"rewards", "Points", "Their points and gifts, when you use the rewards program.", mktMod},
 	{"choices", "Messages from us", "Which offers they want, and the request for their data.", "meta|outreach|crm"},
@@ -754,7 +755,7 @@ func (s *Server) portalViews(ctx context.Context, p *portal, g *patron) (l []*po
 	for _, x := range []struct {
 		key string
 		f   func(context.Context, *portal, *patron, *time.Location) (*portalView, error)
-	}{{"tickets", s.portalTickets}, {"quotes", s.portalQuotes}, {"papers", s.portalPapers}, {"invoices", s.portalBills}, {"orders", s.portalBuys}, {"meetings", s.portalMeetings}, {"files", s.portalFiles}} {
+	}{{"tickets", s.portalTickets}, {"quotes", s.portalQuotes}, {"papers", s.portalPapers}, {"invoices", s.portalBills}, {"orders", s.portalBuys}, {"meetings", s.portalMeetings}, {"projects", s.portalProjects}, {"files", s.portalFiles}} {
 		if !p.shows(x.key) {
 			continue
 		}
@@ -838,7 +839,7 @@ func (s *Server) portalPages() {
 	s.public("POST /my/{code}/{page}", open(s.portalDo))
 }
 
-var portalPage = regexp.MustCompile(`^(tickets|quotes|papers|invoices|orders|meetings|files|me)$`)
+var portalPage = regexp.MustCompile(`^(tickets|quotes|papers|invoices|orders|meetings|projects|files|me)$`)
 
 func portalNext(v string) string {
 	if portalPage.MatchString(v) {

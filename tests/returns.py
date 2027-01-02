@@ -94,7 +94,7 @@ def t_courier_down():
 def t_rights():
     n, p, c = failed(); i = case(n)["id"]; co = int(sql("SELECT id FROM companies WHERE name LIKE 'Bluebird%' LIMIT 1")); c_, e = api("admin@bluebird.test", "POST", f"/parcel-cases/{i}/answer", {"choice": "again"}, ok=False); assert c_ in (403, 404), (c_, e); assert api("zari", "POST", f"/parcel-cases/{i}/answer", {"choice": "again"}, ok=False)[0] in (200, 403)
     k = hook_key(); assert v1(k, "POST", f"/parcels/{n}/answer", {"choice": "nothing"})[0] == 400; s, x = v1(k, "POST", f"/parcels/{n}/answer", {"choice": "refuse", "note": "Too late"}); assert s == 200 and x["choice"] == "refuse" and x["by"] == "api" and x["state"] in ("answered", "sent"), x
-    s, d = v1(k, "GET", "/data/parcel_cases?limit=5"); assert s == 200 and n in json.dumps(d), d
+    s, d = v1(k, "GET", f"/data/parcel_cases?limit=5&after={int(i) - 1}"); assert s == 200 and n in json.dumps(d), d
     r = api("admin", "GET", "/reports/delivery-problems?days=7"); assert r["totals"][0]["n"] > 0 if isinstance(r["totals"], list) else r["totals"]["n"] > 0, r["totals"]; assert any(x["name"] == "Fast Courier" for x in r["couriers"]) and r["ways"], r
 
 # ── returns ──

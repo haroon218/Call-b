@@ -181,7 +181,7 @@ Round 14, from the market research in [MARKET.md](MARKET.md), one after the othe
 - [x] 119 The whole way of a customer: own and ready journeys over ads, website, chats, calls, deals and orders; who stopped where, customer groups and automations from it, advice by the AI, ways to the sale, report
 - [x] 120 Numbers that rest: three signs of a tired number, rests that get longer, another number steps in for campaigns, order calls and robo calls, daily limits, a slow start, one click to use another number everywhere, alerts, automations, report, API
 - [x] 121a Areas, routes and visits (tests/visits.py, call-f tests/visits.cjs)
-- [ ] 121b Projects, hours and their invoices
+- [x] 121b Projects, hours and their invoices (tests/projects.py, call-f tests/projects.cjs)
 - [ ] 122 RCS, LINE and Viber
 - [ ] 123 Search words, competitors, profile page, partners
 - [ ] 124 Looking at the same page together

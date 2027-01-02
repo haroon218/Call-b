@@ -143,12 +143,8 @@ func (res *Resource) selectSQL() string {
 		case "ref":
 			ref := resources[f.Ref]
 			label := "name"
-			if ref != nil && ref.Table == "tickets" {
-				label = "subject"
-			} else if ref != nil && ref.Table == "deals" {
-				label = "title"
-			} else if ref != nil && ref.Table == "numbers" {
-				label = "number"
+			if ref != nil {
+				label = first(map[string]string{"tickets": "subject", "deals": "title", "tasks": "title", "numbers": "number", "bills": "number"}[ref.Table], label)
 			}
 			tbl := f.Ref
 			if ref != nil {
@@ -320,7 +316,7 @@ func (s *Server) where(r *http.Request, id *Ident, res *Resource) (where []strin
 	for k, v := range q {
 		n, ok := strings.CutPrefix(k, "f.")
 		if m := res.Marks[v[0]]; ok && n == "is" && m != "" {
-			where = append(where, "("+m+")")
+			where = append(where, "("+strings.ReplaceAll(m, ":me", itoa(id.User))+")")
 			continue
 		}
 		f := res.field(n)

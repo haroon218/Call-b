@@ -1257,3 +1257,18 @@ For companies whose people drive to customers: sellers, merchandisers, installer
 - **Visit report**: made, went well, nobody there, sales, kilometres and money by person, customers reached by area, and the answers counted.
 - **Rights**: “Make visits, and plan the own route” and “Plan visits of others, set up areas and regular visits”.
 - Distances are straight lines with 30% added. There is no road map and no traffic in them.
+
+## Projects after the sale (Sales, Projects)
+
+For companies that do something for the customer after the deal: furnishing, installing, repairing, setting up.
+
+- **Project templates** hold the steps with their days, their part of the price, and their tasks, each on its own line (“Measure all rooms (3 h)” plans three hours). A template can start by itself when a deal is won, in all pipelines or in one.
+- **A project** starts by hand, from a contact, from a deal (name, customer, price and person come along), from a won deal, an automation, a message series, or the API. Its steps follow each other from the first day on, and every task has its person and its day.
+- **Steps** close with their last task and open again when a task opens again. Then the people of the next step hear of it, and the person in charge when all is done. A late step is told once. Steps and tasks are put into another order by hand, and all dates move together.
+- **Hours**: one clock for each person, here or on a ticket, shown at the top of every page. A forgotten clock stops after 12 hours. Time can be written down and corrected later. At 80 and 100 percent of the planned hours the person in charge hears of it.
+- **Invoices**: a price for the whole project in parts, or a price for each hour. Finished steps and open hours become the draft of an invoice, by hand or by itself. Nothing is charged twice; a cancelled invoice sets its steps and hours free.
+- **Project plan**: all projects beside each other by week, late steps in red, and below the planned hours of every person in every week.
+- **Hours in projects**: every entry, and which of it is on an invoice.
+- **Links**: boxes on the contact and the deal, history, customer account (the steps, only for projects that are shown), tasks, files of the customer, customer journeys, leaderboards, recycle bin, privacy, company copy, events `project.started`, `project.step_done`, `project.late`, `project.hours_used`, `project.done`, `GET` and `POST /v1/projects`, data lists `projects` and `project_hours`.
+- **Project report**: running, late, finished, hours, money on invoices and money that waits, what an hour brought so far, and planned against real days by template.
+- **Rights**: “See projects, work on tasks and write down hours” and “Start and change projects, steps and templates”. Who works in a project of a customer that they may not see elsewhere still sees the project.
