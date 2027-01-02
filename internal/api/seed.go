@@ -308,6 +308,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedWebChat(ctx, d, co); err != nil {
 		return err
 	}
+	if err = seedChatApps(ctx, box, d, co); err != nil {
+		return err
+	}
 	if err = seedQuotes(ctx, d, co); err != nil {
 		return err
 	}
@@ -319,6 +322,12 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	}
 	if err = seedPapers(ctx, cfg, d, co); err != nil {
 		return fmt.Errorf("demo documents: %w", err)
+	}
+	if err = seedMailbox(ctx, d, co); err != nil {
+		return err
+	}
+	if err = seedFax(ctx, cfg, d, co); err != nil {
+		return err
 	}
 	if err = seedTime(ctx, d, co); err != nil {
 		return err

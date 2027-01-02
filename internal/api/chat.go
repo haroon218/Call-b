@@ -471,8 +471,8 @@ func (s *Server) react(r *http.Request, id *Ident) (any, error) {
 	if err = body(r, &in); err != nil {
 		return nil, err
 	}
-	if a.Channel != "whatsapp" || c.kind != "dm" {
-		return nil, bad("Reactions can be sent on WhatsApp only.")
+	if a.Channel != "whatsapp" && a.Channel != "telegram" || c.kind != "dm" {
+		return nil, bad("Reactions can be sent on WhatsApp and Telegram only.")
 	}
 	if len([]rune(in.Emoji)) == 0 || len([]rune(in.Emoji)) > 8 {
 		return nil, badField("emoji", "Choose an emoji.")
@@ -481,7 +481,11 @@ func (s *Server) react(r *http.Request, id *Ident) (any, error) {
 	if err = s.DB.Sys.QueryRow(r.Context(), "SELECT coalesce(external_id,'') FROM messages WHERE id=$1 AND conversation_id=$2 AND direction='in'", in.Message, c.id).Scan(&ext); err != nil || ext == "" {
 		return nil, notFound()
 	}
-	if _, err = s.say(r.Context(), a, c, M{"type": "reaction", "reaction": M{"message_id": ext, "emoji": in.Emoji}}, true); err != nil {
+	if a.Channel == "telegram" {
+		if err = s.tgReact(r.Context(), a, c, ext, in.Emoji); err != nil {
+			return nil, err
+		}
+	} else if _, err = s.say(r.Context(), a, c, M{"type": "reaction", "reaction": M{"message_id": ext, "emoji": in.Emoji}}, true); err != nil {
 		return nil, metaErr(err)
 	}
 	_, err = s.DB.Sys.Exec(r.Context(), "UPDATE messages SET media=media||jsonb_build_object('reaction',$2::text) WHERE id=$1", in.Message, in.Emoji)
@@ -647,6 +651,16 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 	if s.stopWord(ctx, a, c, text) {
 		return true
 	}
+	if payload == "/start" {
+		s.appOffers(ctx, a, c, true) // whoever starts the bot again wants to hear from us
+		l := []string{}
+		for _, x := range raw.Starters {
+			l = append(l, x.Q)
+		}
+		if s.tgStarted(ctx, a, c, l) {
+			return true
+		}
+	}
 	// Menus and conversation starters.
 	answer := ""
 	for i, x := range raw.Starters {
@@ -655,7 +669,7 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 		}
 	}
 	for i, x := range raw.Items {
-		if payload == fmt.Sprintf("menu:%d", i) || a.Channel == "whatsapp" && strings.EqualFold(strings.TrimSpace(text), "/"+command(x.Title)) {
+		if payload == fmt.Sprintf("menu:%d", i) || (a.Channel == "whatsapp" || a.Channel == "telegram") && strings.EqualFold(strings.TrimSpace(text), "/"+command(x.Title)) {
 			answer = first(x.A, x.URL)
 		}
 	}
@@ -800,8 +814,8 @@ func (s *Server) chatSetupSave(r *http.Request, id *Ident) (any, error) {
 		}
 	}
 	for _, x := range m.Items {
-		if n := len([]rune(strings.TrimSpace(x.Title))); n == 0 || n > 30 || command(x.Title) == "" && a.Channel == "whatsapp" {
-			return nil, badField("menu", "Each menu entry has 1 to 30 characters, with Latin letters on WhatsApp.")
+		if n := len([]rune(strings.TrimSpace(x.Title))); n == 0 || n > 30 || command(x.Title) == "" && (a.Channel == "whatsapp" || a.Channel == "telegram") {
+			return nil, badField("menu", "Each menu entry has 1 to 30 characters, with Latin letters on WhatsApp and Telegram.")
 		}
 		if x.URL != "" && !strings.HasPrefix(x.URL, "https://") {
 			return nil, badField("menu", "Addresses in the menu start with https://.")
@@ -825,7 +839,10 @@ func (s *Server) chatSetupSave(r *http.Request, id *Ident) (any, error) {
 
 // pushMenu puts the menus into the chat window at Meta.
 func (s *Server) pushMenu(ctx context.Context, a *metaAccount, m chatMenu) error {
-	if a.Channel == "web" || a.Channel == "sms" { // nothing to tell anybody
+	if a.Channel == "telegram" {
+		return s.tgLook(ctx, a)
+	}
+	if a.Channel == "web" || a.Channel == "sms" || a.Channel == "own" { // nothing to tell anybody
 		s.webCache.Clear()
 		return nil
 	}

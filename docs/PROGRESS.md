@@ -165,10 +165,16 @@ Round 13: gaps found by a second look from start to end
 - [x] 106 Lists from Excel and CSV files, and back: companies, deals, tickets, tasks, products, extensions, phone book, team, saved replies, contacts and own records, with old dates, names instead of numbers, a check that changes nothing, a history with the way back; every list as Excel or CSV; a copy of all data of the company as one ZIP file, now or every week or month
 - [x] 107 Help from the provider with files, notes, a report and a mailbox; the platform opens a company only with its permission, for a limited time, for looking only or for changing, ended at any moment; emergencies with password and reason; every visit with the number of changes
 - [x] 108 Number shop (price groups, papers, rent, giving back) and resellers: terms, own prices, invoices and help, costs by the day and from the balance, moving companies, reports
+- [x] 109 Telegram bots in the Inbox (both ways of connecting, files, reactions, buttons, the confirmed phone number, invitations for a contact, Telegram Business), campaigns, steps in automations and series, customer groups; own channels for every other app through the API with signed answers; two reports
+- [x] 110 Fax: lines, receiving on a fax number, on a number for calls and in a call flow, sending with a preview, T.38 and sound, tries and continuing at the missing page, email, contact history, automations, API, report. Tried between two Asterisk servers, in both directions.
+- [x] 110b Own mailboxes in both directions: answers of contacts come in by themselves, private emails are never fetched, emails from the phone too, connecting with Google or Microsoft without a password (also the mail server and support mailboxes), the page Emails with AI draft and summary, reminders that an answer finishes, the event `email.received`, `GET /v1/emails`. Reading was also tried against a real Dovecot server.
 
 ## Not tested, because no accounts were available
 
 - Notices on devices went to a stand-in for the services of Google, Mozilla, Apple and Microsoft that checks signature and sealing as the standards say. How fast a sleeping phone wakes for a call must be tried on real phones.
+- Fax ran between two Asterisk servers on one machine, not with a real fax machine or a real carrier. Send one page to a real machine first, and ask the carrier whether it offers T.38.
+- Connecting mailboxes with Google and Microsoft ran against a stand-in that hands out and renews rights like they do. Google checks an app that asks for emails and is open to everybody (restricted scope), which takes weeks; an app inside your own Workspace needs no check.
+- Telegram ran only against a stand-in that follows the types of the Bot API. Try one real bot first.
 - Meta, Shopify and WooCommerce ran only against stand-ins that follow the public documentation. The Meta calls were compared with the full pages of Meta, version v27.0.
 - Stripe, Razorpay and Paystack: the requests follow their public documentation, but no real account was used. Start with a test key and the button “Test” under Ways to pay.
 - Encrypted lines were tried with a second Asterisk that plays the carrier. No real carrier was used.

@@ -601,7 +601,7 @@ type byAI struct{} // marks what the AI writes
 
 func (s *Server) aiSay(ctx context.Context, a *metaAccount, c *conv, text string, src []byte) error {
 	ctx = context.WithValue(ctx, byAI{}, true)
-	for _, t := range split(text, map[string]int{"whatsapp": 4000, "facebook": 1900, "instagram": 950, "web": 4000, "sms": 1400}[a.Channel]) {
+	for _, t := range split(text, map[string]int{"whatsapp": 4000, "facebook": 1900, "instagram": 950, "web": 4000, "sms": 1400, "telegram": 4000, "own": 4000}[a.Channel]) {
 		ext, err := s.sendText(ctx, a, c, t, false)
 		if err != nil {
 			return err
@@ -660,7 +660,16 @@ func (s *Server) typing(ctx context.Context, a *metaAccount, c *conv) {
 	case "web":
 		s.web.tell(c.id, "typing")
 		return
-	case "sms":
+	case "sms", "own":
+		return
+	case "telegram":
+		in := M{"chat_id": strings.TrimPrefix(c.peer, "biz-"), "action": "typing"}
+		if strings.HasPrefix(c.peer, "biz-") {
+			var link string
+			s.DB.Sys.QueryRow(ctx, "SELECT business_id FROM chat_app_people WHERE conversation_id=$1", c.id).Scan(&link)
+			in["business_connection_id"] = link
+		}
+		s.tg(ctx, a.Token, "sendChatAction", in, nil)
 		return
 	}
 	if a.Channel == "whatsapp" {
@@ -686,7 +695,7 @@ func (g *agent) system(channel string) string {
 			fmt.Fprintf(&b, "\n\n# %s\n%s", head, text)
 		}
 	}
-	fmt.Fprintf(&b, "You are %q, the automated assistant of the company %q. You answer its customers by chat message (%s).", g.Name, g.CompanyName, map[string]string{"whatsapp": "WhatsApp", "facebook": "Facebook Messenger", "instagram": "Instagram", "web": "chat window on the company's website", "sms": "SMS", "": "test chat"}[channel])
+	fmt.Fprintf(&b, "You are %q, the automated assistant of the company %q. You answer its customers by chat message (%s).", g.Name, g.CompanyName, map[string]string{"whatsapp": "WhatsApp", "facebook": "Facebook Messenger", "instagram": "Instagram", "web": "chat window on the company's website", "sms": "SMS", "telegram": "Telegram", "own": "the chat of our app", "": "test chat"}[channel])
 	w("About the company", g.About)
 	w("How to work", g.Instructions)
 	w("Never", g.Never)
@@ -863,7 +872,7 @@ func (s *Server) about(ctx context.Context, a *metaAccount, g *agent, c *conv) s
 
 // picture fetches an image that the customer sent on WhatsApp.
 func (s *Server) picture(ctx context.Context, a *metaAccount, m M) (string, string) {
-	if a.Channel == "web" {
+	if a.Channel == "web" || a.Channel == "own" {
 		f, mime, err := s.webFileOf(ctx, a.Company, m)
 		if err != nil {
 			return "", ""
@@ -876,10 +885,16 @@ func (s *Server) picture(ctx context.Context, a *metaAccount, m M) (string, stri
 		return base64.StdEncoding.EncodeToString(b), mime
 	}
 	mid, _ := m["id"].(string)
-	if a.Channel != "whatsapp" || !regexp.MustCompile(`^[0-9]+$`).MatchString(mid) {
+	var res io.ReadCloser
+	var mime string
+	var err error
+	if a.Channel == "telegram" && mid != "" {
+		res, mime, err = s.tgFileOf(ctx, a, mid)
+	} else if a.Channel != "whatsapp" || !regexp.MustCompile(`^[0-9]+$`).MatchString(mid) {
 		return "", ""
+	} else {
+		res, mime, err = s.mediaOpen(ctx, a, mid)
 	}
-	res, mime, err := s.mediaOpen(ctx, a, mid)
 	if err != nil {
 		return "", ""
 	}

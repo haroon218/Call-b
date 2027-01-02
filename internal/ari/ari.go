@@ -50,6 +50,8 @@ type Event struct {
 		Cause    string `json:"cause"`
 	} `json:"recording"`
 	Result   string   `json:"result"`
+	Variable string   `json:"variable"`
+	Value    string   `json:"value"`
 	Exten    string   `json:"exten"`
 	First    *Channel `json:"transferer_first_leg"`
 	Second   *Channel `json:"transferer_second_leg"`

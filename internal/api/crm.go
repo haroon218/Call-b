@@ -35,6 +35,8 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 		col = "title"
 	case "tickets":
 		col = "subject"
+	case "numbers":
+		col = "number"
 	}
 	extra := "''"
 	switch res.Name {
@@ -46,6 +48,8 @@ func (s *Server) lookup(r *http.Request, id *Ident) (any, error) {
 		extra = "t.city"
 	case "contacts", "campaign_contacts":
 		extra = "t.phone"
+	case "numbers":
+		extra = "t.label"
 	case "extensions":
 		extra = "t.number"
 	case "meta_accounts":
@@ -181,7 +185,7 @@ func (s *Server) merge(r *http.Request, id *Ident) (any, error) {
 				return err
 			}
 		}
-		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "survey_answers", "reviews", "chat_orders", "chat_form_answers", "calls", "web_calls", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "bills", "bill_plans", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents", "push_people", "pushes", "mkt_event_people", "blog_leads", "coupon_codes", "coupon_uses", "product_waits", "record_files", "papers", "paper_people"} {
+		for _, t := range []string{"sequence_people", "visitors", "carts", "site_sales", "survey_answers", "reviews", "chat_orders", "chat_form_answers", "calls", "web_calls", "faxes", "mail_in", "deals", "tasks", "tickets", "notes", "orders", "conversations", "callbacks", "campaign_contacts", "quotes", "bills", "bill_plans", "wa_recipients", "emails", "meetings", "payments", "parcels", "ai_calls", "ad_leads", "ad_results", "sms", "outreach_people", "records", "automation_runs", "touches", "consents", "push_people", "pushes", "mkt_event_people", "blog_leads", "coupon_codes", "coupon_uses", "product_waits", "record_files", "papers", "paper_people"} {
 			if _, err := tx.Exec(ctx, "UPDATE "+t+" SET contact_id=$1 WHERE contact_id=$2", in.Keep, in.Drop); err != nil {
 				return err
 			}

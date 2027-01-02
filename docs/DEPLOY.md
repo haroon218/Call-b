@@ -15,7 +15,7 @@ One server with Docker carries everything: PostgreSQL, Asterisk, the Go server a
 | 80, 443 TCP | Web app, API, browser phones |
 | 5060 UDP and TCP | Your carrier and desk phones. **Allow only the addresses of your carrier and offices**; scanners try every open SIP port |
 | 5061 TCP | Encrypted calls: from carriers with TLS, and WhatsApp calls from Meta. Only when you use them |
-| 10000 to 20000 UDP | Audio |
+| 10000 to 20000 UDP | Audio, and the pages of faxes over the internet (T.38) |
 
 Keep 5432, 8080 and 8088 closed. They listen on 127.0.0.1 only.
 

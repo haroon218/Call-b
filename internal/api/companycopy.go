@@ -33,7 +33,7 @@ const copyPerm = "company.copy"
 
 // notInCopy are tables that only the machine needs, or that hold what must stay secret.
 var notInCopy = set(strings.Fields(`api_keys api_replies app_devices automation_seen bin blog_imports busy_times chat_drafts company_copies copy_setup crm_queue data_swept
-	erased_later erasures flow_tests kb_chunks landing_days lead_waiting list_imports net_logins net_states order_codes portal_keys portal_sessions prov_notes push_people record_feed seo_bots seo_facts
+	erased_later erasures flow_tests kb_chunks landing_days lead_waiting list_imports mail_tokens net_logins net_states order_codes portal_keys portal_sessions prov_notes push_people record_feed seo_bots seo_facts
 	site_box_people stamps talk_members talk_messages talk_rooms web_invites web_people webhook_deliveries`))
 
 // secretCol finds columns that open something. A new column with such a name stays out until somebody decides (see the test).

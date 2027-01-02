@@ -44,6 +44,7 @@ type Server struct {
 	siteCache                                                                                           sync.Map // public number -> website
 	boxCache                                                                                            sync.Map // website -> its pop-ups
 	lineCache                                                                                           sync.Map // public number -> call button on a website
+	tgBusy                                                                                              sync.Map // bots that we are asking for messages right now
 	webCache                                                                                            sync.Map // public number -> website chat
 	web                                                                                                 webLive
 	looks                                                                                               sync.Map // company -> look
@@ -51,6 +52,8 @@ type Server struct {
 	wake                                                                                                chan struct{}
 	kbWake                                                                                              chan struct{}
 	shopWake, orderWake, parcelWake, blogWake, seoWake, checkWake                                       chan struct{}
+	mailLocks                                                                                           sync.Map
+	mailTokens                                                                                          sync.Map // the sign-ins for mailboxes of Google and Microsoft
 	mailWake, leadWake, calWake, ticketWake, boxWake, textWake, billWake, smsWake, rewardWake, pushWake chan struct{}
 	textSlots                                                                                           chan struct{} // calls that are written down at the same time
 	tokens                                                                                              sync.Map      // access to Shopify shops, by address and key

@@ -42,11 +42,20 @@ func init() {
 	}
 	log := []Field{f("created_at", "When", "ts").RO().L(), f("to_email", "To", "text").RO().L(), f("subject", "Subject", "text").RO().L(), f("kind", "Kind", "text").RO().L(), f("status", "Status", "enum").E("pending", "sent", "failed").RO().L(), f("error", "Problem", "text").RO().L(),
 		f("attempts", "Tries", "int").RO(), f("sent_at", "Sent", "ts").RO(), f("body", "Text", "long").RO()}
-	define(&Resource{Name: "mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", View: "settings.edit", Edit: "settings.edit", Where: "t.user_id IS NULL", Order: "t.main DESC,t.name", Empty: "Without your own mail server, emails go out over the server of the platform.", Fields: fields(true), Before: mailBefore, After: mailAfter})
+	define(&Resource{Name: "mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", View: "settings.edit", Edit: "settings.edit", Where: "t.user_id IS NULL", Extra: "mail_way(t.token_id) AS way", Order: "t.main DESC,t.name", Empty: "Without your own mail server, emails go out over the server of the platform.", Fields: fields(true), Before: mailBefore, After: mailAfter})
 	define(&Resource{Name: "platform_mail_accounts", Label: "Mail servers", One: "mail server", Table: "mail_accounts", Platform: true, Where: "t.company_id IS NULL", Order: "t.main DESC,t.name", Empty: "Add a mail server. Invitations and new passwords need it.", Fields: fields(false), Before: mailBefore, After: mailAfter})
 	define(&Resource{Name: "emails", Label: "Sent emails", One: "email", Table: "emails", View: "settings.edit", Edit: "settings.edit", NoCreate: true, NoDelete: true, Search: []string{"to_email", "subject"}, Empty: "No email was sent yet.", Fields: log})
 	define(&Resource{Name: "platform_emails", Label: "Sent emails", One: "email", Table: "emails", Platform: true, NoCreate: true, NoDelete: true, Search: []string{"to_email", "subject"}, Empty: "No email was sent yet.", Extra: "(SELECT c.name FROM companies c WHERE c.id=t.company_id) AS company", Where: "(t.company_id IS NULL OR t.shared)",
 		Fields: slices.DeleteFunc(slices.Clone(log), func(f Field) bool { return f.Name == "body" })}) // what a company writes is not for the platform
+}
+
+// noToken ends the sign-in with Google or Microsoft when somebody enters a password in its place.
+func noToken(h *hook, table string) error {
+	if h.New || h.str("password") == "" {
+		return nil
+	}
+	_, err := h.Tx.Exec(h.R.Context(), "UPDATE "+table+" SET token_id=NULL WHERE id=$1 AND token_id IS NOT NULL", h.Row)
+	return err
 }
 
 func mailBefore(h *hook) error {
@@ -83,12 +92,15 @@ func mailBefore(h *hook) error {
 	if !h.New && given { // a saved password goes only to the server it was entered for
 		var was string
 		var has bool
-		if err := h.Tx.QueryRow(h.R.Context(), "SELECT host,password_enc<>'' FROM mail_accounts WHERE id=$1", h.Row).Scan(&was, &has); err != nil {
+		if err := h.Tx.QueryRow(h.R.Context(), "SELECT host,password_enc<>'' OR token_id IS NOT NULL FROM mail_accounts WHERE id=$1", h.Row).Scan(&was, &has); err != nil {
 			return err
 		}
 		if has && was != host && h.str("password") == "" {
 			return badField("password", "The server has changed. Enter the password again.")
 		}
+	}
+	if err := noToken(h, "mail_accounts"); err != nil {
+		return err
 	}
 	if v, ok := h.Vals["back_host"].(string); ok && !h.New {
 		var was string
@@ -145,6 +157,7 @@ type outMail struct {
 	ID, After        string    // the number of this email and of the one it answers
 	Refs             []string
 	Ticket, Person   int64
+	Task             int64      // the reminder for when nobody answers
 	HTML             string     // a ready page in place of the words
 	Attach           []mailData // files that belong to this email alone
 }
@@ -233,8 +246,8 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 	if m.Refs == nil {
 		m.Refs = []string{}
 	}
-	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id,person_id,status,error) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0),nullif($26::bigint,0),$27,$28) ON CONFLICT DO NOTHING`,
-		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket, m.Person, status, problem)
+	_, err = s.DB.Sys.Exec(ctx, `INSERT INTO emails(company_id,account_id,shared,kind,to_email,subject,body,button,link_enc,files,user_id,contact_id,once,cc,from_name,reply_to,by_user_id,deal_id,next_attempt_at,message_id,in_reply_to,refs,html,attached,ticket_id,person_id,status,error,task_id) VALUES(nullif($1,0),$2,$3,$4,$5,$6,$7,$8,$9,$10,nullif($11,0),nullif($12,0),nullif($13,''),$14,$15,$16,nullif($17,0),nullif($18,0),greatest($19,now()),$20,$21,$22,$23,$24,nullif($25,0),nullif($26::bigint,0),$27,$28,nullif($29::bigint,0)) ON CONFLICT DO NOTHING`,
+		m.Company, m.Account, shared, m.Kind, to, subject, strings.ReplaceAll(m.Text, "\x00", ""), m.Button, link, files, m.User, m.Contact, m.Once, m.CC, m.FromName, m.Reply, m.By, m.Deal, m.At, m.ID, m.After, m.Refs, m.HTML, attach, m.Ticket, m.Person, status, problem, m.Task)
 	if err == nil {
 		select {
 		case s.mailWake <- struct{}{}:
@@ -246,11 +259,17 @@ func (s *Server) mail(ctx context.Context, m outMail) error {
 
 func (s *Server) mailAccount(ctx context.Context, id int64) (a mail.Account, company int64, enabled bool, err error) {
 	var pw, name, email string
-	err = s.DB.Sys.QueryRow(ctx, "SELECT host,port,security,username,password_enc,from_name,from_email,reply_to,coalesce(company_id,0),enabled FROM mail_accounts WHERE id=$1", id).Scan(&a.Host, &a.Port, &a.Security, &a.User, &pw, &name, &email, &a.ReplyTo, &company, &enabled)
+	var token *int64
+	err = s.DB.Sys.QueryRow(ctx, "SELECT host,port,security,username,password_enc,from_name,from_email,reply_to,coalesce(company_id,0),enabled,token_id FROM mail_accounts WHERE id=$1", id).Scan(&a.Host, &a.Port, &a.Security, &a.User, &pw, &name, &email, &a.ReplyTo, &company, &enabled, &token)
 	if err != nil {
 		return
 	}
-	if pw != "" {
+	if token != nil {
+		if a.Token, err = s.mailToken(ctx, *token); err != nil {
+			err = mail.AccountError{Err: err}
+			return
+		}
+	} else if pw != "" {
 		if a.Password, err = s.Box.Open(pw); err != nil {
 			return
 		}
@@ -414,6 +433,9 @@ func (s *Server) mailOut(ctx context.Context, m waitingMail) {
 		}
 	}
 	s.changed("emails", m.Company)
+	if m.Kind == "personal" {
+		s.changed("mail_in", m.Company) // the conversation with the contact
+	}
 }
 
 func shortErr(err error) string {
@@ -761,6 +783,16 @@ func (a action) mailProblem() error {
 		return errors.New("write a title for the notification of at most 120 characters, and a text of at most 500")
 	case a.Type == "send_push" && a.URL != "" && !okLink.MatchString(strings.TrimSpace(a.URL)):
 		return errors.New("the address of the notification starts with https://")
+	case a.Type == "send_telegram" && (strings.TrimSpace(a.Text) == "" || utf8.RuneCountInString(a.Text) > 4000 || utf8.RuneCountInString(a.Subject) > 60):
+		return errors.New("write the Telegram message of at most 4000 characters, and at most 60 on the button")
+	case a.Type == "send_telegram" && (a.URL != "" && !okLink.MatchString(strings.TrimSpace(a.URL)) || (a.URL == "") != (strings.TrimSpace(a.Subject) == "")):
+		return errors.New("the button in Telegram needs words and an address that starts with https://")
+	case a.Type == "send_fax" && (utf8.RuneCountInString(a.Text) > 3000 || utf8.RuneCountInString(a.Subject) > 120):
+		return errors.New("write at most 3000 letters on the cover page, and a title of at most 120")
+	case a.Type == "send_fax" && strings.TrimSpace(a.Text) == "" && a.Way != "paper":
+		return errors.New("write the text of the fax, or send the document of the event")
+	case a.Type == "send_fax" && a.To == "address" && strings.TrimSpace(a.Address) == "":
+		return errors.New("enter the number that gets the fax")
 	case a.Type == "send_sms" && a.To == "address" && strings.TrimSpace(a.Address) == "":
 		return errors.New("enter the number that gets the SMS")
 	}

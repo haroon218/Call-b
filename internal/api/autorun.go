@@ -97,7 +97,6 @@ type step struct {
 	Users   []int64           `json:"users,omitempty"`
 	Here    bool              `json:"here,omitempty"` // only people who have the panel open
 	Method  string            `json:"method,omitempty"`
-	URL     string            `json:"url,omitempty"`
 	Headers []flow.Header     `json:"headers,omitempty"`
 	Send    []autoPair        `json:"send,omitempty"`
 	Body    string            `json:"body,omitempty"`

@@ -67,6 +67,7 @@ type Data struct {
 	Priority   int      `json:"priority"`
 	Extension  int64    `json:"extension_id"`
 	Group      int64    `json:"group_id"`
+	Fax        int64    `json:"fax_line_id"`
 	Number     string   `json:"number"`
 	CallerID   string   `json:"caller_id"`
 	Method     string   `json:"method"`
@@ -110,6 +111,8 @@ type IO interface {
 	Group(ctx context.Context, group int64) (port string, err error)
 	// AI lets an agent of the AI talk to the caller: done, person or fail. Person goes where that agent sends callers.
 	AI(ctx context.Context, agent int64) (port string, err error)
+	// Fax takes the pages that the caller sends. The call ends with it.
+	Fax(ctx context.Context, line int64) error
 	Person(ctx context.Context, agent int64) error
 	Dial(ctx context.Context, number, callerID string) (port string, err error)
 	Voicemail(ctx context.Context, ext int64, p Prompt) error
@@ -171,6 +174,7 @@ var Specs = []Spec{
 	{"directory", "Dial an extension", "Connect", "The caller enters the extension of a person.", []string{"after", "no_answer", "none"}, ""},
 	{"group", "Ring group", "Connect", "Ring several people.", []string{"after", "no_answer"}, ""},
 	{"ai", "AI agent", "Connect", "The AI talks with the caller, takes orders and answers questions.", []string{"person", "done", "fail"}, "ai"},
+	{"fax", "Receive a fax", "Connect", "The caller hears the tone of a fax machine, and sends the pages.", []string{"next"}, "fax"},
 	{"dial", "Outside number", "Connect", "Forward the call to another number.", []string{"after", "no_answer"}, ""},
 	{"callback", "Call back", "Connect", "Note the number. Your team calls as soon as somebody is free.", []string{"next", "error"}, "calls|dialer"},
 	{"hours", "Opening hours", "Decide", "Different paths when open or closed.", []string{"open", "closed"}, ""},
@@ -403,6 +407,10 @@ func (g *Graph) Check() []Problem {
 			if d.Agent == 0 {
 				add(n.ID, "Choose a phone agent.")
 			}
+		case "fax":
+			if d.Fax == 0 {
+				add(n.ID, "Choose a fax line.")
+			}
 		case "dial":
 			if d.Number == "" {
 				add(n.ID, "Enter the number to call.")
@@ -585,6 +593,8 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 	case "ai":
 		port, err = io.AI(ctx, d.Agent)
 		return port, "", err
+	case "fax":
+		return "next", "", io.Fax(ctx, d.Fax)
 	case "dial":
 		num := Fill(d.Number, vars)
 		port, err = io.Dial(ctx, num, d.CallerID)

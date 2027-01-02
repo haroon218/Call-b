@@ -48,6 +48,7 @@ type signWay struct {
 	Role        int64      `json:"role_id"`
 	TrustSecond bool       `json:"trust_second"`
 	TrustEmail  bool       `json:"trust_email"`
+	Mail        bool       `json:"mailboxes"`
 	Enabled     bool       `json:"enabled"`
 	LastUsed    *time.Time `json:"last_used_at"`
 	LastError   string     `json:"last_error"`
@@ -56,11 +57,11 @@ type signWay struct {
 	read time.Time
 }
 
-const wayCols = "SELECT w.id,coalesce(w.company_id,0),w.kind,w.name,w.issuer,w.client_id,w.secret_enc,w.domains,w.make_people,coalesce(w.role_id,0),w.trust_second,w.trust_email,w.enabled,w.last_used_at,w.last_error,(SELECT count(*) FROM signin_links l WHERE l.way_id=w.id)::int FROM signin_ways w WHERE "
+const wayCols = "SELECT w.id,coalesce(w.company_id,0),w.kind,w.name,w.issuer,w.client_id,w.secret_enc,w.domains,w.make_people,coalesce(w.role_id,0),w.trust_second,w.trust_email,w.mailboxes,w.enabled,w.last_used_at,w.last_error,(SELECT count(*) FROM signin_links l WHERE l.way_id=w.id)::int FROM signin_ways w WHERE "
 
 func readWay(row pgx.CollectableRow) (*signWay, error) {
 	w := &signWay{read: time.Now()}
-	return w, row.Scan(&w.ID, &w.Company, &w.Kind, &w.Name, &w.Issuer, &w.Client, &w.Secret, &w.Domains, &w.Make, &w.Role, &w.TrustSecond, &w.TrustEmail, &w.Enabled, &w.LastUsed, &w.LastError, &w.People)
+	return w, row.Scan(&w.ID, &w.Company, &w.Kind, &w.Name, &w.Issuer, &w.Client, &w.Secret, &w.Domains, &w.Make, &w.Role, &w.TrustSecond, &w.TrustEmail, &w.Mail, &w.Enabled, &w.LastUsed, &w.LastError, &w.People)
 }
 
 func (s *Server) waysBy(ctx context.Context, where string, args ...any) ([]*signWay, error) {
@@ -222,46 +223,22 @@ type wayPerson struct {
 func (p *wayPerson) sure() bool { return p.Verified == true || p.Verified == "true" }
 
 // personFrom changes the code into a person.
-func (s *Server) personFrom(ctx context.Context, w *signWay, code, verifier, nonce string) (*wayPerson, error) {
+func (s *Server) personFrom(ctx context.Context, w *signWay, code, verifier, nonce string) (*wayPerson, tokenReply, error) {
 	p, err := s.placeOf(ctx, w)
 	if err != nil {
-		return nil, err
+		return nil, tokenReply{}, err
 	}
-	secret, err := s.Box.Open(w.Secret)
+	out, err := s.tokenAsk(ctx, w, p, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {s.wayBack()}, "code_verifier": {verifier}})
 	if err != nil {
-		return nil, errors.New("the client secret cannot be read, enter it again")
+		return nil, out, err
 	}
-	q := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {s.wayBack()}, "code_verifier": {verifier}, "client_id": {w.Client}}
-	basic := !slices.Contains(p.Methods, "client_secret_post")
-	if !basic {
-		q.Set("client_secret", secret)
-	}
-	req, err := http.NewRequestWithContext(ctx, "POST", p.Token, strings.NewReader(q.Encode()))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	if basic {
-		req.SetBasicAuth(url.QueryEscape(w.Client), url.QueryEscape(secret))
-	}
-	res, err := s.Out.HTTP(15 * time.Second).Do(req)
-	if err != nil {
-		return nil, errors.New("the service cannot be reached: " + shortErr(err))
-	}
-	defer res.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	var out struct {
-		ID    string `json:"id_token"`
-		Error string `json:"error"`
-		Why   string `json:"error_description"`
-	}
-	json.Unmarshal(b, &out)
-	if out.ID == "" {
-		return nil, fmt.Errorf("the service refused: %s", cutRunes(first(out.Why, out.Error, fmt.Sprint("answer ", res.StatusCode)), 200))
-	}
+	who, err := s.checkedID(ctx, w, p, out.ID, nonce)
+	return who, out, err
+}
+
+func (s *Server) checkedID(ctx context.Context, w *signWay, p *oidcPlace, signed, nonce string) (*wayPerson, error) {
 	who := &wayPerson{}
-	if _, err = jwt.ParseWithClaims(out.ID, who, func(t *jwt.Token) (any, error) {
+	if _, err := jwt.ParseWithClaims(signed, who, func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
 		return s.keyOf(ctx, w, p, kid)
 	}, jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "PS256", "ES256", "ES384"}), jwt.WithAudience(w.Client), jwt.WithExpirationRequired(), jwt.WithIssuedAt(), jwt.WithLeeway(2*time.Minute)); err != nil {
@@ -324,7 +301,7 @@ func (s *Server) siteFor(r *http.Request, company int64) string {
 }
 
 // wayStart prepares a sign-in. The cookie ties it to this browser, so nobody can hand a finished one to somebody else.
-func (s *Server) wayStart(w http.ResponseWriter, r *http.Request, way *signWay, link int64, hint string) (string, error) {
+func (s *Server) wayStart(w http.ResponseWriter, r *http.Request, way *signWay, link int64, hint, mailFor string) (string, error) {
 	ctx := r.Context()
 	p, err := s.placeOf(ctx, way)
 	if err != nil {
@@ -332,7 +309,7 @@ func (s *Server) wayStart(w http.ResponseWriter, r *http.Request, way *signWay, 
 		return "", conflict(upper(way.Name) + " does not answer now. Try again in a moment, or ask your administrator.")
 	}
 	state, nonce, verifier, mine := secure.Token(24), secure.Token(24), secure.Token(48), secure.Token(24)
-	if _, err = s.DB.Sys.Exec(ctx, "INSERT INTO signin_states(state,way_id,nonce,verifier,browser,site,link_user) VALUES($1,$2,$3,$4,$5,$6,$7)", state, way.ID, nonce, verifier, secure.SHA(mine), s.siteFor(r, way.Company), null(link)); err != nil {
+	if _, err = s.DB.Sys.Exec(ctx, "INSERT INTO signin_states(state,way_id,nonce,verifier,browser,site,link_user,mail_for) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", state, way.ID, nonce, verifier, secure.SHA(mine), s.siteFor(r, way.Company), null(link), mailFor); err != nil {
 		return "", err
 	}
 	s.stateKeep(w, mine, 15*time.Minute)
@@ -352,6 +329,15 @@ func (s *Server) wayStart(w http.ResponseWriter, r *http.Request, way *signWay, 
 	}
 	if way.Kind == "google" && len(way.Domains) == 1 && way.Domains[0] != "gmail.com" {
 		q.Set("hd", way.Domains[0])
+	}
+	if mailFor != "" { // a longer right: to read and send emails until it is taken back
+		if q.Set("prompt", "consent"); way.Kind == "google" {
+			q.Set("scope", "openid email https://mail.google.com/")
+			q.Set("access_type", "offline")
+			q.Del("hd")
+		} else {
+			q.Set("scope", "openid email profile offline_access "+mailScopes)
+		}
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
@@ -454,7 +440,7 @@ func (s *Server) wayPublic() {
 		if err != nil {
 			return to(err)
 		}
-		u, err := s.wayStart(w, r, way, 0, cutRunes(r.URL.Query().Get("email"), 200))
+		u, err := s.wayStart(w, r, way, 0, cutRunes(r.URL.Query().Get("email"), 200), "")
 		if err != nil {
 			return to(err)
 		}
@@ -515,7 +501,7 @@ func (s *Server) wayPublic() {
 		if !s.mayUse(r.Context(), way, id) {
 			return notFound()
 		}
-		u, err := s.wayStart(w, r, way, id.User, id.Email)
+		u, err := s.wayStart(w, r, way, id.User, id.Email, "")
 		if err != nil {
 			return err
 		}
@@ -572,7 +558,11 @@ func (s *Server) wayReturn(w http.ResponseWriter, r *http.Request) error {
 	switch {
 	case err == nil:
 	case errors.As(err, &stop):
-		to = map[bool]string{true: "/account", false: "/login"}[linking] + "?sign=" + string(stop)
+		to = map[bool]string{true: "/account", false: "/login"}[linking]
+		if stop == "mailserver" || stop == "mailbox" {
+			to = map[signStop]string{"mailserver": "/mail-server", "mailbox": "/support-mailboxes"}[stop]
+		}
+		to += "?sign=" + string(stop)
 	case errors.As(err, &e) && slices.Contains([]string{"network", "suspended", "closed"}, e.Code):
 		to = "/login?sign=" + e.Code
 	default:
@@ -597,10 +587,10 @@ func (s *Server) wayFinish(w http.ResponseWriter, r *http.Request) (linking bool
 		return false, signStop("slow")
 	}
 	var n, link int64
-	var nonce, verifier string
+	var nonce, verifier, mailFor string
 	// The row can be used once, whatever happens next.
-	err = s.DB.Sys.QueryRow(ctx, "UPDATE signin_states SET verifier='' FROM (SELECT state,verifier v FROM signin_states WHERE state=$1 FOR UPDATE) o WHERE signin_states.state=o.state AND browser=$2 AND o.v<>'' AND at>now()-interval '15 minutes' RETURNING way_id,nonce,o.v,coalesce(link_user,0)", q.Get("state"), s.browserOf(r)).
-		Scan(&n, &nonce, &verifier, &link)
+	err = s.DB.Sys.QueryRow(ctx, "UPDATE signin_states SET verifier='' FROM (SELECT state,verifier v FROM signin_states WHERE state=$1 FOR UPDATE) o WHERE signin_states.state=o.state AND browser=$2 AND o.v<>'' AND at>now()-interval '15 minutes' RETURNING way_id,nonce,o.v,coalesce(link_user,0),mail_for", q.Get("state"), s.browserOf(r)).
+		Scan(&n, &nonce, &verifier, &link, &mailFor)
 	if db.NotFound(err) {
 		return false, signStop("old")
 	} else if err != nil {
@@ -614,7 +604,7 @@ func (s *Server) wayFinish(w http.ResponseWriter, r *http.Request) (linking bool
 	if err != nil {
 		return linking, signStop("service")
 	}
-	who, err := s.personFrom(ctx, way, q.Get("code"), verifier, nonce)
+	who, tokens, err := s.personFrom(ctx, way, q.Get("code"), verifier, nonce)
 	if err != nil {
 		s.wayTrouble(ctx, way, err)
 		return linking, signStop("service")
@@ -623,6 +613,12 @@ func (s *Server) wayFinish(w http.ResponseWriter, r *http.Request) (linking bool
 	if linking {
 		id, err := s.loadIdent(ctx, link)
 		if err != nil {
+			return true, err
+		}
+		if mailFor != "" {
+			if err = s.mailLinked(r, id, way, mailFor, who, tokens); err == nil {
+				err = signStop("mail" + mailFor)
+			}
 			return true, err
 		}
 		t, err := s.DB.Sys.Exec(ctx, "INSERT INTO signin_links(way_id,user_id,subject,email) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", way.ID, link, who.Subject, cutRunes(first(who.Email, who.Login), 200))
@@ -874,11 +870,11 @@ func (s *Server) wayRoutes(at, perm string, co func(*Ident) int64) {
 				}
 			}
 			if was.ID == 0 {
-				return tx.QueryRow(ctx, "INSERT INTO signin_ways(company_id,kind,name,issuer,client_id,secret_enc,domains,make_people,role_id,trust_second,trust_email,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
-					null(company), w.Kind, w.Name, w.Issuer, w.Client, w.Secret, w.Domains, w.Make, null(w.Role), w.TrustSecond, w.TrustEmail, w.Enabled).Scan(&w.ID)
+				return tx.QueryRow(ctx, "INSERT INTO signin_ways(company_id,kind,name,issuer,client_id,secret_enc,domains,make_people,role_id,trust_second,trust_email,mailboxes,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id",
+					null(company), w.Kind, w.Name, w.Issuer, w.Client, w.Secret, w.Domains, w.Make, null(w.Role), w.TrustSecond, w.TrustEmail, w.Mail, w.Enabled).Scan(&w.ID)
 			}
-			_, err := tx.Exec(ctx, "UPDATE signin_ways SET name=$2,issuer=$3,client_id=$4,secret_enc=$5,domains=$6,make_people=$7,role_id=$8,trust_second=$9,trust_email=$10,enabled=$11 WHERE id=$1",
-				w.ID, w.Name, w.Issuer, w.Client, w.Secret, w.Domains, w.Make, null(w.Role), w.TrustSecond, w.TrustEmail, w.Enabled)
+			_, err := tx.Exec(ctx, "UPDATE signin_ways SET name=$2,issuer=$3,client_id=$4,secret_enc=$5,domains=$6,make_people=$7,role_id=$8,trust_second=$9,trust_email=$10,mailboxes=$11,enabled=$12 WHERE id=$1",
+				w.ID, w.Name, w.Issuer, w.Client, w.Secret, w.Domains, w.Make, null(w.Role), w.TrustSecond, w.TrustEmail, w.Mail, w.Enabled)
 			return err
 		})
 		if err != nil {

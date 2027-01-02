@@ -197,12 +197,18 @@ func (s *Server) recording(ctx context.Context, a *metaAccount, m M) ([]byte, er
 	var in io.ReadCloser
 	mid, _ := m["id"].(string)
 	link, _ := m["url"].(string)
-	if a.Channel == "web" {
+	if a.Channel == "web" || a.Channel == "own" {
 		f, _, err := s.webFileOf(ctx, a.Company, m)
 		if err != nil {
 			return nil, err
 		}
 		in = f
+	} else if a.Channel == "telegram" {
+		b, _, err := s.tgFileOf(ctx, a, mid)
+		if err != nil {
+			return nil, err
+		}
+		in = b
 	} else if a.Channel == "whatsapp" && regexp.MustCompile(`^[0-9]+$`).MatchString(mid) {
 		b, _, err := s.mediaOpen(ctx, a, mid)
 		if err != nil {
@@ -313,7 +319,7 @@ func (s *Server) aiVoice(ctx context.Context, a *metaAccount, c *conv, g *agent,
 		return err
 	}
 	to, mime := "ogg", "audio/ogg"
-	if a.Channel != "whatsapp" {
+	if a.Channel != "whatsapp" && a.Channel != "telegram" {
 		to, mime = "m4a", "audio/mp4"
 	}
 	b, err := sound(ctx, wav, to)

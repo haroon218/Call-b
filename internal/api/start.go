@@ -34,6 +34,8 @@ var startSteps = []startStep{
 	{"brand", "your-brand", "Your company", "Add your logo and colour", "Customers see them on quotes, invoices and support pages.", false, some("brands", "")},
 
 	{"line", "trunks", "Phone lines", "Connect a phone line", "A trunk from your carrier, or one that the platform gives you.", true, "(" + some("trunks", "x.enabled") + " OR " + some("trunk_companies", "") + " OR EXISTS (SELECT 1 FROM trunks x WHERE x.company_id IS NULL AND x.everyone AND x.enabled))"},
+	{"fax-line", "fax-lines", "Fax", "Add a fax line", "It says from which number you send, and who gets the faxes that arrive.", true, some("fax_lines", "")},
+	{"fax-number", "numbers", "Fax", "Choose the number for faxes", "A number only for faxes, or one that people call too.", true, some("numbers", "(x.dest_type='fax' OR x.fax_line_id IS NOT NULL)")},
 	{"number", "numbers", "Phone lines", "Add your phone numbers and say where they ring", "A number can lead to a queue, a call flow, a person or an AI agent.", true, some("numbers", "x.dest_type<>''")},
 	{"extension", "extensions", "Phone lines", "Give your agents an extension", "With it, people call in the browser or on a desk phone.", true, some("extensions", "x.enabled")},
 	{"route", "routes", "Phone lines", "Add an outbound route", "It decides which line a call out takes.", true, some("outbound_routes", "")},
@@ -68,6 +70,7 @@ var startSteps = []startStep{
 
 	{"channel", "accounts", "Messages", "Connect WhatsApp, Instagram or Facebook", "All messages come into one inbox.", true, some("meta_accounts", "x.channel IN ('whatsapp','instagram','facebook','messenger')")},
 	{"webchat", "web-chats", "Messages", "Put the chat on your website", "One line of code. Visitors write, your team answers in the inbox.", false, some("web_chats", "x.seen_at IS NOT NULL")},
+	{"telegram", "telegram-bots", "Messages", "Connect your Telegram bot", "Make one with BotFather in two minutes, and paste its token.", false, some("chat_apps", "x.kind='telegram' AND x.state='on'")},
 	{"template", "templates", "Messages", "Get a WhatsApp template approved", "Without one you may only answer, not write first.", false, some("wa_templates", "x.status='APPROVED'")},
 	{"saved", "saved", "Messages", "Save the answers you give most", "Two clicks instead of typing.", false, some("saved_replies", "")},
 

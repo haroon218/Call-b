@@ -268,7 +268,7 @@ func (s *Server) cartDraft(ctx context.Context, a *metaAccount, c *conv, media M
 
 // waPhone is the number of a person when we know for sure that it is theirs: the one they write or call from, or one that the website vouches for.
 func waPhone(a *metaAccount, c *conv) string {
-	if a != nil && c != nil && a.Channel == "web" {
+	if a != nil && c != nil && (a.Channel == "web" || a.Channel == "telegram" || a.Channel == "own") {
 		p, _ := c.context["proved"].(map[string]any)
 		return txt(p["phone"])
 	}
@@ -282,7 +282,7 @@ func waPhone(a *metaAccount, c *conv) string {
 
 // sells says whether products and orders are part of what the company has: in the chats of Meta and on the phone.
 func (g *agent) sells() bool {
-	return g.Kind == "phone" || slices.Contains(g.Modules, "meta") || slices.Contains(g.Modules, webMod)
+	return g.Kind == "phone" || slices.Contains(g.Modules, "meta") || slices.Contains(g.Modules, webMod) || slices.Contains(g.Modules, appsMod)
 }
 
 func (g *agent) steps() int {

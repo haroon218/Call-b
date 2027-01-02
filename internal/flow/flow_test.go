@@ -38,6 +38,7 @@ func (f *fake) Person(_ context.Context, id int64) error {
 	return nil
 }
 func (f *fake) Dial(context.Context, string, string) (string, error) { return "after", nil }
+func (f *fake) Fax(context.Context, int64) error                     { return nil }
 func (f *fake) Voicemail(context.Context, int64, Prompt) error       { return nil }
 func (f *fake) HTTP(context.Context, string, string, []Header, string) (int, []byte, error) {
 	return 200, []byte(`{"customer":{"tier":"gold","orders":[{"id":77}]}}`), nil

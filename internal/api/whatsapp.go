@@ -19,16 +19,16 @@ import (
 // WhatsApp numbers: health, profile and cost. Who may get offers, who is blocked, and links that open a chat.
 
 func whatsappResources() {
-	define(&Resource{Name: "chat_links", Module: "meta", Label: "Chat links", One: "chat link", Table: "short_links", View: "meta.edit", Edit: "meta.edit", Search: []string{"name", "text"}, Order: "t.id DESC", Where: "t.kind='chat'", Empty: "A link or QR code that opens a chat with you. You see how many people used it.",
+	define(&Resource{Name: "chat_links", Module: "meta|" + appsMod, Label: "Chat links", One: "chat link", Table: "short_links", View: "meta.edit", Edit: "meta.edit", Search: []string{"name", "text"}, Order: "t.id DESC", Where: "t.kind='chat'", Empty: "A link or QR code that opens a chat with you. You see how many people used it.",
 		Extra:  "t.code,t.clicks,t.calls,t.clicked_at,t.created_at,(SELECT channel FROM meta_accounts a WHERE a.id=t.account_id) AS channel,(SELECT count(*) FROM conversations v WHERE v.link_id=t.id) AS chats",
-		Fields: []Field{f("name", "Name", "text").R().L().H("Where you use it, for example Shop window or Flyer March."), f("account_id", "Account", "ref").To("meta_accounts").R().O().L(), f("text", "First message", "text").L().H("WhatsApp only: the customer finds this text already written."), f("opens", "Opens", "enum").E("chat", "call").D("chat").L().H("A call link works for WhatsApp numbers that take calls.")},
+		Fields: []Field{f("name", "Name", "text").R().L().H("Where you use it, for example Shop window or Flyer March."), f("account_id", "Account", "ref").To("chat_accounts").R().O().L(), f("text", "First message", "text").L().H("WhatsApp only: the customer finds this text already written."), f("opens", "Opens", "enum").E("chat", "call").D("chat").L().H("A call link works for WhatsApp numbers that take calls.")},
 		Before: func(h *hook) error {
 			if !h.New {
 				return nil
 			}
 			var ch string
-			if err := h.Tx.QueryRow(h.R.Context(), "SELECT channel FROM meta_accounts WHERE id=$1::text::bigint", fmt.Sprint(h.Vals["account_id"])).Scan(&ch); err != nil || ch == "ads" {
-				return badField("account_id", "Choose a WhatsApp number, Facebook page or Instagram account.")
+			if err := h.Tx.QueryRow(h.R.Context(), "SELECT channel FROM meta_accounts WHERE id=$1::text::bigint", fmt.Sprint(h.Vals["account_id"])).Scan(&ch); err != nil || !slices.Contains([]string{"whatsapp", "facebook", "instagram", "telegram"}, ch) {
+				return badField("account_id", "Choose a WhatsApp number, Facebook page, Instagram account or Telegram bot.")
 			}
 			if h.str("opens") == "call" {
 				var on bool
@@ -157,11 +157,29 @@ var errOptedOut = conflict("This person does not want offers from you.")
 func (s *Server) stopWord(ctx context.Context, a *metaAccount, c *conv, text string) bool {
 	var stop, start []string
 	var bye, hello string
-	if a.Channel != "whatsapp" || len(text) > 60 || s.DB.Sys.QueryRow(ctx, "SELECT stop_words,start_words,stop_text,start_text FROM meta_accounts WHERE id=$1", a.ID).Scan(&stop, &start, &bye, &hello) != nil {
+	if a.Channel != "whatsapp" && a.Channel != "telegram" && a.Channel != "own" || len(text) > 60 || s.DB.Sys.QueryRow(ctx, "SELECT stop_words,start_words,stop_text,start_text FROM meta_accounts WHERE id=$1", a.ID).Scan(&stop, &start, &bye, &hello) != nil {
 		return false
 	}
 	is := func(l []string) bool {
 		return slices.ContainsFunc(l, func(w string) bool { return plainText(w) != "" && plainText(w) == plainText(text) })
+	}
+	if a.Channel != "whatsapp" { // these people are no phone numbers, so the answer is kept with the chat
+		t := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(text)), "/")
+		off := t == "stop" || is(stop)
+		if !off && (!is(start) || t == "start") {
+			return false
+		}
+		var was bool
+		if s.DB.Sys.QueryRow(ctx, "SELECT offers FROM chat_app_people WHERE conversation_id=$1", c.id).Scan(&was) != nil || was != off {
+			return false
+		}
+		s.appOffers(ctx, a, c, !off)
+		if say := map[bool]string{true: bye, false: hello}[off]; say != "" {
+			if err := s.post(ctx, a, c, content{Text: say}, "", nil); err != nil {
+				slog.Warn("opt-out answer", "err", err)
+			}
+		}
+		return true
 	}
 	off := is(stop)
 	if !off && (!is(start) || !s.optedOut(ctx, a.Company, c.peer)) {
@@ -428,6 +446,10 @@ func chatURL(channel, external, code, text string, info M) string {
 		return u
 	case "facebook":
 		return "https://m.me/" + external + "?ref=" + code
+	case "telegram":
+		if u, _ := info["username"].(string); u != "" {
+			return "https://t.me/" + url.PathEscape(u) + "?start=" + code
+		}
 	case "instagram":
 		if u, _ := info["username"].(string); u != "" {
 			return "https://ig.me/m/" + url.PathEscape(u) + "?ref=" + code

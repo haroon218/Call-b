@@ -76,6 +76,9 @@ type outContent struct {
 	Stay  bool   `json:"stay,omitempty"`  // until somebody closes it
 	Hours int    `json:"hours,omitempty"` // so long it is worth showing
 	Site  int64  `json:"site_id,omitempty"`
+
+	Bot    int64  `json:"bot_id,omitempty"` // 0: every Telegram bot
+	Button string `json:"button,omitempty"`
 }
 
 const outStats = `(SELECT json_build_object('total',count(*),'pending',count(*) FILTER (WHERE status IN ('pending','working')),'sent',count(sent_at) FILTER (WHERE status NOT IN ('pending','failed','skipped')),'delivered',count(*) FILTER (WHERE status IN ('delivered','answered')),'opened',count(opened_at),'clicked',count(clicked_at),'replied',count(replied_at),
@@ -87,7 +90,7 @@ var ownDate = regexp.MustCompile(`^field:[a-z0-9_]{1,60}$`)
 func outreachResources() {
 	define(&Resource{Name: "outreach", Module: smsMod, Label: "Campaigns", One: "campaign", Table: "outreach", View: "outreach.view", Edit: "outreach.edit", Search: []string{"name"}, Order: "t.id DESC", Empty: "Reach many customers at once.",
 		Extra: outStats + ",(SELECT json_build_object('id',y.id,'status',y.status) FROM outreach y WHERE y.again_of=t.id ORDER BY y.id LIMIT 1) AS again,(SELECT json_build_object('id',c.id,'state',c.state,'answer',c.answer,'at',coalesce(c.at,c.asked_at),'by',(SELECT name FROM users u WHERE u.id=coalesce(c.by_id,c.asked_by))) FROM mkt_checks c WHERE c.kind='campaign' AND c.ref=t.id ORDER BY c.id DESC LIMIT 1) AS approval,(SELECT p.plan_id FROM mkt_parts p WHERE p.kind='campaign' AND p.ref=t.id::text) AS plan_id,(SELECT p.name FROM mkt_parts y JOIN mkt_plans p ON p.id=y.plan_id WHERE y.kind='campaign' AND y.ref=t.id::text) AS plan_name,(SELECT count(*) FROM mkt_held h WHERE h.kind='campaign' AND h.ref=t.id) AS held,t.started_at,t.finished_at,t.test_until,t.winner,t.why",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("channel", "By", "enum").E("email", "sms", "push", "call").R().O().L(), f("kind", "Kind", "enum").E("campaign", "reminder", "demand").D("campaign").O().L(), f("status", "Status", "enum").E("draft", "scheduled", "running", "paused", "finished").RO().L(),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("channel", "By", "enum").E("email", "sms", "push", "telegram", "call").R().O().L(), f("kind", "Kind", "enum").E("campaign", "reminder", "demand").D("campaign").O().L(), f("status", "Status", "enum").E("draft", "scheduled", "running", "paused", "finished").RO().L(),
 			f("segment_id", "Customer group", "ref").To("segments").L(), f("everyone", "All contacts", "bool").D(false), f("content", "Content", "json").D(map[string]any{}), f("send_at", "Starts", "ts").L(), f("repeat", "Again every", "enum").E("", "day", "week", "month").D(""),
 			f("from_hour", "From", "int").D(9).B(0, 23), f("to_hour", "Until", "int").D(20).B(0, 24), f("weekdays", "Days", "ints").D([]int{1, 2, 3, 4, 5, 6, 7}), f("quiet_days", "Leave out people who got one in the last days", "int").D(0).B(0, 90), f("per_hour", "At most in an hour", "int").D(0).B(0, 100000),
 			f("topic_id", "Topic", "ref").To("topics").H("People who do not want this topic are left out."), f("coupon_id", "Coupon", "ref").To("coupons").H("Write {{coupon}} where the code belongs."), f("best_hour", "Each person in their best hour", "bool").D(false), f("again_days", "Once more after days", "int").D(0).B(0, 30), f("again_of", "Once more for", "ref").To("outreach").RO(), f("past_limit", "Also to people who reached the limit or never open", "bool").D(false), f("hold_share", "Leave out, to compare (%)", "int").D(0).B(0, 50), f("test_share", "Test with (%)", "int").D(0).B(0, 100), f("test_hours", "Decide after hours", "int").D(4).B(1, 72), f("about", "Date", "text"), f("offset_n", "Distance", "int").D(1).B(0, 1000), f("offset_unit", "Unit", "enum").E("minutes", "hours", "days").D("days"), f("offset_side", "Side", "enum").E("before", "after").D("before"), f("at_hour", "At", "int").D(10).B(0, 23), f("yearly", "Every year", "bool").D(false), f("created_at", "Created", "ts").RO().L()},
@@ -151,6 +154,17 @@ func (c *outContent) sane(channel string) error {
 			return badField("content", "Choose at most 28 days.")
 		}
 	}
+	if channel == "telegram" {
+		if most := map[bool]int{true: 1000, false: 4000}[c.Image != ""]; utf8.RuneCountInString(c.Text) > most || utf8.RuneCountInString(c.TextB) > most {
+			return badField("content", fmt.Sprintf("Write at most %d characters%s.", most, map[bool]string{true: " below a picture"}[c.Image != ""]))
+		}
+		if u := strings.TrimSpace(c.URL); u != "" && !okLink.MatchString(u) || c.Image != "" && !strings.HasPrefix(c.Image, "/m/") && !httpAddr.MatchString(c.Image) {
+			return badField("content", "Addresses start with https://")
+		}
+		if utf8.RuneCountInString(c.Button) > 60 {
+			return badField("content", "Write at most 60 characters on the button.")
+		}
+	}
 	if err := saneMail(c); err != nil {
 		return err
 	}
@@ -192,6 +206,10 @@ func (s *Server) outReady(ctx context.Context, o *outreach) error {
 		}
 		if _, _, err := s.mailFrom(ctx, o.Company, false); err != nil {
 			return conflict("No mail server is set up yet. An administrator does that under Settings.")
+		}
+	case "telegram":
+		if err := s.appReady(ctx, o); err != nil {
+			return err
 		}
 	case "push":
 		if strings.TrimSpace(c.Subject) == "" {
@@ -342,6 +360,8 @@ func (o *outreach) who(ctx context.Context, tx pgx.Tx, from int) (string, []any,
 func (s *Server) outFill(ctx context.Context, tx pgx.Tx, o *outreach, turn string) (int64, error) {
 	if o.Channel == "push" {
 		return s.pushFill(ctx, tx, o, turn)
+	} else if o.Channel == "telegram" {
+		return s.appFill(ctx, tx, o, turn)
 	}
 	where, args, err := o.who(ctx, tx, 5)
 	if err != nil {
@@ -382,7 +402,7 @@ func (s *Server) outreachTick(ctx context.Context) {
 			s.Hub.ToPerm(o.Company, "outreach.edit", "notice", M{"text": "“" + o.Name + "” did not start: " + asText(err), "kind": "error"})
 		}
 	}
-	if list, err = s.outreachBy(ctx, "o.channel IN ('email','sms','push') AND (o.status='running' AND EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.next_at<=now()) OR EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.turn LIKE 'test%'))"); err != nil {
+	if list, err = s.outreachBy(ctx, "o.channel IN ('email','sms','push','telegram') AND (o.status='running' AND EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.next_at<=now()) OR EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.turn LIKE 'test%'))"); err != nil {
 		slog.Error("outreach", "err", err)
 		return
 	}
@@ -439,7 +459,7 @@ func (s *Server) outNext(ctx context.Context, o *outreach) {
 		if o.Until.After(time.Now()) {
 			return
 		}
-		what := map[string]string{"email": "opened_at", "sms": "coalesce(clicked_at,replied_at)", "push": "clicked_at"}[o.Channel]
+		what := map[string]string{"email": "opened_at", "sms": "coalesce(clicked_at,replied_at)", "push": "clicked_at", "telegram": "coalesce(clicked_at,replied_at)"}[o.Channel]
 		win := "a"
 		s.DB.Sys.QueryRow(ctx, "SELECT variant FROM outreach_people WHERE outreach_id=$1 AND variant<>'' AND turn NOT LIKE 'test%' GROUP BY variant ORDER BY count("+what+")::float8/count(*) DESC,variant LIMIT 1", o.ID).Scan(&win)
 		if err := s.DB.Tenant(ctx, o.Company, func(tx pgx.Tx) error {
@@ -512,7 +532,7 @@ func (s *Server) outSend(ctx context.Context, o *outreach) {
 	}
 	var alive bool // a test waits for its winner
 	s.DB.Sys.QueryRow(ctx, "SELECT test_share=0 OR winner<>'' FROM outreach WHERE id=$1", o.ID).Scan(&alive)
-	off := map[string]string{"email": "k.email_off_at IS NOT NULL", "sms": "k.sms_off_at IS NOT NULL", "push": "false"}[o.Channel]
+	off := map[string]string{"email": "k.email_off_at IS NOT NULL", "sms": "k.sms_off_at IS NOT NULL", "push": "false", "telegram": "false"}[o.Channel]
 	rows, err := s.DB.Sys.Query(ctx, `WITH p AS (UPDATE outreach_people SET status='working',next_at=now(),variant=CASE WHEN variant='' THEN $4 ELSE variant END WHERE id = ANY(ARRAY(SELECT id FROM outreach_people WHERE outreach_id=$1 AND status='pending' AND next_at<=now() AND (turn LIKE 'test%' OR `+real+` AND ($3 OR variant<>'')) ORDER BY turn LIKE 'test%' DESC,id LIMIT $2 FOR UPDATE SKIP LOCKED)) RETURNING *)
 		SELECT p.id,p.contact_id,p.turn,p.address,p.name,p.variant,p.code,p.vars,coalesce(k.email,''),coalesce(k.phone_norm,''),coalesce(k.city,''),coalesce(k.organization,''),coalesce(k.phone,''),coalesce(k.custom,'{}'),coalesce(`+off+`,false),NOT coalesce($5 OR may_touch(k.company_id,k.id),true) FROM p LEFT JOIN contacts k ON k.id=p.contact_id`, o.ID, room, alive, o.Winner, o.Past || o.Kind != "campaign")
 	if err != nil {
@@ -539,8 +559,15 @@ func (s *Server) outSend(ctx context.Context, o *outreach) {
 		}
 		err := s.outOne(ctx, o, &p, links)
 		var down *shopErr
+		var slow *Err
 		switch {
 		case err == nil:
+		case o.Channel == "telegram" && errors.As(err, &slow) && slow.Code == "slow_down": // all bots send at a certain speed, so the rest waits
+			for _, q := range list[i:] {
+				s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='pending',next_at=now()+interval '1 minute',error=$2 WHERE id=$1 AND status='working'", q.ID, asText(err))
+			}
+			s.changed("outreach", o.Company)
+			return
 		case errors.As(err, &down) && !down.final: // no code now, the shop does not answer
 			s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET status='pending',next_at=now()+interval '10 minutes',error=$2 WHERE id=$1", p.ID, asText(err))
 		case strings.Contains(err.Error(), "limit of emails"): // tomorrow, or over an own server
@@ -566,7 +593,7 @@ func (p *outPerson) vars(o *outreach, choice string) map[string]string {
 			v[k] = fmt.Sprint(x)
 		}
 	}
-	if o.Channel == "push" && p.Contact == nil { // "Visitor, Chrome on a phone" is for our lists, nobody is greeted with it
+	if (o.Channel == "push" || o.Channel == "telegram" && p.Name == "Somebody on Telegram") && p.Contact == nil { // "Visitor, Chrome on a phone" is for our lists, nobody is greeted with it
 		v["name"], v["first_name"] = "", ""
 	}
 	for k, x := range p.Vars {
@@ -579,7 +606,7 @@ func (p *outPerson) vars(o *outreach, choice string) map[string]string {
 // words is everything that a person may read.
 func (o *outreach) words() string {
 	c := &o.C
-	l := []string{c.Subject, c.SubjectB, c.Preview, c.Text, c.TextB, c.URL}
+	l := []string{c.Subject, c.SubjectB, c.Preview, c.Text, c.TextB, c.URL, c.Button}
 	for _, b := range c.Blocks {
 		if l = append(l, b.Text, b.URL, b.Link); b.Type == "coupon" {
 			l = append(l, "{{coupon}}")
@@ -615,6 +642,9 @@ func (s *Server) outOne(ctx context.Context, o *outreach, p *outPerson, links *l
 	}
 	if o.Channel == "push" {
 		return s.pushSend(ctx, o, p, v, contact)
+	}
+	if o.Channel == "telegram" {
+		return s.appCampaign(ctx, o, p, v, links)
 	}
 	if o.Channel == "sms" {
 		text := o.C.Text
@@ -848,6 +878,10 @@ func (s *Server) outAdd(ctx context.Context, company, id, contact int64, address
 			return 0, errNoPush
 		}
 		address = itoa(sub)
+	} else if o.Channel == "telegram" {
+		if s.DB.Sys.QueryRow(ctx, "SELECT p.id::text FROM "+appFrom+" WHERE p.company_id=$1 AND v.contact_id=$2 AND "+o.appOn()+" ORDER BY p.last_at DESC LIMIT 1", company, contact).Scan(&address) != nil {
+			return 0, errNoApp
+		}
 	} else if o.Channel == "email" {
 		if address, err = mail.Address(address); err != nil {
 			return 0, badField("to", "This is not an email address.")
@@ -856,7 +890,7 @@ func (s *Server) outAdd(ctx context.Context, company, id, contact int64, address
 		return 0, badField("to", "This is not a phone number.")
 	}
 	var no bool // somebody who wants no more messages gets none, whoever asks for it
-	off := map[string]string{"email": "SELECT 1 FROM contacts WHERE company_id=$1 AND lower(trim(email))=lower($2) AND email_off_at IS NOT NULL", "sms": "SELECT 1 FROM contacts WHERE company_id=$1 AND phone_norm=$2 AND sms_off_at IS NOT NULL", "push": "SELECT 1 WHERE $1::bigint=0 AND $2::text=''", "call": "SELECT 1 FROM dnc WHERE company_id=$1 AND phone=$2"}[o.Channel]
+	off := map[string]string{"email": "SELECT 1 FROM contacts WHERE company_id=$1 AND lower(trim(email))=lower($2) AND email_off_at IS NOT NULL", "sms": "SELECT 1 FROM contacts WHERE company_id=$1 AND phone_norm=$2 AND sms_off_at IS NOT NULL", "push": "SELECT 1 WHERE $1::bigint=0 AND $2::text=''", "telegram": "SELECT 1 WHERE $1::bigint=0 AND $2::text=''", "call": "SELECT 1 FROM dnc WHERE company_id=$1 AND phone=$2"}[o.Channel]
 	if err = s.DB.Sys.QueryRow(ctx, "SELECT exists("+off+")", company, address).Scan(&no); err != nil {
 		return 0, err
 	} else if no {
@@ -868,7 +902,7 @@ func (s *Server) outAdd(ctx context.Context, company, id, contact int64, address
 		}
 	}
 	b, _ := json.Marshal(vars)
-	where := map[string]string{"email": "lower(email)=lower($4)", "push": "false"}[o.Channel]
+	where := map[string]string{"email": "lower(email)=lower($4)", "push": "false", "telegram": "false"}[o.Channel]
 	err = s.DB.Sys.QueryRow(ctx, "INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,vars) VALUES($1,$2,coalesce(nullif($3::bigint,0),(SELECT id FROM contacts WHERE company_id=$1 AND "+first(where, "phone_norm=$4")+" ORDER BY id LIMIT 1)),gen_random_uuid()::text,$4,$5,$6) RETURNING id", company, id, contact, address, name, b).Scan(&person)
 	return
 }
@@ -943,6 +977,10 @@ func (s *Server) outreachRoutes() {
 			o.Company = id.Company
 			err := s.tenant(r, id, func(tx pgx.Tx) (err error) { out, err = s.pushReach(r.Context(), tx, o); return })
 			return out, err
+		} else if o.Channel == "telegram" {
+			o.Company = id.Company
+			err := s.tenant(r, id, func(tx pgx.Tx) (err error) { out, err = s.appReach(r.Context(), tx, o); return })
+			return out, err
 		}
 		return out, s.tenant(r, id, func(tx pgx.Tx) error {
 			where, args, err := o.who(r.Context(), tx, 1)
@@ -993,14 +1031,15 @@ func (s *Server) outreachRoutes() {
 			Topic    *int64 `json:"topic_id"`
 			Again    *int64 `json:"again_of"`
 			Site     int64  `json:"site_id"`
+			Bot      int64  `json:"bot_id"`
 		}
 		if err := body(r, &in); err != nil {
 			return nil, err
 		}
-		if !slices.Contains([]string{"email", "sms", "push", "call"}, in.Channel) {
-			return nil, bad("Choose email, sms, push or call.")
+		if !slices.Contains([]string{"email", "sms", "push", "telegram", "call"}, in.Channel) {
+			return nil, bad("Choose email, sms, push, telegram or call.")
 		}
-		return reach(r, id, &outreach{ID: in.ID, Channel: in.Channel, Segment: in.Segment, Everyone: in.Everyone, Quiet: min(max(in.Quiet, 0), 90), Kind: first(in.Kind, "campaign"), Past: in.Past, Topic: in.Topic, Again: in.Again, C: outContent{Site: in.Site}})
+		return reach(r, id, &outreach{ID: in.ID, Channel: in.Channel, Segment: in.Segment, Everyone: in.Everyone, Quiet: min(max(in.Quiet, 0), 90), Kind: first(in.Kind, "campaign"), Past: in.Past, Topic: in.Topic, Again: in.Again, C: outContent{Site: in.Site, Bot: in.Bot}})
 	})
 	h("POST /api/outreach/{id}/act/{act}", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {
 		o, err := mine(r, id)
@@ -1067,6 +1106,12 @@ func (s *Server) outreachRoutes() {
 			if s.DB.Sys.QueryRow(r.Context(), "SELECT id::text FROM push_people WHERE company_id=$1 AND code=$2 AND user_id IS NOT NULL AND status='on'", id.Company, in.To).Scan(&in.To) != nil {
 				return nil, badField("to", "This browser does not take notifications yet.")
 			}
+		} else if o.Channel == "telegram" { // somebody of the team who wrote to the bot before
+			var n int64
+			if s.DB.Sys.QueryRow(r.Context(), "SELECT p.id FROM "+appFrom+" WHERE p.company_id=$1 AND lower(p.username)=lower($2) AND t.kind='telegram' AND p.gone_at IS NULL AND v.peer_id NOT LIKE 'biz-%' ORDER BY p.last_at DESC LIMIT 1", id.Company, strings.TrimPrefix(strings.TrimSpace(in.To), "@")).Scan(&n) != nil {
+				return nil, badField("to", "Nobody with this name has started your bot. Open the bot in Telegram, press Start, and try again.")
+			}
+			in.To = itoa(n)
 		} else if o.Channel == "email" {
 			if in.To, err = mail.Address(in.To); err != nil {
 				return nil, badField("to", "This is not an email address.")
@@ -1082,7 +1127,7 @@ func (s *Server) outreachRoutes() {
 		}
 		vars, _ := json.Marshal(map[string]string{"title": "Example", "date": time.Now().AddDate(0, 0, 1).Format("2 Jan 2006"), "time": "10:00", "amount": "100", "link": s.site(id.Company)})
 		var n int64
-		err = s.DB.Sys.QueryRow(r.Context(), "INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,variant,vars) VALUES($1,$2,(SELECT id FROM contacts WHERE company_id=$1 AND (phone_norm=$4 OR lower(email)=lower($4)) AND $7::boolean LIMIT 1),'test '||gen_random_uuid(),$4,$3,$5,$6) RETURNING id", id.Company, o.ID, id.Name, in.To, in.Variant, vars, o.Channel != "push").Scan(&n)
+		err = s.DB.Sys.QueryRow(r.Context(), "INSERT INTO outreach_people(company_id,outreach_id,contact_id,turn,address,name,variant,vars) VALUES($1,$2,(SELECT id FROM contacts WHERE company_id=$1 AND (phone_norm=$4 OR lower(email)=lower($4)) AND $7::boolean LIMIT 1),'test '||gen_random_uuid(),$4,$3,$5,$6) RETURNING id", id.Company, o.ID, id.Name, in.To, in.Variant, vars, o.Channel != "push" && o.Channel != "telegram").Scan(&n)
 		return M{"id": n}, err
 	})
 	h("GET /api/outreach-people/{id}", "outreach.edit", func(r *http.Request, id *Ident) (any, error) {

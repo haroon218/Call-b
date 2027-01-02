@@ -31,7 +31,7 @@ const mailMax = 25 << 20
 
 func init() {
 	define(&Resource{Name: "ticket_boxes", Label: "Support mailboxes", One: "mailbox", Table: "ticket_boxes", Module: "crm", View: "settings.edit", Edit: "settings.edit", Order: "t.name", Empty: "Connect the address that your customers write to. Every new email becomes a ticket.",
-		Extra: "t.last_error,t.looked_at,t.token,(SELECT count(*) FROM tickets x WHERE x.box_id=t.id AND x.created_at>now()-interval '30 days') AS month",
+		Extra: "mail_way(t.token_id) AS way,t.last_error,t.looked_at,t.token,(SELECT count(*) FROM tickets x WHERE x.box_id=t.id AND x.created_at>now()-interval '30 days') AS month",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("address", "Email address", "email").R().L().H("The address that customers write to. Answers come back to it."), f("how", "How emails get here", "enum").E("imap", "forward").D("imap").L(),
 			f("host", "IMAP server", "text").When("how=imap").H("For example imap.example.com"), f("security", "Encryption", "enum").E("tls", "starttls", "none").D("tls").When("how=imap"), f("port", "Port", "int").D(993).B(1, 65535).When("how=imap").H("Usually 993 with TLS, 143 with STARTTLS."), f("username", "User name", "text").When("how=imap"), f("password", "Password", "secret").When("how=imap").H("Many mail services want an app password here."), f("folder", "Folder", "text").D("INBOX").When("how=imap"), f("seen", "Mark emails as read when they became a ticket", "bool").D(true).When("how=imap"),
 			f("mail_account_id", "Send answers over", "ref").To("mail_accounts").H("Empty: your main mail server."), f("kind_id", "Category", "ref").To("ticket_kinds").L(), f("team_id", "Team", "ref").To("ticket_teams").L(), f("ignore", "Never make tickets for these senders", "tags").D([]string{}).H("Addresses, or whole domains such as example.com"), f("enabled", "On", "bool").D(true).L(), f("last_mail_at", "Last email", "ts").RO().L()},
@@ -61,8 +61,16 @@ func init() {
 				if h.New && h.str("password") == "" {
 					return badField("password", "Enter the password of the mailbox.")
 				}
+				if !h.New && h.str("password") == "" { // a right of Google or Microsoft goes only to their server
+					var other bool
+					if err := h.Tx.QueryRow(h.R.Context(), "SELECT token_id IS NOT NULL AND (host<>$2 OR username<>$3) FROM ticket_boxes WHERE id=$1", h.Row, h.str("host"), h.str("username")).Scan(&other); err != nil {
+						return err
+					} else if other {
+						return badField("password", "This is another mailbox. Enter its password.")
+					}
+				}
 			}
-			return nil
+			return noToken(h, "ticket_boxes")
 		},
 		After: func(h *hook) error {
 			// Another mailbox has other numbers. A new password is tried at once.
@@ -95,9 +103,10 @@ type mailBox struct {
 	Validity, Next                                      int64
 	Tries                                               int
 	Name                                                string
+	Token                                               int64
 }
 
-const boxCols = "b.id,b.company_id,b.address,b.host,b.security,b.username,b.password_enc,b.folder,(SELECT c.name FROM companies c WHERE c.id=b.company_id),b.port,b.seen,b.ignore,b.validity,b.next_uid,b.tries,b.name"
+const boxCols = "b.id,b.company_id,b.address,b.host,b.security,b.username,b.password_enc,b.folder,(SELECT c.name FROM companies c WHERE c.id=b.company_id),b.port,b.seen,b.ignore,b.validity,b.next_uid,b.tries,b.name,coalesce(b.token_id,0)"
 
 func (s *Server) boxTick(ctx context.Context) {
 	rows, err := s.DB.Sys.Query(ctx, `UPDATE ticket_boxes b SET next_at=now()+interval '10 minutes' WHERE b.id = ANY(ARRAY(SELECT x.id FROM ticket_boxes x JOIN companies c ON c.id=x.company_id AND c.status IN ('active','trial') AND 'crm'=ANY(c.modules) WHERE x.enabled AND x.how='imap' AND x.next_at<=now() ORDER BY x.next_at LIMIT 50 FOR UPDATE OF x SKIP LOCKED)) RETURNING `+boxCols)
@@ -131,7 +140,11 @@ func (s *Server) boxTick(ctx context.Context) {
 func (s *Server) openBox(ctx context.Context, b *mailBox) (*mail.Box, error) {
 	a := mail.Account{Host: b.Host, Port: b.Port, Security: b.Security, User: b.User, Dial: s.Out.Dial}
 	var err error
-	if a.Password, err = s.Box.Open(b.Password); err != nil {
+	if b.Token != 0 {
+		if a.Token, err = s.mailToken(ctx, b.Token); err != nil {
+			return nil, err
+		}
+	} else if a.Password, err = s.Box.Open(b.Password); err != nil {
 		return nil, errors.New("the password could not be read. Enter it again")
 	}
 	return mail.OpenBox(ctx, a, b.Folder)
@@ -453,7 +466,7 @@ func (s *Server) ticketMake(ctx context.Context, n newTicket, it ticketItem, fil
 func (s *Server) ticketWrite(ctx context.Context, tx pgx.Tx, company, id int64, it *ticketItem, files []mail.File) error {
 	left := []string{}
 	for _, f := range files {
-		m, err := s.keepMailFile(ctx, tx, company, id, f)
+		m, err := s.keepMailFile(ctx, tx, company, id, 0, f)
 		if err != nil {
 			return err
 		}
@@ -489,7 +502,7 @@ func (s *Server) ticketWrite(ctx context.Context, tx pgx.Tx, company, id int64, 
 var badFile = regexp.MustCompile(`(?i)\.(exe|com|bat|cmd|scr|pif|js|jse|vbs|vbe|wsf|ps1|msi|jar|lnk|hta|reg|apk|dll|iso|img)$`)
 
 // keepMailFile saves a file that came with an email. Programs stay out.
-func (s *Server) keepMailFile(ctx context.Context, tx pgx.Tx, company, ticket int64, f mail.File) (*mediaFile, error) {
+func (s *Server) keepMailFile(ctx context.Context, tx pgx.Tx, company, ticket, own int64, f mail.File) (*mediaFile, error) {
 	name := strings.Map(func(c rune) rune {
 		if c < 32 || strings.ContainsRune(`"\/<>`, c) {
 			return '_'
@@ -509,7 +522,7 @@ func (s *Server) keepMailFile(ctx context.Context, tx pgx.Tx, company, ticket in
 	if err := os.MkdirAll(s.Cfg.MediaDir, 0o750); err != nil {
 		return nil, err
 	}
-	if err := tx.QueryRow(ctx, "INSERT INTO media_files(company_id,name,mime,size,library,ticket_id) VALUES($1,$2,$3,$4,false,$5) RETURNING id,token", company, m.Name, m.Mime, m.Size, ticket).Scan(&m.ID, &m.Token); err != nil {
+	if err := tx.QueryRow(ctx, "INSERT INTO media_files(company_id,name,mime,size,library,ticket_id,mail_id) VALUES($1,$2,$3,$4,false,nullif($5::bigint,0),nullif($6::bigint,0)) RETURNING id,token", company, m.Name, m.Mime, m.Size, ticket, own).Scan(&m.ID, &m.Token); err != nil {
 		return nil, err
 	}
 	m.URL = s.fileURL(m.Token)

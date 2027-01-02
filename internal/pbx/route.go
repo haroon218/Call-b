@@ -82,6 +82,19 @@ func (e *Engine) arrive(l *Leg, a arrival) {
 		reject(map[string]string{"reject": "21", "busy": "17"}[ban])
 		return
 	}
+	if a.dest.Type == "fax" { // a number only for faxes: no call for the team
+		line := e.faxLine(co.ID, a.dest.ID)
+		if line == nil || !line.on || ban != "" {
+			reject("21")
+			return
+		}
+		if b != nil {
+			b.module = "fax"
+		}
+		e.meter(l, b)
+		e.takeFax(l, line, from, dialed, 0)
+		return
+	}
 	c, err := e.newCall(co.ID, "inbound", "trunk", from, dialed)
 	if err != nil {
 		reject("38")
@@ -585,6 +598,8 @@ func (e *Engine) step(c *Call, d Dest) error {
 		return e.park(c, d.By)
 	case "room":
 		return e.toRoom(c, d.ID)
+	case "fax":
+		return e.toFax(c, d.ID)
 	case "ai":
 		port, err := e.toAI(c, d.ID)
 		if err == nil && port != "done" {

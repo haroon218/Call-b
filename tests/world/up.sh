@@ -60,6 +60,7 @@ grep -q wa.meta.test /etc/hosts || printf '127.0.0.4 wa.meta.test\n127.0.0.1 pho
 wn=922135550100; wpw=meta-made-this-1000001
 printf '[general]\n[logfiles]\nmessages=>notice,warning,error,verbose\n' > $c/logger.conf
 printf '[general]\nrtpstart=30000\nrtpend=31000\n' > $c/rtp.conf
+printf '[general]\nudptlstart=31100\nudptlend=31500\nuse_even_ports=yes\n' > $c/udptl.conf
 { cat <<X
 [global]
 type=global
@@ -80,6 +81,8 @@ disallow=all
 allow=ulaw
 aors=plain
 direct_media=no
+t38_udptl=yes
+t38_udptl_ec=redundancy
 [plain]
 type=aor
 contact=sip:127.0.0.1:5060
@@ -95,6 +98,8 @@ disallow=all
 allow=ulaw
 aors=pbx
 direct_media=no
+t38_udptl=yes
+t38_udptl_ec=redundancy
 media_encryption=sdes
 media_encryption_optimistic=yes
 [pbx]
@@ -214,6 +219,8 @@ contact=sip:127.0.0.1:5060
 X
 done; } > $c/pjsip.conf
 cat > $c/extensions.conf <<'X'
+[globals]
+FAXSTOP=40
 ; Customers whom we call over WhatsApp. The last digits say what they do: 41 declines, 42 does not answer, 40 did not allow calls.
 [wa-customers]
 exten => _+X.,1,NoOp(WhatsApp call for ${EXTEN})
@@ -271,6 +278,17 @@ exten => 46,1,Answer()                ; an answering machine with a long greetin
 exten => 48,1,Answer()                ; a test tells them what to say
  same => n,MixMonitor(${UNIQUEID}.wav,r(HEARD/${UNIQUEID}.wav))
  same => n,Wait(300)
+exten => 60,1,Answer()                ; a fax machine
+ same => n,Set(FAXOPT(localstationid)=+92 21 35550160)
+ same => n,ReceiveFAX(HEARD/fax-${UNIQUEID}.tif,f)
+ same => n,Hangup()
+exten => 61,1,Answer()                ; a fax machine whose line breaks in the middle
+ same => n,Set(TIMEOUT(absolute)=${FAXSTOP})
+ same => n,ReceiveFAX(HEARD/fax-${UNIQUEID}.tif,f)
+ same => n,Hangup()
+exten => 49,1,Answer()                ; talks for a long time
+ same => n,Playback(hello&tt-monkeys&tt-weasels&tt-monkeys&tt-weasels)
+ same => n,Wait(200)
 exten => 47,1,Answer()                ; says hello and waits
  same => n,Playback(hello)
  same => n,Wait(40)
@@ -306,6 +324,12 @@ exten => vmail,1,Wait(5)
 exten => cbme,1,Wait(26)
  same => n,SendDTMF(1)
  same => n,Wait(20)
+; A fax machine that calls us. SENDTIF is the file with its pages.
+exten => fax,1,Set(FAXOPT(localstationid)=+92 21 35550177)
+ same => n,SendFAX(${SENDTIF},f)
+ same => n,Hangup()
+exten => faxcut,1,Set(TIMEOUT(absolute)=${FAXSTOP})
+ same => n,SendFAX(${SENDTIF},f)
 ; What an agent's desk phone does after it dialed.
 [phone]
 exten => stay,1,Wait(60)

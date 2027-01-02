@@ -34,7 +34,7 @@ type metaAccount struct {
 func (s *Server) account(ctx context.Context, where string, args ...any) (*metaAccount, error) {
 	a := &metaAccount{}
 	var tok, sec string
-	err := s.DB.Sys.QueryRow(ctx, "SELECT a.id,a.company_id,a.channel,a.external_id,a.waba_id,a.token_enc,a.app_secret_enc,a.verify_token,a.lead_campaign_id,a.enabled FROM meta_accounts a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND (a.channel='phone' OR (CASE a.channel WHEN 'web' THEN 'webchat' WHEN 'sms' THEN 'outreach' ELSE 'meta' END)=ANY(c.modules)) WHERE "+where, args...).
+	err := s.DB.Sys.QueryRow(ctx, "SELECT a.id,a.company_id,a.channel,a.external_id,a.waba_id,a.token_enc,a.app_secret_enc,a.verify_token,a.lead_campaign_id,a.enabled FROM meta_accounts a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' AND (a.channel='phone' OR (CASE a.channel WHEN 'web' THEN 'webchat' WHEN 'sms' THEN 'outreach' WHEN 'telegram' THEN 'chatapps' WHEN 'own' THEN 'chatapps' ELSE 'meta' END)=ANY(c.modules)) WHERE "+where, args...).
 		Scan(&a.ID, &a.Company, &a.Channel, &a.External, &a.WABA, &tok, &sec, &a.Verify, &a.LeadCampaign, &a.Enabled)
 	if err != nil {
 		return nil, err
@@ -199,7 +199,7 @@ func (s *Server) ownAccount(r *http.Request, id *Ident, name string) (*metaAccou
 		return nil, err
 	}
 	a, err := s.account(r.Context(), "a.id=$1 AND a.company_id=$2", n, id.Company)
-	if err == nil && a.Token == "" && a.Channel != "web" && a.Channel != "sms" {
+	if err == nil && a.Token == "" && a.Channel != "web" && a.Channel != "sms" && a.Channel != "own" {
 		err = bad("Add an access token to this account first.")
 	}
 	return a, err
@@ -562,7 +562,7 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 // ── inbox ──
 
 const convCols = `SELECT v.id,v.kind,v.peer_id,v.peer_name,v.status,v.assignee_id,v.unread,v.last_text,v.last_at,v.last_inbound_at,v.context,v.contact_id,v.labels,v.blocked,(SELECT name FROM short_links l WHERE l.id=v.link_id) AS link,k.marketing_off_at IS NOT NULL AS no_offers,v.snoozed_until,v.rating,v.created_at,v.ai_state,v.ai_reason,v.ai_summary,v.ai_draft,v.ai_handed_at,(SELECT name FROM ai_agents g WHERE g.id=v.ai_agent_id) AS ai_agent,k.name AS contact,a.channel,a.name AS account,v.account_id,(SELECT name FROM users u WHERE u.id=v.assignee_id) AS assignee,
-	(v.kind='comment' OR a.channel IN ('web','sms') OR v.last_inbound_at>now()-CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply,a.channel='whatsapp' AND EXISTS(SELECT 1 FROM wa_lines w WHERE w.account_id=a.id AND w.state='on') AS takes_calls,CASE WHEN v.kind='dm' AND a.channel NOT IN ('web','sms') THEN v.last_inbound_at+CASE a.channel WHEN 'whatsapp' THEN interval '24 hours' ELSE interval '7 days' END END AS reply_until FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
+	(v.kind='comment' OR a.channel IN ('web','sms','own') OR a.channel='telegram' AND v.peer_id NOT LIKE 'biz-%' OR v.last_inbound_at>now()-CASE WHEN a.channel IN ('whatsapp','telegram') THEN interval '24 hours' ELSE interval '7 days' END) IS TRUE AS can_reply,a.channel='whatsapp' AND EXISTS(SELECT 1 FROM wa_lines w WHERE w.account_id=a.id AND w.state='on') AS takes_calls,CASE WHEN v.kind='dm' AND a.channel NOT IN ('web','sms','own') AND (a.channel<>'telegram' OR v.peer_id LIKE 'biz-%') THEN v.last_inbound_at+CASE WHEN a.channel IN ('whatsapp','telegram') THEN interval '24 hours' ELSE interval '7 days' END END AS reply_until FROM conversations v JOIN meta_accounts a ON a.id=v.account_id LEFT JOIN contacts k ON k.id=v.contact_id`
 
 func (s *Server) inbox(r *http.Request, id *Ident) (any, error) {
 	q := r.URL.Query()
@@ -600,6 +600,9 @@ func (s *Server) conversation(r *http.Request, id *Ident) (any, error) {
 			return
 		}
 		if out["visitor"], err = s.webVisitor(r.Context(), tx, n); err != nil {
+			return
+		}
+		if out["app"], err = s.appVisitor(r.Context(), tx, n); err != nil {
 			return
 		}
 		out["tickets"] = []any{}
@@ -829,7 +832,9 @@ func (s *Server) reply(r *http.Request, id *Ident) (any, error) {
 		if in.ReplyTo != 0 {
 			s.DB.Sys.QueryRow(ctx, "SELECT coalesce(external_id,'') FROM messages WHERE id=$1 AND conversation_id=$2", in.ReplyTo, c.id).Scan(&about)
 		}
-		if a.Channel == "whatsapp" && about != "" {
+		if a.Channel == "telegram" && strings.HasPrefix(about, "tg-") {
+			ext, err = s.say(ctx, a, c, M{"text": in.Text, "reply_to": about[strings.LastIndex(about, "-")+1:]}, true)
+		} else if a.Channel == "whatsapp" && about != "" {
 			ext, err = s.say(ctx, a, c, M{"type": "text", "text": M{"body": in.Text}, "context": M{"message_id": about}}, true)
 		} else {
 			ext, err = s.sendText(ctx, a, c, in.Text, true)
@@ -858,8 +863,10 @@ func (c *conv) window(channel string, person bool) (tag string, err error) {
 		age = time.Since(*c.lastIn)
 	}
 	switch {
-	case age <= 24*time.Hour || channel == "phone" || channel == "web" || channel == "sms":
+	case age <= 24*time.Hour || channel == "phone" || channel == "web" || channel == "sms" || channel == "own" || channel == "telegram" && !strings.HasPrefix(c.peer, "biz-"):
 		return "", nil
+	case channel == "telegram":
+		return "", conflict("This person last wrote to your own Telegram account more than 24 hours ago. Answer in Telegram itself.")
 	case channel == "whatsapp":
 		return "", conflict("The customer last wrote more than 24 hours ago. Send an approved template instead.")
 	case !person:
@@ -883,6 +890,10 @@ func (s *Server) say(ctx context.Context, a *metaAccount, c *conv, m M, person b
 		return ext, s.keepSent(ctx, a, ext, m)
 	case "sms":
 		return s.saySMS(ctx, a, c, m)
+	case "telegram":
+		return s.tgSay(ctx, a, c, m)
+	case "own":
+		return s.ownSay(ctx, a, c, m)
 	}
 	if a.Channel == "whatsapp" {
 		err = s.g(ctx, a.Token, "POST", a.External+"/messages", nil, waTo(c.peer, m), &out)
@@ -939,7 +950,7 @@ func (s *Server) media(r *http.Request, id *Ident) (any, error) {
 		return nil, err
 	}
 	var acc int64
-	var m struct{ ID, Name, File string }
+	var m struct{ ID, Name, File, Mime string }
 	if err = s.tenant(r, id, func(tx pgx.Tx) error {
 		return tx.QueryRow(r.Context(), "SELECT v.account_id,m.media FROM messages m JOIN conversations v ON v.id=m.conversation_id WHERE m.id=$1", n).Scan(&acc, &m)
 	}); err != nil {
@@ -953,6 +964,13 @@ func (s *Server) media(r *http.Request, id *Ident) (any, error) {
 		return mediaReply(f, mime), nil
 	}
 	a, err := s.account(r.Context(), "a.id=$1", acc)
+	if err == nil && a.Channel == "telegram" {
+		b, mime, err := s.tgFileOf(r.Context(), a, m.ID)
+		if err != nil {
+			return nil, err
+		}
+		return mediaReply(b, first(mime, m.Mime)), nil
+	}
 	if err != nil || !regexp.MustCompile(`^[0-9]+$`).MatchString(m.ID) {
 		return nil, notFound()
 	}
@@ -1283,7 +1301,7 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 	if a.Channel == "sms" {
 		data["phone"] = peer
 	}
-	if a.Channel == "web" || a.Channel == "sms" {
+	if a.Channel == "web" || a.Channel == "sms" || a.Channel == "telegram" || a.Channel == "own" {
 		var contact *int64
 		s.DB.Sys.QueryRow(ctx, "SELECT contact_id FROM conversations WHERE id=$1", conv).Scan(&contact)
 		data["contact_id"] = contact

@@ -202,6 +202,10 @@ var keepRules = []keepRule{
 	{Key: "chats", Label: "Chats", About: "Counted from the last message. Pictures and voice messages go too.", Group: "Messages", Mod: "meta", Min: 30, what: "SELECT t.id FROM conversations t WHERE t.company_id=$1 AND coalesce(t.last_at,t.created_at)" + old + noHold("t.peer_id", "''"),
 		files: "SELECT m.media->>'file' FROM messages m WHERE m.conversation_id=ANY($1) AND m.media->>'file'<>''", drop: []string{"DELETE FROM chat_form_answers WHERE conversation_id=ANY($1)", "DELETE FROM ai_questions WHERE conversation_id=ANY($1)", "DELETE FROM conversations WHERE id=ANY($1)"}},
 	{Key: "sms", Label: "SMS", About: "Counted from the day it was sent or arrived.", Group: "Messages", Mod: smsMod, Min: 30, what: "SELECT t.id FROM sms t WHERE t.company_id=$1 AND t.created_at" + old + noHold("t.phone", "''"), drop: []string{"DELETE FROM sms WHERE id=ANY($1)"}},
+	{Key: "mail_in", Label: "Emails in mailboxes of colleagues", About: "Only the copies here go. In the mailboxes themselves they stay.", Group: "Messages", Mod: "crm", Min: 30, what: "SELECT t.id FROM mail_in t WHERE t.company_id=$1 AND t.at" + old + noHold("''", "t.address"),
+		files: "SELECT f.token FROM media_files f WHERE f.mail_id=ANY($1)", drop: []string{"DELETE FROM mail_in WHERE id=ANY($1)"}},
+	{Key: "faxes", Label: "Faxes", About: "The pages and the line in the list. Reports lose them too.", Group: "Messages", Mod: faxMod, Min: 30, what: "SELECT t.id FROM faxes t WHERE t.company_id=$1 AND t.status NOT IN ('waiting','sending','receiving') AND t.created_at" + old + noHold("t.number", "''"),
+		files: "SELECT m.token FROM media_files m JOIN faxes f ON m.id IN (f.file_id,f.picture_id) WHERE f.id=ANY($1)", drop: []string{"DELETE FROM faxes WHERE id=ANY($1)"}},
 	{Key: "emails", Label: "Sent emails", About: "They never stay longer than 180 days.", Group: "Messages", Min: 7, what: "SELECT t.id FROM emails t WHERE t.company_id=$1 AND t.status<>'pending' AND t.created_at" + old + noHold("''", "t.to_email"), drop: []string{"DELETE FROM emails WHERE id=ANY($1)"}},
 	{Key: "tickets", Label: "Finished tickets", About: "Counted from the day they were solved. Open tickets stay.", Group: "Support", Mod: "crm", Min: 30, what: "SELECT t.id FROM tickets t WHERE t.company_id=$1 AND t.status IN ('resolved','closed') AND coalesce(t.resolved_at,t.updated_at)" + old + noHold("''", "t.email"),
 		files: "SELECT f.token FROM media_files f WHERE f.ticket_id=ANY($1)", drop: []string{"DELETE FROM tickets WHERE id=ANY($1)"}},
@@ -396,7 +400,7 @@ func (s *Server) keepOne(ctx context.Context, company int64, k *keepRule, days i
 			if _, err = tx.Exec(ctx, "DELETE FROM record_feed WHERE company_id=$1 AND at=now()", company); err != nil || len(tokens) == 0 {
 				return err
 			}
-			rows, err = tx.Query(ctx, "DELETE FROM media_files f WHERE f.company_id=$1 AND f.token=ANY($2) AND NOT f.library AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.company_id=$1 AND m.media->>'file'=f.token) RETURNING f.token", company, tokens)
+			rows, err = tx.Query(ctx, "DELETE FROM media_files f WHERE f.company_id=$1 AND f.token=ANY($2) AND NOT f.library AND NOT EXISTS (SELECT 1 FROM faxes x WHERE f.id IN (x.file_id,x.picture_id)) AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.company_id=$1 AND m.media->>'file'=f.token) RETURNING f.token", company, tokens)
 			if err != nil {
 				return err
 			}

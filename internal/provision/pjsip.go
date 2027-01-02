@@ -199,6 +199,9 @@ func Remove(ctx context.Context, sys *pgxpool.Pool, ep string) error {
 }
 
 // Trunk writes (or removes) the PJSIP rows of one trunk.
+// HearsFax is true for a trunk t that has a number for calls on which faxes may come too. Asterisk then listens for the tone of a fax machine.
+const HearsFax = `EXISTS (SELECT 1 FROM numbers n JOIN trunks o ON o.id=n.trunk_id WHERE n.fax_line_id IS NOT NULL AND (o.id=t.id OR o.host=t.host))`
+
 func Trunk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) error {
 	ep := TrunkEndpoint(id)
 	return pgx.BeginFunc(ctx, sys, func(tx pgx.Tx) error {
@@ -208,10 +211,10 @@ func Trunk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) er
 		var company *int64
 		var host, mode, user, sec, transport, codecs, ips, cid, media string
 		var port int
-		var on bool
+		var on, t38 bool
 		err := tx.QueryRow(ctx, `SELECT company_id,host,port,mode,username,secret_enc,transport,codecs,match_ips,caller_id,enabled,media,
-			CASE WHEN transport<>'transport-tls' THEN transport WHEN ca<>'' THEN 'transport-tls-t'||id WHEN EXISTS (SELECT 1 FROM ps_transports p WHERE p.id='transport-tls') THEN transport ELSE 'transport-tls-out' END
-			FROM trunks WHERE id=$1`, id).Scan(&company, &host, &port, &mode, &user, &sec, &transport, &codecs, &ips, &cid, &on, &media, &transport)
+			CASE WHEN transport<>'transport-tls' THEN transport WHEN ca<>'' THEN 'transport-tls-t'||id WHEN EXISTS (SELECT 1 FROM ps_transports p WHERE p.id='transport-tls') THEN transport ELSE 'transport-tls-out' END,t38
+			FROM trunks WHERE id=$1`, id).Scan(&company, &host, &port, &mode, &user, &sec, &transport, &codecs, &ips, &cid, &on, &media, &transport, &t38)
 		if err == pgx.ErrNoRows {
 			return nil
 		}
@@ -248,9 +251,9 @@ func Trunk(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, id int64) er
 		if _, err = tx.Exec(ctx, "INSERT INTO ps_aors(id,contact,qualify_frequency,qualify_timeout) VALUES($1,$2,60,5)", ep, uri); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO ps_endpoints(id,transport,aors,outbound_auth,context,disallow,allow,direct_media,rtp_symmetric,force_rport,rewrite_contact,dtmf_mode,accountcode,allow_transfer,identify_by,from_user,from_domain,trust_id_inbound,rtp_timeout,send_pai,media_encryption,media_encryption_optimistic)
-			VALUES($1,$2,$1,nullif($3,''),'from-trunk','all',$4,'no','yes','yes','no','rfc4733',nullif($5,''),'no','ip',nullif($6,''),$7,'yes',120,'yes',$8,$9)`,
-			ep, transport, auth, codecs, acct, user, host, secret, maybe); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO ps_endpoints(id,transport,aors,outbound_auth,context,disallow,allow,direct_media,rtp_symmetric,force_rport,rewrite_contact,dtmf_mode,accountcode,allow_transfer,identify_by,from_user,from_domain,trust_id_inbound,rtp_timeout,send_pai,media_encryption,media_encryption_optimistic,t38_udptl,t38_udptl_ec,t38_udptl_nat,fax_detect,fax_detect_timeout)
+			VALUES($1,$2,$1,nullif($3,''),'from-trunk','all',$4,'no','yes','yes','no','rfc4733',nullif($5,''),'no','ip',nullif($6,''),$7,'yes',120,'yes',$8,$9,$10,'redundancy','yes',(SELECT CASE WHEN `+HearsFax+` THEN 'yes' ELSE 'no' END FROM trunks t WHERE t.id=$11),60)`,
+			ep, transport, auth, codecs, acct, user, host, secret, maybe, map[bool]string{true: "yes", false: "no"}[t38], id); err != nil {
 			return err
 		}
 		if ips == "" {

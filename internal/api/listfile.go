@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/haroon218/call-b/internal/db"
@@ -902,11 +904,7 @@ func (s *Server) importUndo(r *http.Request, id *Ident) (any, error) {
 					continue
 				}
 			}
-			for _, x := range ids {
-				if _, err := s.removeRow(r, &c, res, x); err == nil {
-					count++
-				}
-			}
+			count += s.removeAll(r, &c, res, ids)
 			s.changed(k, id.Company)
 		}
 		s.DB.Sys.Exec(ctx, "UPDATE list_imports SET undone=$2 WHERE id=$1", n, count)
@@ -924,6 +922,41 @@ func (s *Server) importUndo(r *http.Request, id *Ident) (any, error) {
 }
 
 // importTick ends runs that a restart cut off, and forgets the lines that stayed out after a month.
+// removeAll deletes many rows, a few at the same time. What failed beside others is tried once more alone. It says how many are gone.
+func (s *Server) removeAll(r *http.Request, id *Ident, res *Resource, ids []int64) int {
+	var at, gone atomic.Int64
+	var mu sync.Mutex
+	var again []int64
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer safe.Catch()
+			for {
+				n := int(at.Add(1)) - 1
+				if n >= len(ids) {
+					return
+				}
+				if _, err := s.removeRow(r, id, res, ids[n]); err == nil {
+					gone.Add(1)
+				} else {
+					mu.Lock()
+					again = append(again, ids[n])
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, x := range again {
+		if _, err := s.removeRow(r, id, res, x); err == nil {
+			gone.Add(1)
+		}
+	}
+	return int(gone.Load())
+}
+
 func (s *Server) importTick(ctx context.Context) {
 	for _, q := range []string{
 		"UPDATE list_imports SET done_at=now(),error='The server was restarted in the middle. Send the file again and choose a field that finds the rows which are there already.' WHERE done_at IS NULL AND beat<now()-interval '3 minutes'",

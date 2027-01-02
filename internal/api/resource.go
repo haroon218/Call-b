@@ -147,6 +147,8 @@ func (res *Resource) selectSQL() string {
 				label = "subject"
 			} else if ref != nil && ref.Table == "deals" {
 				label = "title"
+			} else if ref != nil && ref.Table == "numbers" {
+				label = "number"
 			}
 			tbl := f.Ref
 			if ref != nil {

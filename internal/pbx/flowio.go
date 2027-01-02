@@ -135,6 +135,8 @@ func (x *callIO) Group(ctx context.Context, id int64) (string, error) {
 	return port, err
 }
 
+func (x *callIO) Fax(ctx context.Context, line int64) error { return x.e.toFax(x.c, line) }
+
 func (x *callIO) AI(ctx context.Context, id int64) (string, error) {
 	port, err := x.e.toAI(x.c, id)
 	if err == nil {

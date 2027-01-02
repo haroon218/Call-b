@@ -31,6 +31,7 @@ type Account struct {
 	Security string // tls (from the start), starttls, none
 	User     string
 	Password string
+	Token    string // in place of a password: Google and Microsoft
 	From     mail.Address
 	ReplyTo  string
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -229,6 +230,19 @@ func (p plain) Next(_ []byte, more bool) ([]byte, error) {
 	return nil, nil
 }
 
+// token is the sign-in with Google and Microsoft.
+type token struct{ user, token string }
+
+func (t token) Start(*smtp.ServerInfo) (string, []byte, error) {
+	return "XOAUTH2", bearer(t.user, t.token), nil
+}
+func (t token) Next(_ []byte, more bool) ([]byte, error) { // the server says what is wrong and waits for an empty line
+	if more {
+		return []byte{}, nil
+	}
+	return nil, nil
+}
+
 // open connects and signs in.
 func open(ctx context.Context, a Account) (*smtp.Client, error) {
 	dial := a.Dial
@@ -287,6 +301,9 @@ func open(ctx context.Context, a Account) (*smtp.Client, error) {
 		var auth smtp.Auth = plain{a.User, a.Password}
 		if have := strings.Fields(strings.ToUpper(ways)); !has(have, "PLAIN") && has(have, "LOGIN") {
 			auth = login{a.User, a.Password}
+		}
+		if a.Token != "" {
+			auth = token{a.User, a.Token}
 		}
 		if err = c.Auth(auth); err != nil {
 			c.Close()

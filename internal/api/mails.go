@@ -699,6 +699,9 @@ func (s *Server) emailRoutes(mine func(*http.Request, *Ident) (*outreach, error)
 			t, x := o.C.Subject, o.C.Text
 			return M{"title": flow.Fill(t, v), "text": flow.Fill(x, v), "title_b": flow.Fill(first(o.C.SubjectB, t), v), "text_b": flow.Fill(first(o.C.TextB, x), v)}, nil
 		}
+		if in.Channel == "telegram" {
+			return M{"text": flow.Fill(o.C.Text, v), "text_b": flow.Fill(o.C.TextB, v), "button": flow.Fill(o.C.Button, v)}, nil
+		}
 		if in.Channel == "sms" {
 			t := flow.Fill(o.C.Text, v)
 			return M{"text": t, "parts": smsParts(t)}, nil
@@ -1085,6 +1088,9 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 	case "sms":
 		q.System = system + "\nWrite one text message of at most 300 letters, without a subject." + map[bool]string{true: " It must contain {{coupon}}.", false: ""}[coupon]
 		q.Schema = obj(M{"text": str("The message")})
+	case "telegram":
+		q.System = system + "\nWrite one message for a chat on Telegram, of at most 500 letters, without a subject, with short paragraphs. Write no address: a button below leads to the page." + map[bool]string{true: " The text must contain {{coupon}}.", false: ""}[coupon]
+		q.Schema = obj(M{"text": str("The message"), "button": str("At most three words")})
 	case "push":
 		q.System = system + "\nWrite one notification that appears on a phone or computer. The title has at most 45 letters, the text at most 110. Say the most important thing first. No values for the name of the person." + map[bool]string{true: " The text must contain {{coupon}}.", false: ""}[coupon]
 		q.Schema = obj(M{"subject": str("The title"), "text": str("The text")})
@@ -1098,7 +1104,7 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 		}
 		q.Schema = obj(M{"text": str("Only the new text")})
 	default:
-		return nil, badField("do", "Choose email, sms, subjects or text.")
+		return nil, badField("do", "Choose email, sms, push, telegram, subjects or text.")
 	}
 	res, err := s.aiRun(ctx, aiJob{company: id.Company, user: id.User, purpose: "marketing"}, q)
 	if err != nil {
@@ -1109,6 +1115,7 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 		Second   string   `json:"second_subject"`
 		Preview  string   `json:"preview"`
 		Text     string   `json:"text"`
+		Button   string   `json:"button"`
 		Subjects []string `json:"subjects"`
 		Parts    []block  `json:"parts"`
 	}
@@ -1118,6 +1125,8 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 	switch in.Do {
 	case "push":
 		return M{"subject": strings.TrimSpace(got.Subject), "text": strings.TrimSpace(got.Text)}, nil
+	case "telegram":
+		return M{"text": strings.TrimSpace(got.Text), "button": strings.TrimSpace(got.Button)}, nil
 	case "sms", "text":
 		return M{"text": strings.TrimSpace(got.Text)}, nil
 	case "subjects":

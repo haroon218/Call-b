@@ -34,7 +34,7 @@ ALTER ROLE sy_asterisk SET timezone='UTC'; -- Asterisk writes UTC without saying
 -- Money is written by the server only. A company never sees what the provider charges for its calls.
 REVOKE ALL ON ledger, call_charges FROM sy_app;
 GRANT SELECT ON ledger TO sy_app;
-GRANT SELECT (id,company_id,client_id,call_id,module,direction,number,destination,prefix,status,started_at,seconds,per_minute,connect_fee,first_block,next_block,billed_seconds,price,currency,client_price,client_billed_seconds) ON call_charges TO sy_app;
+GRANT SELECT (id,company_id,client_id,call_id,module,direction,number,destination,prefix,status,started_at,seconds,per_minute,connect_fee,first_block,next_block,billed_seconds,price,currency,client_price,client_billed_seconds,fax_id) ON call_charges TO sy_app;
 -- The balance of a customer changes only through the ledger.
 REVOKE INSERT, UPDATE ON clients FROM sy_app;
 GRANT INSERT (company_id,name,contact_name,email,phone,template_id,caller_id,status,notes,billing_on,per_minute,connect_fee,first_block,next_block,low_balance), UPDATE (name,contact_name,email,phone,template_id,caller_id,status,notes,billing_on,per_minute,connect_fee,first_block,next_block,low_balance) ON clients TO sy_app;
@@ -47,7 +47,7 @@ GRANT SELECT ON ai_call_lines TO sy_app;
 GRANT SELECT (id,company_id,call_id,agent_id,agent,contact_id,conversation_id,phone,name,direction,task,started_at,ended_at,seconds,outcome,reason,summary,topic,mood,questions,answers,cuts,wait_ms,tools,live,price,currency,campaign_id,replies,result,note) ON ai_calls TO sy_app;
 -- Emails are written by the server only. The links inside them are for their receiver alone.
 REVOKE ALL ON emails, mail_platform, password_links FROM sy_app;
-GRANT SELECT (id,company_id,account_id,shared,kind,to_email,subject,body,button,files,status,attempts,next_attempt_at,error,user_id,contact_id,created_at,sent_at,cc,from_name,reply_to,by_user_id,deal_id,ticket_id) ON emails TO sy_app;
+GRANT SELECT (id,company_id,account_id,shared,kind,to_email,subject,body,button,files,status,attempts,next_attempt_at,error,user_id,contact_id,created_at,sent_at,cc,from_name,reply_to,by_user_id,deal_id,ticket_id,answered_at) ON emails TO sy_app;
 GRANT UPDATE (contact_id) ON emails, ai_calls TO sy_app; -- when two contacts are joined
 -- Invoices, plans and brands belong to the platform. A company reads its own invoices; the server writes them.
 REVOKE ALL ON platform_setup, signups, brands, news, news_seen, invoices FROM sy_app;

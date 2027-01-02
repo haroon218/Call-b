@@ -63,6 +63,10 @@ type Engine struct {
 	OnDesk      func(company int64)
 	SetGreeting func(company, ext int64, file string) error
 
+	// FaxCame keeps a fax that arrived. FaxSent runs when a fax got through, or when no more tries are left.
+	FaxCame func(f FaxIn)
+	FaxSent func(id int64)
+
 	// Reach says how a person can be reached while the app is closed: by calls to their own number, and by calls of their queues.
 	Reach func(user int64) (calls, stay bool)
 	// Ring shows a call on the devices of a person, and that it is over.
@@ -85,7 +89,7 @@ type Engine struct {
 	dirty                 map[int64]bool
 	roomMu                sync.Mutex
 	rooms                 map[int64]*room
-	kick                  chan struct{}
+	kick, faxKick         chan struct{}
 	orderMu               sync.Mutex
 	unsent                map[int64]bool // agents whose state Asterisk's queues do not know yet, guarded by mu
 	mirrorKick, mirrorAll chan struct{}
@@ -101,7 +105,7 @@ type Engine struct {
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
 	return &Engine{ctx: context.Background(), AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
 		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{}, rings: map[ringKey]chan struct{}{},
-		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1), unsent: map[int64]bool{}, mirrorKick: make(chan struct{}, 1), mirrorAll: make(chan struct{}, 1)}
+		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1), faxKick: make(chan struct{}, 1), unsent: map[int64]bool{}, mirrorKick: make(chan struct{}, 1), mirrorAll: make(chan struct{}, 1)}
 }
 
 func (e *Engine) Start(ctx context.Context) error {
@@ -120,6 +124,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		}
 	}
 	e.settleOld()
+	e.cutFaxes()
 	first := true
 	go safe.Loop(ctx, func() {
 		e.ARI.Listen(ctx, func() {
@@ -144,6 +149,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	go safe.Loop(ctx, e.dialerLoop)
 	go safe.Loop(ctx, e.orderLoop)
 	go safe.Loop(ctx, e.roboLoop)
+	go safe.Loop(ctx, e.faxLoop)
 	go safe.Loop(ctx, e.callbackLoop)
 	go safe.Loop(ctx, e.pushLoop)
 	go safe.Loop(ctx, e.billingLoop)
@@ -247,6 +253,12 @@ func (e *Engine) onEvent(ev ari.Event) {
 			default:
 			}
 		}
+	case "ChannelVarset":
+		if ev.Channel != nil && faxWord(ev.Variable) {
+			if l := e.leg(ev.Channel.ID); l != nil {
+				l.said.Store(ev.Variable, ev.Value)
+			}
+		}
 	case "PlaybackFinished":
 		e.wake(ev.Playback.ID, ev)
 	case "RecordingFinished", "RecordingFailed":
@@ -326,6 +338,8 @@ func (e *Engine) onStart(ev ari.Event) {
 			call = atoi(ev.Args[2])
 		}
 		go e.guard(func() { e.chosen(ev.Channel.ID, atoi(strings.TrimPrefix(arg, "a")), call) })
+	case "fax": // a fax machine on a line for calls
+		go e.guard(func() { e.faxHeard(ev.Channel) })
 	case "transfer":
 		if e.leg(ev.Channel.ID) == nil { // Asterisk's own link to a conversation of several. We move the caller ourselves, see transferred
 			go func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) }()
@@ -483,6 +497,17 @@ func (e *Engine) EndCalls(company int64) {
 	e.mu.Unlock()
 	for _, c := range list {
 		e.finish(c, "system")
+	}
+	faxes := []*Leg{}
+	e.mu.Lock()
+	for _, l := range e.legs {
+		if l.bill != nil && l.bill.company == company && l.bill.fax != 0 {
+			faxes = append(faxes, l)
+		}
+	}
+	e.mu.Unlock()
+	for _, l := range faxes {
+		e.hangup(l)
 	}
 }
 

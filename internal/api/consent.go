@@ -89,6 +89,13 @@ func setWay(ctx context.Context, tx pgx.Tx, contact int64, way string, yes bool,
 		}
 		return err
 	}
+	if way == "telegram" { // who never started the bot cannot get anything there
+		t, err := tx.Exec(ctx, "UPDATE chat_app_people p SET offers=$2 FROM conversations v,chat_apps t WHERE v.id=p.conversation_id AND v.contact_id=$1 AND t.id=p.app_id AND t.kind='telegram' AND p.offers<>$2", contact, yes)
+		if err == nil && t.RowsAffected() == 0 {
+			return conflict("This person has no chat with your bot, or this is set already.")
+		}
+		return err
+	}
 	sql := map[string]string{
 		"email true": "email_off_at=NULL,email_on_at=now()", "email false": "email_off_at=coalesce(email_off_at,now()),email_on_at=NULL",
 		"sms true": "sms_off_at=NULL,sms_on_at=now()", "sms false": "sms_off_at=coalesce(sms_off_at,now()),sms_on_at=NULL",
@@ -171,6 +178,15 @@ func (s *Server) choices(ctx context.Context, tx pgx.Tx, contact int64) (*person
 		}
 		if on+off > 0 {
 			c.Ways = append(c.Ways, personWay{Key: "push", Has: true, On: on > 0, Said: true, Name: "Notifications", About: "On your phone or computer"})
+		}
+	}
+	if slices.Contains(mods, appsMod) {
+		var has, on bool
+		if err = tx.QueryRow(ctx, "SELECT count(*)>0,coalesce(bool_or(p.offers),false) FROM "+appFrom+" WHERE v.contact_id=$1 AND t.kind='telegram' AND p.gone_at IS NULL", contact).Scan(&has, &on); err != nil {
+			return nil, err
+		}
+		if has {
+			c.Ways = append(c.Ways, personWay{Key: "telegram", Has: true, On: on, Said: true, Name: "Telegram", About: "In the chat with our bot"})
 		}
 	}
 	rows, err := tx.Query(ctx, "SELECT t.id,t.name,t.about,coalesce(c.yes,NOT t.chosen_only),c.yes IS NOT NULL FROM topics t LEFT JOIN topic_choices c ON c.topic_id=t.id AND c.contact_id=$1 WHERE t.enabled ORDER BY t.position,t.id", contact)

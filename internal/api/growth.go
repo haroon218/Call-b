@@ -161,13 +161,13 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			sql = "EXISTS (SELECT 1 FROM outreach_people x JOIN outreach xo ON xo.id=x.outreach_id AND xo.channel='email' WHERE x.contact_id=k.id AND x.turn NOT LIKE 'test%' AND x." + map[string]string{"got_mail": "sent_at", "opened_mail": "opened_at", "clicked_mail": "clicked_at"}[r.Field] + ">now()-make_interval(days=>least(" + n + ",36500)::int))"
 			not = r.Op == "before"
 		case "channel":
-			ok = slices.Contains([]string{"whatsapp", "facebook", "instagram"}, text)
+			ok = slices.Contains([]string{"whatsapp", "facebook", "instagram", "telegram", "web", "own"}, text)
 			sql = "EXISTS (SELECT 1 FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.contact_id=k.id AND a.channel=" + add(text) + "::text)"
 		case "offers":
 			sql = map[string]string{"yes": "k.marketing_on_at IS NOT NULL", "off": "k.marketing_off_at IS NOT NULL", "open": "(k.marketing_on_at IS NULL AND k.marketing_off_at IS NULL)"}[text]
 			ok = sql != ""
 		case "said_yes":
-			sql = map[string]string{"email": "(k.email_on_at IS NOT NULL AND k.email_off_at IS NULL)", "sms": "(k.sms_on_at IS NOT NULL AND k.sms_off_at IS NULL)", "whatsapp": "(k.marketing_on_at IS NOT NULL AND k.marketing_off_at IS NULL)", "push": "EXISTS (SELECT 1 FROM push_people x WHERE x.contact_id=k.id AND x.status='on')"}[text]
+			sql = map[string]string{"email": "(k.email_on_at IS NOT NULL AND k.email_off_at IS NULL)", "sms": "(k.sms_on_at IS NOT NULL AND k.sms_off_at IS NULL)", "whatsapp": "(k.marketing_on_at IS NOT NULL AND k.marketing_off_at IS NULL)", "push": "EXISTS (SELECT 1 FROM push_people x WHERE x.contact_id=k.id AND x.status='on')", "telegram": "EXISTS (SELECT 1 FROM " + appFrom + " WHERE v.contact_id=k.id AND " + (&outreach{}).appOn() + ")"}[text]
 			ok, not = sql != "", r.Op == "not"
 		case "topic":
 			var n string
@@ -897,6 +897,8 @@ func sequenceRules(h *hook) error {
 				return no("WhatsApp is not part of your plan.")
 			case (x.Type == "send_sms" || x.Type == "send_push" || x.Type == "robo_call") && !h.ID.moduleOn(smsMod):
 				return no("SMS, notifications and robo calls are not part of your plan.")
+			case x.Type == "send_telegram" && !h.ID.moduleOn(appsMod):
+				return no("Telegram is not part of your plan.")
 			case x.Type == "send_template" && x.Template == 0:
 				return no("choose a template.")
 			case x.mailProblem() != nil:
@@ -994,7 +996,7 @@ func (s *Server) sequenceEvent(ctx context.Context, company, contact int64, even
 		s.DB.Sys.Exec(ctx, "UPDATE sequence_people p SET status='stopped',why=$3,ended_at=now() FROM sequences q WHERE q.id=p.sequence_id AND p.company_id=$1 AND p.contact_id=$2 AND p.status='active'"+where, company, contact, why)
 	}
 	switch event {
-	case "message.received", "sms.received", "robo_call.answered":
+	case "message.received", "sms.received", "email.received", "robo_call.answered":
 		stop(" AND q.stop_on_reply", "They answered")
 	case "chat.order", "order.confirmed", "deal.won":
 		stop(" AND q.stop_on_order", "They ordered")
@@ -1146,7 +1148,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		return
 	}
 	x := q.Steps[p.Step]
-	writes := slices.Contains([]string{"send_template", "text", "send_sms", "send_push", "send_email"}, x.Type)
+	writes := slices.Contains([]string{"send_template", "text", "send_sms", "send_push", "send_telegram", "send_email"}, x.Type)
 	if zone, err := time.LoadLocation(q.Zone); writes && err == nil && !openHours(time.Now().In(zone), q.From, q.To) {
 		later(10 * time.Minute)
 		return
@@ -1161,7 +1163,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 			return
 		}
 	}
-	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_push": "push", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" && !asked {
+	if way := map[string]string{"send_template": "whatsapp", "text": "whatsapp", "send_sms": "sms", "send_push": "push", "send_telegram": "telegram", "send_email": "email", "robo_call": "call"}[x.Type]; way != "" && !asked {
 		var wants, topic, waits, off bool
 		if s.DB.Sys.QueryRow(ctx, "SELECT wants(k,$2,q.topic_id),wants(k,'',q.topic_id) OR coalesce(k.paused_until>now(),false),(coalesce(k.paused_until>now(),false) OR $2=ANY(k.unsure)) AND p.started_at>now()-interval '100 days',CASE $2 WHEN 'email' THEN k.email_off_at IS NOT NULL WHEN 'sms' THEN k.sms_off_at IS NOT NULL ELSE false END FROM sequence_people p JOIN sequences q ON q.id=p.sequence_id JOIN contacts k ON k.id=p.contact_id WHERE p.id=$1", p.ID, way).Scan(&wants, &topic, &waits, &off) == nil && (!wants || off) {
 			switch {
@@ -1224,7 +1226,7 @@ func (s *Server) stepOne(ctx context.Context, q *sequence, p seqPerson) {
 		case errors.As(err, &g) && g.limited():
 			later(5 * time.Minute)
 			return
-		case errors.Is(err, errNoPush): // the next step may use another way
+		case errors.Is(err, errNoPush) || errors.Is(err, errNoApp): // the next step may use another way
 		case errors.Is(err, errOptedOut):
 			end("stopped", "They want no offers")
 			return

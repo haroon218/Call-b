@@ -64,6 +64,8 @@ type mailDraft struct {
 	Files   []int64  `json:"files"`
 	Deal    int64    `json:"deal_id"`
 	At      string   `json:"at"`
+	Answer  int64    `json:"answer"` // the email of the contact that this one answers
+	Remind  int      `json:"remind"` // days without an answer until a task comes
 	picked
 }
 
@@ -76,6 +78,9 @@ func (s *Server) writeMail(r *http.Request, id *Ident, in *mailDraft, ids []int6
 	}
 	if in.Text == "" || len(in.Text) > 100000 {
 		return 0, 0, badField("text", "Write a text.")
+	}
+	if in.Remind < 0 || in.Remind > 90 {
+		return 0, 0, badField("remind", "Between 1 and 90 days.")
 	}
 	m := outMail{Company: id.Company, Kind: "personal", By: id.User, Deal: in.Deal}
 	if len(ids) > 1 {
@@ -142,6 +147,11 @@ func (s *Server) writeMail(r *http.Request, id *Ident, in *mailDraft, ids []int6
 				return badField("deal_id", "This deal does not exist anymore.")
 			}
 		}
+		if in.Answer != 0 && len(ids) == 1 {
+			if err := s.answerTo(ctx, tx, id, in.Answer, ids[0], &m); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.Query(ctx, "SELECT id,name,email,organization,city,email_off_at IS NOT NULL FROM contacts WHERE id=ANY($1) ORDER BY id", ids)
 		if err == nil {
 			list, err = pgx.CollectRows(rows, pgx.RowToStructByPos[person])
@@ -165,6 +175,11 @@ func (s *Server) writeMail(r *http.Request, id *Ident, in *mailDraft, ids []int6
 		vars := map[string]string{"name": k.Name, "first_name": strings.SplitN(strings.TrimSpace(k.Name), " ", 2)[0], "organization": k.Organization, "city": k.City, "me": me, "company": company, "email": k.Email}
 		x := m
 		x.To, x.Contact, x.Subject, x.Text = k.Email, k.ID, flow.Fill(in.Subject, vars), flow.Fill(in.Text, vars)
+		if in.Remind > 0 {
+			if x.Task, err = s.mailRemind(r, id, &x, k.Name, in.Remind); err != nil {
+				return
+			}
+		}
 		if err = s.mail(ctx, x); err != nil {
 			if done == 0 {
 				err = conflict("The email was not sent: " + err.Error())
@@ -189,7 +204,7 @@ func (s *Server) mailbox(r *http.Request, id *Ident) (any, error) {
 	}
 	switch r.Method {
 	case http.MethodDelete:
-		_, err = s.DB.Sys.Exec(ctx, "DELETE FROM mail_accounts WHERE user_id=$1", id.User)
+		_, err = s.DB.Sys.Exec(ctx, "WITH a AS (DELETE FROM mail_accounts WHERE user_id=$1 RETURNING token_id) DELETE FROM mail_tokens WHERE id IN (SELECT token_id FROM a)", id.User)
 		s.audit(r, id, "deleted", "own_mailbox", nil, nil)
 		return nil, err
 	case http.MethodPut:
@@ -214,6 +229,13 @@ func (s *Server) mailbox(r *http.Request, id *Ident) (any, error) {
 		if len(in.Host)+len(in.Username)+len(in.Password)+len(in.Name) > 2000 {
 			return nil, bad("One of the values is too long.")
 		}
+		if in.Password == "" { // a mailbox of Google or Microsoft: only the name is free
+			if t, err := s.DB.Sys.Exec(ctx, "UPDATE mail_accounts SET from_name=$2 WHERE user_id=$1 AND token_id IS NOT NULL", id.User, strings.TrimSpace(in.Name)); err != nil {
+				return nil, err
+			} else if t.RowsAffected() > 0 {
+				break
+			}
+		}
 		h := &hook{S: s, R: r, ID: id, New: row == 0, Row: row, Vals: map[string]any{"host": in.Host, "security": in.Security, "port": itoa(int64(in.Port)), "from_email": in.Email}}
 		if in.Password != "" {
 			h.Vals["password"] = in.Password
@@ -228,7 +250,7 @@ func (s *Server) mailbox(r *http.Request, id *Ident) (any, error) {
 				pw = s.Box.Seal(in.Password)
 			}
 			_, err := tx.Exec(ctx, `INSERT INTO mail_accounts(company_id,user_id,name,host,port,security,username,password_enc,from_name,from_email,main,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,true)
-				ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO UPDATE SET host=$4,port=$5,security=$6,username=$7,password_enc=CASE WHEN $8='' THEN mail_accounts.password_enc ELSE $8 END,from_name=$9,from_email=$10,last_error='',checked_at=NULL`, id.Company, id.User, "Mailbox of "+id.Name, h.str("host"), in.Port, in.Security, strings.TrimSpace(in.Username), pw, strings.TrimSpace(in.Name), h.str("from_email"))
+				ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO UPDATE SET host=$4,port=$5,security=$6,username=$7,password_enc=CASE WHEN $8='' THEN mail_accounts.password_enc ELSE $8 END,from_name=$9,from_email=$10,last_error='',checked_at=NULL,token_id=NULL,in_state=CASE WHEN mail_accounts.from_email=$10 THEN mail_accounts.in_state ELSE '{}' END`, id.Company, id.User, "Mailbox of "+id.Name, h.str("host"), in.Port, in.Security, strings.TrimSpace(in.Username), pw, strings.TrimSpace(in.Name), h.str("from_email"))
 			return err
 		})
 		if err != nil {
@@ -257,11 +279,11 @@ func (s *Server) mailbox(r *http.Request, id *Ident) (any, error) {
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE mail_accounts SET checked_at=now(),last_error=$2 WHERE id=$1", row, problem)
 		return M{"to": a.From.Address, "problem": problem}, err
 	}
-	b, err := db.One(ctx, s.DB.Sys, "SELECT host,port,security,username,from_name,from_email,password_enc<>'' AS has_password,checked_at,last_error FROM mail_accounts WHERE user_id=$1", id.User)
+	b, err := db.One(ctx, s.DB.Sys, "SELECT "+mailboxCols+" FROM mail_accounts WHERE user_id=$1", id.User)
 	if db.NotFound(err) {
-		return M{}, nil
+		b, err = []byte("{}"), nil
 	}
-	return b, err
+	return M{"box": b, "ways": s.mailWays(ctx, id)}, err
 }
 
 var stopPage = template.Must(template.New("stop").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Emails from {{.Company}}</title><style>body{margin:0;background:#eef1f7;color:#0f172a;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:440px;margin:12vh auto 0;padding:28px;background:#fff;border:1px solid #dbe1ec;border-radius:14px}h1{margin:0 0 8px;font-size:22px}a{color:#1d4ed8}button{margin-top:12px;min-height:48px;width:100%;border:0;border-radius:10px;background:#1d4ed8;color:#fff;font:inherit;font-weight:600;cursor:pointer}button:focus-visible{outline:3px solid #93b4ff;outline-offset:2px}</style></head><body><main>{{if .Done}}<h1>Done</h1><p>{{.Company}} sends you no more automatic emails. You still get answers when you write.</p><p><a href="{{.More}}">Choose what else you get from us</a></p>{{else}}<h1>Stop these emails?</h1><p>{{.Company}} will send you no more automatic emails.</p><form method="post"><button>Stop the emails</button></form><p style="margin:16px 0 0"><a href="{{.More}}">Or choose what you get</a></p>{{end}}</main></body></html>`))

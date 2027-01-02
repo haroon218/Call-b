@@ -275,11 +275,16 @@ func (s *Server) personFiles(ctx context.Context, tx pgx.Tx, p *person) (recs, m
 		return
 	}
 	q, args = p.sql("SELECT t.id,m.token,m.name FROM messages t JOIN conversations c ON c.id=t.conversation_id JOIN media_files m ON m.token=t.media->>'file' AND m.company_id=t.company_id AND NOT m.library WHERE " + chatsOf +
-		" UNION ALL SELECT m.id,m.token,m.name FROM media_files m JOIN tickets t ON t.id=m.ticket_id WHERE " + ticketsOf)
+		" UNION ALL SELECT m.id,m.token,m.name FROM media_files m JOIN tickets t ON t.id=m.ticket_id WHERE " + ticketsOf +
+		" UNION ALL SELECT t.id,m.token,CASE WHEN m.id=t.file_id THEN 'fax-.pdf' ELSE 'fax-.tif' END FROM media_files m JOIN faxes t ON m.id IN (t.file_id,t.picture_id) WHERE " + faxesOf)
 	if rows, err = tx.Query(ctx, q, args...); err != nil {
 		return
 	}
 	_, err = pgx.ForEachRow(rows, []any{&id, &a, &b}, func() error {
+		if strings.HasPrefix(b, "fax-") {
+			media = append(media, personFile{fmt.Sprintf("fax-%d%s", id, strings.TrimPrefix(b, "fax-")), s.mediaPath(a)})
+			return nil
+		}
 		media = append(media, personFile{fmt.Sprintf("chat-%d-%s", id, clean(b)), s.mediaPath(a)})
 		return nil
 	})
@@ -638,7 +643,7 @@ func (s *Server) erase(ctx context.Context, tx pgx.Tx, p *person, keepStops bool
 		}
 	}
 	if len(tokens) > 0 { // a file that another chat shows too stays there
-		rows, err := tx.Query(ctx, "DELETE FROM media_files f WHERE f.company_id=$1 AND f.token=ANY($2) AND NOT f.library AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.company_id=$1 AND m.media->>'file'=f.token) RETURNING f.token", p.Company, tokens)
+		rows, err := tx.Query(ctx, "DELETE FROM media_files f WHERE f.company_id=$1 AND f.token=ANY($2) AND NOT f.library AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.company_id=$1 AND m.media->>'file'=f.token) AND NOT EXISTS (SELECT 1 FROM faxes x WHERE f.id IN (x.file_id,x.picture_id)) RETURNING f.token", p.Company, tokens)
 		if err != nil {
 			return nil, err
 		}

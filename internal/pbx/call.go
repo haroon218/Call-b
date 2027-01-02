@@ -41,6 +41,7 @@ type Leg struct {
 	sound        atomic.Pointer[quality]
 	to           string      // the phone it was made for
 	referred     atomic.Bool // the phone transferred its other side
+	said         sync.Map    // variables of a fax
 }
 
 func (l *Leg) markUp() {

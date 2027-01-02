@@ -48,6 +48,7 @@ var (
 // bill follows one outside leg from dialing to its charge.
 type bill struct {
 	company, client, call, trunk int64
+	fax                          int64
 	module, dir, number          string
 	dest, prefix                 string
 	price, cost, sub             Rate // sub is what the company charges its own customer
@@ -227,8 +228,8 @@ func (e *Engine) opened(b *bill) {
 		}
 		return n
 	}
-	if err := e.DB.Sys.QueryRow(e.ctx, `INSERT INTO call_charges(company_id,client_id,call_id,module,direction,number,trunk_id,destination,prefix,per_minute,connect_fee,first_block,next_block,currency,has_cost,has_price,cost_currency,reseller_id,whole_minute,whole_fee)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`, b.company, id(b.client), id(b.call), b.module, b.dir, b.number, id(b.trunk), b.dest, b.prefix, b.price.PerMinute, b.price.Fee, max(b.price.First, 1), max(b.price.Next, 1), b.currency, b.hasCost, b.hasPrice, b.costCurrency, id(b.seller), b.whole.PerMinute, b.whole.Fee).Scan(&b.id); err != nil {
+	if err := e.DB.Sys.QueryRow(e.ctx, `INSERT INTO call_charges(company_id,client_id,call_id,module,direction,number,trunk_id,destination,prefix,per_minute,connect_fee,first_block,next_block,currency,has_cost,has_price,cost_currency,reseller_id,whole_minute,whole_fee,fax_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`, b.company, id(b.client), id(b.call), b.module, b.dir, b.number, id(b.trunk), b.dest, b.prefix, b.price.PerMinute, b.price.Fee, max(b.price.First, 1), max(b.price.Next, 1), b.currency, b.hasCost, b.hasPrice, b.costCurrency, id(b.seller), b.whole.PerMinute, b.whole.Fee, id(b.fax)).Scan(&b.id); err != nil {
 		slog.Error("open charge", "call", b.call, "err", err)
 	}
 }

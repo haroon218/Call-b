@@ -197,6 +197,10 @@ func (x *simIO) AI(context.Context, int64) (string, error) {
 	x.add("note", "The AI talks with the caller. Try it under Phone agents.")
 	return x.port("person", "done", "fail")
 }
+func (x *simIO) Fax(context.Context, int64) error {
+	x.add("note", "The caller sends the pages of a fax.")
+	return errSimEnd
+}
 func (x *simIO) Person(context.Context, int64) error {
 	x.add("note", "Goes to the person set up for the AI agent.")
 	return errSimEnd

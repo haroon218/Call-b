@@ -1069,3 +1069,47 @@ A company can sell the platform to companies of its own, under its own name and 
 - A reseller with companies cannot be deleted or switched off.
 
 Sign-up under the own address of a reseller is not built: the reseller adds its companies itself.
+
+## Telegram and own channels
+
+Module “Other chat apps”. Everything that works on WhatsApp works here too: the Inbox, automatic answers, menus, AI agents, services, orders, payment links, labels, ratings, links with QR codes, privacy exports.
+
+- **Telegram bots** (Messages, Other apps). Paste the token from BotFather, and the bot is connected. With a public address Telegram sends messages to us, signed with a secret of each bot; without one the system fetches them every two seconds. Commands, the description, the first answer and the button beside the text field are set in the panel.
+- **The phone number.** Telegram hides it. An agent or the first answer shows a button, the person taps it, and Telegram confirms that the number is theirs. Then the chat joins the contact with its orders, calls and tickets. A number that somebody only types is never trusted.
+- **From a contact.** “Copy Telegram invitation” makes a link with a signature. Whoever starts the bot with it joins this contact.
+- **Your own account.** With Telegram Business, chats of a personal account land here too, and the bot answers in its name.
+- **Campaigns** (Marketing). Text, picture and button to everybody who started a bot, also without a phone number. Two texts can be tested, people stop with /stop, and clicks, answers and orders are counted. Automations and message series have a step for Telegram, customer groups know who can be reached there.
+- **Own channels.** Any other app (LINE, Viber, a marketplace, your phone app) hands over messages through the API and gets the answers as signed requests. The page shows the addresses, an example and a test.
+- **Reports.** “Chat app report” (chats, answers, numbers shared, ratings for each bot and channel) and “Telegram campaign report”.
+
+Use case: a furniture shop prints a QR code on its delivery notes. The customer scans it, the bot knows the order, the AI answers “where is my parcel”, and a colleague takes over when it asks for a refund. Later the same people get the spring offer without paying for each message.
+
+## Fax
+
+Offices, clinics, lawyers, insurers and authorities still ask for a fax. Here it is part of the phone system, so no extra service and no machine is needed.
+
+- **Fax lines** (Fax). Each has the number the other side sees, the name at the top of every page, a cover page, the quality, how often and how fast it tries again, and how many go out at once. Arrived faxes can also go to email addresses, with the pages as a PDF.
+- **Receiving.** A number leads to a fax line (Numbers), or it stays a number for calls and takes faxes too: Asterisk hears the tone of the machine, ends the call for the team and takes the pages. In a call flow there is the step “Receive a fax”.
+- **Sending.** PDF, JPG and PNG, a text on the cover page, or a quote, an invoice or a signed document with one click. The preview shows what comes out of the other machine. To one number or to many, now or at a chosen time.
+- **When it does not work.** Busy, no answer, a person instead of a machine, a line that breaks: the list says so in plain words and tries again by itself. After a break the next try starts at the page that is missing.
+- **Over the internet.** A trunk can switch on T.38, then the pages travel as data. Without it they travel as sound, with error correction.
+- **Linked to everything.** The contact is found by fax number or phone number, the fax stands in their history, automations start when one arrives, gets through or fails, “Send a fax” is a step of automations and message series, other programs use `/v1/faxes`, and the cost comes off the balance like a call.
+- **Fax report.** Pages in and out, how many got through, tries, costs, people, and why others failed.
+
+## Emails with contacts, in both directions
+
+Use case: Bilal writes an offer from the contact. The customer answers to Bilal's normal address. The answer stands with the customer a minute later, the reminder is done, the series of emails stops, and a colleague who takes over sees all of it.
+
+| What | How | |
+|---|---|---|
+| Connecting | With Google or Microsoft without a password, or with server and password (SMTP and IMAP). The administrator switches it on in the sign-in service | ✅ |
+| What comes in | Emails from contacts, answers to our emails also from another address, and what a colleague wrote to contacts from the phone | ✅ |
+| What stays private | Of every other email only sender, receivers and subject line are looked at, and nothing is kept. Addresses and domains can be left out for good. Nothing is marked as read | ✅ |
+| Who reads it | Colleagues who see the contact, or only the owner of the mailbox | ✅ |
+| Old emails | The last 30 days come along at the start (0 to 365), without notices | ✅ |
+| Page Emails | Conversations by contact: unread, to answer, waiting, mine or the whole team, search in the text. Answer in place, files, AI draft from the knowledge of the company, AI summary | ✅ |
+| Reminder | “Remind me without an answer” makes a task, and an answer finishes it | ✅ |
+| Linked with | History of the contact, tasks, automations and webhooks (`email.received`), series, results of email campaigns, notices, API (`GET /v1/emails`), privacy export and erasing, joining contacts | ✅ |
+| Problems | A right that was taken back, a wrong password or a service that was switched off is told in words, to the person and on the page | ✅ |
+
+The same sign-in works for the mail server of the company and for support mailboxes.

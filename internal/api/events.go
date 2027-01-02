@@ -103,6 +103,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 4*time.Second, s.leadWake, s.leadTick)
 	go s.loop(ctx, 5*time.Second, s.ticketWake, s.ticketTick)
 	go s.loop(ctx, 3*time.Second, s.boxWake, s.boxTick)
+	go s.loop(ctx, 3*time.Second, nil, s.ownTick)
 	go s.loop(ctx, 4*time.Second, s.textWake, s.textTick)
 	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
 	go s.loop(ctx, 20*time.Second, nil, s.planTick)
@@ -121,6 +122,8 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.confirmTick)
 	go s.loop(ctx, 20*time.Second, nil, s.cartTick)
 	go s.loop(ctx, 15*time.Second, nil, s.webTick)
+	go s.loop(ctx, 2*time.Second, nil, s.tgPull)
+	go s.loop(ctx, 10*time.Minute, nil, s.tgWatch)
 	go s.loop(ctx, 30*time.Second, nil, s.webCallTick)
 	go s.loop(ctx, time.Minute, nil, s.lookTick)
 	go s.loop(ctx, 15*time.Second, nil, s.itemTick)
@@ -372,10 +375,11 @@ type action struct {
 	Outreach int64    `json:"outreach_id"`
 	Coupon   int64    `json:"coupon_id"`
 	Room     int64    `json:"room_id,omitempty"` // of the team chat
-	URL      string   `json:"url,omitempty"`     // of a notification
+	URL      string   `json:"url,omitempty"`     // of a notification, of a button, or the address that a web request goes to
 	Image    string   `json:"image,omitempty"`
 	Paper    int64    `json:"paper_id,omitempty"` // template of a document
 	Way      string   `json:"way,omitempty"`      // how it goes out
+	Fax      int64    `json:"fax_line_id,omitempty"`
 }
 
 // flatten gives nested values a name with dots: customer.address.city.
@@ -541,6 +545,17 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		}
 		_, err := s.sendPush(ctx, outPush{Company: company, Contact: contact, Source: source, Title: cutRunes(flow.Fill(a.Subject, vars), 120), Text: cutRunes(text, 500), URL: strings.TrimSpace(flow.Fill(a.URL, vars)), Image: a.Image})
 		return err
+	case "send_fax":
+		return s.faxStep(ctx, company, contact, a, text, vars)
+	case "send_telegram":
+		if contact == 0 {
+			return errNoContact
+		}
+		u := strings.TrimSpace(flow.Fill(a.URL, vars))
+		if u != "" && !httpAddr.MatchString(u) {
+			u = ""
+		}
+		return s.appTo(ctx, company, contact, appOffer{Text: text, Image: a.Image, Label: cutRunes(flow.Fill(a.Subject, vars), 60), URL: u})
 	case "robo_call":
 		if contact == 0 {
 			return errNoContact

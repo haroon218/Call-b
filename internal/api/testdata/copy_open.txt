@@ -11,6 +11,7 @@ desk_phones.keyset_id
 invoices.reference
 ledger.reference
 mail_accounts.hook_at
+mail_accounts.token_id
 order_offers.yes_key
 order_setup.code_caller
 order_setup.code_day_max
@@ -35,6 +36,7 @@ reward_members.friend_code
 robocall_templates.keys
 sequence_people.sequence_id
 stores.tokens_until
+ticket_boxes.token_id
 trunks.codecs
 trunks.country_code
 users.must_change_password

@@ -140,7 +140,7 @@ func (s *Server) sees(ctx context.Context, id *Ident, table string, row int64) b
 }
 
 // seePaths are the pages of one record, for messages that lead there.
-var seePaths = map[string]string{"quotes": "quotes", "documents": "papers", "customer-invoices": "bills", "deals": "deals", "tickets": "tickets", "contacts": "contacts", "companies": "organizations"}
+var seePaths = map[string]string{"faxes": "faxes", "quotes": "quotes", "documents": "papers", "customer-invoices": "bills", "deals": "deals", "tickets": "tickets", "contacts": "contacts", "companies": "organizations"}
 
 // maySee keeps live messages about customers away from people who do not see those customers.
 func (s *Server) maySee(id *Ident, typ string, data any, ask bool) (ok, sure bool) {
@@ -391,7 +391,7 @@ func (s *Server) seesRoutes() {
 // seeTables are the pages about one record: the part of the address before its number, and the table it is in.
 // Most of them read the record with the limits of the person anyway. This closes those that work with the rights of the server.
 var seeTables = map[string]string{"contacts": "contacts", "organizations": "organizations", "deals": "deals", "tickets": "tickets", "inbox": "conversations", "chat-draft": "conversations", "wa-chat": "conversations",
-	"calls": "calls", "recordings": "recordings", "quotes": "quotes", "papers": "papers", "bills": "bills", "bill-plans": "bill_plans", "files": "record_files", "qa-reviews": "qa_reviews", "email": "emails", "inbox/media": "messages", "messages/hear": "messages"}
+	"calls": "calls", "recordings": "recordings", "quotes": "quotes", "papers": "papers", "faxes": "faxes", "bills": "bills", "bill-plans": "bill_plans", "files": "record_files", "qa-reviews": "qa_reviews", "email": "emails", "inbox/media": "messages", "messages/hear": "messages"}
 
 type seePath struct{ table, key string }
 
