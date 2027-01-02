@@ -441,6 +441,9 @@ var Menu = []MenuItem{
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "Reports", "calls|dialer", "reports.view"},
 
 	{"ask", "Ask your data", "chat", "/ask", "Reports", "", askMod, "reports.ask"},
+	{"journeys", "Customer journeys", "flow", "/journeys", "Reports", "", journeyMods, "reports.view"},
+	{"customer-paths", "Ways to the sale", "route", "/customer-paths", "Reports", "", journeyMods, "reports.view"},
+	{"r-journeys", "Journey report", "chart", "/reports/journeys", "Reports", "", journeyMods, "reports.view"},
 	{"report-boards", "Dashboards", "grid", "/dashboards", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|chatapps|outreach|ai|fax|video", "reports.view"},
 	{"own-reports", "Own reports", "chart", "/own-reports", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|chatapps|outreach|ai|fax|video", "reports.view"},
 	{"report-mails", "Reports by email", "mail", "/reports-by-email", "Reports", "", "reports|crm|calls|telephony|flows|dialer|robocall|meta|webchat|chatapps|outreach|ai|fax|video", "reports.mail"},

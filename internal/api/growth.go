@@ -225,6 +225,8 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			cond := map[string]string{"any": "true", "good": "x.stars>=4", "bad": "x.stars<=2", "none": "true"}[r.Op]
 			ok, not = cond != "", r.Op == "none"
 			sql = "EXISTS (SELECT 1 FROM reviews x WHERE x.contact_id=k.id AND " + cond + ")"
+		case "journey":
+			sql, ok = journeyRule(r.Op, text, add)
 		case "form", "link", "label", "sequence":
 			var n string
 			n, ok = whole()

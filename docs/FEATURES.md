@@ -1220,3 +1220,13 @@ Team, Practice. The AI plays a customer, on the phone or as a chat. Nobody real 
 - **Practice results**: people with average, share passed and open tasks; every practice to read and hear; a remark that the person gets as a notice.
 - **Linked to**: scorecards of quality scores, leaderboards (points for passed practices), report "Practice report" and own reports, reports by email, automations and webhooks (`practice.scored`), AI costs, recycle bin, copy of all data. Practices never count as calls of customers.
 - **Rights**: "Practise" and "Write practice cases and see results" per role.
+
+## Customer journeys (Reports)
+
+- **Customer journeys**: a company sets the steps of its customers, such as "Left their data in an ad", "Was called", "A deal was won". About 50 things can be a step, from the website, ads, campaigns, chats, calls, sales, orders, surveys and events. Each can be limited, for example to one queue, campaign, shop or step of a deal. Steps can be optional, and the order can be fixed or free. Ten ready journeys.
+- **One journey**: how many people came to each step, the share, the usual time in between, the money, the same number of days before, the days, and who gets further by source, city, responsible person, interest or kind of customer. Visitors whom nobody knows yet are counted too.
+- **Who stopped**: a list for each step. One click makes a customer group that stays up to date (campaigns, broadcasts, lead lists, message series) or an automation (`journey.stopped`, `journey.done`), also as a webhook.
+- **Advice**: the AI reads the numbers and says what to do first.
+- **Ways to the sale**: the most frequent ways before a sale or any other moment, or what follows it, how many steps it takes, and what goes together with it.
+- **Linked to**: customer groups, automations and workflows, webhooks, reports by email, recycle bin, copy of all data, erasing a person, AI costs.
+- **Rights**: see with "See reports", change with "Build reports and dashboards"; names of people need "See contacts".

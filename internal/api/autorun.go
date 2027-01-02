@@ -355,6 +355,10 @@ func (s *Server) holdsOne(ctx context.Context, id *Ident, c autoCond, entity str
 	kind, name, _ := strings.Cut(c.F, ":")
 	switch kind {
 	case "var":
+		if l, ok := c.V.([]any); ok && (c.O == "in" || c.O == "is" || c.O == "not") { // chosen from a list: one of them
+			hit := slices.ContainsFunc(l, func(v any) bool { return flow.Compare(vars[name], "eq", flow.Fill(plain(v), vars)) })
+			return hit != (c.O == "not"), nil
+		}
 		val := flow.Fill(plain(c.V), vars)
 		switch c.O {
 		case "is", "in":

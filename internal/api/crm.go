@@ -626,6 +626,8 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 			list("agents", `SELECT u.id,u.name,count(*) FILTER (WHERE l.event='CONNECT') AS answered,count(*) FILTER (WHERE l.event='RINGNOANSWER') AS missed,coalesce(round(avg(nullif(l.data3,'')::numeric) FILTER (WHERE l.event='CONNECT' AND l.data3 ~ '^[0-9]+$'),1),0) AS rang,
 				coalesce(round(avg(l.data2::numeric) FILTER (WHERE l.event LIKE 'COMPLETE%' AND l.data2 ~ '^[0-9]+$')),0)::int AS talk,count(*) FILTER (WHERE l.event='COMPLETEAGENT') AS ended
 				FROM queue_log l JOIN users u ON u.id=l.user_id WHERE`+log+"GROUP BY u.id HAVING count(*) FILTER (WHERE l.event IN ('CONNECT','RINGNOANSWER'))>0 ORDER BY 3 DESC", sp.from, sp.to, queue)
+		case "journeys":
+			out["rows"], err = journeyRows(ctx, tx, sp)
 		case "agents":
 			list("rows", `SELECT u.id,u.name,count(c.id) AS calls,count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound,coalesce(sum(c.talk_seconds),0) AS talk,coalesce(avg(c.talk_seconds),0)::int AS avg_talk,coalesce(sum(c.hold_seconds),0) AS hold,count(d.id) FILTER (WHERE d.kind='success') AS wins,
 				(SELECT round(avg(score),1) FROM qa_reviews x WHERE x.agent_id=u.id AND x.created_at>=$1 AND x.created_at<$2) AS qa,

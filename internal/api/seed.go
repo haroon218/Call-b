@@ -371,6 +371,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedPractice(ctx, d, co); err != nil {
 		return fmt.Errorf("demo practice: %w", err)
 	}
+	if err = seedJourneys(ctx, d, co); err != nil {
+		return fmt.Errorf("demo journeys: %w", err)
+	}
 	if co == 1 { // the demo company of a fresh system
 		if _, err = d.Sys.Exec(ctx, demoSQL); err != nil {
 			return fmt.Errorf("demo billing: %w", err)

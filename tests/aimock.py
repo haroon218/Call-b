@@ -59,6 +59,11 @@ def trainer(sysm, t):
         k = next((v for a, v in keys.items() if m[2].startswith(a)), m[2].split()[0].lower()); hit = next((i for i, x in mine if re.search(k, x)), 0)
         out.append({"question": int(m[1]), "why": "You did this." if hit else "This was missing.", "line": hit, "applies": True, "points": float(m[3]) if hit else float(m[3]) / 3})
     return {"answers": out, "good": "You were quick.", "better": "Say what happens next.", "line": mine[-1][0] if mine else 0, "example": "I send it today. Is there anything else I can do for you?"}
+def adviser(t):
+    """Advice for a customer journey, from the numbers in the report."""
+    r = json.loads(re.search(r"<report>\n(.*)\n</report>", t, re.S)[1]); s = [x for x in r["steps"] if not x["skip"]]; i = max(range(1, len(s)), key=lambda k: s[k - 1]["n"] - s[k]["n"]); a, b = s[i - 1], s[i]
+    return {"summary": f"{a['n']:.0f} people came to “{a['name']}”, and {b['n']:.0f} of them went on to “{b['name']}”. Most people are lost there. {r['may_still_go_on']:.0f} people still have time to go on.",
+        "ideas": [{"title": "Contact those who stopped", "text": f"Call the people who stopped after “{a['name']}”, the newest first. They showed interest a short time ago.", "use": "group"}, {"title": "Remind them by itself", "text": f"Send a message when somebody has not come to “{b['name']}” after two days.", "use": "automation"}, {"title": "Look at the first answer", "text": "Compare how fast your team answers on the days when many people stop.", "use": "chat"}]}
 def check(b):
     if b.get("model") not in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"): raise Bad("model: not found")
     for k in ("temperature", "top_p", "top_k"):
@@ -118,6 +123,7 @@ def think(b):
         if "Translate the text" in sysm: return say("[" + re.search(r"into ([^.]+)\.", sysm)[1] + "] " + t)
         if sysm.startswith("You play a customer"): return customer(sysm, ms, use, say, False)
         if "encouraging trainer" in sysm: return say(json.dumps(trainer(sysm, t)))
+        if "way of customers through the steps" in sysm: return say(json.dumps(adviser(t)))
         if sysm.startswith("You write cases"):
             l = [x.split(": ", 1)[1] for x in t.splitlines() if re.match(r"\[\d+\].*Customer", x)]; w = l[0] if l else t.strip().split("\n")[0]
             return say(json.dumps({"name": ("From a call: " if l else "") + w[:60], "about": "A customer contacts you.", "starts": "customer", "person": "Hina Shah, a customer", "mood": "angry" if "angry" in t.lower() else "calm", "level": "normal", "opening": w[:200], "situation": "The customer says: " + w[:300], "facts": "Order number 7001.", "turns": "You ask how long it takes.", "goal": "You know what happens next.", "answers": "", "language": "English"}))
