@@ -323,6 +323,7 @@ var eventInfo = map[string]eventDoc{
 	"sms.received":             {"A customer sent a text.", smsMod, M{"sms_id": 71, "contact_id": 97, "phone": "923005551000", "name": "Rabia Sheikh", "text": "Yes, please"}},
 	"sms.delivered":            {"A text reached the phone of the customer.", smsMod, M{"sms_id": 70, "phone": "923005551000"}},
 	"sms.failed":               {"A text could not be sent.", smsMod, M{"sms_id": 70, "phone": "923005551000"}},
+	"automation.failed":        {"An automation stopped because a step did not work.", "", M{"automation_id": 12, "automation": "Left cart", "run_id": 4711, "step": "Send SMS", "error": "No SMS service is set up", "contact_id": 97}},
 	"robo_call.answered":       {"Somebody pressed a key in a robo call.", smsMod, M{"id": 310, "campaign_id": 6, "contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "key": "1", "choice": "yes", "label": "Is coming"}},
 	"robo_call.ended":          {"A robo call is over, with all its tries.", smsMod, M{"id": 310, "campaign_id": 6, "contact_id": 97, "name": "Rabia Sheikh", "phone": "923005551000", "status": "answered", "choice": "yes"}},
 	"call.started":             {"A call began.", phoneMods, M{"id": 901, "direction": "inbound", "from": "923005551000", "to": "924235550100"}},

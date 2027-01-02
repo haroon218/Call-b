@@ -1363,6 +1363,10 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 			return nil
 		}
 	}
+	// A workflow may wait for exactly this answer. Then no rule and no AI talks in between.
+	if s.chatAnswer(ctx, a.Company, "chat:"+itoa(conv), text, mkind, media) || a.Channel == "sms" && s.chatAnswer(ctx, a.Company, "sms:"+peer, text, mkind, media) {
+		return nil
+	}
 	if s.autoReply(ctx, a, conv, text, payload, isNew) {
 		return nil
 	}

@@ -88,7 +88,7 @@ var dateAbout = []string{"meeting", "booking", "payment", "quote", "deal", "join
 var ownDate = regexp.MustCompile(`^field:[a-z0-9_]{1,60}$`)
 
 func outreachResources() {
-	define(&Resource{Name: "outreach", Module: smsMod, Label: "Campaigns", One: "campaign", Table: "outreach", View: "outreach.view", Edit: "outreach.edit", Search: []string{"name"}, Order: "t.id DESC", Empty: "Reach many customers at once.",
+	define(&Resource{Name: "outreach", Module: smsMod, Label: "Campaigns", One: "campaign", Table: "outreach", View: "outreach.view", Edit: "outreach.edit", Where: "t.kind<>'step'", Search: []string{"name"}, Order: "t.id DESC", Empty: "Reach many customers at once.",
 		Extra: outStats + ",(SELECT json_build_object('id',y.id,'status',y.status) FROM outreach y WHERE y.again_of=t.id ORDER BY y.id LIMIT 1) AS again,(SELECT json_build_object('id',c.id,'state',c.state,'answer',c.answer,'at',coalesce(c.at,c.asked_at),'by',(SELECT name FROM users u WHERE u.id=coalesce(c.by_id,c.asked_by))) FROM mkt_checks c WHERE c.kind='campaign' AND c.ref=t.id ORDER BY c.id DESC LIMIT 1) AS approval,(SELECT p.plan_id FROM mkt_parts p WHERE p.kind='campaign' AND p.ref=t.id::text) AS plan_id,(SELECT p.name FROM mkt_parts y JOIN mkt_plans p ON p.id=y.plan_id WHERE y.kind='campaign' AND y.ref=t.id::text) AS plan_name,(SELECT count(*) FROM mkt_held h WHERE h.kind='campaign' AND h.ref=t.id) AS held,t.started_at,t.finished_at,t.test_until,t.winner,t.why",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("channel", "By", "enum").E("email", "sms", "push", "telegram", "call").R().O().L(), f("kind", "Kind", "enum").E("campaign", "reminder", "demand").D("campaign").O().L(), f("status", "Status", "enum").E("draft", "scheduled", "running", "paused", "finished").RO().L(),
 			f("segment_id", "Customer group", "ref").To("segments").L(), f("everyone", "All contacts", "bool").D(false), f("content", "Content", "json").D(map[string]any{}), f("send_at", "Starts", "ts").L(), f("repeat", "Again every", "enum").E("", "day", "week", "month").D(""),
@@ -851,7 +851,7 @@ func (s *Server) remindDue(ctx context.Context, o *outreach) (int64, error) {
 
 // outAdd puts one person into a campaign on demand.
 func (s *Server) outAdd(ctx context.Context, company, id, contact int64, address, name string, vars map[string]string) (person int64, err error) {
-	l, err := s.outreachBy(ctx, "o.id=$1 AND o.company_id=$2 AND o.kind='demand'", id, company)
+	l, err := s.outreachBy(ctx, "o.id=$1 AND o.company_id=$2 AND o.kind IN ('demand','step')", id, company)
 	if err != nil {
 		return 0, err
 	}
@@ -1192,7 +1192,7 @@ func (s *Server) outreachRoutes() {
 		return M{"id": n}, outErr(err)
 	})
 	s.v1("GET /v1/campaigns", "outreach", func(r *http.Request, k *apiKey) (any, error) {
-		return s.v1List(r, k, "campaigns", "SELECT t.id,t.name,t.channel,t.kind,t.status,"+outStats+" FROM outreach t ORDER BY t.id DESC LIMIT 200")
+		return s.v1List(r, k, "campaigns", "SELECT t.id,t.name,t.channel,t.kind,t.status,"+outStats+" FROM outreach t WHERE t.kind<>'step' ORDER BY t.id DESC LIMIT 200")
 	})
 	s.v1("GET /v1/campaign-people/{id}", "outreach", func(r *http.Request, k *apiKey) (any, error) {
 		return s.v1One(r, k, "person", "SELECT id,outreach_id AS campaign_id,name,address,status,choice,pressed AS key,error,sent_at,opened_at,clicked_at,replied_at FROM outreach_people WHERE id=$1", atoi(r.PathValue("id")))

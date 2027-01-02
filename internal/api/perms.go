@@ -451,6 +451,7 @@ var Menu = []MenuItem{
 	{"your-plan", "Your plan", "box", "/your-plan", "Settings", "Money", Core, "invoices.view"},
 	{"invoices", "Invoices", "file", "/invoices", "Settings", "Money", Core, "invoices.view"},
 	{"record-types", "Record types", "box", "/record-types", "Settings", "Build your own", Core, "settings.edit"},
+	{"workflows", "All workflows", "route", "/workflows", "Settings", "Build your own", Core, "api.edit|flows.view|outreach.view|campaigns.view"},
 	{"automations", "Automations", "bolt", "/automations", "Settings", "Build your own", Core, "api.edit"},
 	{"automation-log", "Automation log", "history", "/automation-log", "Settings", "Build your own", Core, "api.edit"},
 	{"connect", "Connect other tools", "branch", "/connect", "Settings", "Connections", Core, "api.edit"},

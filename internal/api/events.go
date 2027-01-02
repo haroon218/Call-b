@@ -49,6 +49,12 @@ func (s *Server) Emit(company int64, event string, data any) {
 		if event == "call.ended" {
 			s.mailCall(ctx, company, b)
 		}
+		if event == "robo_call.ended" {
+			var in struct{ ID int64 }
+			if json.Unmarshal(b, &in) == nil {
+				s.askCalled(ctx, company, in.ID)
+			}
+		}
 		if !slices.Contains(loud, event) {
 			s.automate(ctx, company, event, b, hops)
 		}

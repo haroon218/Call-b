@@ -32,6 +32,12 @@ func refCheck(ctx context.Context, tx pgx.Tx, g *flow.Graph) []flow.Problem {
 				out = append(out, flow.Problem{Node: n.ID, Message: "The " + x.is + " you chose no longer exists."})
 			}
 		}
+		if d := n.Settings(); n.Type == "workflow" && d.Auto != 0 {
+			var on bool
+			if tx.QueryRow(ctx, "SELECT enabled FROM automations WHERE id=$1", d.Auto).Scan(&on) != nil || !on {
+				out = append(out, flow.Problem{Node: n.ID, Message: "The workflow does not exist any more, or it is off."})
+			}
+		}
 		if n.Type == "crm" {
 			if m := actionProblem(ctx, tx, d.Action); m != "" {
 				out = append(out, flow.Problem{Node: n.ID, Message: m})

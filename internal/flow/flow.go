@@ -97,6 +97,7 @@ type Data struct {
 	Amount   string          `json:"amount"`
 	Currency string          `json:"currency"`
 	Action   json.RawMessage `json:"action"`
+	Auto     int64           `json:"automation_id"`
 }
 
 // IO is what a flow can do to a call. The engine implements it for real calls, the simulator for tests.
@@ -146,6 +147,8 @@ type IO interface {
 	PayLink(ctx context.Context, amount float64, currency, about string, minutes int) (string, error)
 	// Do carries out one action of the automations.
 	Do(ctx context.Context, action json.RawMessage, vars map[string]string) error
+	// Workflow starts an automation. With a time to wait it gives back the values of its answer; none means that it took too long.
+	Workflow(ctx context.Context, id int64, vars map[string]string, wait time.Duration) (map[string]string, error)
 }
 
 // Spec describes a node type for the canvas.
@@ -191,6 +194,7 @@ var Specs = []Spec{
 	{"set", "Set value", "Data", "Store or calculate a value for later steps.", []string{"next"}, ""},
 	{"http", "Web request", "Data", "Call an API and use its answer.", []string{"ok", "error"}, ""},
 	{"crm", "Do in the panel", "Data", "Create a task or deal, change the stage, tell somebody, send an email and more.", []string{"next", "error"}, ""},
+	{"workflow", "Run a workflow", "Data", "Start one of your workflows with the values of this call. The call can wait for its answer.", []string{"ok", "late", "error"}, ""},
 	{"tag", "Tag contact", "Data", "Add a tag to the caller's contact.", []string{"next"}, ""},
 	{"ticket", "Open ticket", "Data", "Create a support ticket.", []string{"next"}, "crm"},
 	{"whatsapp", "Send WhatsApp", "Data", "Send an approved template to the caller.", []string{"next", "error"}, "meta"},
@@ -418,6 +422,10 @@ func (g *Graph) Check() []Problem {
 		case "http":
 			if !strings.HasPrefix(d.URL, "http://") && !strings.HasPrefix(d.URL, "https://") {
 				add(n.ID, "Enter an address that starts with https://")
+			}
+		case "workflow":
+			if d.Auto == 0 {
+				add(n.ID, "Choose a workflow.")
 			}
 		case "whatsapp":
 			if d.Template == 0 {
@@ -667,6 +675,24 @@ func step(ctx context.Context, n *Node, io IO, vars map[string]string) (port, no
 			}
 		}
 		return "ok", fmt.Sprintf("status %d", code), nil
+	case "workflow":
+		got, err := io.Workflow(ctx, d.Auto, vars, time.Duration(min(max(d.Seconds, 0), 60))*time.Second)
+		switch {
+		case ctx.Err() != nil:
+			return "", "", ctx.Err()
+		case errors.Is(err, ErrStop):
+			return "", "", err
+		case err != nil:
+			return "error", err.Error(), nil
+		case d.Seconds > 0 && got == nil:
+			return "late", "", nil
+		}
+		for k, v := range got {
+			if varRe.MatchString(k) {
+				vars[k] = v
+			}
+		}
+		return "ok", "", nil
 	case "tag":
 		return "next", d.Tag, io.Tag(ctx, Fill(d.Tag, vars))
 	case "ticket":

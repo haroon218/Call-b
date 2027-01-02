@@ -286,6 +286,10 @@ func (x *simIO) PayLink(_ context.Context, amount float64, cur, about string, _ 
 	x.add("note", fmt.Sprintf("Would make a link to pay %s %.2f.", cur, amount))
 	return x.s.payURL(&payment{Code: "test"}), nil
 }
+func (x *simIO) Workflow(context.Context, int64, map[string]string, time.Duration) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
 func (x *simIO) Do(_ context.Context, raw json.RawMessage, vars map[string]string) error {
 	var a action
 	json.Unmarshal(raw, &a)

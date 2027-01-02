@@ -359,6 +359,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedCommission(ctx, d, co); err != nil {
 		return fmt.Errorf("demo commissions: %w", err)
 	}
+	if err = seedWorkflows(ctx, d, co); err != nil {
+		return fmt.Errorf("demo workflows: %w", err)
+	}
 	if err = seedReports(ctx, d, co); err != nil {
 		return fmt.Errorf("demo reports: %w", err)
 	}

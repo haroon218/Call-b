@@ -92,6 +92,9 @@ func (f *fake) SaveContact(_ context.Context, l []Save) error {
 func (f *fake) PayLink(_ context.Context, a float64, c, _ string, _ int) (string, error) {
 	return fmt.Sprint("pay/", a, c), nil
 }
+func (f *fake) Workflow(context.Context, int64, map[string]string, time.Duration) (map[string]string, error) {
+	return map[string]string{"tier": "gold"}, nil
+}
 func (f *fake) Do(context.Context, json.RawMessage, map[string]string) error {
 	return errors.New("no contact")
 }

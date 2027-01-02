@@ -173,7 +173,7 @@ Round 13: gaps found by a second look from start to end
 Round 14, from the market research in [MARKET.md](MARKET.md), one after the other:
 
 - [x] 113 Video calls and meeting rooms: links without an app, waiting room, screen sharing, chat, recording, minutes by the AI, people on a normal phone in the same meeting
-- [ ] 114 One canvas for every workflow
+- [x] 114 One canvas for every workflow
 - [ ] 115 Chat flows
 - [ ] 116 Failed deliveries and returns
 - [ ] 117 Ask your data

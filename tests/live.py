@@ -31,7 +31,8 @@ def api(user, method, path, data=None, ok=True, company=0):
     except ValueError: return b
 
 def sql(q):
-    r = subprocess.run(["psql", "-Atc", q], capture_output=True, text=True, env={**os.environ, **PG})
+    long = len(q) > 100000 # too long for a command line
+    r = subprocess.run(["psql", "-At", *(["-v", "ON_ERROR_STOP=1"] if long else ["-c", q])], input=q if long else None, capture_output=True, text=True, env={**os.environ, **PG})
     if r.returncode: raise RuntimeError("database: " + r.stderr.strip()[:900]) # never the address, it holds the password
     return r.stdout.strip()
 

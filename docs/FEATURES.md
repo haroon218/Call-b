@@ -303,6 +303,27 @@ Runs are kept in the database, so waiting goes on after a restart. An automation
 
 Tests: `tests/nocode.py` (engine, rights, API, reports, safety) and `tests/nocode.cjs` in the frontend, which builds a record type and an automation as a person does.
 
+
+### Workflows on a canvas
+An automation can be a list of steps or a drawing of boxes and lines. A list becomes a drawing with one click. Call flows use the same canvas.
+
+| Canvas | |
+|---|---|
+| Drag steps from the left or press the plus of a way; lines by dragging; arrange, zoom, copy, undo, keyboard | ✅ |
+| Ask the customer in a chat with buttons, by SMS with numbers, or by phone with keys. Every answer is a way of its own, also "no answer in time", "something else" and "could not ask". The AI can say which answer is meant | ✅ |
+| Decide: a condition, many ways with conditions, a split by chance (the same customer always goes the same way), wait, wait until something happens, wait for opening hours | ✅ |
+| Work: find records, go through a list one by one, do several things at the same time and wait for all, work out numbers, days and codes, make an order in the shop, answer the system that asked | ✅ |
+| The team: into the queue as a callback, ring somebody and call the customer, hand the chat to a person, the team or the AI | ✅ |
+| Workflows inside workflows, with their results; a call flow runs a workflow while the caller waits and uses its answer | ✅ |
+| What is missing is said at each step while you draw. A workflow that is off may be unfinished | ✅ |
+| Test with a real record: the way lights up, nothing is sent | ✅ |
+| Traffic: how many went each way, where runs wait and where they failed, for 1 to 60 days | ✅ |
+| Every run on the canvas with the values of each step; run again from the start or from any step | ✅ |
+| Versions: the last 100, with who and when. Runs that wait go on with theirs | ✅ |
+| Save as a file and take it in again, also in another company. Keys are left out | ✅ |
+| 11 ready workflows that join modules: left cart, new lead, order in a chat, parcel not handed over, missed call, sleeping customers, late invoice, bad rating, new article, waiting tickets, an answer for a call flow. Only what the company has is offered | ✅ |
+| "All workflows": automations, call flows, message series and campaigns in one list by what starts them, with starts, what goes on now and failures | ✅ |
+
 ## Email
 | Feature | Status |
 |---|---|

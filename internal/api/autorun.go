@@ -29,7 +29,7 @@ const (
 )
 
 // autoEvents are what can start an automation besides the events of the platform.
-var autoEvents = []string{"record.created", "record.changed", "record.deleted", "date", "schedule", "button", "web"}
+var autoEvents = []string{"record.created", "record.changed", "record.deleted", "date", "schedule", "button", "web", "started"}
 
 // autoEntities are the records that automations can work with, besides the own types: where the owner is, and what counts as open.
 var autoEntities = map[string]struct {
@@ -105,6 +105,35 @@ type step struct {
 	Choices []string          `json:"choices,omitempty"`
 	Auto    int64             `json:"automation_id,omitempty"`
 	GoOn    bool              `json:"go_on,omitempty"` // a mistake here does not end the run
+
+	// What only a canvas uses, see autograph.go and autoask.go.
+	Ways        []autoWay `json:"ways,omitempty"`
+	OnError     string    `json:"on_error,omitempty"` // on or way, otherwise the run ends
+	Result      bool      `json:"result,omitempty"`   // wait for the other automation, and take its values along
+	Answer      string    `json:"answer,omitempty"`   // what kind of answer a question wants
+	Again       string    `json:"again,omitempty"`    // what is said when the answer does not fit
+	Tries       int       `json:"tries,omitempty"`
+	Smart       bool      `json:"smart,omitempty"` // the AI says what the customer means
+	Lang        string    `json:"lang,omitempty"`
+	Audio       int64     `json:"audio_id,omitempty"`
+	Flow        int64     `json:"flow_id,omitempty"`
+	Queue       int64     `json:"queue_id,omitempty"`
+	Caller      string    `json:"caller_id,omitempty"`
+	RetryMin    int       `json:"retry_minutes,omitempty"`
+	FromHour    int       `json:"from_hour,omitempty"`
+	ToHour      int       `json:"to_hour,omitempty"`
+	Machine     string    `json:"machine,omitempty"`
+	MachineText string    `json:"machine_text,omitempty"`
+	List        string    `json:"list,omitempty"`
+	Limit       int       `json:"limit,omitempty"`
+	Mine        bool      `json:"mine,omitempty"` // only records of the customer of this run
+	Oldest      bool      `json:"oldest,omitempty"`
+	Code        int       `json:"code,omitempty"`
+	Schedule    int64     `json:"schedule_id,omitempty"`
+	Who         string    `json:"who,omitempty"`
+	Agent       int64     `json:"agent_id,omitempty"`
+	Now         bool      `json:"now,omitempty"`
+	Service     int64     `json:"service_id,omitempty"`
 }
 
 // op is one line of the program that a run follows: a step, or a jump.
@@ -112,6 +141,10 @@ type op struct {
 	Step step   `json:"s"`
 	Path string `json:"p"`
 	To   int    `json:"to,omitempty"` // if, wait_for: where the other branch begins. jump: where to go.
+	Name string `json:"n,omitempty"`
+
+	G     bool           `json:"g,omitempty"` // from a canvas: the ports say where each way leads
+	Ports map[string]int `json:"w,omitempty"`
 }
 
 func compile(l []step, path string, out []op) []op {
@@ -173,9 +206,13 @@ type automation struct {
 	Steps   []step
 	Once    bool
 	Next    *time.Time
+	Graph   *autoGraph
+	Version int
+
+	parent int64 // the run that waits for the result
 }
 
-const autoCols = "a.id,a.company_id,a.name,a.event,a.entity,a.trigger,a.match,a.conditions,a.actions,a.once,a.next_at"
+const autoCols = "a.id,a.company_id,a.name,a.event,a.entity,a.trigger,a.match,a.conditions,a.actions,a.once,a.next_at,a.graph,a.version"
 
 func (s *Server) autoList(ctx context.Context, where string, args ...any) ([]automation, error) {
 	rows, err := s.DB.Sys.Query(ctx, "SELECT "+autoCols+" FROM automations a JOIN companies c ON c.id=a.company_id AND c.status<>'suspended' WHERE "+where, args...)
@@ -384,7 +421,7 @@ func (s *Server) autoStart(ctx context.Context, a *automation, entity string, ro
 			delete(vars, k)
 		}
 	}
-	steps, _ := json.Marshal(compile(a.Steps, "", nil))
+	steps, _ := json.Marshal(a.program())
 	v, _ := json.Marshal(vars)
 	title := first(vars["record.title"], vars["title"], vars["name"], vars["phone"])
 	if row != 0 {
@@ -393,8 +430,8 @@ func (s *Server) autoStart(ctx context.Context, a *automation, entity string, ro
 		title = first(t["title"], title)
 	}
 	var n int64
-	err = s.DB.Sys.QueryRow(ctx, "INSERT INTO automation_runs(company_id,automation_id,event,entity,row_id,contact_id,title,vars,steps,hops,user_id) VALUES($1,$2,$3,$4,$5,(SELECT id FROM contacts WHERE id=$6 AND company_id=$1),$7,$8,$9,$10,$11) RETURNING id",
-		a.Company, a.ID, a.Event, entity, null(row), contact, cutRunes(title, 200), v, steps, hops, null(user)).Scan(&n)
+	err = s.DB.Sys.QueryRow(ctx, "INSERT INTO automation_runs(company_id,automation_id,event,entity,row_id,contact_id,title,vars,given,steps,hops,user_id,parent_id,version) VALUES($1,$2,$3,$4,$5,(SELECT id FROM contacts WHERE id=$6 AND company_id=$1),$7,$8,$8,$9,$10,$11,$12,$13) RETURNING id",
+		a.Company, a.ID, a.Event, entity, null(row), contact, cutRunes(title, 200), v, steps, hops, null(user), null(a.parent), a.Version).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
@@ -438,6 +475,9 @@ func (s *Server) contactVars(ctx context.Context, id *Ident, contact int64, vars
 		if vars[k] == "" {
 			vars[k] = vars["contact."+k]
 		}
+	}
+	if w := strings.Fields(vars["name"]); vars["first_name"] == "" && len(w) > 0 {
+		vars["first_name"] = w[0]
 	}
 }
 
@@ -497,7 +537,12 @@ func (s *Server) autoHit(ctx context.Context, company int64, event, entity strin
 			r.Vars[k] = v
 		}
 		r.note(o, "It happened.", nil)
-		s.autoSave(ctx, r, "ready", r.PC+1, "waiting")
+		r.mark("ok", nil)
+		pc := r.way(o, "ok")
+		if pc < 0 {
+			pc = len(r.Prog)
+		}
+		s.autoSave(ctx, r, "ready", pc, "waiting")
 	}
 	if len(ids) > 0 {
 		select {
@@ -519,11 +564,44 @@ type autoRun struct {
 	PC                int
 	Log               []M
 	Hops              int
-	Wait              struct{ Tries int }
+	Wait              waiting
 	Status            string
 	WaitEvent         string
+	Steps             int
+	Root              int64 // the first run, when several ways go at the same time
 	dry, late         bool
+	later             []int  // in a test: the other ways of a fork
 	made              string // the kind of record that was made last
+}
+
+// walked counts the steps of a run, also over pauses.
+func (r *autoRun) walked() {
+	r.Steps, _ = strconv.Atoi(r.Vars["_steps"])
+	r.Steps++
+	r.Vars["_steps"] = strconv.Itoa(r.Steps)
+}
+
+// mark writes down which way a step went, and which values are new.
+func (r *autoRun) mark(port string, fresh map[string]string) {
+	if len(r.Log) == 0 {
+		return
+	}
+	m := r.Log[len(r.Log)-1]
+	m["o"] = first(port, "ok")
+	v := M{}
+	keys := []string{}
+	for k := range fresh {
+		if !strings.HasPrefix(k, "_") {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range keys[:min(len(keys), 20)] {
+		v[k] = cutRunes(fresh[k], 200)
+	}
+	if len(v) > 0 {
+		m["v"] = v
+	}
 }
 
 func (r *autoRun) note(o op, text string, err error) {
@@ -538,8 +616,8 @@ func (r *autoRun) note(o op, text string, err error) {
 
 func (s *Server) autoLoad(ctx context.Context, n int64) (*autoRun, error) {
 	r := &autoRun{ID: n}
-	err := s.DB.Sys.QueryRow(ctx, "SELECT r.company_id,r.automation_id,a.name,r.event,r.entity,coalesce(r.row_id,0),coalesce(r.contact_id,0),r.vars,r.steps,r.pc,r.log,r.hops,r.wait,r.status,r.wait_event FROM automation_runs r JOIN automations a ON a.id=r.automation_id WHERE r.id=$1", n).
-		Scan(&r.Company, &r.Auto, &r.Name, &r.Event, &r.Entity, &r.Row, &r.Contact, &r.Vars, &r.Prog, &r.PC, &r.Log, &r.Hops, &r.Wait, &r.Status, &r.WaitEvent)
+	err := s.DB.Sys.QueryRow(ctx, "SELECT r.company_id,r.automation_id,a.name,r.event,r.entity,coalesce(r.row_id,0),coalesce(r.contact_id,0),r.vars,r.steps,r.pc,r.log,r.hops,r.wait,r.status,r.wait_event,coalesce(r.root_id,0) FROM automation_runs r JOIN automations a ON a.id=r.automation_id WHERE r.id=$1", n).
+		Scan(&r.Company, &r.Auto, &r.Name, &r.Event, &r.Entity, &r.Row, &r.Contact, &r.Vars, &r.Prog, &r.PC, &r.Log, &r.Hops, &r.Wait, &r.Status, &r.WaitEvent, &r.Root)
 	if r.Vars == nil {
 		r.Vars = map[string]string{}
 	}
@@ -549,12 +627,19 @@ func (s *Server) autoLoad(ctx context.Context, n int64) (*autoRun, error) {
 func (s *Server) autoSave(ctx context.Context, r *autoRun, status string, pc int, from string) bool {
 	v, _ := json.Marshal(r.Vars)
 	l, _ := json.Marshal(r.Log)
-	t, err := s.DB.Sys.Exec(ctx, `UPDATE automation_runs SET status=$2,pc=$3,vars=$4,log=$5,wait_event='',wake_at=NULL,wait='{}',touched_at=now(),ended_at=CASE WHEN $2 IN ('done','failed','stopped') THEN now() END WHERE id=$1 AND status=$6`, r.ID, status, pc, v, l, from)
-	return err == nil && t.RowsAffected() > 0
+	t, err := s.DB.Sys.Exec(ctx, `UPDATE automation_runs SET status=$2,pc=$3,vars=$4,log=$5,wait_event='',wait_ref='',wake_at=NULL,wait='{}',touched_at=now(),ended_at=CASE WHEN $2 IN ('done','failed','stopped') THEN now() END WHERE id=$1 AND status=$6`, r.ID, status, pc, v, l, from)
+	if err != nil || t.RowsAffected() == 0 {
+		return false
+	}
+	if status == "done" || status == "failed" {
+		s.autoOver(ctx, r.ID)
+	}
+	return true
 }
 
 // autoTick goes on with every run that is ready, or whose time has come. Companies share the work fairly.
 func (s *Server) autoTick(ctx context.Context) {
+	s.askTick(ctx)
 	for ctx.Err() == nil {
 		rows, err := s.DB.Sys.Query(ctx, `UPDATE automation_runs SET status='running',touched_at=now() WHERE status IN ('ready','waiting') AND id IN (SELECT id FROM (SELECT r.id,row_number() OVER (PARTITION BY r.company_id ORDER BY r.id) AS n FROM automation_runs r JOIN automations a ON a.id=r.automation_id AND a.enabled
 			JOIN companies c ON c.id=r.company_id AND c.status<>'suspended' WHERE r.status='ready' AND (r.wake_at IS NULL OR r.wake_at<=now()) OR r.status='waiting' AND r.wake_at<=now()) x WHERE n<=6 ORDER BY id LIMIT 60) RETURNING id`)
@@ -590,6 +675,7 @@ func (s *Server) autoTick(ctx context.Context) {
 type pause struct {
 	until time.Time
 	event string
+	ref   string
 }
 
 func (s *Server) autoGo(ctx context.Context, n int64) {
@@ -597,20 +683,38 @@ func (s *Server) autoGo(ctx context.Context, n int64) {
 	if err != nil {
 		return
 	}
-	if r.WaitEvent != "" { // the time is over and it did not happen
+	if r.WaitEvent != "" && r.PC < len(r.Prog) { // the time is over and it did not happen
 		o := r.Prog[r.PC]
-		r.note(o, "It did not happen in time.", nil)
-		if !s.autoSave(ctx, r, "running", o.To, "running") {
+		port, text := "late", "It did not happen in time."
+		switch r.WaitEvent {
+		case "ways":
+			port, text = "ok", "All ways are here."
+		case "ask.call":
+			port, text = "no_answer", "The call was not made in time."
+			s.DB.Sys.Exec(ctx, "UPDATE outreach_people p SET status='skipped' FROM automation_runs r WHERE r.id=$1 AND r.wait_ref='call:'||p.id AND p.company_id=r.company_id AND p.status='pending'", r.ID)
+		case "ask.chat":
+			text = "No answer in time."
+		case "sub":
+			port, text = map[bool]string{true: "failed", false: "ok"}[o.Step.OnError == "way"], "The other automation took too long."
+		}
+		r.note(o, text, nil)
+		r.mark(port, nil)
+		pc := r.way(o, port)
+		if pc < 0 {
+			pc = len(r.Prog)
+		}
+		if !s.autoSave(ctx, r, "running", pc, "running") {
 			return
 		}
-		r.PC, r.WaitEvent = o.To, ""
+		r.PC, r.WaitEvent = pc, ""
 	}
 	id := s.engine(ctx, r.Company, "Automation: "+r.Name, r.Hops+1)
 	ctx = context.WithValue(ctx, hopKey{}, r.Hops+1)
 	for r.PC < len(r.Prog) {
 		o := r.Prog[r.PC]
 		one, stop := context.WithTimeout(ctx, 3*time.Minute)
-		next, wait, err := s.autoStep(one, id, r, o)
+		before, notes := cloneMap(r.Vars), len(r.Log)
+		port, wait, err := s.autoStep(one, id, r, o)
 		stop()
 		if ctx.Err() != nil { // the server stops; the step is done again later
 			s.DB.Sys.Exec(context.WithoutCancel(ctx), "UPDATE automation_runs SET status='ready' WHERE id=$1 AND status='running'", r.ID)
@@ -626,26 +730,67 @@ func (s *Server) autoGo(ctx context.Context, n int64) {
 		r.Wait.Tries = 0
 		if err != nil {
 			r.note(o, "", err)
-			if !o.Step.GoOn {
+			if !o.Step.GoOn && o.Step.OnError == "" {
 				why := fmt.Sprintf("Step %s (%s): %s", strings.NewReplacer(".a", " yes ", ".b", " no ").Replace(o.Path), strings.ReplaceAll(o.Step.Type, "_", " "), inWords(err))
+				if o.G {
+					if why = inWords(err); o.Name != "" || !o.G { // the canvas shows the box
+						why = fmt.Sprintf("“%s”: %s", first(o.Name, strings.ReplaceAll(o.Step.Type, "_", " ")), why)
+					}
+				}
 				if s.autoSave(ctx, r, "failed", r.PC, "running") {
 					s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET error=$2 WHERE id=$1", r.ID, why)
 					s.DB.Sys.Exec(ctx, "UPDATE automations SET last_error=$2 WHERE id=$1", r.Auto, why)
+					s.Emit(r.Company, "automation.failed", M{"automation_id": r.Auto, "automation": r.Name, "run_id": r.ID, "step": first(o.Name, strings.ReplaceAll(o.Step.Type, "_", " ")), "error": inWords(err), "contact_id": r.Contact, "_hops": r.Hops + 1})
 				}
 				return
 			}
-			next = r.PC + 1
+			r.Vars["error.text"], r.Vars["error.step"] = inWords(err), first(o.Name, strings.ReplaceAll(o.Step.Type, "_", " "))
+			if port = "ok"; o.Step.OnError == "way" {
+				port = "failed"
+			} else if l := o.Step.ports(); o.G && len(l) > 0 {
+				port = l[0]
+			}
+			wait = nil
+		}
+		fresh := map[string]string{}
+		for k, v := range r.Vars {
+			if was, ok := before[k]; !ok || was != v {
+				fresh[k] = v
+			}
 		}
 		if wait != nil {
 			v, _ := json.Marshal(r.Vars)
 			l, _ := json.Marshal(r.Log)
 			pc := r.PC
 			if wait.event == "" {
-				pc++
+				if r.mark("ok", fresh); len(r.Log) > 0 {
+					l, _ = json.Marshal(r.Log)
+				}
+				if pc = r.way(o, "ok"); pc < 0 {
+					pc = len(r.Prog)
+				}
 			}
-			s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET status='waiting',pc=$2,vars=$3,log=$4,wake_at=$5,wait_event=$6,wait='{}',touched_at=now() WHERE id=$1 AND status='running'", r.ID, pc, v, l, wait.until, wait.event)
+			s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET status='waiting',pc=$2,vars=$3,log=$4,wake_at=$5,wait_event=$6,wait_ref=$7,wait='{}',touched_at=now() WHERE id=$1 AND status='running'", r.ID, pc, v, l, wait.until, wait.event, wait.ref)
+			switch wait.event { // it may have happened in the meantime
+			case "ways":
+				s.joined(ctx, r.Root)
+			case "sub":
+				s.autoOver(ctx, atoi(strings.TrimPrefix(wait.ref, "sub:")))
+			}
 			return
 		}
+		if len(r.Log) > 0 && (len(r.Log) > notes || notes >= 400) {
+			r.mark(port, fresh)
+		}
+		if r.walked(); r.Steps > maxWalk {
+			why := "It goes in a circle: more than " + strconv.Itoa(maxWalk) + " steps in one run."
+			if s.autoSave(ctx, r, "failed", r.PC, "running") {
+				s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET error=$2 WHERE id=$1", r.ID, why)
+				s.DB.Sys.Exec(ctx, "UPDATE automations SET last_error=$2 WHERE id=$1", r.Auto, why)
+			}
+			return
+		}
+		next := r.way(o, port)
 		if next < 0 {
 			s.autoSave(ctx, r, "done", len(r.Prog), "running")
 			s.DB.Sys.Exec(ctx, "UPDATE automations SET last_error='' WHERE id=$1", r.Auto)
@@ -725,11 +870,11 @@ func dayOf(v string, loc *time.Location) (t time.Time, clock, ok bool) {
 	return t, clock, true
 }
 
-// autoStep does one step. next is the line to go on with; -1 ends the run.
-func (s *Server) autoStep(ctx context.Context, id *Ident, r *autoRun, o op) (next int, wait *pause, err error) {
-	x, next := o.Step, r.PC+1
+// autoStep does one step. port is the way out of it, see way; "-" ends the run.
+func (s *Server) autoStep(ctx context.Context, id *Ident, r *autoRun, o op) (port string, wait *pause, err error) {
+	x := o.Step
 	if x.Type == "jump" {
-		return o.To, nil, nil
+		return "", nil, nil
 	}
 	vars := cloneMap(r.Vars)
 	if r.Row != 0 && r.Event != "record.deleted" {
@@ -747,30 +892,33 @@ func (s *Server) autoStep(ctx context.Context, id *Ident, r *autoRun, o op) (nex
 		s.DB.Sys.QueryRow(ctx, "SELECT name FROM users WHERE id=$1 AND company_id=$2", n, r.Company).Scan(&t)
 		return t
 	}
+	if port, wait, ok, err := s.canvasStep(ctx, id, r, o, vars, say); ok {
+		return port, wait, err
+	}
 	switch x.Type {
 	case "stop":
 		say("The run ends here.")
-		return -1, nil, nil
+		return "-", nil, nil
 	case "if":
 		ok, _, err := s.holds(ctx, id, x.Conds, x.Match, r.Entity, r.Row, r.Contact, vars)
 		if err != nil {
-			return next, nil, err
+			return "", nil, err
 		}
 		if ok {
 			say("Yes")
-			return next, nil, nil
+			return "yes", nil, nil
 		}
 		say("No")
-		return o.To, nil, nil
+		return "no", nil, nil
 	case "wait":
 		t := time.Now().Add(x.length())
 		if x.Until != "" {
 			d, clock, ok := dayOf(flow.Fill(x.Until, vars), loc)
 			if !ok {
 				if strings.TrimSpace(flow.Fill(x.Until, vars)) == "" {
-					return next, nil, errors.New("there is no date to wait for")
+					return "", nil, errors.New("there is no date to wait for")
 				}
-				return next, nil, errors.New("“" + cutRunes(flow.Fill(x.Until, vars), 40) + "” is not a date")
+				return "", nil, errors.New("“" + cutRunes(flow.Fill(x.Until, vars), 40) + "” is not a date")
 			}
 			if t = d.Add(x.length() * time.Duration(map[bool]int{true: -1, false: 1}[x.How == "before"])); !clock || x.At != "" {
 				h, m := clockOf(x.At, 9)
@@ -787,56 +935,71 @@ func (s *Server) autoStep(ctx context.Context, id *Ident, r *autoRun, o op) (nex
 		}
 		say("Until " + t.In(loc).Format("2 Jan 2006, 15:04"))
 		if r.dry || !t.After(time.Now()) {
-			return next, nil, nil
+			return "", nil, nil
 		}
-		return next, &pause{until: t}, nil
+		return "", &pause{until: t}, nil
 	case "wait_for":
 		if x.Event == "record.changed" {
 			ok, _, err := s.holds(ctx, id, x.Conds, x.Match, r.Entity, r.Row, r.Contact, vars)
 			if err != nil {
-				return next, nil, err
+				return "", nil, err
 			}
 			if ok {
 				say("It is so already.")
-				return next, nil, nil
+				return "", nil, nil
 			}
 		}
 		until := time.Now().Add(x.length())
 		say("At most until " + until.In(loc).Format("2 Jan 2006, 15:04"))
 		if r.dry {
 			if r.late {
-				return o.To, nil, nil
+				return "late", nil, nil
 			}
-			return next, nil, nil
+			return "", nil, nil
 		}
-		return next, &pause{until, x.Event}, nil
+		return "", &pause{until: until, event: x.Event}, nil
 	case "set_field":
-		return next, nil, s.autoSet(ctx, id, r, x, vars, loc, say)
+		return "", nil, s.autoSet(ctx, id, r, x, vars, loc, say)
 	case "create_record":
-		return next, nil, s.autoMake(ctx, id, r, x, vars, loc, say)
+		return "", nil, s.autoMake(ctx, id, r, x, vars, loc, say)
 	case "assign":
 		n, err := s.autoAssign(ctx, id, r, x, vars)
 		if err != nil {
-			return next, nil, err
+			return "", nil, err
 		}
 		say(person(n))
-		return next, nil, nil
+		return "", nil, nil
 	case "note":
-		return next, nil, s.autoNote(ctx, r, flow.Fill(x.Text, vars), say)
+		return "", nil, s.autoNote(ctx, r, flow.Fill(x.Text, vars), say)
 	case "web_request":
-		return next, nil, s.autoWeb(ctx, r, x, vars, say)
+		return "", nil, s.autoWeb(ctx, r, x, vars, say)
 	case "ask_ai":
-		return next, nil, s.autoAI(ctx, r, x, vars, say)
+		return "", nil, s.autoAI(ctx, r, x, vars, say)
 	case "start_automation":
 		l, err := s.autoList(ctx, "a.id=$1 AND a.company_id=$2 AND a.enabled", x.Auto, r.Company)
 		if err != nil || len(l) == 0 {
-			return next, nil, errors.New("the other automation does not exist, or it is off")
+			return "", nil, errors.New("the other automation does not exist, or it is off")
 		}
 		if say(l[0].Name); r.dry {
-			return next, nil, nil
+			return "", nil, nil
 		}
-		_, err = s.autoStart(ctx, &l[0], r.Entity, r.Row, r.Contact, r.Vars, r.Hops+1, 0)
-		return next, nil, err
+		vars := cloneMap(r.Vars)
+		for k := range vars { // what belongs to this run only
+			if strings.HasPrefix(k, "_") {
+				delete(vars, k)
+			}
+		}
+		if x.Result && o.G {
+			l[0].parent = r.ID
+		}
+		n, err := s.autoStart(ctx, &l[0], r.Entity, r.Row, r.Contact, vars, r.Hops+1, 0)
+		if err != nil || !x.Result || !o.G {
+			return "", nil, err
+		}
+		if n == 0 {
+			return "", nil, errors.New("the other automation did not start: its conditions are not met")
+		}
+		return "", &pause{until: x.until(30 * 24 * time.Hour), event: "sub", ref: "sub:" + itoa(n)}, nil
 	}
 	// The steps that call flows and message series have too.
 	text := flow.Fill(first(x.Text, x.Subject), vars)
@@ -852,12 +1015,12 @@ func (s *Server) autoStep(ctx context.Context, id *Ident, r *autoRun, o op) (nex
 	}
 	if r.dry {
 		say(text)
-		return next, nil, nil
+		return "", nil, nil
 	}
 	if err = s.runAction(ctx, r.Company, r.Contact, x.action, vars); err == nil {
 		say(text)
 	}
-	return next, nil, err
+	return "", nil, err
 }
 
 // aim finds the record that a step works on.

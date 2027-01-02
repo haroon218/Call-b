@@ -304,7 +304,7 @@ func (s *Server) planShow(r *http.Request, id *Ident) (any, error) {
 }
 
 // planThings is everything that can belong to a plan.
-const planThings = `SELECT 'campaign' AS kind,id::text AS ref,name,channel AS way,coalesce(started_at,send_at,created_at) AS at FROM outreach
+const planThings = `SELECT 'campaign' AS kind,id::text AS ref,name,channel AS way,coalesce(started_at,send_at,created_at) AS at FROM outreach WHERE kind<>'step'
 	UNION ALL SELECT 'broadcast',id::text,name,'broadcast',coalesce(started_at,send_at,created_at) FROM wa_broadcasts UNION ALL SELECT 'series',id::text,name,'series',created_at FROM sequences UNION ALL SELECT 'ad',id::text,name,'ad',synced_at FROM ad_campaigns
 	UNION ALL SELECT 'post',id::text,coalesce(nullif(left(body,90),''),'A '||kind),'post',coalesce(publish_at,created_at) FROM posts UNION ALL SELECT 'link',id::text,name,'link',created_at FROM short_links WHERE kind<>'message' UNION ALL SELECT 'form',id::text,name,'form',created_at FROM web_forms
 	UNION ALL SELECT 'coupon',id::text,name,'coupon',created_at FROM coupons UNION ALL SELECT 'event',id::text,name,'event',starts_at FROM mkt_events UNION ALL SELECT 'article',id::text,name,'article',coalesce(live_at,publish_at,created_at) FROM blog_posts

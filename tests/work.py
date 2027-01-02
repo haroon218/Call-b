@@ -74,16 +74,16 @@ def t_email():
     api("ayesha", "POST", "/email/send", {"ids": [c], "subject": "Later " + U, "text": "y", "at": iso(now() + dt.timedelta(hours=2))}); i = next(i for i in api("ayesha", "GET", f"/contacts/{c}/timeline")["items"] if i["b"] == "Later " + U); assert i["a"] == "waiting", i
     assert api("hamza", "DELETE", f"/email/{i['id']}", ok=False)[0] == 409; api("ayesha", "DELETE", f"/email/{i['id']}"); assert api("ayesha", "DELETE", f"/email/{i['id']}", ok=False)[0] == 409
     # the own mailbox
-    refused("host", "ayesha", "PUT", "/me/mailbox", {**SRV, "host": "http://x/", "from_email": "a@b.test"}); b = api("ayesha", "PUT", "/me/mailbox", {**SRV, "from_email": "ayesha.khan@northwind.test", "from_name": "Ayesha"}); assert b["has_password"] and "password" not in b, b
+    refused("host", "ayesha", "PUT", "/me/mailbox", {**SRV, "host": "http://x/", "from_email": "a@b.test"}); b = api("ayesha", "PUT", "/me/mailbox", {**SRV, "from_email": "ayesha.khan@northwind.test", "from_name": "Ayesha"})["box"]; assert b["has_password"] and "password" not in b, b
     assert api("ayesha", "POST", "/me/mailbox")["problem"] == ""; got("ayesha.khan@northwind.test", "Test of your"); refused("password", "ayesha", "PUT", "/me/mailbox", {**SRV, "host": "localhost", "password": "", "from_email": "a@b.test"})
     api("ayesha", "POST", "/email/send", {"ids": [c], "subject": "Own " + U, "text": "From me", "from": "own"}); m = got(to, "Own " + U); assert m["head"]["From"] == 'Ayesha <ayesha.khan@northwind.test>', m["head"]
-    assert not any(a["from_email"] == "ayesha.khan@northwind.test" for a in api("admin", "GET", "/r/mail_accounts")["rows"]), "nobody else sees it"; assert api("hamza", "GET", "/me/mailbox") == {}
+    assert not any(a["from_email"] == "ayesha.khan@northwind.test" for a in api("admin", "GET", "/r/mail_accounts")["rows"]), "nobody else sees it"; assert not api("hamza", "GET", "/me/mailbox").get("box")
     # to many at once, with a way to stop it
     c2 = contact(3, email=f"omar{U}@shop.test")["id"]; d = api("ayesha", "POST", "/email/send?" + urllib.parse.urlencode({"q": U}), {"all": True, "subject": "News " + U, "text": "Dear {{first_name}}"}); assert d == {"done": 2, "skipped": 1}, d
     m = got(f"omar{U}@shop.test", "News"); stop = re.search(r"https?://\S+/stop-emails/\S+", m["text"]).group(0); assert m["head"]["List-Unsubscribe"] == f"<{stop}>"; path = urllib.parse.urlparse(stop).path
     assert http_("GET", path)[0] == 200 and api("admin", "GET", f"/r/contacts/{c2}")["email_off_at"] is None, "opening the page alone stops nothing"; assert http_("POST", path)[0] == 200 and api("admin", "GET", f"/r/contacts/{c2}")["email_off_at"]; assert http_("POST", path[:-1] + ("0" if path[-1] != "0" else "1"))[0] == 404
     d = api("ayesha", "POST", "/email/send", {"ids": [c, c2], "subject": "Again " + U, "text": "x"}); assert d == {"done": 1, "skipped": 1}, d; api("ayesha", "PUT", f"/contacts/{c2}/emails", {"on": True}); assert not api("admin", "GET", f"/r/contacts/{c2}")["email_off_at"]
-    api("ayesha", "DELETE", "/me/mailbox"); assert api("ayesha", "GET", "/me/mailbox") == {}
+    api("ayesha", "DELETE", "/me/mailbox"); assert not api("ayesha", "GET", "/me/mailbox").get("box")
 
 def t_meetings():
     mails(); c = contact(1, email=f"nida{U}@shop.test")["id"]; a = now().replace(microsecond=0) + dt.timedelta(days=2)

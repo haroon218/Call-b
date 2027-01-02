@@ -110,11 +110,11 @@ func (s *Server) seoNumbers(r *http.Request, id *Ident) (any, error) {
 }
 
 // seoWordSQL lists the words of a time with what is worth a look. $1 site, $2 from, $3 from before, $4 to, $5 whether there are numbers before.
-// Near: on the second page of the results or at the end of the first one. Poor: far fewer clicks than other words of this website on the same place.
+// Near: on the second page of the results or at the end of the first one. Poor: far fewer clicks than other words of this website on the same place, or beside it when fewer than three words stand there.
 const seoWordSQL = `SELECT a.*,CASE WHEN a.shown>0 THEN round(100.0*a.clicks/a.shown,1)::float8 END AS rate,round((100*u.usual)::numeric,1)::float8 AS usual,
 	a.place>8 AND a.place<=20 AND a.shown>=20 AS near,a.place<=10 AND a.shown>=100 AND u.usual IS NOT NULL AND 1.0*a.clicks/a.shown<u.usual*0.5 AS poor,coalesce($5 AND a.shown_was=0 AND a.shown>=10,false) AS fresh,coalesce(t.n>1,false) AS two,h.word IS NOT NULL AS watched
 	FROM (SELECT f.name,` + "%s" + ` FROM seo_facts f WHERE f.site_id=$1 AND f.kind='word' AND f.day BETWEEN $3 AND $4 GROUP BY 1) a
-	LEFT JOIN (SELECT place,sum(clicks)::float8/nullif(sum(shown),0) AS usual FROM (SELECT least(round(sum(f.place*f.shown)/nullif(sum(f.shown),0)),11)::int AS place,sum(f.clicks) AS clicks,sum(f.shown) AS shown FROM seo_facts f WHERE f.site_id=$1 AND f.kind='word' AND f.day BETWEEN $2 AND $4 GROUP BY f.name) x GROUP BY 1 HAVING count(*)>=3) u ON u.place=round(a.place)
+	LEFT JOIN (SELECT place,CASE WHEN count(*)>=3 THEN sum(clicks)::float8/nullif(sum(shown),0) WHEN sum(count(*)) OVER near>=3 THEN sum(sum(clicks)) OVER near::float8/nullif(sum(sum(shown)) OVER near,0) END AS usual FROM (SELECT least(round(sum(f.place*f.shown)/nullif(sum(f.shown),0)),11)::int AS place,sum(f.clicks) AS clicks,sum(f.shown) AS shown FROM seo_facts f WHERE f.site_id=$1 AND f.kind='word' AND f.day BETWEEN $2 AND $4 GROUP BY f.name) x GROUP BY 1 WINDOW near AS (ORDER BY place RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING)) u ON u.place=round(a.place)
 	LEFT JOIN (SELECT word,count(*) FILTER (WHERE shown>=20 AND shown>=0.2*al) AS n FROM (SELECT word,shown,sum(shown) OVER (PARTITION BY word) AS al FROM seo_pairs WHERE site_id=$1) p GROUP BY 1) t ON t.word=a.name
 	LEFT JOIN seo_watch h ON h.site_id=$1 AND h.word=a.name`
 

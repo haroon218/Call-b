@@ -26,6 +26,7 @@ type Office interface {
 	PayLink(ctx context.Context, company, contact int64, phone, name string, amount float64, currency, about string, minutes int) (string, error)
 	SendSMS(ctx context.Context, company, contact int64, phone, text, source string) error
 	FlowAction(ctx context.Context, company, contact int64, action json.RawMessage, vars map[string]string) error
+	FlowWorkflow(ctx context.Context, company, contact, call, id int64, vars map[string]string, wait time.Duration) (map[string]string, error)
 }
 
 var errNoOffice = errors.New("this is not set up")
@@ -271,6 +272,14 @@ func (x *callIO) Do(ctx context.Context, action json.RawMessage, vars map[string
 	ctx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
 	return x.e.Office.FlowAction(ctx, x.c.Company, id, action, vars)
+}
+
+func (x *callIO) Workflow(ctx context.Context, n int64, vars map[string]string, wait time.Duration) (map[string]string, error) {
+	if x.e.Office == nil {
+		return nil, errNoOffice
+	}
+	id, _ := x.who()
+	return x.e.Office.FlowWorkflow(ctx, x.c.Company, id, x.c.ID, n, vars, wait)
 }
 
 // FlowStart gives a flow the time and the values that all flows of the company share.

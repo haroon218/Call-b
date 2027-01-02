@@ -71,7 +71,7 @@ func (e *Engine) roboLoop() {
 func (e *Engine) roboTick() {
 	rows, err := e.DB.Sys.Query(e.ctx, `SELECT o.id,o.company_id,o.content,c.timezone,o.from_hour,o.to_hour,o.weekdays,o.per_hour,o.status='running',(SELECT count(*) FROM outreach_people y WHERE y.outreach_id=o.id AND y.sent_at>now()-interval '1 hour')
 		FROM outreach o JOIN companies c ON c.id=o.company_id AND c.status<>'suspended' AND 'outreach'=ANY(c.modules)
-		WHERE o.channel='call' AND EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.next_at<=now() AND (o.status='running' OR p.turn LIKE 'test%')) ORDER BY o.kind='demand' DESC,o.id`)
+		WHERE o.channel='call' AND EXISTS (SELECT 1 FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='pending' AND p.next_at<=now() AND (o.status='running' OR p.turn LIKE 'test%')) ORDER BY o.kind IN ('demand','step') DESC,o.id`)
 	if err != nil {
 		slog.Error("robo calls", "err", err)
 		return
@@ -179,6 +179,9 @@ func (e *Engine) roboCall(p *roboPerson) {
 	}
 	c, err := e.dialCustomer(out)
 	result, up := "failed", false
+	if c != nil && s.Flow != 0 {
+		e.DB.Sys.Exec(e.ctx, "UPDATE outreach_people SET got=$2 WHERE id=$1", p.ID, c.Vars)
+	}
 	if c != nil {
 		c.mu.Lock()
 		result, up = c.result, !c.answeredAt.IsZero()

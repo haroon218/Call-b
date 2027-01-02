@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/haroon218/call-b/internal/ai"
 	"github.com/haroon218/call-b/internal/db"
@@ -181,6 +182,45 @@ func (s *Server) FlowAction(ctx context.Context, company, contact int64, raw jso
 		return errors.New("the caller is not among the contacts. Use “Find contact” before")
 	}
 	return err
+}
+
+// FlowWorkflow starts an automation out of a call, and waits for its answer if the call wants one.
+func (s *Server) FlowWorkflow(ctx context.Context, company, contact, call, n int64, vars map[string]string, wait time.Duration) (map[string]string, error) {
+	l, err := s.autoList(ctx, "a.id=$1 AND a.company_id=$2 AND a.enabled", n, company)
+	if err != nil || len(l) == 0 {
+		return nil, errors.New("the workflow does not exist, or it is off")
+	}
+	give := map[string]string{"call_id": itoa(call)}
+	for k, v := range vars {
+		if !strings.HasPrefix(k, "_") && len(v) < 8000 {
+			give[k] = v
+		}
+	}
+	run, err := s.autoStart(ctx, &l[0], "", 0, contact, give, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	if run == 0 {
+		return nil, errors.New("the workflow did not start: its conditions are not met")
+	}
+	if wait == 0 {
+		return map[string]string{}, nil
+	}
+	_, b, done := s.autoReplied(ctx, run, wait)
+	if !done {
+		return nil, ctx.Err()
+	}
+	out := map[string]string{}
+	var doc map[string]any
+	if json.Unmarshal([]byte(b), &doc) == nil {
+		for k, v := range doc {
+			if _, deep := v.(map[string]any); !deep {
+				out[k] = plain(v)
+			}
+		}
+		flatten("", doc, out, 0)
+	}
+	return out, nil
 }
 
 func flowReport(out M, sp span, one, list query, grid func(cols, table, at, where string) string) {
