@@ -673,16 +673,9 @@ func (s *Server) finish(ctx context.Context, a *metaAccount, c *conv, svc *servi
 			return e
 		}
 		if d.starts != nil {
-			var n int
-			if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(23,$1::int)", svc.ID); e != nil {
+			if e := svc.place(ctx, tx, *d.starts); e != nil {
+				full = errors.Is(e, errFull)
 				return e
-			}
-			if e := tx.QueryRow(ctx, "SELECT count(*) FROM chat_orders WHERE service_id=$1 AND status<>'cancelled' AND starts_at>$2::timestamptz-make_interval(mins=>$3) AND starts_at<$2::timestamptz+make_interval(mins=>$3)", svc.ID, *d.starts, svc.Slot).Scan(&n); e != nil {
-				return e
-			}
-			if n >= svc.Places {
-				full = true
-				return errFull
 			}
 		}
 		if d.shop != nil && d.shop.Platform == "list" {
@@ -745,6 +738,21 @@ func (s *Server) finish(ctx context.Context, a *metaAccount, c *conv, svc *servi
 		s.Hub.ToPerm(a.Company, "inbox.reply", "notice", note)
 	}
 	return id, false, nil
+}
+
+// place holds a time for one booking, or says that the last place is gone.
+func (svc *service) place(ctx context.Context, tx pgx.Tx, at time.Time) error {
+	var n int
+	if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(23,$1::int)", svc.ID); e != nil {
+		return e
+	}
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM chat_orders WHERE service_id=$1 AND status<>'cancelled' AND starts_at>$2::timestamptz-make_interval(mins=>$3) AND starts_at<$2::timestamptz+make_interval(mins=>$3)", svc.ID, at, svc.Slot).Scan(&n); e != nil {
+		return e
+	}
+	if n >= svc.Places {
+		return errFull
+	}
+	return nil
 }
 
 var errFull = errors.New("no longer free")

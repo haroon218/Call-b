@@ -324,6 +324,25 @@ An automation can be a list of steps or a drawing of boxes and lines. A list bec
 | 11 ready workflows that join modules: left cart, new lead, order in a chat, parcel not handed over, missed call, sleeping customers, late invoice, bad rating, new article, waiting tickets, an answer for a call flow. Only what the company has is offered | ✅ |
 | "All workflows": automations, call flows, message series and campaigns in one list by what starts them, with starts, what goes on now and failures | ✅ |
 
+### Chat flows
+Conversations that a company draws itself. They run on WhatsApp, Messenger, Instagram, Telegram, the website chat, own channels and SMS, and need no AI.
+
+| Chat flows | |
+|---|---|
+| Begin with the first message of somebody new, after a pause, with certain words, or with everything that nothing else answers; for chosen channels, only while open or closed | ✅ |
+| Words that begin again and words for a person work at every question. When a colleague writes, the flow stops | ✅ |
+| Ask with buttons, one from a list, or a number, day, email, phone number or file, each checked | ✅ |
+| Book a time: free days and times from the calendars behind a booking page, with a chosen person if wanted | ✅ |
+| Choose products: search, categories, variants, number and basket, with live price and stock of the shop | ✅ |
+| Ask for the details: every question of a chat service (order, booking, lead, any request), without asking again what is known | ✅ |
+| Make the order as the chat service says: thank-you words, payment link, call to confirm, tag and deal | ✅ |
+| Messages with a button, a picture or a file; own words for every sentence; English, Spanish or French | ✅ |
+| Everything else of the canvas: conditions, tickets, deals, callbacks, calls, the AI, other workflows | ✅ |
+| Try the chat beside the canvas before anybody sees it; take an answer back; the way lights up | ✅ |
+| The order in which flows are looked at; 6 ready flows; report with bookings, orders, hand-overs and the questions where people stop | ✅ |
+
+Tests: `tests/chatflows.py` and `tests/chatflows.cjs` in the frontend.
+
 ## Email
 | Feature | Status |
 |---|---|

@@ -261,6 +261,7 @@ var Menu = []MenuItem{
 
 	{"inbox", "Inbox", "inbox", "/inbox", "Messages", "", chatMod, "inbox.view"},
 	{"rules", "Automatic answers", "bolt", "/automatic-answers", "Messages", "", chatMod, "meta.edit"},
+	{"chat-flows", "Chat flows", "flow", "/chat-flows", "Messages", "", chatMod, "api.edit"},
 	{"saved", "Saved replies", "book", "/saved-replies", "Messages", "", chatMod, "inbox.reply"},
 	{"labels", "Labels", "tag", "/labels", "Messages", "", chatMod, "meta.edit"},
 	{"chat-setup", "Chat setup", "gear", "/chat-setup", "Messages", "", chatMod, "meta.edit"},
@@ -277,6 +278,7 @@ var Menu = []MenuItem{
 	{"wa-calls", "Call numbers", "phone", "/whatsapp-calls", "Messages", "WhatsApp calls", "meta+calls", "meta.edit"},
 	{"call-permissions", "Call permissions", "shield", "/call-permissions", "Messages", "WhatsApp calls", "meta+calls", "inbox.view"},
 	{"r-messages", "Message report", "chart", "/reports/messages", "Messages", "Reports", chatMod, "reports.view"},
+	{"r-chat-flows", "Chat flow report", "chart", "/reports/chat-flows", "Messages", "Reports", chatMod, "reports.view"},
 	{"r-webchat", "Website chat report", "chart", "/reports/website-chat", "Messages", "Reports", webMod, "reports.view"},
 	{"r-chat-apps", "Chat app report", "chart", "/reports/chat-apps", "Messages", "Reports", appsMod, "reports.view"},
 	{"r-whatsapp", "WhatsApp report", "chart", "/reports/whatsapp", "Messages", "Reports", "meta", "reports.view"},

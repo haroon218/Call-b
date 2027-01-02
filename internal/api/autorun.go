@@ -29,7 +29,7 @@ const (
 )
 
 // autoEvents are what can start an automation besides the events of the platform.
-var autoEvents = []string{"record.created", "record.changed", "record.deleted", "date", "schedule", "button", "web", "started"}
+var autoEvents = []string{"record.created", "record.changed", "record.deleted", "date", "schedule", "button", "web", "started", "chat"}
 
 // autoEntities are the records that automations can work with, besides the own types: where the owner is, and what counts as open.
 var autoEntities = map[string]struct {
@@ -134,6 +134,13 @@ type step struct {
 	Agent       int64     `json:"agent_id,omitempty"`
 	Now         bool      `json:"now,omitempty"`
 	Service     int64     `json:"service_id,omitempty"`
+	Page        int64     `json:"page_id,omitempty"`
+	File        int64     `json:"file_id,omitempty"`
+	LinkText    string    `json:"link_text,omitempty"`
+	One         bool      `json:"one,omitempty"`  // one product is enough
+	Full        bool      `json:"full,omitempty"` // an order goes the whole way of its service
+
+	Phrases map[string]string `json:"phrases,omitempty"` // own words for what a step says by itself
 }
 
 // op is one line of the program that a run follows: a step, or a jump.
@@ -192,6 +199,18 @@ type autoTrigger struct {
 	Label string  `json:"label,omitempty"`
 	Ask   string  `json:"ask,omitempty"` // what the person types when they press the button
 	Roles []int64 `json:"roles,omitempty"`
+
+	// A chat flow: when it begins, and the words that always work in it.
+	When      string   `json:"when,omitempty"` // new, quiet, words, any
+	Words     []string `json:"words,omitempty"`
+	How       string   `json:"how,omitempty"`   // contains, exact, starts
+	Quiet     int      `json:"quiet,omitempty"` // hours
+	Accounts  []int64  `json:"accounts,omitempty"`
+	Hours     string   `json:"hours,omitempty"` // open, closed
+	Schedule  int64    `json:"schedule_id,omitempty"`
+	Restart   []string `json:"restart,omitempty"`
+	Human     []string `json:"human,omitempty"`
+	HumanText string   `json:"human_text,omitempty"`
 }
 
 type automation struct {
@@ -430,8 +449,8 @@ func (s *Server) autoStart(ctx context.Context, a *automation, entity string, ro
 		title = first(t["title"], title)
 	}
 	var n int64
-	err = s.DB.Sys.QueryRow(ctx, "INSERT INTO automation_runs(company_id,automation_id,event,entity,row_id,contact_id,title,vars,given,steps,hops,user_id,parent_id,version) VALUES($1,$2,$3,$4,$5,(SELECT id FROM contacts WHERE id=$6 AND company_id=$1),$7,$8,$8,$9,$10,$11,$12,$13) RETURNING id",
-		a.Company, a.ID, a.Event, entity, null(row), contact, cutRunes(title, 200), v, steps, hops, null(user), null(a.parent), a.Version).Scan(&n)
+	err = s.DB.Sys.QueryRow(ctx, "INSERT INTO automation_runs(company_id,automation_id,event,entity,row_id,contact_id,title,vars,given,steps,hops,user_id,parent_id,version,conversation_id) VALUES($1,$2,$3,$4,$5,(SELECT id FROM contacts WHERE id=$6 AND company_id=$1),$7,$8,$8,$9,$10,$11,$12,$13,(SELECT id FROM conversations WHERE id=$14 AND company_id=$1)) RETURNING id",
+		a.Company, a.ID, a.Event, entity, null(row), contact, cutRunes(title, 200), v, steps, hops, null(user), null(a.parent), a.Version, atoi(vars["conversation_id"])).Scan(&n)
 	if err != nil {
 		return 0, err
 	}
@@ -570,8 +589,11 @@ type autoRun struct {
 	Steps             int
 	Root              int64 // the first run, when several ways go at the same time
 	dry, late         bool
-	later             []int  // in a test: the other ways of a fork
-	made              string // the kind of record that was made last
+	later             []int    // in a test: the other ways of a fork
+	talk              *[]M     // trying a chat out: what was said
+	script            []string // and what the customer says next
+	hold              bool     // it waits for the next answer
+	made              string   // the kind of record that was made last
 }
 
 // walked counts the steps of a run, also over pauses.
@@ -676,6 +698,7 @@ type pause struct {
 	until time.Time
 	event string
 	ref   string
+	state *waiting
 }
 
 func (s *Server) autoGo(ctx context.Context, n int64) {
@@ -770,7 +793,11 @@ func (s *Server) autoGo(ctx context.Context, n int64) {
 					pc = len(r.Prog)
 				}
 			}
-			s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET status='waiting',pc=$2,vars=$3,log=$4,wake_at=$5,wait_event=$6,wait_ref=$7,wait='{}',touched_at=now() WHERE id=$1 AND status='running'", r.ID, pc, v, l, wait.until, wait.event, wait.ref)
+			state := []byte("{}")
+			if wait.state != nil {
+				state, _ = json.Marshal(wait.state)
+			}
+			s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET status='waiting',pc=$2,vars=$3,log=$4,wake_at=$5,wait_event=$6,wait_ref=$7,wait=$8,touched_at=now() WHERE id=$1 AND status='running'", r.ID, pc, v, l, wait.until, wait.event, wait.ref, state)
 			switch wait.event { // it may have happened in the meantime
 			case "ways":
 				s.joined(ctx, r.Root)

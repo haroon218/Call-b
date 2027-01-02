@@ -33,7 +33,7 @@ func automationResource() {
 			ev.Enum = append(ev.Enum, e)
 		}
 	}
-	r.Fields = append(r.Fields, f("entity", "Kind of record", "text").L(), f("trigger", "When exactly", "json").D(map[string]any{}), f("match", "Conditions", "enum").E("all", "any").D("all"), f("once", "Only once for each record", "bool").D(false), f("about", "What it is for", "text"), f("graph", "Canvas", "json"))
+	r.Fields = append(r.Fields, f("entity", "Kind of record", "text").L(), f("trigger", "When exactly", "json").D(map[string]any{}), f("match", "Conditions", "enum").E("all", "any").D("all"), f("once", "Only once for each record", "bool").D(false), f("about", "What it is for", "text"), f("graph", "Canvas", "json"), f("position", "Order", "int").D(0).B(0, 1000))
 	r.Before = func(h *hook) error {
 		if !h.New {
 			var was map[string]any
@@ -117,6 +117,17 @@ func (s *Server) checkAuto(h *hook) error {
 		}
 	case event == "schedule" && !slices.Contains([]string{"hour", "day", "week", "month"}, t.Every):
 		return badField("trigger", "Choose how often it runs.")
+	case event == "chat":
+		if !allows(id.mods(), chatMod) {
+			return badField("event", "This needs a module that your company does not have.")
+		}
+		if err := t.checkChat(); err != nil {
+			return err
+		}
+		var gone int
+		if h.Tx.QueryRow(ctx, "SELECT (SELECT count(*) FROM unnest($1::bigint[]) x WHERE NOT EXISTS (SELECT 1 FROM meta_accounts a WHERE a.id=x AND a.company_id=$3))+(CASE WHEN $2::bigint=0 OR EXISTS (SELECT 1 FROM schedules WHERE id=$2 AND company_id=$3) THEN 0 ELSE 1 END)", t.Accounts, t.Schedule, h.ID.Company).Scan(&gone) != nil || gone > 0 {
+			return badField("trigger", "A chosen account or the opening hours do not exist any more.")
+		}
 	case event == "button" && (strings.TrimSpace(t.Label) == "" || len([]rune(t.Label)) > 40):
 		return badField("trigger", "Say what is written on the button, with at most 40 characters.")
 	}
@@ -374,6 +385,7 @@ func (s *Server) autoRoutes() {
 	h := s.handle
 	h("GET /api/automations/kit", "api.edit", s.autoKit)
 	h("POST /api/automations/try", "api.edit", s.autoTry)
+	h("POST /api/automations/talk", "api.edit", s.autoTalking)
 	h("POST /api/automations/count", "api.edit", s.autoCount)
 	h("GET /api/automation-buttons/{res}", "", s.autoButtons)
 	h("POST /api/automations/{id}/press", "", s.autoPress)
@@ -503,7 +515,7 @@ func (s *Server) autoKit(r *http.Request, id *Ident) (any, error) {
 		}
 		kinds = append(kinds, M{"key": n, "def": res, "own": l, "make": isOwnType(n) || autoEntities[n].make, "owner": isOwnType(n) && res.field("owner_id") != nil || autoEntities[n].owner != ""})
 	}
-	return M{"events": events, "kinds": kinds, "steps": stepTypes, "canvas": canvasSteps, "ai": id.moduleOn("ai")}, nil
+	return M{"events": events, "kinds": kinds, "steps": stepTypes, "canvas": canvasSteps, "ai": id.moduleOn("ai"), "phrases": chatPhrases}, nil
 }
 
 type autoDraft struct {
@@ -571,6 +583,16 @@ func (s *Server) autoTry(r *http.Request, id *Ident) (any, error) {
 		return nil, bad(inWords(err) + ".")
 	}
 	out := M{"starts": ok, "conditions": notes}
+	s.dryRun(ctx, eng, run)
+	if run.Log == nil {
+		run.Log = []M{}
+	}
+	out["log"] = run.Log
+	return out, nil
+}
+
+// dryRun goes through the steps without doing anything.
+func (s *Server) dryRun(ctx context.Context, eng *Ident, run *autoRun) {
 	for n := 0; n < 500; n++ {
 		if run.PC >= len(run.Prog) { // in a test the ways of a fork go one after the other
 			if len(run.later) == 0 {
@@ -610,11 +632,6 @@ func (s *Server) autoTry(r *http.Request, id *Ident) (any, error) {
 			run.PC = len(run.Prog)
 		}
 	}
-	if run.Log == nil {
-		run.Log = []M{}
-	}
-	out["log"] = run.Log
-	return out, nil
 }
 
 // autoCount says how many records a date or a schedule is about, before it is turned on.

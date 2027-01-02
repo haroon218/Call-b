@@ -57,7 +57,7 @@ type autoWay struct {
 }
 
 // canvasSteps are steps that need more ways out than a list can show.
-var canvasSteps = []string{"ask_chat", "ask_call", "choose", "split", "each", "find", "calc", "fork", "join", "answer_web", "wait_open", "to_queue", "call_person", "hand_chat", "make_order"}
+var canvasSteps = []string{"ask_chat", "ask_call", "choose", "split", "each", "find", "calc", "fork", "join", "answer_web", "wait_open", "to_queue", "call_person", "hand_chat", "make_order", "send_chat", "book", "choose_products", "ask_details"}
 
 const maxNodes, maxWalk, maxItems = 200, 3000, 500
 
@@ -105,7 +105,12 @@ func (x *step) ports() []string {
 		} else {
 			out = append(out, "ok")
 		}
+		if x.Answer == "list" {
+			out = append(out, "none")
+		}
 		out = append(out, "other", "late", "failed")
+	case "book", "choose_products", "ask_details":
+		out = []string{"ok", "none", "other", "late", "failed"}
 	case "ask_call":
 		if x.Flow != 0 {
 			out = append(out, "ok")
@@ -262,7 +267,7 @@ func endless(g *autoGraph, next map[string][]string, reach map[string]bool) stri
 	stops := map[string]bool{}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
-		stops[n.ID] = !reach[n.ID] || len(next[n.ID]) != 1 || slices.Contains([]string{"wait", "wait_for", "wait_open", "ask_chat", "ask_call", "stop", "each", "join"}, n.Type) || len(n.Data.ports()) > 1
+		stops[n.ID] = !reach[n.ID] || len(next[n.ID]) != 1 || slices.Contains([]string{"wait", "wait_for", "wait_open", "ask_chat", "ask_call", "book", "choose_products", "ask_details", "stop", "each", "join"}, n.Type) || len(n.Data.ports()) > 1
 	}
 	for i := range g.Nodes {
 		id := g.Nodes[i].ID
@@ -328,7 +333,7 @@ func (s *Server) checkWays(ctx context.Context, h *hook, id *Ident, x *step, ent
 	return nil
 }
 
-var answerKinds = []string{"choice", "text", "number", "date", "email", "phone", "file"}
+var answerKinds = []string{"choice", "text", "number", "date", "email", "phone", "file", "list"}
 
 // checkCanvasStep checks the steps that only a canvas has.
 func (s *Server) checkCanvasStep(h *hook, id *Ident, x *step, entity string, own []customField, there func(string, int64) bool) error {
@@ -358,6 +363,9 @@ func (s *Server) checkCanvasStep(h *hook, id *Ident, x *step, entity string, own
 		}
 		if x.Smart && !id.moduleOn("ai") {
 			return wrong("understanding free words needs the AI module.")
+		}
+		if x.Answer == "list" && strings.TrimSpace(x.List) == "" {
+			return wrong("choose the list that the customer picks from.")
 		}
 		if first(x.Answer, "choice") == "choice" {
 			if err := s.checkWays(ctx, h, id, x, entity, own, 1); err != nil {
@@ -449,6 +457,46 @@ func (s *Server) checkCanvasStep(h *hook, id *Ident, x *step, entity string, own
 		if x.Who == "person" && x.User == 0 || x.Who == "ai" && (x.Agent == 0 || !there("ai_agents", x.Agent)) {
 			return wrong("choose who gets the chat.")
 		}
+	case "send_chat":
+		if !allows(id.mods(), chatMod) {
+			return wrong("your company does not have the module for this.")
+		}
+		if strings.TrimSpace(x.Text) == "" && x.File == 0 || len([]rune(x.Text)) > 2000 || len([]rune(x.LinkText)) > 20 {
+			return wrong("write the message, with at most 2000 characters, or choose a file.")
+		}
+		if x.File != 0 && !there("media_files", x.File) {
+			return wrong("the file does not exist any more.")
+		}
+		if u := strings.TrimSpace(x.URL); u != "" && !strings.HasPrefix(u, "{{") && httpURL("url", flow.Fill(u, map[string]string{})) != nil {
+			return wrong("enter a web address that begins with https://.")
+		}
+	case "book", "choose_products", "ask_details":
+		if !allows(id.mods(), chatMod) {
+			return wrong("your company does not have the module for this.")
+		}
+		if x.Tries < 0 || x.Tries > 10 || len([]rune(x.Text)) > 1000 || len(x.Phrases) > 40 || len(x.Choices) > 9 {
+			return wrong("the settings are not right.")
+		}
+		for _, v := range x.Phrases {
+			if len([]rune(v)) > 500 {
+				return wrong("a sentence has at most 500 characters.")
+			}
+		}
+		if x.Type == "book" {
+			if !id.moduleOn("crm") || x.Page == 0 || !there("booking_pages", x.Page) {
+				return wrong("choose the booking page.")
+			}
+			if x.Who == "person" && x.User == 0 {
+				return wrong("choose the person.")
+			}
+		} else if x.Service == 0 || !there("chat_services", x.Service) {
+			return wrong("choose what kind of order it is.")
+		}
+		var kind string
+		if h.Tx.QueryRow(h.R.Context(), "SELECT kind FROM chat_services WHERE id=$1", x.Service).Scan(&kind); x.Type == "choose_products" && kind != "order" {
+			return wrong("choose a kind of order, not a booking or a request.")
+		}
+		return long(time.Minute)
 	case "make_order":
 		if x.Service == 0 || !there("chat_services", x.Service) {
 			return wrong("choose what kind of order it is.")
@@ -601,7 +649,9 @@ func (s *Server) canvasStep(ctx context.Context, id *Ident, r *autoRun, o op, va
 		err = s.handStep(ctx, r, x, vars, say)
 	case "make_order":
 		err = s.orderStep(ctx, r, x, vars, say)
-	case "ask_chat":
+	case "send_chat":
+		err = s.chatStep(ctx, r, x, vars, say)
+	case "ask_chat", "book", "choose_products", "ask_details":
 		port, wait, err = s.askChat(ctx, r, o, vars, say)
 	case "ask_call":
 		port, wait, err = s.askCall(ctx, r, o, vars, say)
@@ -1175,7 +1225,7 @@ func (s *Server) workflows(r *http.Request, id *Ident) (any, error) {
 			parts = append(parts, sql)
 		}
 	}
-	add("api.edit", "", `SELECT 'automation' AS kind,a.id,a.name,a.about,a.enabled AS on,a.event AS start,a.entity,a.graph IS NOT NULL AS canvas,(SELECT count(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.started_at>now()-interval '30 days' AND coalesce(r.root_id,r.id)=r.id) AS runs,(SELECT count(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='waiting') AS going,(SELECT count(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='failed' AND r.started_at>now()-interval '30 days') AS failed,a.last_run_at AS last,a.last_error AS problem FROM automations a`)
+	add("api.edit", "", `SELECT CASE WHEN a.event='chat' THEN 'chat' ELSE 'automation' END AS kind,a.id,a.name,a.about,a.enabled AS on,a.event AS start,a.entity,a.graph IS NOT NULL AS canvas,(SELECT count(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.started_at>now()-interval '30 days' AND coalesce(r.root_id,r.id)=r.id) AS runs,(SELECT count(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='waiting') AS going,(SELECT count(*) FROM automation_runs r WHERE r.automation_id=a.id AND r.status='failed' AND r.started_at>now()-interval '30 days') AS failed,a.last_run_at AS last,a.last_error AS problem FROM automations a`)
 	add("flows.view", "", `SELECT 'flow',f.id,f.name,'',f.published IS NOT NULL,'call.in','',true,(SELECT count(*) FROM calls c WHERE c.flow_id=f.id AND c.started_at>now()-interval '30 days'),(SELECT count(*) FROM calls c WHERE c.flow_id=f.id AND c.ended_at IS NULL AND c.started_at>now()-interval '6 hours'),0,(SELECT max(c.started_at) FROM calls c WHERE c.flow_id=f.id),'' FROM flows f`)
 	add("meta.edit|outreach.edit", "meta|outreach", `SELECT 'series',q.id,q.name,'',q.enabled,'series','',false,(SELECT count(*) FROM sequence_people p WHERE p.sequence_id=q.id AND p.started_at>now()-interval '30 days'),(SELECT count(*) FROM sequence_people p WHERE p.sequence_id=q.id AND p.status='active'),0,(SELECT max(p.started_at) FROM sequence_people p WHERE p.sequence_id=q.id),'' FROM sequences q`)
 	add("outreach.view", smsMod, `SELECT 'outreach',o.id,o.name,'',o.status IN ('running','scheduled'),'campaign.'||o.channel,o.kind,false,(SELECT count(*) FROM outreach_people p WHERE p.outreach_id=o.id AND p.sent_at>now()-interval '30 days' AND p.turn NOT LIKE 'test%'),(SELECT count(*) FROM outreach_people p WHERE p.outreach_id=o.id AND p.status IN ('pending','working')),(SELECT count(*) FROM outreach_people p WHERE p.outreach_id=o.id AND p.status='failed' AND p.sent_at>now()-interval '30 days'),(SELECT max(p.sent_at) FROM outreach_people p WHERE p.outreach_id=o.id),'' FROM outreach o WHERE o.kind IN ('reminder','demand') OR o.repeat<>'' OR o.status IN ('running','scheduled')`)

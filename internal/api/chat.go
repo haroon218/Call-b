@@ -651,6 +651,10 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 	if s.stopWord(ctx, a, c, text) {
 		return true
 	}
+	if payload == "/start" && !person && s.chatFlow(ctx, a, c, text, true, false) {
+		s.appOffers(ctx, a, c, true)
+		return true
+	}
 	if payload == "/start" {
 		s.appOffers(ctx, a, c, true) // whoever starts the bot again wants to hear from us
 		l := []string{}
@@ -680,6 +684,9 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 		}
 		return true
 	}
+	if !person && !strings.HasPrefix(payload, "rule:") && s.chatFlow(ctx, a, c, text, isNew, true) {
+		return true
+	}
 	for _, r := range s.rules(ctx, a, "keyword") {
 		if !r.fits(text) {
 			continue
@@ -698,6 +705,9 @@ func (s *Server) autoReply(ctx context.Context, a *metaAccount, conv int64, text
 	}
 	if person || strings.HasPrefix(payload, "rule:") {
 		return false
+	}
+	if s.chatFlow(ctx, a, c, text, isNew, false) {
+		return true
 	}
 	ai := s.agentFor(ctx, a.Company, a.ID)
 	answers := ai != nil && ai.Mode == "answer"

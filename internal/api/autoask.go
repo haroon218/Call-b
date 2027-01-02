@@ -24,10 +24,17 @@ import (
 
 // waiting is what a run keeps in mind while it waits.
 type waiting struct {
-	Tries int    `json:"tries,omitempty"`
-	Asked int    `json:"asked,omitempty"` // how often the question was asked again
-	Conv  int64  `json:"conv,omitempty"`
-	Note  string `json:"note,omitempty"`
+	Tries int `json:"tries,omitempty"`
+	Asked int `json:"asked,omitempty"` // how often the question was asked again
+
+	// Where a question of several parts stands: booking a time, choosing products, a long list.
+	Stage string            `json:"stage,omitempty"`
+	Page  int               `json:"page,omitempty"`
+	Picks []pick            `json:"picks,omitempty"`
+	Got   map[string]string `json:"got,omitempty"`
+	Cart  []basket          `json:"cart,omitempty"`
+	Last  []string          `json:"last,omitempty"`  // what was asked, and the buttons
+	Plain bool              `json:"plain,omitempty"` // no buttons: the customer writes numbers
 }
 
 // cannot ends a question that could not be asked: the way “failed” if there is one, otherwise a mistake.
@@ -247,33 +254,52 @@ func (x *step) question(vars map[string]string) content {
 	return c
 }
 
-func (x *step) bySMS(text string) string {
-	if first(x.Answer, "choice") == "choice" {
-		for i, w := range x.Ways {
-			text += fmt.Sprintf("\n%d = %s", i+1, w.Label)
-		}
+// bySMS writes the buttons as numbers.
+func bySMS(q content) string {
+	text := q.Text
+	for i, w := range q.Buttons {
+		text += fmt.Sprintf("\n%d = %s", i+1, w)
 	}
 	return text
 }
 
 func (s *Server) askChat(ctx context.Context, r *autoRun, o op, vars map[string]string, say func(string)) (string, *pause, error) {
 	x := &o.Step
-	q := x.question(vars)
+	if r.dry && r.talk != nil {
+		port, err := s.dryTalk(ctx, r, x, vars, say)
+		return port, nil, err
+	}
+	w := &waiting{Plain: x.Way == "sms"}
+	t, err := s.dialogAsk(ctx, r, x, vars, w)
+	if err != nil {
+		return o.cannot(err, say)
+	}
+	if t.port != "" {
+		say(t.note)
+		for k, v := range t.set {
+			r.Vars[k] = v
+		}
+		return t.port, nil, nil
+	}
+	q := *t.ask
+	w.said(&q)
 	if r.dry {
 		say("Asks: " + q.Text + map[bool]string{true: " (" + strings.Join(q.Buttons, ", ") + ")"}[len(q.Buttons) > 0])
 		if r.late {
 			return "late", nil, nil
 		}
-		r.Vars["ask."+first(x.As, "answer")] = first(append(q.Buttons, "example")...)
+		if x.Type == "ask_chat" {
+			r.Vars["ask."+first(x.As, "answer")] = first(append(q.Buttons, "example")...)
+		}
 		return x.ports()[0], nil, nil
 	}
-	wait := &pause{until: x.until(24 * time.Hour), event: "ask.chat"}
+	wait := &pause{until: x.until(24 * time.Hour), event: "ask.chat", state: w}
 	if x.Way == "sms" {
 		if r.Contact == 0 && vars["phone"] == "" {
 			return o.cannot(errNoContact, say)
 		}
 		phone := NormPhone(vars["phone"], s.countryOf(ctx, r.Company))
-		if _, err := s.sendSMS(ctx, outSMS{Company: r.Company, Contact: r.Contact, Phone: phone, Text: x.bySMS(q.Text), Source: "automation"}); err != nil {
+		if _, err := s.sendSMS(ctx, outSMS{Company: r.Company, Contact: r.Contact, Phone: phone, Text: bySMS(q), Source: "automation"}); err != nil {
 			return o.cannot(err, say)
 		}
 		say("SMS: " + q.Text)
@@ -282,6 +308,7 @@ func (s *Server) askChat(ctx context.Context, r *autoRun, o op, vars map[string]
 	}
 	a, c, err := s.chatOf(ctx, r, vars)
 	if err == nil {
+		w.Plain = a.Channel == "sms"
 		_, err = c.window(a.Channel, false)
 	}
 	if err != nil && x.Template != 0 { // no open chat: the first message is an approved template
@@ -366,6 +393,10 @@ func (s *Server) understood(kind, text string, country string, loc *time.Locatio
 	case "number":
 		if l := someNumber.FindAllString(strings.ReplaceAll(text, " ", ""), 2); len(l) == 1 {
 			return strings.ReplaceAll(l[0], ",", ".")
+		} else if len(l) == 0 {
+			if n := numberWords[strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))]; n > 0 {
+				return strconv.Itoa(n)
+			}
 		}
 		return ""
 	case "email":
@@ -389,6 +420,17 @@ func (s *Server) understood(kind, text string, country string, loc *time.Locatio
 var dayForms = []string{"2006-01-02", "2.1.2006", "2/1/2006", "2-1-2006", "2.1.06", "2/1/06", "2 January 2006", "2 Jan 2006", "January 2 2006", "Jan 2 2006"}
 var shortForms = []string{"2.1.", "2.1", "2/1", "2 January", "2 Jan", "January 2", "Jan 2"}
 var thOf = regexp.MustCompile(`(\d)(?:st|nd|rd|th)\b`)
+
+// numberWords are numbers that people write as words.
+var numberWords = func() map[string]int {
+	m := map[string]int{"a": 1, "un": 1, "a dozen": 12}
+	for _, l := range []string{"one two three four five six seven eight nine ten", "uno dos tres cuatro cinco seis siete ocho nueve diez", "une deux trois quatre cinq six sept huit neuf dix"} {
+		for i, w := range strings.Fields(l) {
+			m[w] = i + 1
+		}
+	}
+	return m
+}()
 
 // dayIn understands the ways in which people write a day: tomorrow, friday, 5 march, 5.3.2026.
 func dayIn(text string, now time.Time) string {
@@ -476,66 +518,57 @@ func (s *Server) chatAnswer(ctx context.Context, company int64, ref, text, kind 
 		return false
 	}
 	x := &r.Prog[r.PC].Step
-	name := "ask." + first(x.As, "answer")
-	_, conv, _ := strings.Cut(ref, ":")
-	vars := map[string]string{"ask.text": cutRunes(text, 4000)}
-	port, value := "", ""
-	switch answer := first(x.Answer, "choice"); answer {
-	case "choice":
-		way := x.pickWay(text)
-		if way == nil && x.Smart && strings.TrimSpace(text) != "" {
-			way = s.meant(ctx, company, atoi(conv), x, text)
-		}
-		if way != nil {
-			port, value = "w:"+way.ID, way.Label
-		}
-	case "file":
-		if slices.Contains([]string{"image", "document", "video", "audio", "file"}, kind) {
-			port, value = "ok", first(txt(media["file"]), txt(media["url"]), txt(media["id"]), kind)
-		}
-	case "text":
-		if value = strings.TrimSpace(text); value != "" {
-			port = "ok"
-		}
-	default:
-		if value = s.understood(answer, text, s.countryOf(ctx, company), s.loc(ctx, company)); value != "" {
-			port = "ok"
-		}
+	sms, peer, _ := strings.Cut(ref, ":")
+	conv := int64(0)
+	if sms == "chat" {
+		conv = atoi(peer)
 	}
-	if port == "" && w.Asked+1 < first0(x.Tries, 2) { // once more, in other words
-		w.Asked++
+	vars := cloneMap(r.Vars)
+	s.contactVars(ctx, s.engine(ctx, company, "", 0), r.Contact, vars)
+	tell := func(q content) error {
+		if sms == "sms" {
+			_, err := s.sendSMS(ctx, outSMS{Company: company, Contact: r.Contact, Phone: peer, Text: bySMS(q), Source: "automation"})
+			return err
+		}
+		c, err := s.convByID(ctx, conv)
+		if err != nil {
+			return err
+		}
+		a, err := s.account(ctx, "a.id=$1 AND a.enabled", c.account)
+		if err != nil {
+			return err
+		}
+		return s.post(ctx, a, c, q, "", nil)
+	}
+	t, err := s.dialogTake(ctx, r, x, vars, &w, text, kind, media, conv)
+	if err != nil {
+		slog.Info("question in a chat", "run", n, "err", err)
+		port := "other"
+		if x.OnError == "way" || slices.Contains(x.ports(), "failed") {
+			port = "failed"
+		}
+		t = turn{port: port, note: upper(inWords(err)) + "."}
+	}
+	if t.port == "" { // the next question, or the same once more
+		if !t.bad {
+			w.said(t.ask)
+		}
 		b, _ := json.Marshal(w)
-		t, err := s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET wait=$2 WHERE id=$1 AND status='waiting' AND wait_ref=$3", n, b, ref)
-		if err != nil || t.RowsAffected() == 0 {
+		done, err := s.DB.Sys.Exec(ctx, "UPDATE automation_runs SET wait=$2,wake_at=$4,touched_at=now() WHERE id=$1 AND status='waiting' AND wait_ref=$3", n, b, ref, x.until(24*time.Hour))
+		if err != nil || done.RowsAffected() == 0 {
 			return false
 		}
-		all := cloneMap(r.Vars)
-		s.contactVars(ctx, s.engine(ctx, company, "", 0), r.Contact, all)
-		q := x.question(all)
-		if again := flow.Fill(x.Again, all); again != "" {
-			q.Text = again
-		} else {
-			q.Text = first(map[string]string{"choice": "Please choose one of these.", "number": "Please send a number.", "date": "Please send a day, for example 31.12.2026 or tomorrow.", "email": "Please send an email address.", "phone": "Please send a phone number.", "file": "Please send a picture or a file."}[first(x.Answer, "choice")], "Please send an answer.") + "\n\n" + q.Text
-		}
-		if strings.HasPrefix(ref, "sms:") {
-			_, err = s.sendSMS(ctx, outSMS{Company: company, Contact: r.Contact, Phone: conv, Text: x.bySMS(q.Text), Source: "automation"})
-		} else if c, e := s.convByID(ctx, atoi(conv)); e == nil {
-			if a, e := s.account(ctx, "a.id=$1 AND a.enabled", c.account); e == nil {
-				err = s.post(ctx, a, c, q, "", nil)
-			}
-		}
-		if err != nil {
+		if err = tell(*t.ask); err != nil {
 			slog.Info("question in a chat", "run", n, "err", err)
 		}
 		return true
 	}
-	vars[name] = cutRunes(value, 4000)
-	return s.autoResume(ctx, n, func(*step) (string, string) {
-		if port == "" {
-			return "other", "Wrote something else: " + cutRunes(first(text, kind), 200)
+	if t.ask != nil { // the last words of this step
+		if err = tell(*t.ask); err != nil {
+			slog.Info("question in a chat", "run", n, "err", err)
 		}
-		return port, "Answered: " + cutRunes(value, 200)
-	}, vars)
+	}
+	return s.autoResume(ctx, n, func(*step) (string, string) { return t.port, t.note }, t.set)
 }
 
 // ── the team ──
@@ -625,7 +658,7 @@ func (s *Server) handStep(ctx context.Context, r *autoRun, x *step, vars map[str
 // orderStep makes an order of what is in the cart, or of a list of products, and sends it to the shop like an order from a chat.
 func (s *Server) orderStep(ctx context.Context, r *autoRun, x *step, vars map[string]string, say func(string)) error {
 	svc, err := s.service(ctx, r.Company, x.Service)
-	if err != nil || svc.Kind != "order" {
+	if err != nil {
 		return errors.New("this kind of order does not exist any more")
 	}
 	type piece struct {
@@ -644,7 +677,9 @@ func (s *Server) orderStep(ctx context.Context, r *autoRun, x *step, vars map[st
 		n, _ := strconv.Atoi(first(plain(m["qty"]), plain(m["quantity"]), "1"))
 		l = append(l, piece{plain(m["id"]), plain(m["sku"]), first(plain(m["name"]), plain(m["title"])), plain(m["variant"]), max(n, 1)})
 	}
-	if x.List == "" {
+	if svc.Kind != "order" {
+		// a booking or a request has no products
+	} else if x.List == "" {
 		var raw []any
 		if s.DB.Sys.QueryRow(ctx, "SELECT items FROM carts WHERE company_id=$1 AND (id=$2 OR $2=0 AND contact_id=$3 AND status IN ('open','left')) ORDER BY id DESC LIMIT 1", r.Company, atoi(vars["cart_id"]), r.Contact).Scan(&raw) != nil || len(raw) == 0 {
 			if r.dry {
@@ -677,6 +712,11 @@ func (s *Server) orderStep(ctx context.Context, r *autoRun, x *step, vars map[st
 		names = append(names, fmt.Sprintf("%d × %s", p.Qty, first(p.Name, p.ID)))
 	}
 	given := map[string]string{"name": vars["name"], "phone": vars["phone"], "email": vars["email"], "address": vars["contact.address"], "city": vars["city"]}
+	for _, f := range svc.Fields { // “Ask for the details”
+		if v := vars["form."+f.Key]; v != "" {
+			given[f.Key] = v
+		}
+	}
 	for k, v := range x.Values {
 		given[k] = flow.Fill(v, vars)
 	}
@@ -691,12 +731,25 @@ func (s *Server) orderStep(ctx context.Context, r *autoRun, x *step, vars map[st
 		return errors.New("this is missing for the order: " + strings.Join(d.Missing, ", "))
 	}
 	sum := strings.Join(names, ", ") + " for " + cash(d.Total, d.Currency)
+	if svc.Kind != "order" {
+		sum = svc.Name + map[bool]string{true: ", " + d.Data["day"] + " " + d.Data["time"]}[svc.Kind == "booking"]
+	}
 	if r.dry {
-		say(sum)
+		if say(sum); x.Full {
+			o := madeOrder{ID: 1001, Data: d.Data, Name: d.Data["name"], Amount: d.Total, Currency: d.Currency, Delivery: d.Delivery, Starts: d.starts, Zone: svc.Zone}
+			r.says(content{Text: o.fill(svc.doneText())})
+		}
 		return nil
 	}
 	if svc.Min > 0 && d.Total < svc.Min || svc.Max > 0 && d.Total > svc.Max {
 		return errors.New("the total of " + cash(d.Total, d.Currency) + " is outside of what “" + svc.Name + "” takes")
+	}
+	if x.Full {
+		id, err := s.serve(ctx, r, svc, d, vars)
+		if err != nil {
+			return err
+		}
+		return s.ordered(ctx, r, id, names, sum, say)
 	}
 	push := ""
 	if d.shop != nil && d.shop.Platform != "list" && d.shop.Send || svc.Action != nil {
@@ -713,17 +766,22 @@ func (s *Server) orderStep(ctx context.Context, r *autoRun, x *step, vars map[st
 	data, _ := json.Marshal(d.Data)
 	var id int64
 	err = pgx.BeginFunc(ctx, s.DB.Sys, func(tx pgx.Tx) error {
+		if d.starts != nil {
+			if e := svc.place(ctx, tx, *d.starts); e != nil {
+				return e
+			}
+		}
 		if d.shop != nil && d.shop.Platform == "list" {
 			if e := takeStock(ctx, tx, d.Items, 1); e != nil {
 				return e
 			}
 		}
-		return tx.QueryRow(ctx, `INSERT INTO chat_orders(company_id,conversation_id,contact_id,name,phone,items,amount,currency,note,kind,service_id,shop_id,data,delivery,push,push_at) VALUES($1,(SELECT id FROM conversations WHERE id=$2 AND company_id=$1),$3,$4,$5,$6,$7,$8,$9,'order',$10,$11,$12,$13,$14,now()) RETURNING id`,
-			r.Company, conv, null(r.Contact), d.Data["name"], first(d.Data["phone"], vars["phone"]), items, d.Total, d.Currency, d.Data["note"], svc.ID, shopID, data, d.Delivery, push).Scan(&id)
+		return tx.QueryRow(ctx, `INSERT INTO chat_orders(company_id,conversation_id,contact_id,name,phone,items,amount,currency,note,service_id,shop_id,data,delivery,push,push_at,kind,starts_at) VALUES($1,(SELECT id FROM conversations WHERE id=$2 AND company_id=$1),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now(),$15,$16) RETURNING id`,
+			r.Company, conv, null(r.Contact), d.Data["name"], first(d.Data["phone"], vars["phone"]), items, d.Total, d.Currency, d.Data["note"], svc.ID, shopID, data, d.Delivery, push, svc.Kind, d.starts).Scan(&id)
 	})
 	if err != nil {
 		if errors.Is(err, errFull) {
-			return errors.New("one of the products is sold out")
+			return errors.New(map[bool]string{true: "one of the products is sold out", false: "this time is no longer free"}[svc.Kind == "order"])
 		}
 		return err
 	}
@@ -738,10 +796,19 @@ func (s *Server) orderStep(ctx context.Context, r *autoRun, x *step, vars map[st
 	if err != nil {
 		return err
 	}
+	s.Emit(r.Company, map[bool]string{true: "chat.order", false: "chat.request"}[svc.Kind == "order"], M{"order_id": id, "conversation_id": o.Conv, "contact_id": o.Contact, "name": o.Name, "phone": o.Phone, "items": d.Items, "amount": d.Total, "currency": d.Currency, "note": d.Data["note"], "service": svc.Name, "kind": svc.Kind, "answers": d.Data, "number": o.Number(), "delivery": d.Delivery, "_hops": r.Hops + 1})
+	return s.ordered(ctx, r, id, names, sum, say)
+}
+
+// ordered gives the next steps the number and the amount.
+func (s *Server) ordered(ctx context.Context, r *autoRun, id int64, names []string, sum string, say func(string)) error {
+	o, err := s.chatOrderByID(ctx, id)
+	if err != nil {
+		return err
+	}
 	for k, v := range map[string]string{"order.id": itoa(id), "order.number": o.Number(), "order.total": strconv.FormatFloat(o.Amount, 'f', 2, 64), "order.currency": o.Currency, "order.items": strings.Join(names, ", "), "order.url": o.URL} {
 		r.Vars[k] = v
 	}
 	say("Order " + o.Number() + ": " + sum)
-	s.Emit(r.Company, "chat.order", M{"order_id": id, "conversation_id": o.Conv, "contact_id": o.Contact, "name": o.Name, "phone": o.Phone, "items": d.Items, "amount": d.Total, "currency": d.Currency, "note": d.Data["note"], "service": svc.Name, "kind": svc.Kind, "answers": d.Data, "number": o.Number(), "delivery": d.Delivery, "_hops": r.Hops + 1})
 	return nil
 }

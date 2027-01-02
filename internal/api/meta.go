@@ -543,6 +543,9 @@ func (s *Server) addMessage(ctx context.Context, company, conv int64, dir, kind,
 		// When a person writes, the AI leaves the conversation to them.
 		_, err = s.DB.Sys.Exec(ctx, "UPDATE conversations SET last_text=$2,last_at=now(),unread=CASE WHEN $3 OR ai_state<>'handed' THEN 0 ELSE unread END,ai_state=CASE WHEN $3 AND ai_state='on' THEN 'off' ELSE ai_state END,ai_due_at=CASE WHEN $3 THEN NULL ELSE ai_due_at END,ai_draft=CASE WHEN $3 THEN '' ELSE ai_draft END WHERE id=$1", conv, last, user != nil)
 	}
+	if dir == "out" && user != nil && kind != "note" {
+		s.chatEnd(ctx, conv, "A colleague goes on with the chat.")
+	}
 	s.web.tell(conv, "new")
 	s.Hub.ToPerm(company, "inbox.view", "inbox", M{"id": conv, "direction": dir, "text": last})
 	if dir == "in" {
@@ -1363,8 +1366,14 @@ func (s *Server) receive(ctx context.Context, a *metaAccount, kind, peer, name, 
 			return nil
 		}
 	}
+	if c, e := s.convByID(ctx, conv); e == nil && s.chatWords(ctx, a, c, text) {
+		return nil
+	}
 	// A workflow may wait for exactly this answer. Then no rule and no AI talks in between.
 	if s.chatAnswer(ctx, a.Company, "chat:"+itoa(conv), text, mkind, media) || a.Channel == "sms" && s.chatAnswer(ctx, a.Company, "sms:"+peer, text, mkind, media) {
+		return nil
+	}
+	if run, _, asks := s.chatLive(ctx, conv); run != 0 && !asks { // a chat flow is about to answer
 		return nil
 	}
 	if s.autoReply(ctx, a, conv, text, payload, isNew) {

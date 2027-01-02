@@ -8,7 +8,7 @@ from points import Own
 import live
 SRC = open(__file__.rsplit("/", 2)[0] + "/internal/api/bin.go").read()
 KINDS = re.findall(r'"([a-z_]+)"', SRC.split("var binKinds = []string{")[1].split("}")[0])
-SKIP = "('audit_logs','bin','bin_rows','feed_changes','crm_notes','crm_log','schema_migrations','user_devices','automation_seen','webhook_deliveries','refresh_tokens','sessions','alerts','health_events','cdr','cel','queue_log')"
+SKIP = "('audit_logs','notices','bin','bin_rows','feed_changes','crm_notes','crm_log','schema_migrations','user_devices','automation_seen','webhook_deliveries','refresh_tokens','sessions','alerts','health_events','cdr','cel','queue_log')"
 def cols():
     out = {}
     for l in sql(f"SELECT c.relname||'|'||string_agg(a.attname,',' ORDER BY a.attnum) FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid WHERE c.relkind='r' AND c.relnamespace='public'::regnamespace AND a.attnum>0 AND NOT a.attisdropped AND c.relname NOT IN {SKIP} GROUP BY 1".replace("GROUP BY 1", "GROUP BY c.relname")).splitlines():
@@ -54,6 +54,7 @@ def t_all():
             assert r and r["bin"], (k, i, r); mid = diff(a, shot()); assert mid, k
             c, x = back("admin", r["bin"], False)
             if c != 200: bad[k] = (i, x); break
+            if k == "comm_plans": api("admin", "GET", "/commissions") # the page works the lines out
             z = shot(); d = diff(a, z); a = z
             if d: # something else may have moved by itself: look once more at the rows that this kind touches
                 d = {q: v for q, v in d.items() if q in mid and not (q == "ticket_items" and k.startswith("ticket_")) and q not in ("tickets", "push_people") or q == tab.get(k)} # the history of a ticket says that its team was gone

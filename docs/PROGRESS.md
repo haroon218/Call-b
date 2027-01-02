@@ -174,7 +174,7 @@ Round 14, from the market research in [MARKET.md](MARKET.md), one after the othe
 
 - [x] 113 Video calls and meeting rooms: links without an app, waiting room, screen sharing, chat, recording, minutes by the AI, people on a normal phone in the same meeting
 - [x] 114 One canvas for every workflow
-- [ ] 115 Chat flows
+- [x] 115 Chat flows: conversations without an AI that ask, book, sell and hand over, with a chat window to try them, order, report and ready ones
 - [ ] 116 Failed deliveries and returns
 - [ ] 117 Ask your data
 - [ ] 118 Practice calls with an AI customer
