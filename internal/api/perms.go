@@ -47,7 +47,7 @@ const parcelMod = talkMod + "|crm|robocall"
 
 var Catalog = []Module{
 	{Core, "Company", "Users, roles and settings. Always on.", []Perm{
-		{Key: "talk.use", Label: "Chat with colleagues"}, {Key: "talk.manage", Label: "Make and change open rooms in the team chat"}, {Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "commissions.view", Label: "See the commissions of everybody"}, {Key: "commissions.edit", Label: "Set up commissions, approve and pay them"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
+		{Key: "talk.use", Label: "Chat with colleagues"}, {Key: "talk.manage", Label: "Make and change open rooms in the team chat"}, {Key: "practice.use", Label: "Practise with an AI customer"}, {Key: "practice.edit", Label: "Write practice cases, give tasks and see the results"}, {Key: "users.view", Label: "See users"}, {Key: "users.edit", Label: "Add and change users"}, {Key: "commissions.view", Label: "See the commissions of everybody"}, {Key: "commissions.edit", Label: "Set up commissions, approve and pay them"}, {Key: "time.edit", Label: "See who is at work, correct and approve working hours"}, {Key: "time.setup", Label: "Set the rules of the time clock and the pay per hour"}, {Key: "roles.edit", Label: "Change roles and the sidebar"},
 		{Key: "lists.export", Label: "Save lists as a file"}, {Key: "company.copy", Label: "Take a copy of all data of the company"}, {Key: "settings.edit", Label: "Change company settings"}, {Key: helpPerm, Label: "Ask the provider for help"}, {Key: accessPerm, Label: "Let the provider into the account, and end it"}, {Key: "security.edit", Label: "Decide how people sign in, sign devices out"}, {Key: "privacy.edit", Label: "Answer data requests, delete a person, decide how long data stays"}, {Key: "bin.use", Label: "See the recycle bin and bring things back"}, {Key: "audit.view", Label: "See the audit log"}, {Key: "api.edit", Label: "Manage API keys and webhooks"}, {Key: "billing.view", Label: "See the balance and call charges"}, {Key: "invoices.view", Label: "See the plan and the invoices"}, {Key: "invoices.edit", Label: "Choose the plan, pay invoices and add balance"}, {Key: "plan.edit", Label: "Plan shifts and decide about leave"}}},
 	{"crm", "CRM", "Contacts, deals, tasks and tickets.", []Perm{
 		{Key: "contacts.view", Label: "See contacts"}, {Key: "contacts.edit", Label: "Add and change contacts"}, {Key: "contacts.export", Label: "Export contacts"},
@@ -80,6 +80,7 @@ var Catalog = []Module{
 // numbers also to call flows, and every module has its own reports.
 var shared = map[string]string{
 	"commissions.view": commMods, "commissions.edit": commMods,
+	"practice.use": drillMod, "practice.edit": drillMod,
 	"help.edit": helpMod, "portal.edit": portalMod,
 	"marketing.approve": mktMod, "rewards.give": mktMod, "events.door": mktMod, "contacts.view": "crm|outreach", "contacts.edit": "crm|outreach", "contacts.export": "crm|outreach",
 	"agent.use": "calls|dialer", "floor.view": "calls|dialer", "floor.monitor": "calls|dialer", "floor.control": "calls|dialer", "queues.view": "calls|dialer", "queues.edit": "calls|dialer", "callbacks.view": "calls|dialer",
@@ -428,10 +429,15 @@ var Menu = []MenuItem{
 	{"leave-kinds", "Leave types", "list", "/leave-types", "Team", "Planning", Core, "plan.edit"},
 	{"plan-days", "Special days", "flag", "/special-days", "Team", "Planning", Core, "plan.edit"},
 	{"plan-setup", "Planning settings", "gear", "/planning-settings", "Team", "Planning", Core, "plan.edit"},
+	{"practice", "Practise", "headset", "/practice", "Team", "Practice", drillMod, "practice.use"},
+	{"practice_cases", "Practice cases", "file", "/practice-cases", "Team", "Practice", drillMod, "practice.edit"},
+	{"practice_plans", "Practice tasks", "check", "/practice-tasks", "Team", "Practice", drillMod, "practice.edit"},
+	{"practice-results", "Practice results", "star", "/practice-results", "Team", "Practice", drillMod, "practice.edit"},
 	{"breaks", "Breaks", "pause", "/breaks", "Team", "Planning", Core, "settings.edit"},
 	{"board-setup", "Leaderboard setup", "star", "/leaderboard-setup", "Team", "Planning", Core, "settings.edit"},
 	{"r-hours", "Hours report", "chart", "/reports/hours", "Team", "Reports", Core, "time.edit"},
 	{"r-commissions", "Commission report", "chart", "/reports/commissions", "Team", "Reports", commMods, "commissions.view"},
+	{"r-practice", "Practice report", "chart", "/reports/practice", "Team", "Reports", drillMod, "reports.view"},
 	{"r-attendance", "Attendance report", "chart", "/reports/attendance", "Team", "Reports", "calls|dialer", "reports.view"},
 
 	{"ask", "Ask your data", "chat", "/ask", "Reports", "", askMod, "reports.ask"},
@@ -586,8 +592,8 @@ var roleSeeds = []struct {
 	Perms      []string
 }{
 	{"Administrator", "Everything in the company.", AllPerms()},
-	{"Supervisor", "Runs the floor and campaigns.", []string{helpPerm, "talk.use", "talk.manage", "bin.use", "users.view", "plan.edit", "time.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "returns.view", "returns.edit", "fax.view", "fax.send", "video.view", "video.host", "video.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.ask", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
-	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "returns.view", "fax.view", "fax.send", "video.view", "video.host", "ai.use"}},
+	{"Supervisor", "Runs the floor and campaigns.", []string{helpPerm, "talk.use", "talk.manage", "bin.use", "users.view", "plan.edit", "time.edit", "practice.use", "practice.edit", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "bills.edit", "tickets.view", "tickets.edit", "agent.use", "floor.view", "floor.monitor", "floor.control", "queues.view", "callbacks.view", "callcentre.edit", "campaigns.view", "campaigns.edit", "orders.view", "inbox.view", "inbox.reply", "payments.view", "payments.check", "parcels.view", "parcels.edit", "returns.view", "returns.edit", "fax.view", "fax.send", "video.view", "video.host", "video.edit", "ai.use", "aicalls.view", "reports.view", "reports.build", "reports.ask", "reports.mail", "calls.view", "recordings.listen", "flows.view"}},
+	{"Agent", "Takes calls and works contacts.", []string{"talk.use", "practice.use", "contacts.view", "contacts.edit", "deals.view", "deals.edit", "papers.view", "papers.edit", "bills.view", "tickets.view", "tickets.edit", "agent.use", "callbacks.view", "orders.view", "inbox.view", "inbox.reply", "payments.view", "parcels.view", "returns.view", "fax.view", "fax.send", "video.view", "video.host", "ai.use"}},
 }
 
 // arrange puts the pages into the order that a role chose. Only the order inside a part is theirs, so that groups stay together.

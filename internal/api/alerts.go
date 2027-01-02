@@ -460,6 +460,14 @@ func (s *Server) alertRoutes() {
 				out["bills"] = n
 			}
 		}
+		if err == nil && id.Can("practice.use") && id.moduleOn(drillMod) {
+			var n int
+			if s.tenant(r, id, func(tx pgx.Tx) error {
+				return tx.QueryRow(r.Context(), "SELECT count(*) FROM practice_steps WHERE user_id=$1 AND passed<times", id.User).Scan(&n)
+			}) == nil {
+				out["practice"] = n
+			}
+		}
 		if err == nil && id.Can("talk.use") {
 			out["talk"] = s.talkUnread(r.Context(), id)
 		}

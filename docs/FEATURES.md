@@ -1210,3 +1210,13 @@ Use case: the courier reports “nobody at home” at 11:00. The customer taps �
 Use case: a lamp is too small. The customer picks “another product” on the page, the rule says yes at once, and they see where to send it. When it arrives, one press makes the order for the bigger lamp.
 
 Money itself is moved by you or your payment service. The panel writes down how it went back.
+
+## Practise with an AI customer
+Team, Practice. The AI plays a customer, on the phone or as a chat. Nobody real is on the line.
+- **Practise**: the own tasks, all cases, the own average and what was done before. "Call" rings the own phone, "Chat" opens a talk in the browser. While it runs, the page shows the task and what gives points, but not what the customer hides.
+- **After it**: points for each question of the scorecard with the reason and the line it is about, what went well, what to do next time, one own sentence said better, whether the customer was satisfied, the recording, and what was behind the case. "Practise again" starts the same case once more.
+- **Practice cases**: who the customer is, mood (8), how hard (3), what happened, doubts and surprises, when they are satisfied, what is right here, language, voice, longest time, scorecard and the share needed to pass. Eight ready cases. The AI writes a case from one sentence, or from a real call; names, numbers and addresses are left out.
+- **Practice tasks**: cases for people or teams, how often each has to be passed, until when. People hear about it at once, also those who join the team later, get a reminder the day before, and see the number in the sidebar. The trainer hears when everybody is done.
+- **Practice results**: people with average, share passed and open tasks; every practice to read and hear; a remark that the person gets as a notice.
+- **Linked to**: scorecards of quality scores, leaderboards (points for passed practices), report "Practice report" and own reports, reports by email, automations and webhooks (`practice.scored`), AI costs, recycle bin, copy of all data. Practices never count as calls of customers.
+- **Rights**: "Practise" and "Write practice cases and see results" per role.

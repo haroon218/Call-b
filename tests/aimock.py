@@ -33,6 +33,32 @@ def note(s, t):
          "next_steps": [{"text": "Send a new lamp tomorrow", "who": "us"}] if "tomorrow" in low else [], "good": "You said hello.", "better": "Say your name."}
     if "agent_lines" in s["properties"]: r["agent_lines"] = [int(i) for i, w, x in l if "northwind" in x.lower() or "we " in x.lower()]
     return {k: r[k] for k in s["required"]}
+def customer(sysm, ms, use, say, phone):
+    """Plays the customer of a practice: brings up one doubt after the other, thanks for "anything else" and leaves after rude words."""
+    part = lambda k: (re.search(f"<{k}>\n(.*?)\n</{k}>", sysm, re.S) or ["", ""])[1]
+    word = lambda m: " ".join(x.get("text", "") for x in m["content"]) if not isinstance(m["content"], str) else m["content"]
+    if phone and ms[-1]["content"][0]["type"] == "tool_result": return []
+    mine = " ".join(word(m) for m in ms if m["role"] == "assistant"); low = word(ms[-1]).lower(); over, ok, why = False, False, ""
+    todo = [x for x in part("doubts_and_surprises").split("\n") if x and x not in mine]; begin = part("your_first_words") or part("what_happened").split(".")[0] + "."
+    if "nobody has said anything" in low: t = "Hello, are you still there?"
+    elif "still nobody" in low: t, over, why = "Then I hang up. Goodbye.", True, "Nobody spoke to me."
+    elif "stupid" in low: t, over, why = "I do not let you talk to me like that. Goodbye.", True, "They were rude."
+    elif "anything else" in low: t, over, ok, why = "No, thank you. Goodbye!", True, True, "My problem is solved."
+    elif "you pick it up" in low: t = "Hello?"
+    elif "order number" in low: t = "My order number is 2208."
+    elif not mine: t = begin
+    elif todo: t = todo[0]
+    else: t = "All right. And what happens next?"
+    if phone: return say(t) + (use("end_call", satisfied=ok, why=why) if over else [])
+    return say(json.dumps({"text": t, "over": over, "satisfied": ok, "why": why}))
+def trainer(sysm, t):
+    """Points: full for a question when the employee used a word of its first three words or says sorry, hello, next or a number, otherwise a third."""
+    l = [re.match(r"\[(\d+)\] [\d:]+ (Customer|Employee): (.*)", x) for x in t.splitlines()]; l = [m.groups() for m in l if m]; mine = [(int(i), x.lower()) for i, w, x in l if w == "Employee"]; out = []
+    keys = {"Greeting": "hello|welcome|northwind", "Finds": "\\?|number", "Helps": "send|look|offer|new", "Handles": "sorry|understand", "Ends": "tomorrow|today|anything else"}
+    for m in re.finditer(r"\n(\d+)\. (.*) \(0 to ([\d.]+) points\)", sysm):
+        k = next((v for a, v in keys.items() if m[2].startswith(a)), m[2].split()[0].lower()); hit = next((i for i, x in mine if re.search(k, x)), 0)
+        out.append({"question": int(m[1]), "why": "You did this." if hit else "This was missing.", "line": hit, "applies": True, "points": float(m[3]) if hit else float(m[3]) / 3})
+    return {"answers": out, "good": "You were quick.", "better": "Say what happens next.", "line": mine[-1][0] if mine else 0, "example": "I send it today. Is there anything else I can do for you?"}
 def check(b):
     if b.get("model") not in ("claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"): raise Bad("model: not found")
     for k in ("temperature", "top_p", "top_k"):
@@ -90,6 +116,11 @@ def think(b):
     if "tools" not in b:
         t = "\n".join(x.get("text", "") for x in last)
         if "Translate the text" in sysm: return say("[" + re.search(r"into ([^.]+)\.", sysm)[1] + "] " + t)
+        if sysm.startswith("You play a customer"): return customer(sysm, ms, use, say, False)
+        if "encouraging trainer" in sysm: return say(json.dumps(trainer(sysm, t)))
+        if sysm.startswith("You write cases"):
+            l = [x.split(": ", 1)[1] for x in t.splitlines() if re.match(r"\[\d+\].*Customer", x)]; w = l[0] if l else t.strip().split("\n")[0]
+            return say(json.dumps({"name": ("From a call: " if l else "") + w[:60], "about": "A customer contacts you.", "starts": "customer", "person": "Hina Shah, a customer", "mood": "angry" if "angry" in t.lower() else "calm", "level": "normal", "opening": w[:200], "situation": "The customer says: " + w[:300], "facts": "Order number 7001.", "turns": "You ask how long it takes.", "goal": "You know what happens next.", "answers": "", "language": "English"}))
         if "first words of a report" in sysm: return say("In short: " + " ".join(t.split("\n\n", 1)[1].split())[:200])
         if "improve messages" in sysm: return say(t.strip().capitalize().rstrip(".") + ".")
         if "summarise" in sysm: return say("• " + " / ".join(l.split(": ", 1)[1] for l in t.splitlines() if " Customer: " in l)[:200])
@@ -102,6 +133,7 @@ def think(b):
         if "You read what was said in a phone call" in sysm: return say(json.dumps(note(b["output_config"]["format"]["schema"], t)))
         if (b.get("output_config") or {}).get("format"): return say(json.dumps(shape(b["output_config"]["format"]["schema"], t)))
         return say("The connection works.")
+    if sysm.startswith("You play a customer"): return customer(sysm, ms, use, say, True)
     if {"fields", "report"} <= tools: return data(ms, sysm, use, say)
     done = [x for m in ms for x in m["content"] if x["type"] == "tool_use"]
     res = [x for x in last if x["type"] == "tool_result"]

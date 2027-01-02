@@ -296,15 +296,49 @@ func (e *Engine) checkDest(company int64, d Dest) error {
 	return nil
 }
 
-// ClickToCall rings the user's own phone first and then dials the number. For desk phones and the API.
-// chat calls the person of a WhatsApp conversation instead of the number.
-func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number string, chat int64) error {
+// free is the phone of somebody who can begin a call now.
+func (e *Engine) free(company, user int64) (*Ext, error) {
 	if !e.Online() {
-		return ErrOffline
+		return nil, ErrOffline
 	}
 	x := e.ext("company_id=$1 AND user_id=$2", company, user)
 	if x == nil || !e.connected(x) {
-		return errors.New("connect your phone first")
+		return nil, errors.New("connect your phone first")
+	}
+	if a := e.agent(user); a != nil {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if a.call != 0 || a.ringing != 0 {
+			return nil, errors.New("finish your current call first")
+		}
+	}
+	return x, nil
+}
+
+// Practice rings the phone of somebody, and then the AI plays the customer of this practice call.
+func (e *Engine) Practice(company, user, talk int64) error {
+	x, err := e.free(company, user)
+	if err != nil {
+		return err
+	}
+	go e.guard(func() {
+		l := e.originate(origin{endpoint: e.line(x), callerID: `"Practice" <*78>`, account: company, timeout: 25, headers: e.auto(e.line(x))})
+		select {
+		case <-l.up:
+		case <-l.Done():
+			return
+		}
+		e.startInside(l, x, "practice", "Practice", Dest{Type: "practice", ID: talk})
+	})
+	return nil
+}
+
+// ClickToCall rings the user's own phone first and then dials the number. For desk phones and the API.
+// chat calls the person of a WhatsApp conversation instead of the number.
+func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number string, chat int64) error {
+	x, err := e.free(company, user)
+	if err != nil {
+		return err
 	}
 	if chat != 0 {
 		w, _, err := e.waChat(company, chat)
@@ -316,14 +350,6 @@ func (e *Engine) ClickToCall(ctx context.Context, company, user int64, number st
 		}
 	} else if !numberRe.MatchString(number) || len(number) < 3 {
 		return errors.New("this is not a valid number")
-	}
-	if a := e.agent(user); a != nil {
-		e.mu.Lock()
-		busy := a.call != 0 || a.ringing != 0
-		e.mu.Unlock()
-		if busy {
-			return errors.New("finish your current call first")
-		}
 	}
 	go e.guard(func() {
 		l := e.originate(origin{endpoint: e.line(x), callerID: fmt.Sprintf(`"%s" <%s>`, number, number), account: company, timeout: 25, headers: e.auto(e.line(x))})

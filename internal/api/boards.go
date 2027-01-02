@@ -42,6 +42,7 @@ var boardThings = []boardThing{
 	{"deals_won", "Deals won", "deal won", "crm", "SELECT d.owner_id,count(*)::float8 FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' WHERE d.owner_id IS NOT NULL AND d.closed_at>=$1 AND d.closed_at<$2 GROUP BY 1"},
 	{"won_amount", "Sales in thousands", "thousand sold", "crm", "SELECT d.owner_id,(sum(" + atHome("d") + ")/1000)::float8 FROM deals d JOIN stages s ON s.id=d.stage_id AND s.kind='won' WHERE d.owner_id IS NOT NULL AND d.closed_at>=$1 AND d.closed_at<$2 GROUP BY 1"},
 	{"meetings_held", "Meetings held", "meeting held", "crm", "SELECT user_id,count(*)::float8 FROM meetings WHERE status='held' AND kind<>'busy' AND starts_at>=$1 AND starts_at<$2 GROUP BY 1"},
+	{"practice_passed", "Practices passed", "practice passed", drillMod, "SELECT user_id,count(*)::float8 FROM practice_talks WHERE passed AND created_at>=$1 AND created_at<$2 GROUP BY 1"},
 	{"tasks_done", "Tasks done", "task done", "crm", "SELECT assignee_id,count(*)::float8 FROM tasks WHERE assignee_id IS NOT NULL AND done_at>=$1 AND done_at<$2 GROUP BY 1"},
 }
 

@@ -364,6 +364,7 @@ var eventInfo = map[string]eventDoc{
 	"order.redeliver":          {"A parcel could not be handed over, and the customer wants it again.", "robocall", orderSample("confirmed")},
 	"parcel.problem":           {"A parcel could not be handed over.", parcelMod, caseSample("")},
 	"parcel.answered":          {"The customer, a person or a rule said what happens with a parcel that could not be handed over.", parcelMod, caseSample("again")},
+	"practice.scored":          {"Somebody practised with an AI customer and got points.", drillMod, M{"practice_id": 51, "case": "The product arrived broken", "case_id": 4, "way": "call", "user_id": 12, "person": "Ayesha Khan", "email": "ayesha@example.com", "score": 86.0, "passed": true, "seconds": 184, "customer_satisfied": true, "good": "You say sorry first and stay calm.", "better": "Say at the end when the new one arrives.", "started_at": "2026-03-02T09:30:00Z"}},
 	"return.asked":             {"A customer wants to send something back.", parcelMod, returnSample("asked")},
 	"return.changed":           {"A return was decided, is on its way, arrived or is finished.", parcelMod, returnSample("approved")},
 	"order.refused":            {"A parcel could not be handed over, and the customer does not want it any more.", "robocall", orderSample("cancelled")},

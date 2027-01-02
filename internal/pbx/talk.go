@@ -542,7 +542,7 @@ func (e *Engine) tape(c *Call) *tape {
 		}
 		at := now.Add(time.Duration(all.skew) * time.Millisecond)
 		e.DB.Sys.Exec(e.ctx, "INSERT INTO recordings(company_id,call_id,path,seconds,queue_id,started_at,sides,skew,user_id,gaps) VALUES($4,$1,$5,$3,nullif($6,0),$2,$7,$8,nullif($9,0),"+gapsOf+")", c.ID, at, secs, c.Company, name+".wav", q, both, skew, user)
-		if both {
+		if both && c.Source != "practice" {
 			e.DB.Sys.Exec(e.ctx, "INSERT INTO call_texts(company_id,call_id,queue_id) VALUES($1,$2,nullif($3,0)) ON CONFLICT(call_id) DO UPDATE SET state='waiting',next_at=now(),tries=0,heard=false", c.Company, c.ID, q)
 		}
 	}()

@@ -147,6 +147,7 @@ func (s *Server) routes() {
 	s.callLinkRoutes()
 	s.reportRoutes()
 	s.askRoutes()
+	s.drillRoutes()
 	s.callTextRoutes()
 	s.planRoutes()
 	s.boardRoutes()

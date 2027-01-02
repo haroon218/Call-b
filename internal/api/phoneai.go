@@ -66,6 +66,9 @@ func (s *Server) AIRoom(ctx context.Context, company, id int64) (int, error) {
 
 // AIReady says whether an agent can take one more call now. free gives the place back.
 func (s *Server) AIReady(ctx context.Context, company, id, call int64) (name string, record bool, free func(), err error) {
+	if id < 0 {
+		return s.drillReady(ctx, company, -id, call)
+	}
 	g, err := s.phoneAgent(ctx, company, id, call)
 	if err != nil {
 		return "", false, nil, err
@@ -177,6 +180,7 @@ type phoneTalk struct {
 	steps    []string // what the tools said lately
 	decided  string
 	brief    *dialBrief // a call for a dialer campaign
+	drill    *drill     // a practice call: the AI is the customer, and a colleague answers
 }
 
 type spokenTurn struct {
@@ -241,6 +245,9 @@ func (t *phoneTalk) tell(text string) {
 
 // AICall talks to a caller until everything is said, or a person is needed.
 func (s *Server) AICall(ctx context.Context, x *pbx.AICall) pbx.AIEnd {
+	if x.Agent < 0 {
+		return s.drillCall(ctx, x)
+	}
 	l, err := s.agents(ctx, "a.id=$1 AND a.company_id=$2 AND a.kind='phone'", x.Agent, x.Company)
 	if err != nil || len(l) == 0 {
 		return pbx.AIEnd{How: "fail", Reason: "the agent is gone"}
@@ -355,6 +362,10 @@ func dbRow(ctx context.Context, s *Server, sql string, args ...any) (M, error) {
 
 // line keeps what was said, and shows it to those who watch.
 func (t *phoneTalk) line(who, text string, cut bool, ms int) {
+	if t.drill != nil {
+		t.s.drillLine(t.drill, map[string]string{"ai": "customer", "caller": "agent"}[who], text)
+		return
+	}
 	ctx := context.WithoutCancel(context.Background())
 	var id int64
 	var at time.Time
@@ -370,14 +381,20 @@ var pauses = map[string]time.Duration{"quick": 500 * time.Millisecond, "normal":
 func (t *phoneTalk) run(ctx context.Context) pbx.AIEnd {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	t.s.Hub.ToPerm(t.x.Company, "aicalls.view", "ai_call", M{"id": t.id, "call_id": t.x.ID, "state": "started"})
+	if t.drill == nil {
+		t.s.Hub.ToPerm(t.x.Company, "aicalls.view", "ai_call", M{"id": t.id, "call_id": t.x.ID, "state": "started"})
+	}
 	ear := &voice.Ear{Rate: t.x.Sound.Rate, Pause: cmp.Or(pauses[t.g.Pace], pauses["normal"])}
 	intro := t.fill(t.g.Intro)
 	if t.brief != nil { // the greeting of the agent is for people who call
 		intro = t.fill(t.brief.Opening)
 	}
-	if intro != "" {
+	if t.drill != nil && t.drill.Starts == "customer" { // the customer calls, so the colleague says hello first
+	} else if intro != "" {
 		t.fixed(ctx, intro)
+	} else if t.drill != nil {
+		t.turns = append(t.turns, spokenTurn{true, "[Your phone rings and you pick it up. Say hello, as you would at home.]"})
+		t.think(ctx, time.Now())
 	} else {
 		t.turns = append(t.turns, spokenTurn{true, map[bool]string{true: "[The customer picked up the phone. Say who you are and why you call.]", false: "[The line is open. Greet the caller, say the name of the company, and ask what you can do.]"}[t.x.Dir == "outbound"]})
 		t.think(ctx, time.Now())
@@ -391,6 +408,7 @@ func (t *phoneTalk) run(ctx context.Context) pbx.AIEnd {
 			return t.over("left", "")
 		case k := <-t.x.Keys:
 			switch {
+			case t.drill != nil:
 			case k == "0" && t.keys == "":
 				return t.over("person", "The caller pressed 0.")
 			case k >= "0" && k <= "9" && len(t.keys) < 40:
@@ -471,6 +489,9 @@ func (t *phoneTalk) listen(ctx context.Context, ear *voice.Ear, f []int16) {
 }
 
 func (t *phoneTalk) job() aiJob {
+	if t.drill != nil {
+		return aiJob{company: t.x.Company, user: t.drill.User, call: t.x.ID, purpose: "practice"}
+	}
 	return aiJob{company: t.x.Company, agent: t.g.ID, conv: t.c.id, call: t.x.ID, purpose: "call"}
 }
 
@@ -718,6 +739,11 @@ func (t *phoneTalk) tick(ctx context.Context, ear *voice.Ear) *pbx.AIEnd {
 	}
 	if now.Sub(t.idle) > map[bool]time.Duration{true: 12 * time.Second, false: 8 * time.Second}[t.g.Pace == "patient"] {
 		t.quiets++
+		if t.drill != nil { // in the language of the case
+			t.turns = append(t.turns, spokenTurn{true, map[bool]string{true: "[Nobody has said anything for some seconds. Ask in a few words if they are still there.]", false: "[Still nobody says anything. Say a few last words and hang up.]"}[t.quiets == 1]})
+			t.think(ctx, now)
+			return nil
+		}
 		t.fixed(ctx, t.fill(map[bool]string{true: first(t.g.Quiet, "Are you still there?"), false: first(t.g.Bye, "Goodbye.")}[t.quiets == 1]))
 	}
 	return nil
@@ -766,7 +792,13 @@ func (t *phoneTalk) fixed(ctx context.Context, text string) {
 }
 
 func (t *phoneTalk) speak(ctx context.Context, text string) ([]int16, error) {
-	wav, err := t.s.speak(ctx, t.job(), t.g.Voice, t.s.manner(t.g), text)
+	manner := ""
+	if t.drill != nil {
+		manner = t.drill.manner()
+	} else {
+		manner = t.s.manner(t.g)
+	}
+	wav, err := t.s.speak(ctx, t.job(), t.g.Voice, manner, text)
 	if err != nil {
 		return nil, err
 	}
@@ -852,6 +884,12 @@ func (t *phoneTalk) think(ctx context.Context, since time.Time) {
 	}
 	job := t.job()
 	job.outcome = func(*ai.Result) string { return w.outcome() }
+	system, tools, steps := "", []ai.Tool(nil), 3
+	if t.drill != nil {
+		system, tools = t.drill.system(), t.drillTools()
+	} else {
+		system, tools, steps = t.g.system("phone")+t.s.jobs(ctx, t.g), w.tools(ctx), max(t.g.steps(), 8)
+	}
 	job.begin = func() {
 		mu.Lock()
 		defer mu.Unlock()
@@ -885,11 +923,13 @@ func (t *phoneTalk) think(ctx context.Context, since time.Time) {
 
 		defer close(say)
 		err := func() error {
-			turns, err := t.s.ground(ctx, t.g, turns, t.now(ctx))
-			if err != nil {
-				return err
+			if t.drill == nil {
+				var err error
+				if turns, err = t.s.ground(ctx, t.g, turns, t.now(ctx)); err != nil {
+					return err
+				}
 			}
-			res, err := t.s.aiRun(ctx, job, ai.Request{Effort: "low", System: t.g.system("phone") + t.s.jobs(ctx, t.g), Turns: turns, Tools: w.tools(ctx), MaxSteps: max(t.g.steps(), 8), Say: func(x string) {
+			res, err := t.s.aiRun(ctx, job, ai.Request{Effort: "low", System: system, Turns: turns, Tools: tools, MaxSteps: steps, Say: func(x string) {
 				mu.Lock()
 				defer mu.Unlock()
 				put(words.add(x))

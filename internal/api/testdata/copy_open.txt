@@ -28,6 +28,9 @@ parcels.number_key
 pay_methods.currencies
 payments.reference
 phone_keysets.keys
+practice_cases.pass
+practice_talks.pass
+practice_talks.passed
 prov_access.emergency
 qa_reviews.evidence
 quotes.signature

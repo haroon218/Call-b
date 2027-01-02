@@ -54,6 +54,7 @@ type Engine struct {
 	VideoEnded, VideoHeard func(meeting int64)
 	WebEnded               func(call int64, w *WebCall, company int64, result string, talk int, user int64)
 
+	// A practice call has the agent -1 times its number.
 	// AIReady says whether this agent of the AI can take the call now, its name, and whether it is recorded. free gives the place back.
 	AIReady func(ctx context.Context, company, agent, call int64) (name string, record bool, free func(), err error)
 	// AIRoom says how many more calls this agent of the AI can take now, or why it takes none.

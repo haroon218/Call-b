@@ -195,6 +195,10 @@ func (e *Engine) startCall(l *Leg, x *Ext, dialed, source string, hdr func(strin
 			return
 		}
 	}
+	if n, ok := strings.CutPrefix(dialed, "*78"); ok && atoi(n) > 0 { // a practice call, made ready in the panel
+		e.startInside(l, x, "practice", "Practice", Dest{Type: "practice", ID: atoi(n)})
+		return
+	}
 	if e.code(l, x, dialed) {
 		return
 	}
@@ -600,6 +604,12 @@ func (e *Engine) step(c *Call, d Dest) error {
 		return e.toRoom(c, d.ID)
 	case "fax":
 		return e.toFax(c, d.ID)
+	case "practice": // the AI plays a customer
+		port, err := e.toAI(c, -d.ID)
+		if err == nil && port == "fail" {
+			e.say(c, "", "The practice call cannot go on. The panel says why. Goodbye.")
+		}
+		return err
 	case "ai":
 		port, err := e.toAI(c, d.ID)
 		if err == nil && port != "done" {
