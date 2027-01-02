@@ -109,7 +109,7 @@ var Menu = []MenuItem{
 	{"boards", "Leaderboards", "star", "/leaderboards", "Work", "", Core, ""},
 	{"notices", "Notices", "bell", "/notices", "Work", "", Core, ""},
 	{"app", "App and devices", "sms", "/app-and-devices", "Work", "", Core, ""},
-	{"alerts", "Alerts", "bell", "/alerts", "Work", "", "calls|dialer|" + chatMod, "floor.view|meta.edit"},
+	{"alerts", "Alerts", "bell", "/alerts", "Work", "", alertMods, alertSee},
 
 	{"partner", "Overview", "activity", "/partner", "Partner", "Companies", sellerMod, sellPerm},
 	{"partner-companies", "Companies", "building", "/partner/companies", "Partner", "Companies", sellerMod, sellPerm},
@@ -141,6 +141,8 @@ var Menu = []MenuItem{
 	{"web-lines", "Website calls", "globe", "/website-calls", "Call centre", "Lines", "calls", "telephony.view"},
 	{"numbers", "Numbers", "keypad", "/numbers", "Call centre", "Lines", "telephony|dialer|robocall|flows|outreach|fax", "telephony.view"},
 	{"number-shop", "Get a number", "plus", "/number-shop", "Call centre", "Lines", "telephony|dialer|robocall|flows|outreach|fax", "telephony.view"},
+	{"caller-numbers", "Numbers that call", "outgoing", "/caller-numbers", "Call centre", "Lines", callersMod, callersSee},
+	{"caller-rules", "When numbers rest", "clock", "/caller-rules", "Call centre", "Lines", callersMod, callersSee},
 	{"routes", "Outbound routes", "outgoing", "/outbound-routes", "Call centre", "Lines", lineMods, "telephony.view"},
 	{"dial-codes", "Dial codes", "list", "/dial-codes", "Call centre", "Lines", "telephony|dialer", "telephony.view|agent.use"},
 	{"storage", "Recording storage", "database", "/recording-storage", "Call centre", "Lines", lineMods, "telephony.view"},
@@ -173,6 +175,7 @@ var Menu = []MenuItem{
 	{"voicemail-setup", "Voicemail settings", "gear", "/voicemail-settings", "Call centre", "Quality", "calls", "settings.edit"},
 	{"rec-pauses", "Recording pauses", "pause", "/recording-pauses", "Call centre", "Quality", "calls|dialer", "calls.view"},
 	{"call_text", "Written calls", "edit", "/written-calls", "Call centre", "Quality", speechMod, "settings.edit"},
+	{"r-callers", "Caller ID report", "chart", "/reports/callers", "Call centre", "Reports", callersMod, "reports.view"},
 	{"r-calls", "Call report", "chart", "/reports/calls", "Call centre", "Reports", "calls", "reports.view"},
 	{"r-webcalls", "Website call report", "chart", "/reports/web-calls", "Call centre", "Reports", "calls", "reports.view"},
 	{"r-queues", "Queue report", "chart", "/reports/queues", "Call centre", "Reports", "calls", "reports.view"},
@@ -189,7 +192,6 @@ var Menu = []MenuItem{
 	{"r-dialer", "Dialer report", "chart", "/reports/dialer", "Auto dialer", "Reports", "dialer", "reports.view"},
 	{"r-ai-campaigns", "AI campaign report", "chart", "/reports/ai-campaigns", "Auto dialer", "Reports", "ai+dialer", "reports.view"},
 	{"r-lists", "Lead list report", "chart", "/reports/lists", "Auto dialer", "Reports", "dialer", "reports.view"},
-	{"r-callers", "Caller ID report", "chart", "/reports/callers", "Auto dialer", "Reports", "dialer", "reports.view"},
 
 	{"orders", "Orders", "bag", "/orders", "Orders", "Order confirmation", "robocall", "orders.view"},
 	{"buyers", "Buyers", "users", "/buyers", "Orders", "Order confirmation", "robocall", "orders.view"},
@@ -451,7 +453,7 @@ var Menu = []MenuItem{
 
 	{"settings", "Company settings", "gear", "/settings", "Settings", "Company", Core, "settings.edit"},
 	{"talk-setup", "Team chat settings", "talk", "/team-chat-settings", "Settings", "Company", Core, "settings.edit"},
-	{"alert-rules", "Alert rules", "bell", "/alert-rules", "Settings", "Company", "calls|dialer|meta|telephony", "settings.edit"},
+	{"alert-rules", "Alert rules", "bell", "/alert-rules", "Settings", "Company", "calls|dialer|meta|telephony|robocall|outreach", "settings.edit"},
 	{"your-brand", "Your brand", "star", "/your-brand", "Settings", "Company", Core, "settings.edit"},
 	{"mail", "Mail server", "mail", "/mail-server", "Settings", "Company", Core, "settings.edit"},
 	{"mail-domains", "Sending domains", "check", "/sending-domains", "Settings", "Company", Core, "settings.edit|outreach.edit"},

@@ -103,6 +103,9 @@ func (e *Engine) roboTick() {
 		if room <= 0 {
 			continue
 		}
+		if _, ok := e.CallerFor(o.Company, o.S.Caller, ""); !ok { // every number rests
+			continue
+		}
 		if real {
 			e.DB.Sys.Exec(e.ctx, "UPDATE outreach_people p SET status='skipped',error='Got enough offers lately.' FROM outreach x WHERE x.id=p.outreach_id AND x.kind='campaign' AND NOT x.past_limit AND p.id = ANY(ARRAY(SELECT id FROM outreach_people WHERE outreach_id=$1 AND status='pending' AND tries=0 AND next_at<=now() AND turn NOT LIKE 'test%' ORDER BY next_at,id LIMIT 20)) AND p.contact_id IS NOT NULL AND NOT may_touch(p.company_id,p.contact_id)", o.Outreach)
 		}

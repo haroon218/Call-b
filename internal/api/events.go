@@ -183,6 +183,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, time.Minute, nil, s.dataAskTick)
 	go s.loop(ctx, time.Minute, s.drillWake, s.drillTick)
 	go s.loop(ctx, time.Minute, s.journeyWake, s.journeyTick)
+	go s.loop(ctx, 5*time.Minute, s.callerWake, s.callerTick)
 	go s.loop(ctx, time.Minute, s.billWake, s.billTick)
 	go s.loop(ctx, 20*time.Second, nil, s.newsTick)
 	go s.loop(ctx, 2*time.Second, s.crmWake, s.crmTick)

@@ -18,6 +18,12 @@ import (
 
 // Alerts: the company says what is not normal, how long it may last, and who hears about it.
 
+// alertSee may see the alerts. alertMods have something that can go wrong.
+const (
+	alertSee  = "floor.view|meta.edit|telephony.edit"
+	alertMods = "calls|dialer|robocall|outreach|telephony|" + chatMod
+)
+
 type alertWhat struct {
 	Key, Label, Unit, Module string
 	Queues                   bool // looks at queues
@@ -37,6 +43,7 @@ var alertWhats = []alertWhat{
 	{"call", "A call is longer than", "minutes", "calls|dialer", false, 1, 1440, 45, ""},
 	{"busy", "More calls than usual", "% of a usual half hour", "calls", true, 101, 5000, 200, "The calls of the last 30 minutes, compared to the forecast."},
 	{"chats", "A chat waits for an answer longer than", "minutes", chatMod, false, 1, 10080, 60, ""},
+	{"numbers", "Fewer caller numbers may call than", "numbers", callersMod, false, 1, 10000, 1, "A number that rests, or that made all its calls for today, does not count."},
 	{"phone", "The phone system has a problem", "", "telephony|calls|dialer", false, 0, 0, 0, "A line that does not work, a carrier that refuses the sign-in, and everything else that is red on the page Phone health."},
 }
 
@@ -54,9 +61,9 @@ func alertResources() {
 	for _, w := range alertWhats {
 		keys = append(keys, w.Key)
 	}
-	define(&Resource{Name: "alert_rules", Module: "calls|dialer|meta|telephony", Label: "Alert rules", One: "alert rule", Table: "alert_rules", View: "settings.edit", Edit: "settings.edit", Order: "t.id", Empty: "Say when somebody must know at once, for example when more than five callers wait.",
+	define(&Resource{Name: "alert_rules", Module: "calls|dialer|meta|telephony|robocall|outreach", Label: "Alert rules", One: "alert rule", Table: "alert_rules", View: "settings.edit", Edit: "settings.edit", Order: "t.id", Empty: "Say when somebody must know at once, for example when more than five callers wait.",
 		Extra: "(SELECT count(*) FROM alerts a WHERE a.rule_id=t.id AND a.started_at>now()-interval '30 days') AS month",
-		Fields: []Field{f("name", "Name", "text").R().L(), f("what", "Tell when", "enum").E(keys...).R().L(), f("most", "Limit", "num").D(1).L().When("what=waiting|wait|in_time|lost|ready|away|break|wrapup|call|busy|chats"), f("queues", "Only these queues", "ints").To("queues").When("what=waiting|wait|in_time|lost|ready|busy").H("Leave it empty for all queues. Each queue counts for itself."),
+		Fields: []Field{f("name", "Name", "text").R().L(), f("what", "Tell when", "enum").E(keys...).R().L(), f("most", "Limit", "num").D(1).L().When("what=waiting|wait|in_time|lost|ready|away|break|wrapup|call|busy|chats|numbers"), f("queues", "Only these queues", "ints").To("queues").When("what=waiting|wait|in_time|lost|ready|busy").H("Leave it empty for all queues. Each queue counts for itself."),
 			f("hold_seconds", "It must last (seconds)", "int").D(0).B(0, 3600).H("So that a short peak does not disturb anybody."), f("tell", "Tell these people", "ints").To("users").L().H("Everybody who sees the live floor finds it on the page Alerts too."), f("email", "Also by email", "bool"),
 			f("repeat_min", "Tell again every (minutes)", "int").D(0).B(0, 1440).H("Until somebody has seen it. 0 tells once."), f("schedule_id", "Only in these opening hours", "ref").To("schedules"), f("active", "In use", "bool").D(true).L(), f("month", "Times in 30 days", "virtual").RO().L()},
 		Before: func(h *hook) error {
@@ -201,7 +208,7 @@ func (s *Server) alertTick(ctx context.Context) {
 		var name, what, text string
 		var from time.Time
 		if s.DB.Sys.QueryRow(ctx, "UPDATE alerts a SET ended_at=now() WHERE a.id=$1 AND a.ended_at IS NULL RETURNING a.company_id,coalesce((SELECT name FROM alert_rules r WHERE r.id=a.rule_id),''),a.what,a.text,a.started_at", o.id).Scan(&company, &name, &what, &text, &from) == nil {
-			s.Hub.ToPerm(company, "floor.view|meta.edit", "alert", M{"id": o.id, "ended": true})
+			s.Hub.ToPerm(company, alertSee, "alert", M{"id": o.id, "ended": true})
 			s.Emit(company, "alert.ended", M{"id": o.id, "rule": name, "what": what, "text": text, "started_at": from, "seconds": int(now.Sub(from).Seconds())})
 		}
 	}
@@ -215,7 +222,7 @@ func (s *Server) alertStart(ctx context.Context, r *alertRule, f finding) {
 		}
 		return
 	}
-	s.Hub.ToPerm(r.Company, "floor.view|meta.edit", "alert", M{"id": id, "text": f.text})
+	s.Hub.ToPerm(r.Company, alertSee, "alert", M{"id": id, "text": f.text})
 	s.alertTell(ctx, r, f)
 	s.Emit(r.Company, "alert.started", M{"id": id, "rule": r.Name, "what": r.What, "text": f.text, "value": f.value, "queue_id": null(f.queue), "user_id": null(f.user)})
 }
@@ -331,6 +338,15 @@ func (w *alertLook) find(r *alertRule) (out []finding, err error) {
 		return []finding{{subject: "away", text: "Not signed in although the shift has begun: " + who, value: float64(len(l))}}, nil
 	case "busy":
 		return w.busy(r)
+	case "numbers":
+		if w.s.PBX == nil {
+			return nil, nil
+		}
+		can, all := w.s.PBX.CallersLeft(w.company)
+		if all == 0 || float64(can) >= r.Most {
+			return nil, nil
+		}
+		return []finding{{subject: "numbers", text: fmt.Sprintf("Only %d of %s may call now", can, many(all, "caller number", "caller numbers")), value: float64(can)}}, nil
 	case "chats":
 		rows, err := w.s.DB.Sys.Query(w.ctx, "SELECT count(*),min(last_inbound_at) FROM conversations WHERE company_id=$1 AND status='open' AND unread>0 AND kind<>'comment' AND NOT blocked AND (snoozed_until IS NULL OR snoozed_until<now()) AND last_inbound_at<$2", w.company, w.now.Add(-time.Duration(r.Most*float64(time.Minute))))
 		if err != nil {
@@ -487,7 +503,7 @@ func (s *Server) alertRoutes() {
 		return db1(r.Context(), s, `SELECT (SELECT count(*) FROM signups WHERE status='waiting') AS "p-signups",(SELECT count(*) FROM payments WHERE company_id IS NULL AND status='check') AS "p-paid",
 			(SELECT count(*) FROM prov_requests WHERE status='open' AND reseller_id IS NULL) AS "p-help"`)
 	})
-	h("GET /api/alerts", "floor.view|meta.edit", func(r *http.Request, id *Ident) (any, error) {
+	h("GET /api/alerts", alertSee, func(r *http.Request, id *Ident) (any, error) {
 		out := M{}
 		err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
 			const cols = "SELECT a.id,a.what,a.text,a.value::float8 AS value,a.queue_id,a.user_id,a.started_at,a.ended_at,a.seen_at,(SELECT name FROM users u WHERE u.id=a.seen_by) AS seen,coalesce((SELECT name FROM alert_rules r WHERE r.id=a.rule_id),'') AS rule FROM alerts a WHERE "
@@ -515,7 +531,7 @@ func (s *Server) alertRoutes() {
 		}
 		return M{"rows": l}, nil
 	})
-	h("POST /api/alerts/{id}/seen", "floor.view|meta.edit", func(r *http.Request, id *Ident) (any, error) {
+	h("POST /api/alerts/{id}/seen", alertSee, func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
@@ -528,7 +544,7 @@ func (s *Server) alertRoutes() {
 			return err
 		})
 		if err == nil {
-			s.Hub.ToPerm(id.Company, "floor.view|meta.edit", "alert", M{"id": n, "seen": id.Name})
+			s.Hub.ToPerm(id.Company, alertSee, "alert", M{"id": n, "seen": id.Name})
 		}
 		return M{"ok": true}, err
 	})

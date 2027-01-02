@@ -1,6 +1,7 @@
 package pbx
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -467,6 +468,10 @@ func (e *Engine) orderTick() {
 		}
 		if err := e.canPayOrder(o); err != nil { // the order waits, no try is used up
 			e.DB.Sys.Exec(e.ctx, "UPDATE orders SET hold=$2, next_attempt_at=now()+interval '30 seconds' WHERE id=$1 AND status='pending'", o.id, holdFor(err))
+			continue
+		}
+		if _, ok := e.CallerFor(o.company, cmp.Or(o.caller, s.Caller), o.phone); !ok { // every number rests
+			e.DB.Sys.Exec(e.ctx, "UPDATE orders SET hold='callers', next_attempt_at=now()+interval '5 minutes' WHERE id=$1 AND status='pending'", o.id)
 			continue
 		}
 		var blocked bool

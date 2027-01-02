@@ -871,9 +871,17 @@ func (e *Engine) dialCustomer(o outbound) (*Call, error) {
 	if !numberRe.MatchString(o.number) {
 		return nil, errors.New("bad number")
 	}
+	wanted := o.caller
+	if automatic(o.source) {
+		o.caller, _ = e.CallerFor(o.company, o.caller, o.number)
+		e.usedCaller(o.company, o.caller)
+	}
 	c, err := e.newCall(o.company, "outbound", o.source, o.caller, o.number)
 	if err != nil {
 		return nil, err
+	}
+	if wanted != "" && bareCaller(wanted) != bareCaller(o.caller) {
+		c.log(e, "other_caller", map[string]any{"wanted": wanted, "number": o.caller})
 	}
 	c.Campaign, c.Order, c.Client, c.List = o.campaign, o.order, o.client, o.list
 	for k, v := range o.vars {

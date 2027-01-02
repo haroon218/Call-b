@@ -194,7 +194,7 @@ func (e *Engine) dialerTick() {
 		} else if c.Mode == "ai" {
 			usedByAI[*c.Agent] += p.Ringing + max(n, 0)
 		}
-		if len(c.Callers) > 0 && n > 0 {
+		if len(c.Callers) > 0 && n > 0 && len(e.fitCallers(c.Company, c.Callers)) > 0 { // when all rest, another number steps in
 			if free, used := e.callers(c); c.CallerMax > 0 {
 				room := 0
 				for _, x := range free {
@@ -202,6 +202,9 @@ func (e *Engine) dialerTick() {
 				}
 				n = min(n, room)
 			}
+		}
+		if n > 0 && !e.someCaller(c) {
+			n = 0
 		}
 		n = e.affordable(c, n)
 		if n > 0 {
@@ -311,7 +314,7 @@ func (e *Engine) localCaller(company int64, phone string) string {
 		return ""
 	}
 	list, _ := pgx.CollectRows(rows, pgx.RowTo[string])
-	return nearest(list, phone)
+	return nearest(e.fitCallers(company, list), phone)
 }
 
 // TestCampaign calls one number the way the campaign does. Nobody's list changes.

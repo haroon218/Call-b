@@ -179,7 +179,7 @@ Round 14, from the market research in [MARKET.md](MARKET.md), one after the othe
 - [x] 117 Ask your data: questions in plain words with charts, how each was counted, keeping them as reports, words of the company, remarks on answers, from the search, in emails and through the API
 - [x] 118 Practice with an AI customer: calls and chats, cases by hand, ready, from a sentence or a real call, tasks with reminders, points with reasons, remarks, results, report
 - [x] 119 The whole way of a customer: own and ready journeys over ads, website, chats, calls, deals and orders; who stopped where, customer groups and automations from it, advice by the AI, ways to the sale, report
-- [ ] 120 Numbers that rest
+- [x] 120 Numbers that rest: three signs of a tired number, rests that get longer, another number steps in for campaigns, order calls and robo calls, daily limits, a slow start, one click to use another number everywhere, alerts, automations, report, API
 - [ ] 121 Areas, visits and projects
 - [ ] 122 RCS, LINE and Viber
 - [ ] 123 Search words, competitors, profile page, partners

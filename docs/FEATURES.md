@@ -1230,3 +1230,14 @@ Team, Practice. The AI plays a customer, on the phone or as a chat. Nobody real 
 - **Ways to the sale**: the most frequent ways before a sale or any other moment, or what follows it, how many steps it takes, and what goes together with it.
 - **Linked to**: customer groups, automations and workflows, webhooks, reports by email, recycle bin, copy of all data, erasing a person, AI costs.
 - **Rights**: see with "See reports", change with "Build reports and dashboards"; names of people need "See contacts".
+
+## Numbers that rest (Call centre, Lines)
+
+Phone companies mark numbers that call much, and people stop answering them. The platform looks after that by itself.
+
+- **Numbers that call**: each number with its answered calls now and in the month before, how many people hang up at once, calls of today, and what uses it. One click shows the last six weeks, all rests, and who calls instead.
+- **When numbers rest**: a number is tired when too few calls are answered, when the share falls, or when people hang up at once. The company sets each limit, how long a rest takes, whether further rests are longer, and what happens when no number is left: go on, or wait.
+- **Another number steps in** by itself, for dialer campaigns, order calls and robo calls: on the same line, as near as possible to the person who is called, with the fewest calls of the day. The call says which number was replaced. Fax numbers never step in.
+- **So that they do not get tired**: most calls a day for all numbers or for one, and a slow start for new and rested numbers.
+- **By hand**: let a number rest for some days, never let it rest, no automatic calls, or use another number in all campaigns, lists, call scripts and shops at once.
+- **Linked**: an alert when too few numbers may call, the events `number.resting` and `number.back` for automations and other software, the caller ID report, the state of a campaign, orders that wait say why, `GET /v1/caller-numbers`, and the number shop when a number is worn out.

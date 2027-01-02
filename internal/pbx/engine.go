@@ -24,6 +24,9 @@ import (
 )
 
 type Engine struct {
+	callerMu    sync.Mutex
+	callerBooks map[int64]*callerBook // what is known about the caller numbers, for some seconds
+
 	ARI *ari.Client
 	DB  *db.DB
 	Hub *hub.Hub

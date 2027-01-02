@@ -48,7 +48,7 @@ var noteKinds = []noteKind{
 	{Key: "video", Label: "Video meetings", About: "When a guest waits for you, and when the minutes are ready", Mod: videoMod, Perm: "video.view"},
 	{Key: "sales", Label: "Quotes, invoices and payments", About: "Opened, signed, paid or refused", Mod: "crm", Perm: "deals.view|bills.view|payments.view"},
 	{Key: "orders", Label: "Orders and parcels", About: "Decisions that wait, and what went wrong", Mod: parcelMod, Perm: "orders.view|parcels.view|returns.view"},
-	{Key: "alerts", Label: "Alerts", About: "The rules of your company", Mod: "calls|dialer|" + chatMod, Perm: "floor.view|meta.edit"},
+	{Key: "alerts", Label: "Alerts", About: "The rules of your company", Mod: alertMods, Perm: alertSee},
 	{Key: "work", Label: "Shifts, leave and hours", About: "Changes of your plan and what you decide"},
 	{Key: "other", Label: "Everything else", About: "Approvals, campaigns, files and the platform"},
 }

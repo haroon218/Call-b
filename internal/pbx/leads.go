@@ -561,7 +561,7 @@ func (e *Engine) callers(c *campaign) (free []string, used map[string]int) {
 	var n string
 	var k int
 	pgx.ForEachRow(rows, []any{&n, &k}, func() error { used[strings.TrimPrefix(n, "+")] += k; return nil })
-	for _, x := range c.Callers {
+	for _, x := range e.fitCallers(c.Company, c.Callers) {
 		if c.CallerMax == 0 || used[strings.TrimPrefix(x, "+")] < c.CallerMax {
 			free = append(free, x)
 		}
@@ -722,6 +722,29 @@ func (e *Engine) CampaignState(company, id int64) (map[string]any, error) {
 			say("warn", "Nobody is signed in to the queue of this campaign.", "/queue-agents")
 		} else if ready == 0 && c.Mode != "preview" {
 			say("info", "No agent is free right now.", "")
+		}
+	}
+	if b := e.callerBook(company); b.on {
+		own := c.Callers
+		if len(own) == 0 {
+			own = []string{c.Caller}
+		}
+		rest := 0
+		for _, n := range own {
+			if x := b.of(n); x != nil && !b.fit(x) {
+				rest++
+			}
+		}
+		if !e.someCaller(c) {
+			say("bad", "Every caller number rests or made its calls for today, so nobody is called.", "/caller-numbers")
+		} else if rest == len(own) {
+			n, _ := e.CallerFor(company, own[0], "")
+			say("info", "The caller number of this campaign rests. "+n+" calls instead.", "/caller-numbers")
+		} else if rest > 0 {
+			say("info", many(rest, "caller number", "caller numbers")+" of this campaign cannot call now. The others go on.", "/caller-numbers")
+		}
+		if rest == len(own) {
+			free = own // said above
 		}
 	}
 	if len(c.Callers) > 0 && len(free) == 0 {
