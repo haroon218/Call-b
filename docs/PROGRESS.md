@@ -172,7 +172,7 @@ Round 13: gaps found by a second look from start to end
 
 Round 14, from the market research in [MARKET.md](MARKET.md), one after the other:
 
-- [ ] 113 Video calls and meeting rooms
+- [x] 113 Video calls and meeting rooms: links without an app, waiting room, screen sharing, chat, recording, minutes by the AI, people on a normal phone in the same meeting
 - [ ] 114 One canvas for every workflow
 - [ ] 115 Chat flows
 - [ ] 116 Failed deliveries and returns
@@ -189,6 +189,7 @@ Round 14, from the market research in [MARKET.md](MARKET.md), one after the othe
 ## Not tested, because no accounts were available
 
 - Notices on devices went to a stand-in for the services of Google, Mozilla, Apple and Microsoft that checks signature and sealing as the standards say. How fast a sleeping phone wakes for a call must be tried on real phones.
+- Video ran with Chromium on one machine, not with Safari or Firefox and not over mobile networks. Each video room holds as many cameras as the connection of its guests carries.
 - Fax ran between two Asterisk servers on one machine, not with a real fax machine or a real carrier. Send one page to a real machine first, and ask the carrier whether it offers T.38.
 - Connecting mailboxes with Google and Microsoft ran against a stand-in that hands out and renews rights like they do. Google checks an app that asks for emails and is open to everybody (restricted scope), which takes weeks; an app inside your own Workspace needs no check.
 - Telegram ran only against a stand-in that follows the types of the Bot API. Try one real bot first.

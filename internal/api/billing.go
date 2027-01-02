@@ -65,7 +65,8 @@ func billingResources() {
 	add := func(res string, fs ...Field) { resources[res].Fields = append(resources[res].Fields, fs...) }
 	add("companies", f("billing_on", "Charge calls to a balance", "bool").L().H("Off: calls are free for the company and only your cost is recorded."), f("billing_currency", "Currency", "text"), f("balance", "Balance", "num").RO().L(),
 		f("credit_limit", "May go below zero by", "num").B(0, 1e9), f("low_balance", "Warn below", "num").B(0, 1e9), f("price_deck_id", "Price list", "ref").To("rate_decks"), f("order_deck_id", "Other prices for order confirmation", "ref").To("rate_decks"),
-		f("dialer_deck_id", "Other prices for the auto dialer", "ref").To("rate_decks"), f("own_trunk_deck_id", "Prices on the company's own trunks", "ref").To("rate_decks").H("Empty: calls over its own trunks are free."))
+		f("dialer_deck_id", "Other prices for the auto dialer", "ref").To("rate_decks"), f("own_trunk_deck_id", "Prices on the company's own trunks", "ref").To("rate_decks").H("Empty: calls over its own trunks are free."),
+		f("video_price", "One minute of one person in a video meeting", "num").B(0, 1e6).H("Zero: video meetings cost nothing."))
 	add("shared_trunks", f("cost_deck_id", "What this provider charges", "ref").To("rate_decks").L())
 	before := resources["companies"].Before
 	resources["companies"].Before = func(h *hook) error {

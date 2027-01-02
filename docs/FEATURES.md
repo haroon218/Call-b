@@ -1113,3 +1113,20 @@ Use case: Bilal writes an offer from the contact. The customer answers to Bilal'
 | Problems | A right that was taken back, a wrong password or a service that was switched off is told in words, to the person and on the page | ✅ |
 
 The same sign-in works for the mail server of the company and for support mailboxes.
+
+## Video
+
+Meetings run through Asterisk itself, as a bridge that passes every camera on. Guests open a link in the browser and need no app and no account.
+
+- **Video rooms** (Video). Each has one link that never changes, an owner, a waiting room, a limit of people, first words, and rules for the screen, the chat, the recording, the minutes and the stars.
+- **A link for one meeting** from a contact, a deal, a ticket, a chat or the calendar. It goes out by email, SMS or into the chat, and runs out by itself.
+- **Waiting room.** Whoever owns the room hears that somebody waits, lets them in or sends them away. A planned meeting says when it starts, and a cancelled one says so.
+- **In the meeting:** cameras, microphone, screen, raised hand, chat with links, silence somebody, send somebody out, close the door, end it for everybody.
+- **On a normal phone.** People join the same meeting by phone through a conference room, and everybody sees their number and when they speak.
+- **Beside a phone call.** The agent asks a caller from the website to show their camera. The call goes on, and the picture stands beside it.
+- **Recording** of the sound in the phone system, and of the picture when the host starts it. Everybody sees that it runs. Both play in the panel and are deleted after the time set under privacy.
+- **Minutes by the AI:** a summary, what was decided, and what is to do. One press makes a task of a promise.
+- **Automations:** `send_video` makes a link for the contact and sends it. Events: `video.waiting`, `video.ended`, `video.notes`.
+- **Report** with time, people, stars, devices, and who left before anybody came. The price for each minute and person belongs to the plan of the company.
+
+Use case: a buyer asks in the chat if a sofa fits. The agent sends a link, sees the room through the camera, shows the plan on the screen and sends the quote. The minutes, the recording and the task for delivery stand at the contact.

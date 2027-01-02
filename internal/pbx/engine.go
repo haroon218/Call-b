@@ -50,7 +50,9 @@ type Engine struct {
 	WAEnded   func(call int64, w *WACall, dir, result string, talk int, user int64)
 	// WebArrived finds or makes the contact of somebody who calls from the website. WebEnded writes the call into the chat it came from.
 	WebArrived func(w *WebCall, company int64)
-	WebEnded   func(call int64, w *WebCall, company int64, result string, talk int, user int64)
+	// VideoEnded runs when the last one has left a video meeting, VideoHeard when its sound is kept.
+	VideoEnded, VideoHeard func(meeting int64)
+	WebEnded               func(call int64, w *WebCall, company int64, result string, talk int, user int64)
 
 	// AIReady says whether this agent of the AI can take the call now, its name, and whether it is recorded. free gives the place back.
 	AIReady func(ctx context.Context, company, agent, call int64) (name string, record bool, free func(), err error)
@@ -89,6 +91,8 @@ type Engine struct {
 	dirty                 map[int64]bool
 	roomMu                sync.Mutex
 	rooms                 map[int64]*room
+	videoMu               sync.Mutex
+	videoNews             map[int64]*videoNews
 	kick, faxKick         chan struct{}
 	orderMu               sync.Mutex
 	unsent                map[int64]bool // agents whose state Asterisk's queues do not know yet, guarded by mu
@@ -105,7 +109,7 @@ type Engine struct {
 func New(cfg *config.Config, d *db.DB, h *hub.Hub, box *secure.Box) *Engine {
 	return &Engine{ctx: context.Background(), AMI: ari.NewManager(cfg.ARIURL, cfg.ARIUser, cfg.ARIPass), ARI: ari.New(cfg.ARIURL, "switchyard", cfg.ARIUser, cfg.ARIPass), DB: d, Hub: h, Cfg: cfg, Box: box, TTS: tts.New(cfg.SoundsDir, cfg.TTSCommand),
 		Emit: func(int64, string, any) {}, legs: map[string]*Leg{}, waits: map[string]chan ari.Event{}, calls: map[int64]*Call{}, agents: map[int64]*Agent{}, queues: map[int64]*Queue{}, rings: map[ringKey]chan struct{}{},
-		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1), faxKick: make(chan struct{}, 1), unsent: map[int64]bool{}, mirrorKick: make(chan struct{}, 1), mirrorAll: make(chan struct{}, 1)}
+		parked: map[int64]map[int]*Call{}, dirty: map[int64]bool{}, rooms: map[int64]*room{}, videoNews: map[int64]*videoNews{}, tries: map[string][]time.Time{}, kick: make(chan struct{}, 1), faxKick: make(chan struct{}, 1), unsent: map[int64]bool{}, mirrorKick: make(chan struct{}, 1), mirrorAll: make(chan struct{}, 1)}
 }
 
 func (e *Engine) Start(ctx context.Context) error {
@@ -125,6 +129,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 	e.settleOld()
 	e.cutFaxes()
+	e.cutVideo()
 	first := true
 	go safe.Loop(ctx, func() {
 		e.ARI.Listen(ctx, func() {
@@ -259,6 +264,10 @@ func (e *Engine) onEvent(ev ari.Event) {
 				l.said.Store(ev.Variable, ev.Value)
 			}
 		}
+	case "ChannelTalkingStarted", "ChannelTalkingFinished":
+		if ev.Channel != nil {
+			go e.guard(func() { e.talks(ev.Channel.ID, ev.Type == "ChannelTalkingStarted") })
+		}
 	case "PlaybackFinished":
 		e.wake(ev.Playback.ID, ev)
 	case "RecordingFinished", "RecordingFailed":
@@ -344,13 +353,15 @@ func (e *Engine) onStart(ev ari.Event) {
 		if e.leg(ev.Channel.ID) == nil { // Asterisk's own link to a conversation of several. We move the caller ourselves, see transferred
 			go func() { defer safe.Catch(); e.ARI.Delete(e.ctx, "/channels/"+ev.Channel.ID, nil) }()
 		}
-	case "trunk", "extension", "web":
+	case "trunk", "extension", "web", "video":
 		if e.leg(ev.Channel.ID) != nil { // a channel comes in once
 			return
 		}
 		l := e.newLeg(ev.Channel.ID, endpointOf(ev.Channel.Name))
 		if kind == "trunk" {
 			go e.guard(func() { e.fromTrunk(l, ev.Channel, arg) }, l)
+		} else if kind == "video" {
+			go e.guard(func() { e.fromVideo(l, ev.Channel) }, l)
 		} else if kind == "web" {
 			go e.guard(func() { e.fromWeb(l, ev.Channel) }, l)
 		} else {

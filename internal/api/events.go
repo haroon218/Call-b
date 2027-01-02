@@ -106,6 +106,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.loop(ctx, 3*time.Second, nil, s.ownTick)
 	go s.loop(ctx, 4*time.Second, s.textWake, s.textTick)
 	go s.loop(ctx, 20*time.Second, nil, s.meetingTick)
+	go s.loop(ctx, 15*time.Second, s.videoWake, s.videoTick)
 	go s.loop(ctx, 20*time.Second, nil, s.planTick)
 	go s.loop(ctx, 10*time.Second, nil, s.hourTick)
 	go s.loop(ctx, 5*time.Minute, nil, s.clockOver)
@@ -209,6 +210,7 @@ func (s *Server) cleanup(ctx context.Context) {
 	s.textSweep(ctx)
 	s.siteSweep(ctx)
 	s.sweepRecordings(ctx)
+	s.sweepVideo(ctx)
 	for _, q := range []string{
 		"DELETE FROM sessions WHERE expires_at<now()-interval '1 day'",
 		"DELETE FROM shop_states WHERE at<now()-interval '1 day'",
@@ -365,6 +367,7 @@ type action struct {
 	Template int64    `json:"template_id"`
 	Vars     []string `json:"vars"`
 	Minutes  int      `json:"minutes"`
+	Hours    int      `json:"hours"`
 	Amount   float64  `json:"amount"`
 	Points   int      `json:"points"`
 	Sequence int64    `json:"sequence_id"`
@@ -545,6 +548,8 @@ func (s *Server) runAction(ctx context.Context, company, contact int64, a action
 		}
 		_, err := s.sendPush(ctx, outPush{Company: company, Contact: contact, Source: source, Title: cutRunes(flow.Fill(a.Subject, vars), 120), Text: cutRunes(text, 500), URL: strings.TrimSpace(flow.Fill(a.URL, vars)), Image: a.Image})
 		return err
+	case "send_video":
+		return s.videoStep(ctx, company, contact, a, text, vars)
 	case "send_fax":
 		return s.faxStep(ctx, company, contact, a, text, vars)
 	case "send_telegram":

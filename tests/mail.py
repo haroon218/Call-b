@@ -50,7 +50,7 @@ def t_people():
     other = sql("SELECT id FROM users WHERE company_id IS NOT NULL AND company_id<>1 LIMIT 1")
     if other: assert api("admin", "POST", f"/users/{other}/link", ok=False)[0] == 404
     # a new company
-    r = api("super", "POST", "/platform/companies", {"name": "Mail " + U, "slug": "mail" + U, "admin_name": "Omar", "admin_email": f"omar{U}@mail.test"}); assert r["invited"] == f"omar{U}@mail.test" and "admin_password" not in r, r
+    r = api("super", "POST", "/platform/companies", {"name": "Mail " + U, "slug": "mail" + U, "admin_name": "Omar", "admin_email": f"omar{U}@mail.test", "admin_password": ""}); assert r["invited"] == f"omar{U}@mail.test" and "admin_password" not in r, r
     assert pub("POST", "link/password", {"token": token(got(f"omar{U}@mail.test")), "password": "omars-own-password"})[0] == 200; sql(f"DELETE FROM companies WHERE id={r['id']}")
 
 def t_queue():

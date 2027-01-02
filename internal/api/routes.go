@@ -124,6 +124,7 @@ func (s *Server) routes() {
 	s.quoteRoutes()
 	s.paperRoutes()
 	s.faxRoutes()
+	s.videoRoutes()
 	s.priceRoutes()
 	s.exchangeRoutes()
 	s.customerBillRoutes()

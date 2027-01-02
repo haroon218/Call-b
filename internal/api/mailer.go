@@ -787,6 +787,8 @@ func (a action) mailProblem() error {
 		return errors.New("write the Telegram message of at most 4000 characters, and at most 60 on the button")
 	case a.Type == "send_telegram" && (a.URL != "" && !okLink.MatchString(strings.TrimSpace(a.URL)) || (a.URL == "") != (strings.TrimSpace(a.Subject) == "")):
 		return errors.New("the button in Telegram needs words and an address that starts with https://")
+	case a.Type == "send_video" && (!slices.Contains([]string{"", "email", "sms", "chat"}, a.Way) || utf8.RuneCountInString(a.Text) > 1000 || utf8.RuneCountInString(a.Subject) > 120 || a.Hours < 0 || a.Hours > 24*90):
+		return errors.New("choose how the link goes out, and write at most 1000 characters")
 	case a.Type == "send_fax" && (utf8.RuneCountInString(a.Text) > 3000 || utf8.RuneCountInString(a.Subject) > 120):
 		return errors.New("write at most 3000 letters on the cover page, and a title of at most 120")
 	case a.Type == "send_fax" && strings.TrimSpace(a.Text) == "" && a.Way != "paper":

@@ -22,7 +22,7 @@ import (
 
 func init() {
 	define(&Resource{Name: "meetings", Label: "Meetings", One: "meeting", Table: "meetings", Module: "crm", View: "contacts.view", Edit: "contacts.edit", Search: []string{"title", "place"}, Order: "t.starts_at DESC", Empty: "Meetings appear here when you add them, or when somebody books one.",
-		Extra: "(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone",
+		Extra: "t.video,(SELECT k.phone FROM contacts k WHERE k.id=t.contact_id) AS contact_phone",
 		Fields: []Field{f("title", "Title", "text").R().L(), f("kind", "How", "enum").E("phone", "video", "visit", "whatsapp", "busy").D("phone").L(), f("starts_at", "Starts", "ts").R().L(), f("ends_at", "Ends", "ts").R(), f("user_id", "Who", "ref").To("users").L(), f("others", "Also there", "ints").D([]int{}).To("users"),
 			f("contact_id", "Contact", "ref").To("contacts").L(), f("deal_id", "Deal", "ref").To("deals"), f("place", "Place or link", "text"), f("notes", "Notes", "long"), f("status", "State", "enum").E("planned", "held", "missed", "cancelled").D("planned").L(),
 			f("invite", "Send the contact an invitation by email", "bool").D(false), f("page_id", "Booked on", "ref").To("booking_pages").RO(), f("guest", "Guest", "json").RO(), f("created_at", "Added", "ts").RO()},
@@ -58,13 +58,18 @@ func init() {
 			h.Vals["-was"] = was
 			return err
 		},
-		After: func(h *hook) error {
+		After: func(h *hook) (err error) {
 			ctx := h.R.Context()
 			if h.New {
-				_, err := h.Tx.Exec(ctx, "UPDATE meetings SET created_by=$2 WHERE id=$1", h.Row, h.ID.User)
+				if _, err = h.Tx.Exec(ctx, "UPDATE meetings SET created_by=$2 WHERE id=$1", h.Row, h.ID.User); err == nil {
+					err = h.S.videoPlace(ctx, h.Tx, h.Row)
+				}
 				return err
 			}
-			_, err := h.Tx.Exec(ctx, "UPDATE meetings SET updated_at=now(),seq=seq+1,told=CASE WHEN extract(epoch FROM starts_at)::text<>split_part($2,'|',1) THEN '{}' ELSE told END WHERE id=$1", h.Row, h.Vals["-was"])
+			if err = h.S.videoPlace(ctx, h.Tx, h.Row); err != nil {
+				return err
+			}
+			_, err = h.Tx.Exec(ctx, "UPDATE meetings SET updated_at=now(),seq=seq+1,told=CASE WHEN extract(epoch FROM starts_at)::text<>split_part($2,'|',1) THEN '{}' ELSE told END WHERE id=$1", h.Row, h.Vals["-was"])
 			return err
 		},
 		Remove: func(h *hook) error {

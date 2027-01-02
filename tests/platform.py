@@ -82,7 +82,7 @@ def t_trial():
     api("super", "PATCH", f"/r/companies/{n}", {"trial_ends_at": (datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")}); assert co(n)["trial_told"] == 1000
     role = int(sql(f"SELECT id FROM roles WHERE company_id={n} AND name='Agent'")); me["staff"] = f"staff{U}@brightco.test"; api(A, "POST", "/r/users", {"name": "Staff", "email": me["staff"], "role_id": role}); sql(f"UPDATE users SET password_hash=(SELECT password_hash FROM users WHERE email='{A}'),must_change_password=false WHERE email='{me['staff']}'"); assert api(me["staff"], "GET", "/me")["email"] == me["staff"]
     sql(f"UPDATE companies SET trial_ends_at=now()-interval '1 minute' WHERE id={n}"); tick(); got(A, "Your trial has ended"); assert co(n)["lock_why"] == "trial"; fresh()
-    m = api(A, "GET", "/me"); assert m["closed"] == "trial" and {i["key"] for i in m["menu"]} == {"your-plan", "invoices"}, m["menu"]
+    m = api(A, "GET", "/me"); assert m["closed"] == "trial" and {i["key"] for i in m["menu"]} == {"your-plan", "invoices", "provider-help"}, m["menu"]
     for g in ("/r/contacts", "/desk", "/r/deals", "/r/users", "/floor"): c, r = api(A, "GET", g, ok=False); assert c in (403, 404), (g, c, r)
     c, r = api(me["staff"], "GET", "/me", ok=False); assert c == 401 and r["error"]["code"] == "closed", (c, r); c, r = pub("POST", "/api/auth/login", {"email": me["staff"], "password": PW}); assert c == 401 and "administrator" in r["error"]["message"], r
 

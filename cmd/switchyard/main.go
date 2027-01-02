@@ -82,6 +82,7 @@ func withDB(ctx context.Context, cfg *config.Config, cmd string) error {
 	eng.Emit, eng.SendTemplate, eng.HTTP, eng.OrderNote, eng.OnOrder = srv.Emit, srv.SendTemplate, srv.Out.Do, srv.OrderNote, func(o int64, by string) { srv.OrderDecided(o, by) }
 	h.OnNotice, eng.Reach, eng.Ring = srv.OnNotice, srv.Reach, srv.Ring
 	h.OnUser, eng.WAArrived, eng.WAEnded = eng.OnlineChanged, srv.WAArrived, srv.WAEnded
+	eng.VideoEnded, eng.VideoHeard = srv.VideoEnded, srv.VideoHeard
 	eng.FaxCame, eng.FaxSent = srv.FaxCame, srv.FaxSent
 	eng.WebArrived, eng.WebEnded = srv.WebArrived, srv.WebEnded
 	eng.Office = srv

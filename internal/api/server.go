@@ -31,36 +31,36 @@ import (
 )
 
 type Server struct {
-	dns                                                                                                 mail.Resolver
-	Cfg                                                                                                 *config.Config
-	DB                                                                                                  *db.DB
-	Box                                                                                                 *secure.Box
-	Hub                                                                                                 *hub.Hub
-	jwtKey                                                                                              []byte
-	touch                                                                                               touched
-	couponLocks                                                                                         [64]sync.Mutex
-	limits                                                                                              *limiter
-	idents                                                                                              sync.Map // user id -> cachedIdent
-	siteCache                                                                                           sync.Map // public number -> website
-	boxCache                                                                                            sync.Map // website -> its pop-ups
-	lineCache                                                                                           sync.Map // public number -> call button on a website
-	tgBusy                                                                                              sync.Map // bots that we are asking for messages right now
-	webCache                                                                                            sync.Map // public number -> website chat
-	web                                                                                                 webLive
-	looks                                                                                               sync.Map // company -> look
-	mux                                                                                                 *http.ServeMux
-	wake                                                                                                chan struct{}
-	kbWake                                                                                              chan struct{}
-	shopWake, orderWake, parcelWake, blogWake, seoWake, checkWake                                       chan struct{}
-	mailLocks                                                                                           sync.Map
-	mailTokens                                                                                          sync.Map // the sign-ins for mailboxes of Google and Microsoft
-	mailWake, leadWake, calWake, ticketWake, boxWake, textWake, billWake, smsWake, rewardWake, pushWake chan struct{}
-	textSlots                                                                                           chan struct{} // calls that are written down at the same time
-	tokens                                                                                              sync.Map      // access to Shopify shops, by address and key
-	aiSlots                                                                                             chan struct{}
-	graph                                                                                               *http.Client
-	visits                                                                                              sync.Map // who of the platform is inside which company -> when it was last written down
-	origins                                                                                             sync.Map // website -> when its permission was last checked
+	dns                                                                                                            mail.Resolver
+	Cfg                                                                                                            *config.Config
+	DB                                                                                                             *db.DB
+	Box                                                                                                            *secure.Box
+	Hub                                                                                                            *hub.Hub
+	jwtKey                                                                                                         []byte
+	touch                                                                                                          touched
+	couponLocks                                                                                                    [64]sync.Mutex
+	limits                                                                                                         *limiter
+	idents                                                                                                         sync.Map // user id -> cachedIdent
+	siteCache                                                                                                      sync.Map // public number -> website
+	boxCache                                                                                                       sync.Map // website -> its pop-ups
+	lineCache                                                                                                      sync.Map // public number -> call button on a website
+	tgBusy                                                                                                         sync.Map // bots that we are asking for messages right now
+	webCache                                                                                                       sync.Map // public number -> website chat
+	web                                                                                                            webLive
+	looks                                                                                                          sync.Map // company -> look
+	mux                                                                                                            *http.ServeMux
+	wake                                                                                                           chan struct{}
+	kbWake                                                                                                         chan struct{}
+	shopWake, orderWake, parcelWake, blogWake, seoWake, checkWake                                                  chan struct{}
+	mailLocks                                                                                                      sync.Map
+	mailTokens                                                                                                     sync.Map // the sign-ins for mailboxes of Google and Microsoft
+	mailWake, leadWake, calWake, ticketWake, boxWake, textWake, videoWake, billWake, smsWake, rewardWake, pushWake chan struct{}
+	textSlots                                                                                                      chan struct{} // calls that are written down at the same time
+	tokens                                                                                                         sync.Map      // access to Shopify shops, by address and key
+	aiSlots                                                                                                        chan struct{}
+	graph                                                                                                          *http.Client
+	visits                                                                                                         sync.Map // who of the platform is inside which company -> when it was last written down
+	origins                                                                                                        sync.Map // website -> when its permission was last checked
 
 	hearing sync.Map     // voice messages that are being written out
 	aiDown  sync.Map     // AI service -> until when it is left alone
@@ -89,7 +89,7 @@ type Server struct {
 }
 
 func New(cfg *config.Config, d *db.DB, box *secure.Box, h *hub.Hub) *Server {
-	s := &Server{touch: touched{list: map[int64]map[int64]bool{}, sold: map[int64]bool{}, wake: make(chan struct{}, 1)}, phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), blogWake: make(chan struct{}, 1), seoWake: make(chan struct{}, 1), checkWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), rewardWake: make(chan struct{}, 1), pushWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), autoWake: make(chan struct{}, 1), copyWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP), dns: mail.DNS(cfg.DNSServer)}
+	s := &Server{touch: touched{list: map[int64]map[int64]bool{}, sold: map[int64]bool{}, wake: make(chan struct{}, 1)}, phoneBusy: map[int64]int{}, Cfg: cfg, DB: d, Box: box, Hub: h, jwtKey: box.Derive("access-jwt"), limits: newLimiter(), mux: http.NewServeMux(), wake: make(chan struct{}, 1), kbWake: make(chan struct{}, 1), shopWake: make(chan struct{}, 1), orderWake: make(chan struct{}, 1), blogWake: make(chan struct{}, 1), seoWake: make(chan struct{}, 1), checkWake: make(chan struct{}, 1), parcelWake: make(chan struct{}, 1), mailWake: make(chan struct{}, 1), leadWake: make(chan struct{}, 1), calWake: make(chan struct{}, 1), ticketWake: make(chan struct{}, 1), boxWake: make(chan struct{}, 1), textWake: make(chan struct{}, 1), videoWake: make(chan struct{}, 1), billWake: make(chan struct{}, 1), smsWake: make(chan struct{}, 1), rewardWake: make(chan struct{}, 1), pushWake: make(chan struct{}, 1), crmWake: make(chan struct{}, 1), autoWake: make(chan struct{}, 1), copyWake: make(chan struct{}, 1), crmSlots: make(chan struct{}, 6), textSlots: make(chan struct{}, 6), aiSlots: make(chan struct{}, 8), aiHTTP: &http.Client{Timeout: 90 * time.Second}, graph: &http.Client{Timeout: 30 * time.Second}, Out: outhttp.New(cfg.AllowPrivateHTTP), dns: mail.DNS(cfg.DNSServer)}
 	s.OrderDecided = func(o int64, by string) { go func() { defer safe.Catch(); s.orderDone(o, by) }() }
 	s.routes()
 	return s
@@ -336,7 +336,7 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if strings.HasPrefix(p, "/api/") || p == "/app.webmanifest" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/my/") || strings.HasPrefix(p, "/my-messages/") || strings.HasPrefix(p, "/push/") || strings.HasPrefix(p, "/your-data/") || strings.HasPrefix(p, "/my-data/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/chat/") || strings.HasPrefix(p, "/webcall/") || strings.HasPrefix(p, "/call/") || strings.HasPrefix(p, "/confirm-email/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/invoice/") || strings.HasPrefix(p, "/brand/") || p == "/brand-host" || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || p == "/help" || p == "/help-page.js" || strings.HasPrefix(p, "/help/") || strings.HasPrefix(p, "/survey/") || strings.HasPrefix(p, "/event/") || strings.HasPrefix(p, "/events-of/") || strings.HasPrefix(p, "/pass/") || strings.HasPrefix(p, "/quote/") || strings.HasPrefix(p, "/bill/") || strings.HasPrefix(p, "/rewards/") || strings.HasPrefix(p, "/friend/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || strings.HasPrefix(p, "/sms-hook/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/lp/") || p == "/blog" || strings.HasPrefix(p, "/blog/") || strings.HasPrefix(p, "/blog-read") || strings.HasPrefix(p, "/sign/") || strings.HasPrefix(p, "/doc/") || p == "/robots.txt" || p == "/sitemap.xml" || p == "/sip-ws" || p == "/healthz" {
+		if strings.HasPrefix(p, "/api/") || p == "/app.webmanifest" || strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/hooks/") || strings.HasPrefix(p, "/m/") || strings.HasPrefix(p, "/p/") || strings.HasPrefix(p, "/l/") || strings.HasPrefix(p, "/my/") || strings.HasPrefix(p, "/my-messages/") || strings.HasPrefix(p, "/push/") || strings.HasPrefix(p, "/your-data/") || strings.HasPrefix(p, "/my-data/") || strings.HasPrefix(p, "/w/") || strings.HasPrefix(p, "/c/") || strings.HasPrefix(p, "/chat/") || strings.HasPrefix(p, "/webcall/") || strings.HasPrefix(p, "/meet/") || strings.HasPrefix(p, "/call/") || strings.HasPrefix(p, "/confirm-email/") || strings.HasPrefix(p, "/pay/") || strings.HasPrefix(p, "/invoice/") || strings.HasPrefix(p, "/brand/") || p == "/brand-host" || strings.HasPrefix(p, "/o/") || strings.HasPrefix(p, "/book/") || p == "/help" || p == "/help-page.js" || strings.HasPrefix(p, "/help/") || strings.HasPrefix(p, "/survey/") || strings.HasPrefix(p, "/event/") || strings.HasPrefix(p, "/events-of/") || strings.HasPrefix(p, "/pass/") || strings.HasPrefix(p, "/quote/") || strings.HasPrefix(p, "/bill/") || strings.HasPrefix(p, "/rewards/") || strings.HasPrefix(p, "/friend/") || strings.HasPrefix(p, "/booked/") || strings.HasPrefix(p, "/ticket/") || strings.HasPrefix(p, "/support/") || strings.HasPrefix(p, "/cal/") || strings.HasPrefix(p, "/stop-emails/") || strings.HasPrefix(p, "/pay-hook/") || strings.HasPrefix(p, "/parcel-hook/") || strings.HasPrefix(p, "/sms-hook/") || strings.HasPrefix(p, "/e/") || strings.HasPrefix(p, "/lp/") || p == "/blog" || strings.HasPrefix(p, "/blog/") || strings.HasPrefix(p, "/blog-read") || strings.HasPrefix(p, "/sign/") || strings.HasPrefix(p, "/doc/") || p == "/robots.txt" || p == "/sitemap.xml" || p == "/sip-ws" || p == "/healthz" {
 			s.mux.ServeHTTP(w, r)
 			return
 		}

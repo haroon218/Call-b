@@ -218,14 +218,19 @@ func (s *Server) bookTime(ctx context.Context, p *bookPage, at time.Time, who in
 		end := at.Add(time.Duration(p.Minutes) * time.Minute)
 		if old != nil {
 			n = old.ID
-			_, err = tx.Exec(ctx, "UPDATE meetings SET starts_at=$2,ends_at=$3,user_id=$4,told='{}',seq=seq+1,updated_at=now() WHERE id=$1", n, at, end, who)
-			return err
+			if _, err = tx.Exec(ctx, "UPDATE meetings SET starts_at=$2,ends_at=$3,user_id=$4,told='{}',seq=seq+1,updated_at=now() WHERE id=$1", n, at, end, who); err != nil {
+				return err
+			}
+			return s.videoPlace(ctx, tx, n)
 		}
 		title := p.Name
 		if g.Name != "" {
 			title += ", " + g.Name
 		}
-		return tx.QueryRow(ctx, "INSERT INTO meetings(company_id,title,kind,starts_at,ends_at,user_id,contact_id,place,page_id,guest) VALUES($1,$2,$3,$4,$5,$6,nullif($7,0),$8,$9,$10) RETURNING id", p.Company, cutRunes(title, 300), p.Place, at, end, who, contact, p.PlaceText, p.ID, g).Scan(&n)
+		if err = tx.QueryRow(ctx, "INSERT INTO meetings(company_id,title,kind,starts_at,ends_at,user_id,contact_id,place,page_id,guest) VALUES($1,$2,$3,$4,$5,$6,nullif($7,0),$8,$9,$10) RETURNING id", p.Company, cutRunes(title, 300), p.Place, at, end, who, contact, p.PlaceText, p.ID, g).Scan(&n); err != nil {
+			return err
+		}
+		return s.videoPlace(ctx, tx, n)
 	})
 	if err != nil {
 		return nil, err

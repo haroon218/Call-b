@@ -329,6 +329,9 @@ func Seed(ctx context.Context, cfg *config.Config, d *db.DB, box *secure.Box, pa
 	if err = seedFax(ctx, cfg, d, co); err != nil {
 		return err
 	}
+	if err = seedVideo(ctx, cfg, d, co); err != nil {
+		return err
+	}
 	if err = seedTime(ctx, d, co); err != nil {
 		return err
 	}

@@ -21,6 +21,7 @@ def http_(method, url, data=None, headers=None):
     except urllib.error.HTTPError as e: return e.code, e.read()
 
 def api(user, method, path, data=None, ok=True, company=0):
+    if path == "/platform/companies" and data and "admin_email" in data: data = {"admin_password": "Start-here-4821", **data}  # with a mail server on, the password would go out by email
     if user not in tokens or time.time() - tokens[user][1] > 400:
         c, b = http_("POST", "/api/auth/login", {"email": user if "@" in user else user + ("@switchyard.test" if user == "super" else "@northwind.test"), "password": ENV["SEED_PASSWORD"]})
         tokens[user] = (json.loads(b)["access"], time.time())

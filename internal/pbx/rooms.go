@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/haroon218/call-b/internal/ari"
+	"github.com/haroon218/call-b/internal/safe"
 )
 
 // room is a conference that is going on. It exists from the first person to the last. Engine.roomMu guards all of it.
@@ -15,21 +16,28 @@ type room struct {
 	id, company int64
 	bridge      string
 	since       time.Time
-	people      map[int64]*guest // by call
+	people      map[int64]*guest // by call, or less than zero: by the person of a video meeting
 	locked      bool
 	rec         string
+	video       int64 // the video room that leads here
+	meeting     int64 // the row of this meeting, once somebody came with a browser
+	peak        int
 }
 
 type guest struct {
-	call  *Call
+	call  *Call // nil for somebody in a browser
+	leg   *Leg
+	web   *VideoPerson
 	user  int64
 	name  string
 	since time.Time
 	muted bool
+	talks bool
 }
 
 type GuestView struct {
-	Call  int64     `json:"call_id"`
+	Call  int64     `json:"call_id"` // less than zero: somebody in a browser
+	Video bool      `json:"video,omitempty"`
 	User  int64     `json:"user_id"`
 	Name  string    `json:"name"`
 	Phone string    `json:"phone"`
@@ -54,11 +62,19 @@ type roomInfo struct {
 	name, number, pin string
 	max               int
 	record            bool
+	video             int64
 }
 
 func (e *Engine) roomInfo(company, id int64) *roomInfo {
 	x := &roomInfo{id: id}
-	if e.DB.Sys.QueryRow(e.ctx, "SELECT name,number,pin,max_people,record_calls FROM conference_rooms WHERE id=$1 AND company_id=$2 AND enabled", id, company).Scan(&x.name, &x.number, &x.pin, &x.max, &x.record) != nil {
+	if id < 0 { // a video room without a conference room
+		if e.DB.Sys.QueryRow(e.ctx, "SELECT name,max_people,record,id FROM video_rooms WHERE id=$1 AND company_id=$2 AND enabled AND room_id IS NULL", -id, company).Scan(&x.name, &x.max, &x.record, &x.video) != nil {
+			return nil
+		}
+		return x
+	}
+	if e.DB.Sys.QueryRow(e.ctx, `SELECT r.name,r.number,r.pin,greatest(r.max_people,coalesce(v.max_people,0)),r.record_calls OR coalesce(v.record,false),coalesce(v.id,0)
+		FROM conference_rooms r LEFT JOIN video_rooms v ON v.room_id=r.id AND v.enabled WHERE r.id=$1 AND r.company_id=$2 AND r.enabled`, id, company).Scan(&x.name, &x.number, &x.pin, &x.max, &x.record, &x.video) != nil {
 		return nil
 	}
 	return x
@@ -84,6 +100,7 @@ func (e *Engine) toRoom(c *Call, id int64) error {
 		e.play(c.cust.ctx, c.cust, []string{"sound:" + refuse}, "")
 		return nil
 	}
+	e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/variable", Q{"variable": "TALK_DETECT(set)", "value": "600,256"}) // who speaks is marked in a video meeting
 	begin := time.Now()
 	c.mu.Lock()
 	if c.starter != 0 {
@@ -99,6 +116,7 @@ func (e *Engine) toRoom(c *Call, id int64) error {
 	c.setStatus(e, "talking")
 	defer func() {
 		e.leaveRoom(c, r)
+		e.ARI.Post(e.ctx, "/channels/"+c.cust.ID+"/variable", Q{"variable": "TALK_DETECT(remove)"})
 		c.mu.Lock()
 		c.talk += time.Since(begin)
 		c.room, c.roomName = 0, ""
@@ -164,58 +182,119 @@ func (e *Engine) askPin(c *Call, pin string) (bool, error) {
 
 // enterRoom opens the room if needed and adds the caller. The second result is the sound that explains a refusal.
 func (e *Engine) enterRoom(c *Call, x *roomInfo) (*room, string) {
+	c.mu.Lock()
+	g := &guest{call: c, leg: c.cust, user: c.starter, name: c.name, since: time.Now()}
+	c.mu.Unlock()
+	return e.enter(c.Company, c.ID, g, x)
+}
+
+func (e *Engine) enter(company, key int64, g *guest, x *roomInfo) (*room, string) {
 	e.roomMu.Lock()
 	defer e.roomMu.Unlock()
 	r := e.rooms[x.id]
 	if r == nil {
-		r = &room{id: x.id, company: c.Company, bridge: newID("sy-"), since: time.Now(), people: map[int64]*guest{}}
-		if e.ARI.Post(e.ctx, "/bridges/"+r.bridge, Q{"type": "mixing,dtmf_events", "name": fmt.Sprintf("sy-room-%d", x.id)}) != nil {
+		r = &room{id: x.id, company: company, bridge: newID("sy-"), since: time.Now(), people: map[int64]*guest{}, video: x.video}
+		typ := "mixing,dtmf_events"
+		if x.video != 0 { // everybody gets the picture of everybody else, with the name of the channel it comes from
+			typ += ",video_sfu,sdp_label"
+		}
+		if e.ARI.Post(e.ctx, "/bridges/"+r.bridge, Q{"type": typ, "name": fmt.Sprintf("sy-room-%d", x.id)}) != nil {
 			return nil, "conf-invalid"
 		}
 		e.rooms[x.id] = r
 	}
+	screen := g.web != nil && g.web.Screen != 0
 	switch {
-	case r.locked:
+	case screen:
+	case r.locked && (g.web == nil || !g.web.Host):
 		return nil, "conf-locked"
-	case len(r.people) >= x.max:
+	case r.count() >= x.max:
 		return nil, "conf-full"
 	}
-	c.mu.Lock()
-	g := &guest{call: c, user: c.starter, name: c.name, since: time.Now()}
-	c.mu.Unlock()
-	if len(r.people) == 1 {
+	if r.count() == 1 {
 		e.ARI.Delete(e.ctx, "/bridges/"+r.bridge+"/moh", nil)
 	}
-	if err := e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/addChannel", Q{"channel": c.cust.ID}); err != nil {
+	if err := e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/addChannel", Q{"channel": g.leg.ID}); err != nil {
 		e.settleRoom(r)
 		return nil, "conf-invalid"
 	}
-	r.people[c.ID] = g
-	if len(r.people) == 1 {
-		if x.record {
-			r.rec = e.record(c, r.bridge)
-		}
+	r.people[key] = g
+	r.peak = max(r.peak, r.count())
+	if r.video != 0 {
+		e.meetingJoin(r, g, key)
+	}
+	if r.rec == "" && x.record && r.count() == 1 && !screen {
+		r.rec = e.recordRoom(r)
+	}
+	if r.alone() {
 		e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/moh", nil)
-	} else {
+	} else if g.web == nil && r.meeting == 0 {
 		e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/play", Q{"media": "sound:beep"})
 	}
 	return r, ""
 }
 
-func (e *Engine) leaveRoom(c *Call, r *room) {
+// count is how many people are in the room. A shared screen is nobody.
+func (r *room) count() (n int) {
+	for _, g := range r.people {
+		if g.web == nil || g.web.Screen == 0 {
+			n++
+		}
+	}
+	return
+}
+
+// alone is true when one person waits at a phone. Somebody in a browser sees that nobody is there, and needs no music.
+func (r *room) alone() bool {
+	for _, g := range r.people {
+		if g.web != nil {
+			return false
+		}
+	}
+	return len(r.people) == 1
+}
+
+// recordRoom keeps the sound of a room, with the video meeting or with one of the calls in it.
+func (e *Engine) recordRoom(r *room) string {
+	if r.meeting != 0 {
+		return e.recordMeeting(r)
+	}
+	for _, g := range r.people {
+		if g.call != nil {
+			return e.record(g.call, r.bridge)
+		}
+	}
+	return ""
+}
+
+func (e *Engine) leaveRoom(c *Call, r *room) { e.walkOut(c.ID, r) }
+
+func (e *Engine) walkOut(key int64, r *room) {
 	e.roomMu.Lock()
 	defer e.roomMu.Unlock()
-	delete(r.people, c.ID)
-	if c.cust.Alive() {
-		e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/removeChannel", Q{"channel": c.cust.ID})
+	g := r.people[key]
+	if g == nil {
+		return
+	}
+	delete(r.people, key)
+	if g.leg.Alive() {
+		e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/removeChannel", Q{"channel": g.leg.ID})
+	}
+	if r.meeting != 0 {
+		e.meetingLeft(r, g, key)
 	}
 	e.settleRoom(r)
 }
 
 // settleRoom closes an empty room, and plays music to someone who is alone. The caller holds roomMu.
 func (e *Engine) settleRoom(r *room) {
-	switch len(r.people) {
-	case 0:
+	if r.count() == 0 {
+		for _, g := range r.people { // the screen of somebody who has gone
+			go func() {
+				defer safe.Catch()
+				e.hangup(g.leg)
+			}()
+		}
 		if r.rec != "" {
 			e.ARI.Post(e.ctx, "/recordings/live/"+r.rec+"/stop", nil)
 		}
@@ -223,7 +302,10 @@ func (e *Engine) settleRoom(r *room) {
 		if e.rooms[r.id] == r {
 			delete(e.rooms, r.id)
 		}
-	case 1:
+		if r.meeting != 0 {
+			e.meetingOver(r)
+		}
+	} else if r.alone() {
 		e.ARI.Post(e.ctx, "/bridges/"+r.bridge+"/moh", nil)
 	}
 }
@@ -242,14 +324,15 @@ func (e *Engine) muteGuest(r *room, call int64, on *bool) error {
 	}
 	var err error
 	if want {
-		err = e.ARI.Post(e.ctx, "/channels/"+g.call.cust.ID+"/mute", Q{"direction": "in"})
+		err = e.ARI.Post(e.ctx, "/channels/"+g.leg.ID+"/mute", Q{"direction": "in"})
 	} else {
-		err = e.ARI.Delete(e.ctx, "/channels/"+g.call.cust.ID+"/mute", Q{"direction": "in"})
+		err = e.ARI.Delete(e.ctx, "/channels/"+g.leg.ID+"/mute", Q{"direction": "in"})
 	}
 	if err != nil && !ari.Gone(err) {
 		return errors.New("the phone system did not do this")
 	}
 	g.muted = want
+	e.VideoTouch(r.video)
 	e.touch(r.company)
 	return nil
 }
@@ -269,10 +352,15 @@ func (e *Engine) RoomAct(company, id, by int64, op string, call int64, d Dest) e
 		e.roomMu.Unlock()
 		return errors.New("nobody is in this room")
 	}
-	calls := []*Call{}
-	for _, g := range r.people {
-		if op == "end" || g.call.ID == call {
+	calls, legs := []*Call{}, []*Leg{}
+	for key, g := range r.people {
+		switch {
+		case op != "end" && key != call && (g.web == nil || g.web.Screen != -call):
+		case g.call != nil:
 			calls = append(calls, g.call)
+		default:
+			g.web.sent = op == "kick" || op == "end"
+			legs = append(legs, g.leg)
 		}
 	}
 	switch op {
@@ -284,22 +372,23 @@ func (e *Engine) RoomAct(company, id, by int64, op string, call int64, d Dest) e
 			r.rec = ""
 			break
 		}
-		for _, g := range r.people {
-			r.rec = e.record(g.call, r.bridge)
-			break
-		}
+		r.rec = e.recordRoom(r)
 	}
 	e.roomMu.Unlock()
 	switch op {
 	case "lock", "unlock", "record":
+		e.VideoTouch(r.video)
 		e.touch(company)
 		return nil
 	case "mute", "unmute":
 		on := op == "mute"
 		return e.muteGuest(r, call, &on)
 	case "kick", "end":
-		if len(calls) == 0 {
+		if len(calls)+len(legs) == 0 {
 			return errors.New("this person has left the room")
+		}
+		for _, l := range legs {
+			e.hangup(l)
 		}
 		for _, c := range calls {
 			if err := e.Command(c, cmd{op: "kick", user: by}); err != nil && op == "kick" {
@@ -409,12 +498,18 @@ func (e *Engine) roomViews(company int64) []RoomView {
 		out[i].Locked, out[i].Recording = r.locked, r.rec != ""
 		t := r.since
 		out[i].Since = &t
-		for _, g := range r.people {
+		for key, g := range r.people {
+			if g.web != nil {
+				if g.web.Screen == 0 {
+					out[i].People = append(out[i].People, GuestView{key, true, g.user, g.name, "", g.since, g.muted})
+				}
+				continue
+			}
 			phone := g.call.Outside()
 			if g.user != 0 {
 				phone = g.call.From
 			}
-			out[i].People = append(out[i].People, GuestView{g.call.ID, g.user, cmp.Or(g.name, phone), phone, g.since, g.muted})
+			out[i].People = append(out[i].People, GuestView{g.call.ID, false, g.user, cmp.Or(g.name, phone), phone, g.since, g.muted})
 		}
 		slices.SortFunc(out[i].People, func(a, b GuestView) int { return a.Since.Compare(b.Since) })
 	}

@@ -340,7 +340,17 @@ func (s *Server) lineAct(w http.ResponseWriter, r *http.Request) error {
 			if live == 0 && call != nil { // a call that was over before the browser asked again
 				s.DB.Sys.QueryRow(ctx, "SELECT connected_at IS NOT NULL FROM calls WHERE id=$1", *call).Scan(&v.Talked)
 			}
-			out = v
+			var camera string
+			if live != 0 && call != nil { // the person on the phone asked to see something
+				s.DB.Sys.QueryRow(ctx, "SELECT token FROM video_rooms WHERE call_id=$1 AND kind='call' AND enabled AND ends_at>now() ORDER BY id DESC LIMIT 1", *call).Scan(&camera)
+				if camera != "" {
+					camera = s.videoURL(x.Company, camera)
+				}
+			}
+			out = struct {
+				pbx.WebState
+				Camera string `json:"camera,omitempty"`
+			}{v, camera}
 		case "bye": // the visitor changed their mind before the call began
 			if call == nil && open {
 				s.PBX.WebOver(in.ID)

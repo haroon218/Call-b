@@ -206,6 +206,8 @@ var keepRules = []keepRule{
 		files: "SELECT f.token FROM media_files f WHERE f.mail_id=ANY($1)", drop: []string{"DELETE FROM mail_in WHERE id=ANY($1)"}},
 	{Key: "faxes", Label: "Faxes", About: "The pages and the line in the list. Reports lose them too.", Group: "Messages", Mod: faxMod, Min: 30, what: "SELECT t.id FROM faxes t WHERE t.company_id=$1 AND t.status NOT IN ('waiting','sending','receiving') AND t.created_at" + old + noHold("t.number", "''"),
 		files: "SELECT m.token FROM media_files m JOIN faxes f ON m.id IN (f.file_id,f.picture_id) WHERE f.id=ANY($1)", drop: []string{"DELETE FROM faxes WHERE id=ANY($1)"}},
+	{Key: "video", Label: "Video meetings", About: "Who was there, the chat, the recordings and the minutes.", Group: "Messages", Mod: videoMod, Min: 7, what: "SELECT t.id FROM video_meetings t WHERE t.company_id=$1 AND t.ended_at" + old + noHold("coalesce((SELECT phone_norm FROM contacts WHERE id=t.contact_id),'')", "''"),
+		drop: []string{"DELETE FROM video_meetings WHERE id=ANY($1)"}},
 	{Key: "emails", Label: "Sent emails", About: "They never stay longer than 180 days.", Group: "Messages", Min: 7, what: "SELECT t.id FROM emails t WHERE t.company_id=$1 AND t.status<>'pending' AND t.created_at" + old + noHold("''", "t.to_email"), drop: []string{"DELETE FROM emails WHERE id=ANY($1)"}},
 	{Key: "tickets", Label: "Finished tickets", About: "Counted from the day they were solved. Open tickets stay.", Group: "Support", Mod: "crm", Min: 30, what: "SELECT t.id FROM tickets t WHERE t.company_id=$1 AND t.status IN ('resolved','closed') AND coalesce(t.resolved_at,t.updated_at)" + old + noHold("''", "t.email"),
 		files: "SELECT f.token FROM media_files f WHERE f.ticket_id=ANY($1)", drop: []string{"DELETE FROM tickets WHERE id=ANY($1)"}},

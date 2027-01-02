@@ -45,6 +45,7 @@ var noteKinds = []noteKind{
 	{Key: "customers", Label: "Customers and leads", About: "New leads, and customers given to you", Mod: "crm|outreach", Perm: "contacts.view"},
 	{Key: "mails", Label: "Emails in my mailbox", About: "When a contact writes to you or answers", Mod: "crm", Perm: "contacts.view"},
 	{Key: "faxes", Label: "Faxes", About: "What arrives, and how your own faxes went", Mod: faxMod, Perm: "fax.view"},
+	{Key: "video", Label: "Video meetings", About: "When a guest waits for you, and when the minutes are ready", Mod: videoMod, Perm: "video.view"},
 	{Key: "sales", Label: "Quotes, invoices and payments", About: "Opened, signed, paid or refused", Mod: "crm", Perm: "deals.view|bills.view|payments.view"},
 	{Key: "orders", Label: "Orders and parcels", About: "Decisions that wait, and what went wrong", Mod: parcelMod, Perm: "orders.view|parcels.view"},
 	{Key: "alerts", Label: "Alerts", About: "The rules of your company", Mod: "calls|dialer|" + chatMod, Perm: "floor.view|meta.edit"},
@@ -109,7 +110,7 @@ type note struct {
 
 var notePaths = []struct{ kind, starts string }{
 	{"tickets", "/tickets"}, {"tasks", "/tasks /calendar"}, {"talk", "/team-chat"}, {"alerts", "/alerts"}, {"work", "/my-schedule /my-hours /shifts /leave /time- /my-commission /commissions"},
-	{"mails", "/emails"}, {"faxes", "/faxes"}, {"sales", "/quotes /documents /deals /customer-invoices /repeating-invoices /payments"}, {"orders", "/orders /parcels /shops"}, {"calls", "/calls /voicemail"}, {"chats", "/inbox"}, {"customers", "/contacts /companies"},
+	{"mails", "/emails"}, {"faxes", "/faxes"}, {"video", "/video-"}, {"sales", "/quotes /documents /deals /customer-invoices /repeating-invoices /payments"}, {"orders", "/orders /parcels /shops"}, {"calls", "/calls /voicemail"}, {"chats", "/inbox"}, {"customers", "/contacts /companies"},
 }
 
 // noteOf reads what the panel is told: where it leads, and what kind it is.

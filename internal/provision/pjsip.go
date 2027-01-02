@@ -184,6 +184,18 @@ func Web(ctx context.Context, sys *pgxpool.Pool, company int64, ep, name, number
 	})
 }
 
+// Video lets one person into one video room, with the pictures of up to max others.
+func Video(ctx context.Context, sys *pgxpool.Pool, company int64, ep, name, pass string, max int) error {
+	return pgx.BeginFunc(ctx, sys, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO ps_auths(id,auth_type,username,md5_cred,realm) VALUES($1,'md5',$1,$2,$3)", ep, digest(ep, pass), Realm); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO ps_endpoints(id,auth,context,disallow,allow,webrtc,direct_media,rtp_symmetric,force_rport,rewrite_contact,dtmf_mode,accountcode,callerid,allow_transfer,identify_by,rtp_timeout,rtp_timeout_hold,rtcp_mux,ice_support,max_audio_streams,max_video_streams)
+			VALUES($1,$1,'from-video','all','opus,vp8,h264','yes','no','yes','yes','yes','rfc4733',$2,$3,'no','username',60,600,'yes','yes',1,$4)`, ep, fmt.Sprint(company), fmt.Sprintf(`"%s" <video>`, plain(name)), max)
+		return err
+	})
+}
+
 // SetPassword gives an extension a new SIP password. Asterisk uses it for the next registration.
 func SetPassword(ctx context.Context, sys *pgxpool.Pool, box *secure.Box, ext int64, ep, pass string) error {
 	if _, err := sys.Exec(ctx, "UPDATE extensions SET secret_enc=$2 WHERE id=$1", ext, box.Seal(pass)); err != nil {
