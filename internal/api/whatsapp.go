@@ -27,8 +27,8 @@ func whatsappResources() {
 				return nil
 			}
 			var ch string
-			if err := h.Tx.QueryRow(h.R.Context(), "SELECT channel FROM meta_accounts WHERE id=$1::text::bigint", fmt.Sprint(h.Vals["account_id"])).Scan(&ch); err != nil || !slices.Contains([]string{"whatsapp", "facebook", "instagram", "telegram"}, ch) {
-				return badField("account_id", "Choose a WhatsApp number, Facebook page, Instagram account or Telegram bot.")
+			if err := h.Tx.QueryRow(h.R.Context(), "SELECT channel FROM meta_accounts WHERE id=$1::text::bigint", fmt.Sprint(h.Vals["account_id"])).Scan(&ch); err != nil || !slices.Contains([]string{"whatsapp", "facebook", "instagram", "telegram", "line", "viber"}, ch) {
+				return badField("account_id", "Choose a WhatsApp number, Facebook page, Instagram account, or a bot of Telegram, LINE or Viber.")
 			}
 			if h.str("opens") == "call" {
 				var on bool
@@ -157,7 +157,7 @@ var errOptedOut = conflict("This person does not want offers from you.")
 func (s *Server) stopWord(ctx context.Context, a *metaAccount, c *conv, text string) bool {
 	var stop, start []string
 	var bye, hello string
-	if a.Channel != "whatsapp" && a.Channel != "telegram" && a.Channel != "own" || len(text) > 60 || s.DB.Sys.QueryRow(ctx, "SELECT stop_words,start_words,stop_text,start_text FROM meta_accounts WHERE id=$1", a.ID).Scan(&stop, &start, &bye, &hello) != nil {
+	if a.Channel != "whatsapp" && !chatApp(a.Channel) || len(text) > 60 || s.DB.Sys.QueryRow(ctx, "SELECT stop_words,start_words,stop_text,start_text FROM meta_accounts WHERE id=$1", a.ID).Scan(&stop, &start, &bye, &hello) != nil {
 		return false
 	}
 	is := func(l []string) bool {
@@ -450,6 +450,14 @@ func chatURL(channel, external, code, text string, info M) string {
 		if u, _ := info["username"].(string); u != "" {
 			return "https://t.me/" + url.PathEscape(u) + "?start=" + code
 		}
+	case "line": // LINE has no place for a code, so it stands in the message that is written for the customer
+		if u, _ := info["username"].(string); u != "" {
+			return "https://line.me/R/oaMessage/" + url.QueryEscape(u) + "/?" + strings.ReplaceAll(url.QueryEscape(first(text, "Hello")+" (#"+code+")"), "+", "%20")
+		}
+	case "viber":
+		if u, _ := info["username"].(string); u != "" {
+			return "viber://pa?chatURI=" + url.QueryEscape(u) + "&context=" + code
+		}
 	case "instagram":
 		if u, _ := info["username"].(string); u != "" {
 			return "https://ig.me/m/" + url.PathEscape(u) + "?ref=" + code
@@ -477,7 +485,7 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request) error {
 			return conflict("This link does not work yet. The account must be checked first.")
 		}
 	}
-	if u, err := url.Parse(to); err != nil || u.Scheme != "https" && u.Scheme != "http" {
+	if u, err := url.Parse(to); err != nil || u.Scheme != "https" && u.Scheme != "http" && (u.Scheme != "viber" || channel != "viber") {
 		return notFound()
 	}
 	// The preview robots of chat apps are not people.

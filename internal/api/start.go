@@ -71,6 +71,8 @@ var startSteps = []startStep{
 	{"channel", "accounts", "Messages", "Connect WhatsApp, Instagram or Facebook", "All messages come into one inbox.", true, some("meta_accounts", "x.channel IN ('whatsapp','instagram','facebook','messenger')")},
 	{"webchat", "web-chats", "Messages", "Put the chat on your website", "One line of code. Visitors write, your team answers in the inbox.", false, some("web_chats", "x.seen_at IS NOT NULL")},
 	{"telegram", "telegram-bots", "Messages", "Connect your Telegram bot", "Make one with BotFather in two minutes, and paste its token.", false, some("chat_apps", "x.kind='telegram' AND x.state='on'")},
+	{"line", "line-accounts", "Messages", "Connect your LINE account", "Paste the token and the secret of your channel, and LINE messages land in the Inbox.", false, some("chat_apps", "x.kind='line' AND x.state='on'")},
+	{"viber", "viber-bots", "Messages", "Connect your Viber bot", "Paste its token from the Viber Admin Panel.", false, some("chat_apps", "x.kind='viber' AND x.state='on'")},
 	{"template", "templates", "Messages", "Get a WhatsApp template approved", "Without one you may only answer, not write first.", false, some("wa_templates", "x.status='APPROVED'")},
 	{"saved", "saved", "Messages", "Save the answers you give most", "Two clicks instead of typing.", false, some("saved_replies", "")},
 

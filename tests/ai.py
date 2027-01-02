@@ -103,9 +103,10 @@ def t_tools():
     p = phone(5); c = write(p, "", typ="image", image={"id": "777001", "mime_type": "image/png"}); assert "picture" in answer(c, 1)
 
 def t_problems():
+    ai_ready()
     p = phone(6); aim("/_next", {"stop": "refusal"}); c = write(p, "Do you take credit cards?"); wait("hand-over after a refusal", lambda: conv(c)["ai_state"] == "handed", 10)
     p = phone(7); c = write(p, "Do you take credit cards?"); sql(f"UPDATE conversations SET last_inbound_at=now()-interval '25 hours' WHERE id={c}"); time.sleep(3); assert sql(f"SELECT count(*) FROM messages WHERE conversation_id={c} AND ai") == "0", "never after 24 hours"
-    api("admin", "POST", f"/ai/agents/{g}/try", {"messages": [{"me": True, "text": "Do you take credit cards?"}]})  # on the first days of a month nothing may be used yet, and a limit of 0 is none
+    g = sql("SELECT id FROM ai_agents WHERE company_id=1 AND enabled ORDER BY id LIMIT 1"); api("admin", "POST", f"/ai/agents/{g}/try", {"messages": [{"me": True, "text": "Do you take credit cards?"}]})  # on the first days of a month nothing may be used yet, and a limit of 0 is none
     used = int(sql("SELECT count(*) FROM ai_runs WHERE company_id=1 AND error='' AND NOT own AND purpose NOT IN ('hear','speak','call') AND at>=date_trunc('month',now())"))
     api("super", "PUT", "/platform/ai/companies/1", {"on": True, "ai_price": None, "ai_month_limit": used})
     try:

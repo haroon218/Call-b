@@ -79,6 +79,8 @@ type outContent struct {
 
 	Bot    int64  `json:"bot_id,omitempty"` // 0: every Telegram bot
 	Button string `json:"button,omitempty"`
+
+	Rich *rcsRich `json:"rich,omitempty"` // an SMS for phones with RCS
 }
 
 const outStats = `(SELECT json_build_object('total',count(*),'pending',count(*) FILTER (WHERE status IN ('pending','working')),'sent',count(sent_at) FILTER (WHERE status NOT IN ('pending','failed','skipped')),'delivered',count(*) FILTER (WHERE status IN ('delivered','answered')),'opened',count(opened_at),'clicked',count(clicked_at),'replied',count(replied_at),
@@ -142,6 +144,11 @@ func outreachBefore(h *hook) error {
 func (c *outContent) sane(channel string) error {
 	if len(c.Blocks) > 60 || utf8.RuneCountInString(c.Text) > 5000 || len(c.Subject) > 500 || len(c.SubjectB) > 500 {
 		return badField("content", "This is too long.")
+	}
+	if channel == "sms" {
+		if err := c.Rich.check(c.Text); err != nil {
+			return err
+		}
 	}
 	if channel == "push" {
 		if utf8.RuneCountInString(c.Subject) > 120 || utf8.RuneCountInString(c.SubjectB) > 120 || utf8.RuneCountInString(c.Text) > 500 || utf8.RuneCountInString(c.TextB) > 500 {
@@ -231,7 +238,7 @@ func (s *Server) outReady(ctx context.Context, o *outreach) error {
 		if o.Share > 0 && strings.TrimSpace(c.TextB) == "" {
 			return badField("text_b", "Write the second text, or switch the test off.")
 		}
-		if _, err := s.smsFrom(ctx, o.Company, c.Service); err != nil {
+		if _, err := s.smsFrom(ctx, o.Company, c.Service); err != nil && s.rcsFor(ctx, o.Company, !c.Rich.empty()) == 0 {
 			return conflict("No SMS service is set up yet. Connect one under SMS services.")
 		}
 	case "call":
@@ -593,7 +600,7 @@ func (p *outPerson) vars(o *outreach, choice string) map[string]string {
 			v[k] = fmt.Sprint(x)
 		}
 	}
-	if (o.Channel == "push" || o.Channel == "telegram" && p.Name == "Somebody on Telegram") && p.Contact == nil { // "Visitor, Chrome on a phone" is for our lists, nobody is greeted with it
+	if (o.Channel == "push" || o.Channel == "telegram" && p.Name == "Somebody in a chat app") && p.Contact == nil { // "Visitor, Chrome on a phone" is for our lists, nobody is greeted with it
 		v["name"], v["first_name"] = "", ""
 	}
 	for k, x := range p.Vars {
@@ -652,7 +659,19 @@ func (s *Server) outOne(ctx context.Context, o *outreach, p *outPerson, links *l
 			text = o.C.TextB
 		}
 		text = flow.Fill(links.short(ctx, text, p.Code), v)
-		_, err := s.sendSMS(ctx, outSMS{Company: o.Company, Phone: p.Address, Text: text, Source: "campaign", Contact: contact, Person: p.ID, Service: o.C.Service})
+		m := outSMS{Company: o.Company, Phone: p.Address, Text: text, Source: "campaign", Contact: contact, Person: p.ID, Service: o.C.Service}
+		if !o.C.Rich.empty() {
+			rich := rcsRich{Title: flow.Fill(o.C.Rich.Title, v), Image: o.C.Rich.Image}
+			for _, b := range o.C.Rich.Buttons {
+				b.Title = flow.Fill(b.Title, v)
+				if b.URL = strings.TrimSpace(flow.Fill(b.URL, v)); b.URL != "" {
+					b.URL = links.of(ctx, b.URL, p.Code, "button")
+				}
+				rich.Buttons = append(rich.Buttons, b)
+			}
+			m.Text, m.Rich = rich.plain(text), rich.message(text, s.Cfg.PublicURL)
+		}
+		_, err := s.sendSMS(ctx, m)
 		return err
 	}
 	subject := o.C.Subject
@@ -1007,7 +1026,7 @@ func (s *Server) outreachRoutes() {
 				}
 			}
 			if o.Channel == "sms" {
-				out["parts"] = smsParts(o.C.Text)
+				out["parts"] = smsParts(o.C.Rich.plain(o.C.Text))
 			}
 			return nil
 		})
@@ -1108,8 +1127,8 @@ func (s *Server) outreachRoutes() {
 			}
 		} else if o.Channel == "telegram" { // somebody of the team who wrote to the bot before
 			var n int64
-			if s.DB.Sys.QueryRow(r.Context(), "SELECT p.id FROM "+appFrom+" WHERE p.company_id=$1 AND lower(p.username)=lower($2) AND t.kind='telegram' AND p.gone_at IS NULL AND v.peer_id NOT LIKE 'biz-%' ORDER BY p.last_at DESC LIMIT 1", id.Company, strings.TrimPrefix(strings.TrimSpace(in.To), "@")).Scan(&n) != nil {
-				return nil, badField("to", "Nobody with this name has started your bot. Open the bot in Telegram, press Start, and try again.")
+			if s.DB.Sys.QueryRow(r.Context(), "SELECT p.id FROM "+appFrom+" WHERE p.company_id=$1 AND lower($2) IN (lower(p.username),lower(p.name)) AND t.kind IN ('telegram','line','viber') AND p.gone_at IS NULL AND v.peer_id NOT LIKE 'biz-%' ORDER BY p.last_at DESC LIMIT 1", id.Company, strings.TrimPrefix(strings.TrimSpace(in.To), "@")).Scan(&n) != nil {
+				return nil, badField("to", "Nobody with this name has started your bot. Open the bot in the app, write something, and try again.")
 			}
 			in.To = itoa(n)
 		} else if o.Channel == "email" {
@@ -1198,15 +1217,25 @@ func (s *Server) outreachRoutes() {
 		return s.v1One(r, k, "person", "SELECT id,outreach_id AS campaign_id,name,address,status,choice,pressed AS key,error,sent_at,opened_at,clicked_at,replied_at FROM outreach_people WHERE id=$1", atoi(r.PathValue("id")))
 	})
 	s.v1("POST /v1/sms", "outreach", func(r *http.Request, k *apiKey) (any, error) {
-		var in struct{ To, Text string }
+		var in struct {
+			To, Text string
+			Rich     *rcsRich
+		}
 		if err := body(r, &in); err != nil {
 			return nil, err
 		}
-		n, err := s.sendSMS(r.Context(), outSMS{Company: k.Company, Phone: in.To, Text: in.Text, Source: "api"})
-		return M{"id": n, "parts": smsParts(in.Text)}, outErr(err)
+		if err := in.Rich.check(in.Text); err != nil {
+			return nil, err
+		}
+		m := outSMS{Company: k.Company, Phone: in.To, Text: in.Text, Source: "api"}
+		if !in.Rich.empty() {
+			m.Text, m.Rich = in.Rich.plain(in.Text), in.Rich.message(in.Text, s.Cfg.PublicURL)
+		}
+		n, err := s.sendSMS(r.Context(), m)
+		return M{"id": n, "parts": smsParts(m.Text)}, outErr(err)
 	})
 	s.v1("GET /v1/sms/{id}", "outreach", func(r *http.Request, k *apiKey) (any, error) {
-		return s.v1One(r, k, "text", "SELECT id,direction,phone,text,status,error,created_at,sent_at,delivered_at FROM sms WHERE id=$1", atoi(r.PathValue("id")))
+		return s.v1One(r, k, "text", "SELECT id,direction,phone,text,way,status,error,created_at,sent_at,delivered_at,read_at FROM sms WHERE id=$1", atoi(r.PathValue("id")))
 	})
 }
 

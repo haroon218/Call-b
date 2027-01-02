@@ -90,7 +90,7 @@ func setWay(ctx context.Context, tx pgx.Tx, contact int64, way string, yes bool,
 		return err
 	}
 	if way == "telegram" { // who never started the bot cannot get anything there
-		t, err := tx.Exec(ctx, "UPDATE chat_app_people p SET offers=$2 FROM conversations v,chat_apps t WHERE v.id=p.conversation_id AND v.contact_id=$1 AND t.id=p.app_id AND t.kind='telegram' AND p.offers<>$2", contact, yes)
+		t, err := tx.Exec(ctx, "UPDATE chat_app_people p SET offers=$2 FROM conversations v,chat_apps t WHERE v.id=p.conversation_id AND v.contact_id=$1 AND t.id=p.app_id AND t.kind IN ('telegram','line','viber') AND p.offers<>$2", contact, yes)
 		if err == nil && t.RowsAffected() == 0 {
 			return conflict("This person has no chat with your bot, or this is set already.")
 		}
@@ -182,11 +182,12 @@ func (s *Server) choices(ctx context.Context, tx pgx.Tx, contact int64) (*person
 	}
 	if slices.Contains(mods, appsMod) {
 		var has, on bool
-		if err = tx.QueryRow(ctx, "SELECT count(*)>0,coalesce(bool_or(p.offers),false) FROM "+appFrom+" WHERE v.contact_id=$1 AND t.kind='telegram' AND p.gone_at IS NULL", contact).Scan(&has, &on); err != nil {
+		var apps string
+		if err = tx.QueryRow(ctx, "SELECT count(*)>0,coalesce(bool_or(p.offers),false),coalesce(string_agg(DISTINCT initcap(t.kind),', '),'') FROM "+appFrom+" WHERE v.contact_id=$1 AND t.kind IN ('telegram','line','viber') AND p.gone_at IS NULL", contact).Scan(&has, &on, &apps); err != nil {
 			return nil, err
 		}
 		if has {
-			c.Ways = append(c.Ways, personWay{Key: "telegram", Has: true, On: on, Said: true, Name: "Telegram", About: "In the chat with our bot"})
+			c.Ways = append(c.Ways, personWay{Key: "telegram", Has: true, On: on, Said: true, Name: strings.Replace(apps, "Line", "LINE", 1), About: "In the chat with our bot"})
 		}
 	}
 	rows, err := tx.Query(ctx, "SELECT t.id,t.name,t.about,coalesce(c.yes,NOT t.chosen_only),c.yes IS NOT NULL FROM topics t LEFT JOIN topic_choices c ON c.topic_id=t.id AND c.contact_id=$1 WHERE t.enabled ORDER BY t.position,t.id", contact)

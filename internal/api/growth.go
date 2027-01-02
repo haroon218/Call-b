@@ -161,7 +161,7 @@ func segmentWhere(match string, rules []segRule, from int) (string, []any, error
 			sql = "EXISTS (SELECT 1 FROM outreach_people x JOIN outreach xo ON xo.id=x.outreach_id AND xo.channel='email' WHERE x.contact_id=k.id AND x.turn NOT LIKE 'test%' AND x." + map[string]string{"got_mail": "sent_at", "opened_mail": "opened_at", "clicked_mail": "clicked_at"}[r.Field] + ">now()-make_interval(days=>least(" + n + ",36500)::int))"
 			not = r.Op == "before"
 		case "channel":
-			ok = slices.Contains([]string{"whatsapp", "facebook", "instagram", "telegram", "web", "own"}, text)
+			ok = slices.Contains([]string{"whatsapp", "facebook", "instagram", "telegram", "line", "viber", "web", "own"}, text)
 			sql = "EXISTS (SELECT 1 FROM conversations v JOIN meta_accounts a ON a.id=v.account_id WHERE v.contact_id=k.id AND a.channel=" + add(text) + "::text)"
 		case "offers":
 			sql = map[string]string{"yes": "k.marketing_on_at IS NOT NULL", "off": "k.marketing_off_at IS NOT NULL", "open": "(k.marketing_on_at IS NULL AND k.marketing_off_at IS NULL)"}[text]

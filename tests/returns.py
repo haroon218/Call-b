@@ -73,7 +73,7 @@ def t_sms_mail():
 def t_by_hand():
     """A courier that cannot be told by itself: a person does it, with a task."""
     u = int(sql("SELECT id FROM users WHERE email='bilal@northwind.test'")); put(task_user_id=u); n, p, c = failed("SL"); i = case(n)["id"]; api("ayesha", "POST", f"/parcel-cases/{i}/answer", {"choice": "fetch", "note": "On Friday"}); x = wait("a person is asked", lambda: (y := case(n))["person"] and y); assert x["state"] == "answered" and x["by_way"] == "person", x
-    assert sql(f"SELECT count(*) FROM tasks WHERE company_id=1 AND assignee_id={u} AND title LIKE '%{n}%'") == "1"; w = api("ayesha", "GET", "/r/parcel_cases?mark=person"); assert any(r["id"] == i for r in w["rows"]), w["total"]
+    wait("the task", lambda: sql(f"SELECT count(*) FROM tasks WHERE company_id=1 AND assignee_id={u} AND title LIKE '%{n}%' AND created_at>now()-interval '1 minute'") == "1", 5); w = api("ayesha", "GET", "/r/parcel_cases?mark=person"); assert any(r["id"] == i for r in w["rows"]), w["total"]
     api("ayesha", "POST", "/parcel-cases/told", {"ids": [i]}); x = is_("case", n, "sent"); assert not x["person"]; c_, e = api("ayesha", "POST", f"/parcel-cases/{i}/ask", {}, ok=False); assert c_ == 409, e; put(task_user_id=None)
     n, p, c = failed("SL"); i = case(n)["id"]; api("ayesha", "POST", f"/parcel-cases/{i}/close", {"why": "Settled on the phone"}); assert is_("case", n, "done")["outcome"] == "closed"
 
@@ -184,7 +184,7 @@ def return_tick(i, days): sql(f"UPDATE returns SET decided_at=now()-interval '{d
 
 def t_api():
     k = hook_key(); no, p, c, _ = bought((("lamp", 2),)); s, e = v1(k, "POST", "/returns", {"order": no, "reason": "Nope", "wish": "refund"}); assert s == 400 and e["error"]["field"] == "reason", e; s, x = v1(k, "POST", "/returns", {"order": no, "reason": "does not fit", "wish": "refund"}); assert s == 200 and x["items"][0]["quantity"] == 2 and x["amount"] == 37000 and x["link"], x
-    i = x["return_id"]; api("bilal", "POST", f"/returns/{i}/decide", {"act": "approve"}); s, x = v1(k, "POST", f"/returns/R{i}/arrived", {"restock": True}); assert s == 200 and x["state"] == "arrived", x; assert v1(k, "GET", f"/returns/r{i}")[1]["state"] == "arrived" and v1(k, "GET", "/returns/R999999")[0] == 404; s, d = v1(k, "GET", "/data/returns?limit=3"); assert s == 200 and no in json.dumps(d), d
+    i = x["return_id"]; api("bilal", "POST", f"/returns/{i}/decide", {"act": "approve"}); s, x = v1(k, "POST", f"/returns/R{i}/arrived", {"restock": True}); assert s == 200 and x["state"] == "arrived", x; assert v1(k, "GET", f"/returns/r{i}")[1]["state"] == "arrived" and v1(k, "GET", "/returns/R999999")[0] == 404; s, d = v1(k, "GET", f"/data/returns?limit=3&after={i-1}"); assert s == 200 and no in json.dumps(d), d
     r = api("admin", "GET", "/reports/customer-returns?days=30"); assert any(x["name"] == "Arc lamp" for x in r["products"]) and any(x["name"] == "Does not fit" for x in r["reasons"]) and r["series"], r
 
 def t_call():

@@ -45,7 +45,7 @@ var webTmpl = template.Must(template.New("webchat").Parse(webPage))
 func webResources() {
 	list := func(l ...string) []string { return l }
 	define(&Resource{Name: "chat_accounts", Module: chatMod, Label: "Ways to write", One: "way", Table: "meta_accounts", View: "inbox.view", Edit: "meta.edit", NoCreate: true, NoDelete: true, Where: "t.channel<>'ads'", Order: "t.channel,t.name", Empty: "Connect a channel first.",
-		Fields: []Field{f("channel", "Channel", "enum").E("whatsapp", "facebook", "instagram", "telegram", "web", "own", "sms").RO().L(), f("name", "Name", "text").RO().L(), f("enabled", "On", "bool").RO().L()}})
+		Fields: []Field{f("channel", "Channel", "enum").E("whatsapp", "facebook", "instagram", "telegram", "line", "viber", "web", "own", "sms").RO().L(), f("name", "Name", "text").RO().L(), f("enabled", "On", "bool").RO().L()}})
 	define(&Resource{Name: "web_chats", Module: webMod, Label: "Website chats", One: "website chat", Table: "web_chats", View: "inbox.view", Edit: "webchat.edit", Search: list("name"), Order: "t.name", Empty: "Put a chat window on your website. What visitors write lands in your Inbox.",
 		Extra: "t.public_id,t.account_id,t.seen_at,t.secret_enc<>'' AS secret_set,(SELECT count(*) FROM conversations v WHERE v.account_id=t.account_id AND v.created_at>now()-interval '30 days') AS chats_30d,(SELECT count(*) FROM conversations v WHERE v.account_id=t.account_id AND v.status='open') AS open_chats",
 		Fields: []Field{f("name", "Name", "text").R().L(), f("domains", "Websites", "tags").D([]string{}).L().H("For example shop.example.com. A *. in front covers all names below it."), f("enabled", "On", "bool").D(true).L(),

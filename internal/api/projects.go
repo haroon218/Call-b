@@ -349,7 +349,7 @@ func (s *Server) projectNew(ctx context.Context, company, id, by int64) {
 	var number int
 	var people []int64
 	if s.DB.Sys.QueryRow(ctx, "SELECT name,number,people||coalesce(lead_id,0) FROM projects WHERE id=$1", id).Scan(&name, &number, &people) == nil {
-		s.tellPeople(ctx, company, slices.DeleteFunc(people, func(u int64) bool { return u == 0 || u == by }), "tasks", fmt.Sprintf("You work in the project P-%d %s", number, name), "Open the project", "/projects/"+itoa(id))
+		s.tellPeople(ctx, company, slices.DeleteFunc(people, func(u int64) bool { return u == 0 || u == by }), "project", fmt.Sprintf("You work in the project P-%d %s", number, name), "Open the project", "/projects/"+itoa(id))
 	}
 	s.changed("projects", company)
 	s.changed("tasks", company)
@@ -736,12 +736,12 @@ func (s *Server) stepOver(ctx context.Context, step, by int64) {
 		rows, err := s.DB.Sys.Query(ctx, "SELECT DISTINCT assignee_id FROM tasks WHERE step_id=$1 AND done_at IS NULL AND assignee_id IS NOT NULL UNION SELECT $2::bigint WHERE $2::bigint IS NOT NULL", *nextID, lead)
 		if err == nil {
 			l, _ := pgx.CollectRows(rows, pgx.RowTo[int64])
-			s.tellPeople(ctx, co, slices.DeleteFunc(l, func(u int64) bool { return u == by }), "tasks", fmt.Sprintf("%s: “%s” is done. Next is “%s”", title, name, next), "Open the project", path)
+			s.tellPeople(ctx, co, slices.DeleteFunc(l, func(u int64) bool { return u == by }), "project", fmt.Sprintf("%s: “%s” is done. Next is “%s”", title, name, next), "Open the project", path)
 		}
 	} else if !told && lead != nil {
 		s.DB.Sys.Exec(ctx, "UPDATE projects SET all_told=true WHERE id=$1", p)
 		if *lead != by {
-			s.tellPeople(ctx, co, []int64{*lead}, "tasks", title+": all steps are done. Look at it and finish the project", "Open the project", path)
+			s.tellPeople(ctx, co, []int64{*lead}, "project", title+": all steps are done. Look at it and finish the project", "Open the project", path)
 		}
 	}
 	s.projectEvent(ctx, co, p, "project.step_done", M{"step": name})
@@ -750,10 +750,10 @@ func (s *Server) stepOver(ctx context.Context, step, by int64) {
 		if n, err := s.projectBill(ctx, co, by, p, false); err != nil {
 			slog.Info("project invoice", "project", p, "err", err)
 			if lead != nil {
-				s.tellPeople(ctx, co, []int64{*lead}, "tasks", title+": the invoice for “"+name+"” could not be written. "+asText(err), "Open the project", path)
+				s.tellPeople(ctx, co, []int64{*lead}, "project", title+": the invoice for “"+name+"” could not be written. "+asText(err), "Open the project", path)
 			}
 		} else if lead != nil {
-			s.tellPeople(ctx, co, []int64{*lead}, "tasks", title+": the invoice for “"+name+"” waits as a draft", "Open the invoice", "/customer-invoices/"+itoa(n))
+			s.tellPeople(ctx, co, []int64{*lead}, "project", title+": the invoice for “"+name+"” waits as a draft", "Open the invoice", "/customer-invoices/"+itoa(n))
 		}
 	}
 }
@@ -868,7 +868,7 @@ func (s *Server) projectTask(r *http.Request, id *Ident) (any, error) {
 	if now != 0 && now != was && now != id.User {
 		var title string
 		s.DB.Sys.QueryRow(ctx, "SELECT title FROM tasks WHERE id=$1", n).Scan(&title)
-		s.tellPeople(ctx, id.Company, []int64{now}, "tasks", fmt.Sprintf("%s %s: “%s” is yours now", p.ref(), p.Name, title), "Open the project", "/projects/"+itoa(p.ID))
+		s.tellPeople(ctx, id.Company, []int64{now}, "project", fmt.Sprintf("%s %s: “%s” is yours now", p.ref(), p.Name, title), "Open the project", "/projects/"+itoa(p.ID))
 	}
 	return M{"id": n}, nil
 }
@@ -1346,7 +1346,7 @@ func (s *Server) projectTick(ctx context.Context) {
 	l, _ := pgx.CollectRows(rows, pgx.RowToStructByPos[told])
 	for _, x := range l {
 		if x.User != 0 {
-			s.tellPeople(ctx, x.Company, []int64{x.User}, "tasks", "Your clock on the project "+x.Ref+" ran for 12 hours and was stopped. Write down the real time.", "Open the project", "/projects/"+itoa(x.ID))
+			s.tellPeople(ctx, x.Company, []int64{x.User}, "project", "Your clock on the project "+x.Ref+" ran for 12 hours and was stopped. Write down the real time.", "Open the project", "/projects/"+itoa(x.ID))
 			s.Hub.ToUser(x.User, "ticket_clock", M{})
 		}
 	}
@@ -1360,7 +1360,7 @@ func (s *Server) projectTick(ctx context.Context) {
 	for _, x := range l {
 		title, step, _ := strings.Cut(x.Ref, "\x01")
 		if x.User != 0 {
-			s.tellPeople(ctx, x.Company, []int64{x.User}, "tasks", title+": “"+step+"” is late", "Open the project", "/projects/"+itoa(x.ID))
+			s.tellPeople(ctx, x.Company, []int64{x.User}, "project", title+": “"+step+"” is late", "Open the project", "/projects/"+itoa(x.ID))
 		}
 		s.projectEvent(ctx, x.Company, x.ID, "project.late", M{"step": step})
 	}
@@ -1373,7 +1373,7 @@ func (s *Server) projectTick(ctx context.Context) {
 	l, _ = pgx.CollectRows(rows, pgx.RowToStructByPos[told])
 	for _, x := range l {
 		if x.User != 0 {
-			s.tellPeople(ctx, x.Company, []int64{x.User}, "tasks", x.Ref, "Open the project", "/projects/"+itoa(x.ID))
+			s.tellPeople(ctx, x.Company, []int64{x.User}, "project", x.Ref, "Open the project", "/projects/"+itoa(x.ID))
 		}
 		if strings.HasSuffix(x.Ref, "all planned hours are used") {
 			s.projectEvent(ctx, x.Company, x.ID, "project.hours_used", nil)

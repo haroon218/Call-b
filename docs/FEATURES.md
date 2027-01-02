@@ -1272,3 +1272,17 @@ For companies that do something for the customer after the deal: furnishing, ins
 - **Links**: boxes on the contact and the deal, history, customer account (the steps, only for projects that are shown), tasks, files of the customer, customer journeys, leaderboards, recycle bin, privacy, company copy, events `project.started`, `project.step_done`, `project.late`, `project.hours_used`, `project.done`, `GET` and `POST /v1/projects`, data lists `projects` and `project_hours`.
 - **Project report**: running, late, finished, hours, money on invoices and money that waits, what an hour brought so far, and planned against real days by template.
 - **Rights**: “See projects, work on tasks and write down hours” and “Start and change projects, steps and templates”. Who works in a project of a customer that they may not see elsewhere still sees the project.
+
+## LINE, Viber and RCS
+
+Furniture shop with buyers in Japan and families in Manila: the first write on LINE, the second on Viber, and everybody at home gets a text with a picture instead of a bare SMS.
+
+- **LINE accounts** and **Viber bots** (Messages, Other apps): connected with the keys of the company; we tell LINE and Viber the address for messages ourselves. Chats land in the Inbox with the same team, queues, automatic answers, chat flows, AI, orders and payments as WhatsApp. Pictures, files, places, stickers and buttons come and go.
+- LINE: an answer within about a minute after a message is free and goes out as an answer; later ones count in the plan, and the page shows how many are left. Viber: sent, delivered and read for each message, and asking for the phone number with one tap. Viber does not prove the number, and the Inbox says so.
+- **Chat app campaigns** (Marketing) reach everybody who wrote on Telegram, LINE or Viber and wants offers, in one or in all of them. Automations, message series and journeys have the step “Write in a chat app”.
+- **Chat links** count where people come from, also for LINE and Viber. From a contact, “Invite to a chat app” gives a link that joins the chat with this contact.
+- **RCS senders** (Marketing, SMS): directly with Google, or any other service described in the panel (request, answer, reports), without code. A text then carries the name and logo of the company, a picture, a title and up to four buttons (open a page, call, answer with one tap). It is used for campaigns, reminders, automations, one-time codes, the Inbox and the API (`POST /v1/sms` with `rich`).
+- **A phone without RCS gets the SMS**, at once when Google says so, or after the minutes you choose when the phone is off. The message is taken back first, so nobody gets it twice. The SMS carries the addresses of the buttons, as short links that count clicks.
+- The SMS report shows what went as RCS, who read it, and why others got an SMS.
+- **Rights and privacy**: same as the other chat apps and SMS. STOP works everywhere. The data of a person covers these chats and phones.
+- Tested against stand-ins for the three services (`tests/appmock.py`), not with real accounts.

@@ -356,7 +356,7 @@ func (s *Server) billSee(r *http.Request, id *Ident, b *bill) (any, error) {
 		out["chat"] = ok && id.moduleOn(chatMod)
 	}
 	var sms bool
-	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM sms_services WHERE enabled AND (company_id=$1 OR company_id IS NULL)) AND EXISTS(SELECT 1 FROM companies WHERE id=$1 AND 'outreach'=ANY(modules))", b.Company).Scan(&sms)
+	s.DB.Sys.QueryRow(ctx, "SELECT (exists(SELECT 1 FROM sms_services WHERE enabled AND (company_id=$1 OR company_id IS NULL)) OR exists(SELECT 1 FROM rcs_senders WHERE company_id=$1 AND enabled AND use='all')) AND EXISTS(SELECT 1 FROM companies WHERE id=$1 AND 'outreach'=ANY(modules))", b.Company).Scan(&sms)
 	out["sms"] = sms
 	for k, sql := range map[string]string{
 		"events":   "SELECT e.id,e.at,e.kind,e.note,coalesce((SELECT name FROM users WHERE id=e.user_id),e.who) AS who FROM bill_events e WHERE e.bill_id=$1 ORDER BY e.id DESC LIMIT 200",

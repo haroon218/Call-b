@@ -412,7 +412,7 @@ func (s *Server) drillPoints(ctx context.Context, d *drill) error {
 			}
 			l, _ := pgx.CollectRows(rows, pgx.RowToStructByPos[done])
 			for _, x := range l {
-				s.tellOne(ctx, d.Comp, x.By, x.Who+" finished the practice “"+x.Name+"”.", "", "See the results", "/practice-results?user="+itoa(d.User))
+				s.tellPeople(ctx, d.Comp, []int64{x.By}, "practice", x.Who+" finished the practice “"+x.Name+"”.", "See the results", "/practice-results?user="+itoa(d.User))
 			}
 		}
 	}
@@ -785,7 +785,7 @@ func (s *Server) drillRemark(r *http.Request, id *Ident) (any, error) {
 	}
 	s.audit(r, id, "remark", "practice_talks", itoa(n), nil)
 	if in.Text != "" && user != id.User {
-		s.tellOne(r.Context(), id.Company, user, id.Name+" wrote a remark about your practice “"+name+"”.", in.Text, "Open it", "/practice/"+itoa(n))
+		s.tellMore(r.Context(), id.Company, []int64{user}, "practice", id.Name+" wrote a remark about your practice “"+name+"”.", in.Text, "Open it", "/practice/"+itoa(n))
 	}
 	s.Hub.ToUser(user, "changed", M{"res": "practice", "id": n})
 	return nil, nil
@@ -967,7 +967,7 @@ func (s *Server) drillTick(ctx context.Context) {
 		if tag, err := s.DB.Sys.Exec(ctx, "UPDATE practice_plans SET "+col+"="+col+"||$2::bigint WHERE id=$1 AND NOT $2=ANY("+col+")", x.Plan, x.User); err != nil || tag.RowsAffected() == 0 {
 			continue
 		}
-		s.tellOne(ctx, x.Company, x.User, text, x.Note, "Practise now", "/practice")
+		s.tellMore(ctx, x.Company, []int64{x.User}, "practice", text, x.Note, "Practise now", "/practice")
 		s.changed("badges", x.Company)
 	}
 }

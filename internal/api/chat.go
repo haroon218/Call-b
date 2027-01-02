@@ -852,7 +852,7 @@ func (s *Server) pushMenu(ctx context.Context, a *metaAccount, m chatMenu) error
 	if a.Channel == "telegram" {
 		return s.tgLook(ctx, a)
 	}
-	if a.Channel == "web" || a.Channel == "sms" || a.Channel == "own" { // nothing to tell anybody
+	if a.Channel == "web" || a.Channel == "sms" || chatApp(a.Channel) { // nothing to tell anybody
 		s.webCache.Clear()
 		return nil
 	}

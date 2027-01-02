@@ -268,7 +268,7 @@ func (s *Server) cartDraft(ctx context.Context, a *metaAccount, c *conv, media M
 
 // waPhone is the number of a person when we know for sure that it is theirs: the one they write or call from, or one that the website vouches for.
 func waPhone(a *metaAccount, c *conv) string {
-	if a != nil && c != nil && (a.Channel == "web" || a.Channel == "telegram" || a.Channel == "own") {
+	if a != nil && c != nil && (a.Channel == "web" || chatApp(a.Channel)) {
 		p, _ := c.context["proved"].(map[string]any)
 		return txt(p["phone"])
 	}

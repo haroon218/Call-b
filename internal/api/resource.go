@@ -542,6 +542,10 @@ func (s *Server) saveRow(r *http.Request, id *Ident, res *Resource, row int64, i
 			cols, vals = append(cols, col), append(vals, fmt.Sprintf(cast, len(args)))
 		}
 		if h.New {
+			if by, ok := h.Vals["created_by"]; ok && res.field("created_by") == nil { // no form has this one, a hook says it
+				args = append(args, by)
+				cols, vals = append(cols, "created_by"), append(vals, fmt.Sprintf("$%d", len(args)))
+			}
 			if !res.Platform {
 				args = append(args, id.Company)
 				cols, vals = append(cols, "company_id"), append(vals, fmt.Sprintf("$%d", len(args)))

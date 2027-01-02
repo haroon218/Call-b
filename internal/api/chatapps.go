@@ -34,8 +34,8 @@ func appResources() {
 		if n > 0 {
 			return conflict(fmt.Sprintf("%s belong to this. Switch it off instead, so they stay in the Inbox.", counted(int(n), "conversation")))
 		}
-		if a, err := h.S.account(h.R.Context(), "a.id=$1", account); err == nil && a.Channel == "telegram" && a.Token != "" { // the bot must not write to an address where nobody listens
-			h.S.tg(h.R.Context(), a.Token, "deleteWebhook", M{}, nil)
+		if a, err := h.S.account(h.R.Context(), "a.id=$1", account); err == nil { // the bot must not write to an address where nobody listens
+			h.S.botOff(h.R.Context(), a)
 		}
 		if _, err := h.Tx.Exec(h.R.Context(), "UPDATE chat_apps SET account_id=NULL WHERE id=$1", h.Row); err != nil {
 			return err
@@ -81,29 +81,12 @@ func appResources() {
 			return https(h, "app_url")
 		},
 		After: appSaved, Remove: gone,
-		Done: func(h *hook) error { // the row is there, so a problem with Telegram is shown on the page and can be tried again
-			if h.Vals == nil {
-				return nil
-			}
-			ctx := context.WithoutCancel(h.R.Context())
-			var public string
-			a, err := h.S.account(ctx, "a.id=(SELECT account_id FROM chat_apps WHERE id=$1)", h.Row)
-			if err != nil {
-				return err
-			}
-			h.S.DB.Sys.QueryRow(ctx, "SELECT public_id FROM meta_accounts WHERE id=$1", a.ID).Scan(&public)
-			if _, ok := h.Vals["enabled"]; ok && !a.Enabled {
-				h.S.tg(ctx, a.Token, "deleteWebhook", M{}, nil)
-				return nil
-			}
-			if err = h.S.tgConnect(ctx, a, public); err != nil {
-				h.S.appState(ctx, a.ID, err.Error())
-			}
-			return nil
-		}})
+		Done: botDone})
+
+	botResources(about, gone, long)
 	define(&Resource{Name: "own_channels", Module: appsMod, Label: "Own channels", One: "own channel", Table: "chat_apps", Where: "t.kind='own'", Put: map[string]any{"kind": "own", "state": "on"}, View: "inbox.view", Edit: "chatapps.edit", Search: []string{"name"}, Order: "t.name", Empty: "Bring messages of any other app into your Inbox, and answer from there.",
 		Extra:  about + ",t.fails,(SELECT count(*) FROM chat_app_people p WHERE p.app_id=t.id) AS people",
-		Fields: []Field{f("name", "Name", "text").R().L().H("For example LINE, Viber or Our app."), f("send_url", "Address that gets our answers", "text").H("We send a signed POST there for every message to a customer."), f("enabled", "On", "bool").D(true).L()},
+		Fields: []Field{f("name", "Name", "text").R().L().H("For example Zalo, KakaoTalk or Our app."), f("send_url", "Address that gets our answers", "text").H("We send a signed POST there for every message to a customer."), f("enabled", "On", "bool").D(true).L()},
 		Before: func(h *hook) error {
 			if v := strings.TrimSpace(h.str("send_url")); v != "" {
 				if err := httpURL("send_url", v); err != nil {
@@ -119,10 +102,10 @@ func appResources() {
 func appSaved(h *hook) error {
 	ctx := h.R.Context()
 	if h.New {
-		if _, err := h.Tx.Exec(ctx, "WITH a AS (INSERT INTO meta_accounts(company_id,channel,name,external_id,enabled,token_enc) SELECT company_id,kind,name,kind||'-'||id,enabled,token_enc FROM chat_apps WHERE id=$1 RETURNING id) UPDATE chat_apps SET account_id=(SELECT id FROM a) WHERE id=$1", h.Row); err != nil {
+		if _, err := h.Tx.Exec(ctx, "WITH a AS (INSERT INTO meta_accounts(company_id,channel,name,external_id,enabled,token_enc,app_secret_enc) SELECT company_id,kind,name,kind||'-'||id,enabled,token_enc,secret_enc FROM chat_apps WHERE id=$1 RETURNING id) UPDATE chat_apps SET account_id=(SELECT id FROM a) WHERE id=$1", h.Row); err != nil {
 			return err
 		}
-	} else if _, err := h.Tx.Exec(ctx, "UPDATE meta_accounts a SET name=t.name,enabled=t.enabled,token_enc=t.token_enc FROM chat_apps t WHERE t.id=$1 AND a.id=t.account_id", h.Row); err != nil {
+	} else if _, err := h.Tx.Exec(ctx, "UPDATE meta_accounts a SET name=t.name,enabled=t.enabled,token_enc=t.token_enc,app_secret_enc=t.secret_enc FROM chat_apps t WHERE t.id=$1 AND a.id=t.account_id", h.Row); err != nil {
 		return err
 	}
 	return nil
@@ -138,6 +121,8 @@ func (s *Server) appState(ctx context.Context, account int64, problem string) {
 	}
 	s.Hub.ToPerm(company, "chatapps.edit", "notice", M{"text": "“" + name + "” needs help: " + problem, "kind": "error"})
 	s.changed("telegram_bots", company)
+	s.changed("line_accounts", company)
+	s.changed("viber_accounts", company)
 }
 
 // ── people ──
@@ -194,7 +179,7 @@ func (s *Server) appOffers(ctx context.Context, a *metaAccount, c *conv, on bool
 
 // appVisitor is what the team sees next to such a conversation.
 func (s *Server) appVisitor(ctx context.Context, tx pgx.Tx, conv int64) (json.RawMessage, error) {
-	b, err := db.List(ctx, tx, `SELECT p.name,p.username,p.lang,p.phone,p.email,p.proved,p.offers,p.gone_at,p.asked_at,p.first_at,p.last_at,p.business_id<>'' AS business,t.kind,t.name AS app,t.ask_phone<>'no' AND t.kind='telegram' AND NOT p.proved AND p.gone_at IS NULL AND v.peer_id NOT LIKE 'biz-%' AS may_ask
+	b, err := db.List(ctx, tx, `SELECT p.name,p.username,p.lang,p.phone,p.email,p.proved,p.offers,p.gone_at,p.asked_at,p.first_at,p.last_at,p.business_id<>'' AS business,t.kind,t.name AS app,t.ask_phone<>'no' AND (t.kind='telegram' OR t.kind='viber' AND p.phone='') AND NOT p.proved AND p.gone_at IS NULL AND v.peer_id NOT LIKE 'biz-%' AS may_ask
 		FROM chat_app_people p JOIN chat_apps t ON t.id=p.app_id JOIN conversations v ON v.id=p.conversation_id WHERE p.conversation_id=$1`, conv)
 	if err != nil || len(b) < 3 {
 		return nil, err
@@ -410,9 +395,11 @@ func (s *Server) ownChannel(r *http.Request, k *apiKey) (*metaAccount, int64, er
 
 func (s *Server) appRoutes() {
 	s.public("POST /hooks/telegram/{public}", s.tgHook)
+	s.public("POST /hooks/line/{public}", s.lineHook)
+	s.public("POST /hooks/viber/{public}", s.viberHook)
 	h := s.handle
 	// Try again, and say what the bot looks like now.
-	h("POST /api/telegram-bots/{id}/check", "chatapps.edit", func(r *http.Request, id *Ident) (any, error) {
+	check := func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
 		if err != nil {
 			return nil, err
@@ -420,7 +407,7 @@ func (s *Server) appRoutes() {
 		var account int64
 		var public string
 		if err = s.tenant(r, id, func(tx pgx.Tx) error {
-			return tx.QueryRow(r.Context(), "SELECT a.id,a.public_id FROM chat_apps t JOIN meta_accounts a ON a.id=t.account_id WHERE t.id=$1 AND t.kind='telegram'", n).Scan(&account, &public)
+			return tx.QueryRow(r.Context(), "SELECT a.id,a.public_id FROM chat_apps t JOIN meta_accounts a ON a.id=t.account_id WHERE t.id=$1 AND t.kind<>'own'", n).Scan(&account, &public)
 		}); err != nil {
 			return nil, err
 		}
@@ -429,9 +416,9 @@ func (s *Server) appRoutes() {
 			return nil, err
 		}
 		if !a.Enabled {
-			return nil, conflict("Switch this bot on first.")
+			return nil, conflict("Switch this on first.")
 		}
-		if err = s.tgConnect(r.Context(), a, public); err != nil {
+		if err = s.botConnect(r.Context(), a, public); err != nil {
 			s.appState(r.Context(), a.ID, err.Error())
 			return nil, err
 		}
@@ -439,9 +426,24 @@ func (s *Server) appRoutes() {
 			Waiting int    `json:"pending_update_count"`
 			Problem string `json:"last_error_message"`
 		}
+		if a.Channel != "telegram" {
+			s.changed(a.Channel+"_accounts", id.Company)
+			return M{"waiting": 0, "problem": ""}, nil
+		}
 		s.tg(r.Context(), a.Token, "getWebhookInfo", M{}, &hook)
 		s.changed("telegram_bots", id.Company)
 		return M{"waiting": hook.Waiting, "problem": hook.Problem}, nil
+	}
+	h("POST /api/telegram-bots/{id}/check", "chatapps.edit", check)
+	h("POST /api/chat-bots/{id}/check", "chatapps.edit", check)
+	// The bots that can send campaigns.
+	h("GET /api/chat-bots", "outreach.view|chatapps.edit", func(r *http.Request, id *Ident) (any, error) {
+		var b json.RawMessage
+		err := s.tenant(r, id, func(tx pgx.Tx) (err error) {
+			b, err = db.List(r.Context(), tx, "SELECT t.id,t.kind,t.name,t.enabled,t.state,t.most,t.used,(SELECT count(*) FROM chat_app_people p WHERE p.app_id=t.id AND p.gone_at IS NULL AND p.offers) AS people FROM chat_apps t WHERE t.kind<>'own' ORDER BY t.kind,t.name")
+			return
+		})
+		return M{"rows": b}, err
 	})
 	h("GET /api/own-channels/{id}/setup", "chatapps.edit", func(r *http.Request, id *Ident) (any, error) {
 		n, err := pathID(r, "id")
@@ -505,9 +507,16 @@ func (s *Server) appRoutes() {
 			return nil, err
 		}
 		if !id.moduleOn(appsMod) {
-			return M{"url": ""}, nil
+			return M{"url": "", "links": []M{}}, nil
 		}
-		return M{"url": s.telegramLink(r.Context(), id.Company, n)}, nil
+		l, err := s.appLinks(r.Context(), id.Company, n)
+		url := ""
+		for _, x := range l {
+			if x["app"] == "telegram" && url == "" {
+				url = txt(x["url"])
+			}
+		}
+		return M{"url": url, "links": l}, err
 	})
 	s.v1("POST /v1/channels/{id}/messages", "messages", s.ownTake)
 	s.v1("GET /v1/channels", "messages", func(r *http.Request, k *apiKey) (any, error) {
@@ -542,13 +551,13 @@ func (s *Server) appRoutes() {
 // ── report ──
 
 func appReport(sp span, one, list query, grid func(cols, table, at, where string) string) {
-	const chats = " FROM conversations v JOIN meta_accounts a ON a.id=v.account_id AND a.channel IN ('telegram','own') LEFT JOIN chat_app_people p ON p.conversation_id=v.id "
+	const chats = " FROM conversations v JOIN meta_accounts a ON a.id=v.account_id AND a.channel IN ('telegram','line','viber','own') LEFT JOIN chat_app_people p ON p.conversation_id=v.id "
 	const when = " WHERE v.created_at>=$1 AND v.created_at<$2 "
 	const answer = "(SELECT min(m.created_at) FROM messages m WHERE m.conversation_id=v.id AND m.direction='out' AND (m.user_id IS NOT NULL OR m.ai))"
 	const sums = "count(*) AS chats,count(*) FILTER (WHERE " + answer + " IS NULL) AS missed,coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM " + answer + "-v.created_at)),0)::int AS wait,count(*) FILTER (WHERE v.contact_id IS NOT NULL) AS contacts,count(*) FILTER (WHERE p.proved) AS numbers,count(*) FILTER (WHERE EXISTS (SELECT 1 FROM chat_orders o WHERE o.conversation_id=v.id)) AS orders,count(*) FILTER (WHERE p.gone_at IS NOT NULL) AS stopped,round(avg(v.rating),1)::float8 AS stars"
 	one("totals", "SELECT "+sums+",count(*) FILTER (WHERE NOT p.offers) AS no_offers"+chats+when, sp.from, sp.to)
-	list("series", grid("count(x.id) AS chats", "conversations", "created_at", " AND x.account_id IN (SELECT id FROM meta_accounts WHERE channel IN ('telegram','own'))"), sp.from, sp.to, sp.tz)
+	list("series", grid("count(x.id) AS chats", "conversations", "created_at", " AND x.account_id IN (SELECT id FROM meta_accounts WHERE channel IN ('telegram','line','viber','own'))"), sp.from, sp.to, sp.tz)
 	list("apps", "SELECT a.name,a.channel,"+sums+",(SELECT count(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.account_id=a.id AND m.created_at>=$1 AND m.created_at<$2) AS messages"+chats+when+"GROUP BY a.id ORDER BY chats DESC", sp.from, sp.to)
-	list("people", "SELECT u.name,count(DISTINCT v.id) AS chats,count(m.id) AS messages,round(avg(v.rating) FILTER (WHERE v.assignee_id=u.id),1)::float8 AS stars FROM messages m JOIN users u ON u.id=m.user_id JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id AND a.channel IN ('telegram','own') WHERE m.direction='out' AND m.created_at>=$1 AND m.created_at<$2 GROUP BY u.id ORDER BY chats DESC,u.name LIMIT 50", sp.from, sp.to)
-	list("links", "SELECT l.name,count(*) AS n FROM conversations v JOIN short_links l ON l.id=v.link_id JOIN meta_accounts a ON a.id=v.account_id AND a.channel='telegram' WHERE v.link_at>=$1 AND v.link_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 10", sp.from, sp.to)
+	list("people", "SELECT u.name,count(DISTINCT v.id) AS chats,count(m.id) AS messages,round(avg(v.rating) FILTER (WHERE v.assignee_id=u.id),1)::float8 AS stars FROM messages m JOIN users u ON u.id=m.user_id JOIN conversations v ON v.id=m.conversation_id JOIN meta_accounts a ON a.id=v.account_id AND a.channel IN ('telegram','line','viber','own') WHERE m.direction='out' AND m.created_at>=$1 AND m.created_at<$2 GROUP BY u.id ORDER BY chats DESC,u.name LIMIT 50", sp.from, sp.to)
+	list("links", "SELECT l.name,count(*) AS n FROM conversations v JOIN short_links l ON l.id=v.link_id JOIN meta_accounts a ON a.id=v.account_id AND a.channel IN ('telegram','line','viber') WHERE v.link_at>=$1 AND v.link_at<$2 GROUP BY 1 ORDER BY 2 DESC LIMIT 10", sp.from, sp.to)
 }

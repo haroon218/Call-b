@@ -33,6 +33,7 @@ type Config struct {
 	TurnSecret                                 string // coturn with use-auth-secret: every browser gets a sign-in of its own
 	TrustProxy                                 bool
 	CRMTestHost                                string // a stand-in for HubSpot and Zoho in development
+	ChatTestHost                               string // for LINE, Viber and RCS
 	NetTestHost                                string // and for Google, LinkedIn and TikTok
 	// The encrypted phone line for WhatsApp calls.
 	SIPDomain, SIPTLSBind, SIPCertDir, SIPCertFrom, SIPCAFile, WASIPHost, WASIPVia string
@@ -54,8 +55,9 @@ func Load() (*Config, error) {
 		SIPBind: env("SIP_BIND", "0.0.0.0:5060"), ExternalIP: os.Getenv("EXTERNAL_IP"), LocalNet: os.Getenv("LOCAL_NET"),
 		RTPStart: env("RTP_START", "10000"), RTPEnd: env("RTP_END", "20000"),
 		SoundsDir: env("SOUNDS_DIR", "/var/lib/switchyard/sounds"), MediaDir: env("MEDIA_DIR", filepath.Join(filepath.Dir(env("SOUNDS_DIR", "/var/lib/switchyard/sounds")), "media")), RecordingsDir: env("RECORDINGS_DIR", "/var/spool/asterisk/recording"),
-		TelegramURL: strings.TrimRight(env("TELEGRAM_API_URL", "https://api.telegram.org"), "/"),
-		GraphURL:    strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v27.0"),
+		ChatTestHost: strings.TrimRight(os.Getenv("CHAT_TEST_HOST"), "/"),
+		TelegramURL:  strings.TrimRight(env("TELEGRAM_API_URL", "https://api.telegram.org"), "/"),
+		GraphURL:     strings.TrimRight(env("META_GRAPH_URL", "https://graph.facebook.com"), "/"), GraphVersion: env("META_GRAPH_VERSION", "v27.0"),
 		AIURL: os.Getenv("AI_BASE_URL"), AIKey: os.Getenv("ANTHROPIC_API_KEY"),
 		DNSServer:        os.Getenv("DNS_SERVER"),
 		AllowPrivateHTTP: os.Getenv("ALLOW_PRIVATE_HTTP") == "1", CookieSecure: os.Getenv("COOKIE_INSECURE") != "1",

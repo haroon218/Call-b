@@ -34,7 +34,7 @@ type wayPoint struct {
 	Path, Sale                bool // part of the paths, and a purchase by itself
 }
 
-var chatWays = [][2]string{{"whatsapp", "WhatsApp"}, {"facebook", "Messenger"}, {"instagram", "Instagram"}, {"telegram", "Telegram"}, {"web", "Website chat"}, {"sms", "SMS"}, {"own", "Own channels"}}
+var chatWays = [][2]string{{"whatsapp", "WhatsApp"}, {"facebook", "Messenger"}, {"instagram", "Instagram"}, {"telegram", "Telegram"}, {"line", "LINE"}, {"viber", "Viber"}, {"web", "Website chat"}, {"sms", "SMS"}, {"own", "Own channels"}}
 var visitWays = [][2]string{{"ads", "Ads"}, {"search", "Search"}, {"social", "Social media"}, {"ai", "Answers of AI"}, {"email", "Email"}, {"sms", "SMS"}, {"whatsapp", "WhatsApp"}, {"link", "Other websites"}, {"direct", "Typed the address"}}
 
 const (

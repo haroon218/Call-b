@@ -704,7 +704,8 @@ func (s *Server) emailRoutes(mine func(*http.Request, *Ident) (*outreach, error)
 		}
 		if in.Channel == "sms" {
 			t := flow.Fill(o.C.Text, v)
-			return M{"text": t, "parts": smsParts(t)}, nil
+			plain := o.C.Rich.plain(t)
+			return M{"text": t, "plain": plain, "parts": smsParts(plain)}, nil
 		}
 		page, _ := s.outHTML(r.Context(), o, v, in.Contact, "", l)
 		return M{"html": page, "subject": flow.Fill(o.C.Subject, v)}, nil
@@ -1089,7 +1090,7 @@ func (s *Server) mailWrite(r *http.Request, id *Ident) (any, error) {
 		q.System = system + "\nWrite one text message of at most 300 letters, without a subject." + map[bool]string{true: " It must contain {{coupon}}.", false: ""}[coupon]
 		q.Schema = obj(M{"text": str("The message")})
 	case "telegram":
-		q.System = system + "\nWrite one message for a chat on Telegram, of at most 500 letters, without a subject, with short paragraphs. Write no address: a button below leads to the page." + map[bool]string{true: " The text must contain {{coupon}}.", false: ""}[coupon]
+		q.System = system + "\nWrite one message for a chat app like Telegram, LINE or Viber, of at most 500 letters, without a subject, with short paragraphs. Write no address: a button below leads to the page." + map[bool]string{true: " The text must contain {{coupon}}.", false: ""}[coupon]
 		q.Schema = obj(M{"text": str("The message"), "button": str("At most three words")})
 	case "push":
 		q.System = system + "\nWrite one notification that appears on a phone or computer. The title has at most 45 letters, the text at most 110. Say the most important thing first. No values for the name of the person." + map[bool]string{true: " The text must contain {{coupon}}.", false: ""}[coupon]

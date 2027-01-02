@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -188,6 +189,17 @@ func sound(ctx context.Context, in []byte, to string) ([]byte, error) {
 	return b, err
 }
 
+// soundLength says how many milliseconds a recording has.
+func soundLength(ctx context.Context, path string) int64 {
+	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration", "-of", "csv=p=0", path).Output()
+	if n, e := strconv.ParseFloat(strings.TrimSpace(string(b)), 64); err == nil && e == nil && n > 0 {
+		return int64(n * 1000)
+	}
+	return 10000
+}
+
 // ── voice messages ──
 
 var metaFile = regexp.MustCompile(`^https://[^/]*\.(fbsbx|fbcdn|cdninstagram|facebook)\.(com|net)/`)
@@ -197,7 +209,7 @@ func (s *Server) recording(ctx context.Context, a *metaAccount, m M) ([]byte, er
 	var in io.ReadCloser
 	mid, _ := m["id"].(string)
 	link, _ := m["url"].(string)
-	if a.Channel == "web" || a.Channel == "own" {
+	if keepsFiles(a.Channel) {
 		f, _, err := s.webFileOf(ctx, a.Company, m)
 		if err != nil {
 			return nil, err

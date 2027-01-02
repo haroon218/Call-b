@@ -12,7 +12,7 @@ import (
 	"github.com/haroon218/call-b/internal/secure"
 )
 
-// seedChatApps adds a Telegram bot and an own channel with conversations of four weeks, and a campaign by Telegram. All people in it are made up.
+// seedChatApps adds a Telegram bot, a LINE account, a Viber bot and an own channel with conversations of four weeks, and a campaign by Telegram. All people in it are made up.
 func seedChatApps(ctx context.Context, box *secure.Box, d *db.DB, co int64) error {
 	return pgx.BeginFunc(ctx, d.Sys, func(tx pgx.Tx) (err error) {
 		one := func(q string, args ...any) (id int64) {
@@ -103,6 +103,57 @@ func seedChatApps(ctx context.Context, box *secure.Box, d *db.DB, co int64) erro
 					by = team[i%len(team)]
 				}
 				run("INSERT INTO messages(company_id,conversation_id,direction,kind,body,external_id,status,ai,user_id,created_at) VALUES($1,$2,$3,'text',$4,$5,CASE WHEN $3='out' THEN 'sent' ELSE '' END,$6,$7,$8)", co, v, dir, l.text, ext, l.who == "a", by, when)
+			}
+		}
+		// LINE and Viber: customers abroad and overseas families. They come after the others, so the numbers above stay as they are.
+		abroad := []struct {
+			channel, name, ext, user, token, secret string
+			most, used                              int
+			people                                  []string
+		}{
+			{"line", "Northwind Japan", "U6e6f727468776e6400000000000000aa", "@northwind", "line-ok-demo", "3c6e0b8a9c15224a8228b9a98ca1531d", 5000, 1312, []string{"Aiko Tanaka", "Haruto Sato", "Yui Nakamura", "Somchai P.", "Ren Ito"}},
+			{"viber", "Northwind Manila", "pa:7000000000000001", "northwindliving", "viber-ok-demo", "", 0, 0, []string{"Maria Santos", "Jose Reyes", "Angela Cruz", "Nikos Papas", "Liza Ramos"}},
+		}
+		words := [][]msg{
+			{{"c", "Hi, do you ship to my country?"}, {"t", "Hello! Yes, in ten to fourteen days. Which city is it?"}, {"c", "Here is my address, can you check the price?"}},
+			{{"c", "Is the oak lamp still on offer?"}, {"a", "Yes, the oak lamp is 20% less until Sunday."}, {"c", "Great, I will order it"}},
+			{{"c", "My parcel says delivered but I have nothing"}, {"t", "We are sorry. We ask the courier now and write to you today."}},
+			{{"c", "What is the return time of furniture?"}, {"a", "You can send furniture back within 14 days."}, {"c", "Thank you"}},
+		}
+		for a, x := range abroad {
+			secret := ""
+			if x.secret != "" {
+				secret = box.Seal(x.secret)
+			}
+			info, _ := json.Marshal(M{"username": x.user, "display_name": x.name})
+			account := one("INSERT INTO meta_accounts(company_id,channel,name,external_id,token_enc,app_secret_enc,info,info_at) VALUES($1,$2,$3,$4,$5,$6,$7::text::jsonb,now()) RETURNING id", co, x.channel, x.name, x.ext, box.Seal(x.token), box.Seal(secure.Hex(32)), string(info))
+			where := one("INSERT INTO chat_apps(company_id,account_id,kind,name,token_enc,secret_enc,username,most,used,state,checked_at,seen_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'on',now(),now()-interval '18 minutes') RETURNING id", co, account, x.channel, x.name, box.Seal(x.token), secret, x.user, x.most, x.used)
+			for i := range 13 {
+				lines, status, ago := words[(i+a)%4], "closed", 2000+i*2300+a*700
+				if i == 0 {
+					status, ago = "open", 18+a*40
+				}
+				last := time.Now().Add(-time.Duration(ago) * time.Minute)
+				at, peer := last.Add(-time.Duration(len(lines)*3)*time.Minute), fmt.Sprintf("U%032x", 7700+i)
+				if x.channel == "viber" {
+					peer = fmt.Sprintf("demoViberPerson%02d==", i)
+				}
+				ai := ""
+				if lines[1].who == "a" {
+					ai = "on"
+				}
+				v := one(`INSERT INTO conversations(company_id,account_id,kind,peer_id,peer_name,status,unread,last_text,last_at,last_inbound_at,ai_state,ai_agent_id,created_at,closed_at)
+					SELECT $1,$2,'dm',$3,$4,$5,CASE WHEN $5='open' THEN 1 ELSE 0 END,$6,$7::timestamptz,$7,$8,CASE WHEN $8<>'' THEN (SELECT id FROM ai_agents WHERE company_id=$1 AND name='Noor' LIMIT 1) END,$9,CASE WHEN $5='closed' THEN $7::timestamptz END RETURNING id`, co, account, peer, x.people[i%5], status, lines[len(lines)-1].text, last, ai, at)
+				run("INSERT INTO chat_app_people(company_id,app_id,conversation_id,user_id,name,lang,offers,first_at,last_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", co, where, v, peer, x.people[i%5], []string{"ja", "en"}[a], i%6 != 4, at, last)
+				for n, l := range lines {
+					dir, by := "out", any(nil)
+					if l.who == "c" {
+						dir = "in"
+					} else if l.who == "t" {
+						by = team[i%len(team)]
+					}
+					run("INSERT INTO messages(company_id,conversation_id,direction,kind,body,external_id,status,ai,user_id,created_at) VALUES($1,$2,$3,'text',$4,$5,CASE WHEN $3='out' THEN $6 ELSE '' END,$7,$8,$9)", co, v, dir, l.text, fmt.Sprintf("%s-demo-%d-%d", x.channel, i, n), []string{"sent", "read"}[a], l.who == "a", by, at.Add(time.Duration(n*3)*time.Minute))
+				}
 			}
 		}
 		camp := func(name, status string, c M, days int) int64 {

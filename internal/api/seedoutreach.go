@@ -55,6 +55,10 @@ func seedOutreach(run func(string, ...any), ins func(string, ...any) int64, co, 
 		run("INSERT INTO sms(company_id,direction,phone,text,status,source,contact_id,created_at) SELECT $1,'in',phone_norm,$2,'received','customer',id,now()-interval '5 days'+make_interval(mins=>$3) FROM contacts WHERE company_id=$1 AND phone_norm<>'' ORDER BY id OFFSET $4 LIMIT 1", co, t, 40+i*25, 3+i)
 	}
 	run(fmt.Sprintf("INSERT INTO sms(company_id,direction,phone,text,status,source,contact_id,person_id,service_id,parts,created_at,sent_at,delivered_at) SELECT x.company_id,'out',x.address,'Hello '||split_part(x.name,' ',1)||%s,CASE x.status WHEN 'failed' THEN 'failed' ELSE 'delivered' END,'campaign',x.contact_id,x.id,(SELECT id FROM sms_services WHERE company_id=$1 LIMIT 1),2,x.sent_at,x.sent_at,x.sent_at+interval '20 seconds' FROM outreach_people x JOIN outreach o ON o.id=x.outreach_id AND o.channel='sms' WHERE x.company_id=$1", "', our showroom in Lahore is open this Saturday and Sunday until 10 pm.'"), co)
+	// An RCS sender that rests: turning it on needs the key of a real agent. Some texts of the last campaign went through it.
+	sender := ins("INSERT INTO rcs_senders(company_id,name,enabled,main,agent,credentials_enc,last_at,seen_at) VALUES($1,'Northwind Living',false,true,'northwind_demo_agent',$2,now()-interval '2 days',now()-interval '2 days')", co, key)
+	run("UPDATE sms SET way='rcs',rcs_id=$2,read_at=CASE WHEN id%3<>0 AND status='delivered' THEN delivered_at+interval '9 minutes' END WHERE company_id=$1 AND direction='out' AND source='campaign' AND id%2=0", co, sender)
+	run("UPDATE sms SET rcs_id=$2,fell=CASE WHEN id%7=0 THEN 'It did not reach the phone within 10 minutes.' ELSE 'This phone shows no RCS.' END WHERE company_id=$1 AND direction='out' AND source='campaign' AND id%2=1", co, sender)
 	seedSite(run, ins, co, dev)
 }
 

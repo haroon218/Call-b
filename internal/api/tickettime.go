@@ -350,7 +350,7 @@ func (s *Server) ticketTimeTick(ctx context.Context) {
 	l, _ := pgx.CollectRows(rows, pgx.RowToStructByPos[late])
 	for _, x := range l {
 		if x.User != nil {
-			s.tellPeople(ctx, x.Company, []int64{*x.User}, "tickets", "Your clock on ticket "+x.Ref+" ran for 12 hours and was stopped. Write down the real time.", "Open the ticket", "/tickets/"+itoa(x.Ticket))
+			s.tellPeople(ctx, x.Company, []int64{*x.User}, "ticket", "Your clock on ticket "+x.Ref+" ran for 12 hours and was stopped. Write down the real time.", "Open the ticket", "/tickets/"+itoa(x.Ticket))
 			s.Hub.ToUser(*x.User, "ticket_clock", M{})
 		}
 	}

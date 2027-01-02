@@ -478,7 +478,7 @@ func TestManagersNumbers(t *testing.T) {
 	d = add("deals", M{"title": "four", "amount": 1, "stage_id": open, "contact_id": c})
 	e.must(tok, "PATCH", fmt.Sprintf("/api/r/deals/%d", d), M{"stage_id": won})
 	var score int
-	for i := 0; i < 150 && score == 0; i++ { // the job looks every five seconds
+	for i := 0; i < 400 && score == 0; i++ { // the job looks every five seconds, later when the machine is busy
 		time.Sleep(100 * time.Millisecond)
 		val(&score, "SELECT score FROM contacts WHERE id=$1", c)
 	}

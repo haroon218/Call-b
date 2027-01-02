@@ -229,7 +229,7 @@ func (s *Server) chatOf(ctx context.Context, r *autoRun, vars map[string]string)
 		s.DB.Sys.QueryRow(ctx, "SELECT id FROM conversations WHERE id=$1 AND company_id=$2 AND kind='dm' AND NOT blocked", n, r.Company).Scan(&id)
 	}
 	if id == 0 && r.Contact != 0 {
-		s.DB.Sys.QueryRow(ctx, "SELECT v.id FROM conversations v JOIN meta_accounts a ON a.id=v.account_id AND a.enabled AND a.channel<>'phone' WHERE v.company_id=$1 AND v.contact_id=$2 AND v.kind='dm' AND NOT v.blocked ORDER BY (a.channel IN ('web','telegram','own','sms') OR v.last_inbound_at>now()-interval '24 hours') DESC,v.last_inbound_at DESC NULLS LAST LIMIT 1", r.Company, r.Contact).Scan(&id)
+		s.DB.Sys.QueryRow(ctx, "SELECT v.id FROM conversations v JOIN meta_accounts a ON a.id=v.account_id AND a.enabled AND a.channel<>'phone' WHERE v.company_id=$1 AND v.contact_id=$2 AND v.kind='dm' AND NOT v.blocked ORDER BY (a.channel IN ('web','telegram','line','viber','own','sms') OR v.last_inbound_at>now()-interval '24 hours') DESC,v.last_inbound_at DESC NULLS LAST LIMIT 1", r.Company, r.Contact).Scan(&id)
 	}
 	if id == 0 {
 		return nil, nil, errors.New("there is no chat with this customer")

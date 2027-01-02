@@ -35,6 +35,7 @@ type smsRecipe struct {
 	HookState string   `json:"hook_state_path,omitempty"`
 	Delivered []string `json:"delivered,omitempty"`
 	Failed    []string `json:"failed,omitempty"`
+	Read      []string `json:"read,omitempty"`      // only RCS knows this
 	From      string   `json:"from_path,omitempty"` // texts of customers
 	Text      string   `json:"text_path,omitempty"`
 	In        string   `json:"in_path,omitempty"` // where a message says that it comes from a customer, for services that send everything alike
@@ -90,8 +91,9 @@ func smsResources() {
 		Fields: append(slices.Clone(fields), f("cost", "What one part costs you", "num").D(0).B(0, 1000).L(), f("price", "What companies pay", "num").D(0).B(0, 1000).L()), After: check})
 	define(&Resource{Name: "sms", Module: smsMod, Label: "SMS messages", One: "text", Table: "sms", View: "outreach.view", Edit: "outreach.edit", NoCreate: true, NoDelete: true, Search: []string{"phone", "text"}, Order: "t.id DESC", Empty: "Texts that you send and get are here.",
 		Extra: "t.source,t.parts,t.price::float8 AS price,(SELECT name FROM users u WHERE u.id=t.user_id) AS by",
-		Fields: []Field{f("created_at", "Time", "ts").RO().L(), f("direction", "Direction", "enum").E("out", "in").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("phone", "Phone", "phone").RO().L(), f("text", "Text", "long").RO().L(), f("status", "Status", "enum").E("pending", "sent", "delivered", "failed", "received").RO().L(),
-			f("service_id", "Service", "ref").To("sms_services").RO(), f("error", "Problem", "text").RO().L(), f("delivered_at", "Delivered", "ts").RO()}})
+		Fields: []Field{f("created_at", "Time", "ts").RO().L(), f("direction", "Direction", "enum").E("out", "in").RO().L(), f("contact_id", "Contact", "ref").To("contacts").RO().L(), f("phone", "Phone", "phone").RO().L(), f("text", "Text", "long").RO().L(), f("way", "Went as", "enum").E("sms", "rcs").RO().L(), f("status", "Status", "enum").E("pending", "sent", "delivered", "failed", "received").RO().L(),
+			f("service_id", "Service", "ref").To("sms_services").RO(), f("error", "Problem", "text").RO().L(), f("delivered_at", "Delivered", "ts").RO(), f("read_at", "Read", "ts").RO(), f("fell", "Why as SMS", "text").RO()}})
+	rcsResources()
 }
 
 // ── sending ──
@@ -102,6 +104,7 @@ type outSMS struct {
 	Contact, User, Person int64
 	Service               int64
 	Marketing             bool // advertising stops when a customer said no
+	Rich                  M    // the message for phones with RCS, in the format of Google
 }
 
 var errNoSMS = errors.New("no SMS service is set up")
@@ -168,11 +171,16 @@ func (s *Server) sendSMS(ctx context.Context, m outSMS) (id int64, err error) {
 	if off && m.Marketing {
 		return 0, errors.New("this contact does not want texts")
 	}
-	if m.Service, err = s.smsFrom(ctx, m.Company, m.Service); err != nil {
+	rcs := s.rcsFor(ctx, m.Company, len(m.Rich) > 0)
+	if m.Service, err = s.smsFrom(ctx, m.Company, m.Service); err != nil && (rcs == 0 || !errors.Is(err, errNoSMS)) {
 		return 0, err
 	}
-	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO sms(company_id,service_id,phone,sender,text,parts,source,contact_id,user_id,person_id) SELECT $1,$2,$3,sender,$4,$5,$6,coalesce(nullif($7::bigint,0),find_contact($1,$3)),nullif($8::bigint,0),nullif($9::bigint,0) FROM sms_services WHERE id=$2 RETURNING id`,
-		m.Company, m.Service, phone, m.Text, smsParts(m.Text), first(m.Source, "person"), m.Contact, m.User, m.Person).Scan(&id)
+	var rich any
+	if rcs != 0 && len(m.Rich) > 0 {
+		rich = mustJSON(m.Rich)
+	}
+	err = s.DB.Sys.QueryRow(ctx, `INSERT INTO sms(company_id,service_id,phone,sender,text,parts,source,contact_id,user_id,person_id,way,rcs_id,rich) SELECT $1,nullif($2::bigint,0),$3,coalesce((SELECT sender FROM sms_services WHERE id=$2),''),$4,$5,$6,coalesce(nullif($7::bigint,0),find_contact($1,$3)),nullif($8::bigint,0),nullif($9::bigint,0),CASE WHEN $10::bigint=0 THEN 'sms' ELSE 'rcs' END,nullif($10::bigint,0),$11::text::jsonb RETURNING id`,
+		m.Company, m.Service, phone, m.Text, smsParts(m.Text), first(m.Source, "person"), m.Contact, m.User, m.Person, rcs, rich).Scan(&id)
 	if err == nil {
 		select {
 		case s.smsWake <- struct{}{}:
@@ -189,7 +197,8 @@ type waitingSMS struct {
 }
 
 func (s *Server) smsTick(ctx context.Context) {
-	rows, err := s.DB.Sys.Query(ctx, `SELECT v.id,greatest(0,v.per_minute-(SELECT count(*) FROM sms m WHERE m.service_id=v.id AND m.sent_at>now()-interval '1 minute'))::int FROM sms_services v WHERE EXISTS (SELECT 1 FROM sms m WHERE m.service_id=v.id AND m.status='pending' AND m.next_at<=now())`)
+	s.rcsTick(ctx)
+	rows, err := s.DB.Sys.Query(ctx, `SELECT v.id,greatest(0,v.per_minute-(SELECT count(*) FROM sms m WHERE m.service_id=v.id AND m.way='sms' AND m.sent_at>now()-interval '1 minute'))::int FROM sms_services v WHERE EXISTS (SELECT 1 FROM sms m WHERE m.service_id=v.id AND m.way='sms' AND m.status='pending' AND m.next_at<=now())`)
 	if err != nil {
 		slog.Error("sms", "err", err)
 		return
@@ -211,7 +220,7 @@ func (s *Server) smsTick(ctx context.Context) {
 }
 
 func (s *Server) smsOut(ctx context.Context, service int64, n int) {
-	rows, err := s.DB.Sys.Query(ctx, `UPDATE sms SET tries=tries+1,next_at=now()+interval '5 minutes' WHERE id = ANY(ARRAY(SELECT m.id FROM sms m JOIN companies c ON c.id=m.company_id AND c.status<>'suspended' WHERE m.service_id=$1 AND m.status='pending' AND m.next_at<=now() ORDER BY m.id LIMIT $2 FOR UPDATE OF m SKIP LOCKED)) RETURNING id,company_id,service_id,phone,sender,text,parts,tries`, service, n)
+	rows, err := s.DB.Sys.Query(ctx, `UPDATE sms SET tries=tries+1,next_at=now()+interval '5 minutes' WHERE id = ANY(ARRAY(SELECT m.id FROM sms m JOIN companies c ON c.id=m.company_id AND c.status<>'suspended' WHERE m.service_id=$1 AND m.way='sms' AND m.status='pending' AND m.next_at<=now() ORDER BY m.id LIMIT $2 FOR UPDATE OF m SKIP LOCKED)) RETURNING id,company_id,service_id,phone,sender,text,parts,tries`, service, n)
 	if err != nil {
 		slog.Error("sms", "err", err)
 		return
@@ -395,15 +404,23 @@ func (s *Server) smsReport(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	} else if text, from := pick(re.Text), pick(re.From); text != "" && from != "" && (theirs || re.In == "") {
-		s.smsIn(ctx, service, company, from, text, pick(re.HookID))
+		s.textIn(ctx, inText{Company: company, Service: service, From: from, Text: text, Ext: pick(re.HookID)})
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	io.WriteString(w, "<Response></Response>")
 	return nil
 }
 
-// smsIn takes a text of a customer. Over a service of the platform it belongs to the company that wrote to this number last.
-func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, ext string) {
+// inText is what a customer wrote, by SMS over a service or by RCS over a sender.
+type inText struct {
+	Company, Service, Sender int64
+	From, Text, Ext, Kind    string
+	Media                    M
+}
+
+// textIn takes a text of a customer. Over a service of the platform it belongs to the company that wrote to this number last.
+func (s *Server) textIn(ctx context.Context, x inText) {
+	service, company, from, text, ext := x.Service, x.Company, x.From, x.Text, x.Ext
 	phone := strings.TrimLeft(notInNumber.ReplaceAllString(from, ""), "0")
 	if company == 0 {
 		if s.DB.Sys.QueryRow(ctx, "SELECT company_id FROM sms WHERE service_id=$1 AND phone=$2 AND direction='out' ORDER BY id DESC LIMIT 1", service, phone).Scan(&company) != nil {
@@ -419,11 +436,11 @@ func (s *Server) smsIn(ctx context.Context, service, company int64, from, text, 
 	if s.DB.Sys.QueryRow(ctx, "SELECT id,owner_id,name FROM contacts WHERE id=find_contact($1,$2)", company, phone).Scan(&contact, &owner, &name) != nil {
 		contact = nil
 	}
-	if err := s.DB.Sys.QueryRow(ctx, "INSERT INTO sms(company_id,service_id,direction,phone,text,parts,status,source,external_id,contact_id,sent_at) SELECT $1,$2,'in',$3,$4,$5,'received','customer',$6,$7,now() WHERE $6='' OR NOT EXISTS (SELECT 1 FROM sms WHERE service_id=$2 AND external_id=$6 AND direction='in') RETURNING id", company, service, phone, text, smsParts(text), ext, contact).Scan(&id); err != nil {
+	if err := s.DB.Sys.QueryRow(ctx, "INSERT INTO sms(company_id,service_id,direction,phone,text,parts,status,source,external_id,contact_id,sent_at,way,rcs_id) SELECT $1,nullif($2::bigint,0),'in',$3,$4,$5,'received','customer',$6,$7,now(),CASE WHEN $8::bigint=0 THEN 'sms' ELSE 'rcs' END,nullif($8::bigint,0) WHERE $6='' OR NOT EXISTS (SELECT 1 FROM sms WHERE service_id IS NOT DISTINCT FROM nullif($2::bigint,0) AND rcs_id IS NOT DISTINCT FROM nullif($8::bigint,0) AND external_id=$6 AND direction='in') RETURNING id", company, service, phone, text, smsParts(text), ext, contact, x.Sender).Scan(&id); err != nil {
 		return
 	}
 	s.DB.Sys.Exec(ctx, "UPDATE outreach_people SET replied_at=coalesce(replied_at,now()) WHERE id=(SELECT person_id FROM sms WHERE company_id=$1 AND phone=$2 AND direction='out' AND person_id IS NOT NULL AND created_at>now()-interval '7 days' ORDER BY id DESC LIMIT 1)", company, phone)
-	conv, inbox := s.smsTalk(ctx, company, phone, name, id, text)
+	conv, inbox := s.smsTalk(ctx, company, phone, name, id, x)
 	switch {
 	case stopWord.MatchString(text):
 		s.agree(ctx, company, because{Source: "customer", Detail: "SMS: " + cutRunes(text, 60)}, func(tx pgx.Tx) error {
@@ -467,7 +484,8 @@ func (s *Server) smsAccount(ctx context.Context, company int64) (*metaAccount, e
 
 // smsTalk puts a text of a customer into the Inbox. The second part, the answers of rules and the AI, comes after the word
 // "stop" has done its work. Stop and start themselves are only shown.
-func (s *Server) smsTalk(ctx context.Context, company int64, phone, name string, id int64, text string) (int64, func()) {
+func (s *Server) smsTalk(ctx context.Context, company int64, phone, name string, id int64, x inText) (int64, func()) {
+	text := x.Text
 	if len(phone) < 7 {
 		return 0, nil // the name of a company, nobody can answer that
 	}
@@ -481,12 +499,18 @@ func (s *Server) smsTalk(ctx context.Context, company int64, phone, name string,
 		return 0, nil
 	}
 	s.smsFill(ctx, company, conv, phone, id)
-	ext, kind, media := "sms-"+itoa(id), "text", M{}
+	ext, kind, media := "sms-"+itoa(id), first(x.Kind, "text"), x.Media
+	if media == nil {
+		media = M{}
+	}
+	if x.Sender != 0 {
+		media["rcs"] = true
+	}
 	if stopWord.MatchString(text) || startWord.MatchString(text) {
 		s.addMessage(ctx, company, conv, "in", "text", text, ext, M{}, nil)
 		return conv, nil
 	}
-	if t, p := s.smsPick(ctx, conv, text); p != "" {
+	if t, p := s.smsPick(ctx, conv, text); p != "" && x.Kind == "" {
 		text, kind, media["payload"] = t, "button", p
 	}
 	return conv, func() {
@@ -531,7 +555,7 @@ func (s *Server) saySMS(ctx context.Context, a *metaAccount, c *conv, m M) (stri
 	s.smsFill(ctx, a.Company, c.id, c.peer, 0)
 	var service int64 // the number they know
 	s.DB.Sys.QueryRow(ctx, "SELECT coalesce(service_id,0) FROM sms WHERE company_id=$1 AND phone=$2 ORDER BY id DESC LIMIT 1", a.Company, c.peer).Scan(&service)
-	id, err := s.sendSMS(ctx, outSMS{Company: a.Company, Phone: "+" + c.peer, Text: flat(m), Source: "inbox", Contact: deref(c.contact), Service: service})
+	id, err := s.sendSMS(ctx, outSMS{Company: a.Company, Phone: "+" + c.peer, Text: flat(m), Source: "inbox", Contact: deref(c.contact), Service: service, Rich: rcsWire(m, s.Cfg.PublicURL)})
 	if err != nil {
 		var e *Err
 		if !errors.As(err, &e) {
@@ -575,12 +599,14 @@ func flat(m M) string {
 func (s *Server) smsRoutes() {
 	s.public("GET /sms-hook/{hook}", s.smsReport)
 	s.public("POST /sms-hook/{hook}", s.smsReport)
+	s.rcsRoutes()
 	h := s.handle
 	h("GET /api/sms/state", "self", func(r *http.Request, id *Ident) (any, error) {
 		_, err := s.smsFrom(r.Context(), id.Company, 0)
 		own := false
 		s.DB.Sys.QueryRow(r.Context(), "SELECT exists(SELECT 1 FROM sms_services WHERE company_id=$1 AND enabled)", id.Company).Scan(&own)
-		return M{"ready": err == nil && id.moduleOn(smsMod), "own": own, "hooks": s.smsHook("")}, nil
+		rcs := s.rcsFor(r.Context(), id.Company, true) != 0
+		return M{"ready": (err == nil || rcs) && id.moduleOn(smsMod), "rcs": rcs && id.moduleOn(smsMod), "own": own, "hooks": s.smsHook("")}, nil
 	})
 	// One text to a contact, or to a number.
 	h("POST /api/sms", "contacts.edit|outreach.edit", func(r *http.Request, id *Ident) (any, error) {

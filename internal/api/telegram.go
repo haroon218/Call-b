@@ -652,15 +652,19 @@ func (s *Server) askPhone(ctx context.Context, a *metaAccount, conv int64) error
 	if err != nil {
 		return err
 	}
-	if a.Channel != "telegram" || strings.HasPrefix(c.peer, "biz-") {
-		return conflict("Only people who write to your bot can share their number with a button.")
+	if a.Channel != "telegram" && a.Channel != "viber" || strings.HasPrefix(c.peer, "biz-") {
+		return conflict("Only people who write to your bot on Telegram or Viber can share their number with a button.")
 	}
 	var t, b string
 	if err = s.DB.Sys.QueryRow(ctx, "SELECT ask_text,ask_button FROM chat_apps WHERE account_id=$1", a.ID).Scan(&t, &b); err != nil {
 		return err
 	}
 	t = fillName(first(t, "Share your phone number, so we find your orders."), c.name)
-	ext, err := s.tgSay(ctx, a, c, M{"text": t, "reply_markup": M{"keyboard": [][]M{{{"text": first(b, "Share my number"), "request_contact": true}}}, "resize_keyboard": true, "one_time_keyboard": true}})
+	in := M{"text": t, "share": first(b, "Share my number")}
+	if a.Channel == "telegram" {
+		in = M{"text": t, "reply_markup": M{"keyboard": [][]M{{{"text": first(b, "Share my number"), "request_contact": true}}}, "resize_keyboard": true, "one_time_keyboard": true}}
+	}
+	ext, err := s.say(ctx, a, c, in, true)
 	if err != nil {
 		return err
 	}
@@ -875,12 +879,19 @@ func (s *Server) contactCode(company, contact int64) string {
 	return "k" + itoa(contact) + "-" + hex.EncodeToString(h[:])[:20]
 }
 
-func (s *Server) telegramLink(ctx context.Context, company, contact int64) string {
-	var name string
-	if contact == 0 || s.DB.Sys.QueryRow(ctx, "SELECT username FROM chat_apps WHERE company_id=$1 AND kind='telegram' AND enabled AND state='on' AND username<>'' ORDER BY id LIMIT 1", company).Scan(&name) != nil {
-		return ""
+// appLinks are the addresses that open each bot for one contact.
+func (s *Server) appLinks(ctx context.Context, company, contact int64) ([]M, error) {
+	rows, err := s.DB.Sys.Query(ctx, "SELECT kind,name,username FROM chat_apps WHERE company_id=$1 AND kind<>'own' AND enabled AND state='on' AND username<>'' ORDER BY kind<>'telegram',kind,id", company)
+	if err != nil {
+		return nil, err
 	}
-	return "https://t.me/" + name + "?start=" + s.contactCode(company, contact)
+	out := []M{}
+	var app, name, user string
+	_, err = pgx.ForEachRow(rows, []any{&app, &name, &user}, func() error {
+		out = append(out, M{"app": app, "name": name, "url": chatURL(app, "", s.contactCode(company, contact), "", M{"username": user})})
+		return nil
+	})
+	return out, err
 }
 
 func (s *Server) appContact(ctx context.Context, a *metaAccount, conv int64, code string) {

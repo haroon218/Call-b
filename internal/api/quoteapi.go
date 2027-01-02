@@ -349,7 +349,7 @@ func (s *Server) quoteSee(r *http.Request, id *Ident, q *salesQuote) (any, error
 		out["chat"] = ok && id.moduleOn(chatMod)
 	}
 	var sms bool
-	s.DB.Sys.QueryRow(ctx, "SELECT exists(SELECT 1 FROM sms_services WHERE enabled AND (company_id=$1 OR company_id IS NULL)) AND EXISTS(SELECT 1 FROM companies WHERE id=$1 AND 'outreach'=ANY(modules))", q.Company).Scan(&sms)
+	s.DB.Sys.QueryRow(ctx, "SELECT (exists(SELECT 1 FROM sms_services WHERE enabled AND (company_id=$1 OR company_id IS NULL)) OR exists(SELECT 1 FROM rcs_senders WHERE company_id=$1 AND enabled AND use='all')) AND EXISTS(SELECT 1 FROM companies WHERE id=$1 AND 'outreach'=ANY(modules))", q.Company).Scan(&sms)
 	out["sms"] = sms
 	for k, sql := range map[string]string{
 		"events":   "SELECT e.id,e.at,e.kind,e.note,e.version,coalesce((SELECT name FROM users WHERE id=e.user_id),e.who) AS who FROM quote_events e WHERE e.quote_id=$1 ORDER BY e.id DESC LIMIT 200",

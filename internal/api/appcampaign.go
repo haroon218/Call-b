@@ -10,13 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Offers by Telegram. A bot may only write to people who started it, so the list of people is the list of chats, and not the contacts.
+// Offers in chat apps: Telegram, LINE and Viber. A bot may only write to people who started it, so the list of people is the list of chats, and not the contacts.
 
-var errNoApp = errors.New("this contact has no Telegram chat with you")
+var errNoApp = errors.New("this contact has no chat with a bot of yours")
 
 // appOn is who a bot may write to, for the people p of the bot t in the chat v.
 func (o *outreach) appOn() string {
-	q := "t.kind='telegram' AND t.enabled AND p.gone_at IS NULL AND p.offers AND v.peer_id NOT LIKE 'biz-%'"
+	q := "t.kind IN ('telegram','line','viber') AND t.enabled AND p.gone_at IS NULL AND p.offers AND v.peer_id NOT LIKE 'biz-%'"
 	if o.C.Bot != 0 {
 		q += " AND t.id=" + itoa(o.C.Bot)
 	}
@@ -40,7 +40,7 @@ func (o *outreach) appWho(where string) string {
 			anon += " AND may_app(p.company_id,p.id)"
 		}
 	}
-	return `SELECT DISTINCT ON (coalesce(v.contact_id,-p.id)) p.id,v.contact_id,coalesce(nullif(k.name,''),nullif(p.name,''),'Somebody on Telegram') AS name FROM ` + appFrom + ` LEFT JOIN contacts k ON k.id=v.contact_id WHERE p.company_id=$1 AND ` + o.appOn() + ` AND (k.id IS NOT NULL AND ` + where + ` OR v.contact_id IS NULL AND ` + anon + `) ORDER BY coalesce(v.contact_id,-p.id),p.last_at DESC,p.id DESC`
+	return `SELECT DISTINCT ON (coalesce(v.contact_id,-p.id)) p.id,v.contact_id,coalesce(nullif(k.name,''),nullif(p.name,''),'Somebody in a chat app') AS name FROM ` + appFrom + ` LEFT JOIN contacts k ON k.id=v.contact_id WHERE p.company_id=$1 AND ` + o.appOn() + ` AND (k.id IS NOT NULL AND ` + where + ` OR v.contact_id IS NULL AND ` + anon + `) ORDER BY coalesce(v.contact_id,-p.id),p.last_at DESC,p.id DESC`
 }
 
 func (s *Server) appFill(ctx context.Context, tx pgx.Tx, o *outreach, turn string) (int64, error) {
@@ -106,10 +106,10 @@ func (s *Server) appReady(ctx context.Context, o *outreach) error {
 		return badField("url", "The button needs words and an address.")
 	}
 	var bot bool
-	if err := s.DB.Sys.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM chat_apps WHERE company_id=$1 AND kind='telegram' AND enabled AND ($2::bigint=0 OR id=$2))", o.Company, c.Bot).Scan(&bot); err != nil {
+	if err := s.DB.Sys.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM chat_apps WHERE company_id=$1 AND kind IN ('telegram','line','viber') AND enabled AND ($2::bigint=0 OR id=$2))", o.Company, c.Bot).Scan(&bot); err != nil {
 		return err
 	} else if !bot {
-		return conflict("Connect a Telegram bot first.")
+		return conflict("Connect a bot of Telegram, LINE or Viber first.")
 	}
 	return nil
 }

@@ -444,7 +444,7 @@ func (s *Server) judgeReturn(ctx context.Context, r *sentBack) error {
 func (s *Server) returnNotice(ctx context.Context, r *sentBack, what string) {
 	path, say := "/returns?open="+itoa(r.ID), first(r.Name, r.Phone, "A customer")+" "+what
 	if u, err := s.returnSetup(ctx, r.Company); err == nil && u.Owner != nil {
-		s.tellOne(ctx, r.Company, *u.Owner, say, "", "Open it", path)
+		s.tellPeople(ctx, r.Company, []int64{*u.Owner}, "parcels", say, "Open it", path)
 		return
 	}
 	s.Hub.ToPerm(r.Company, "returns.edit", "notice", M{"text": say, "link": path})

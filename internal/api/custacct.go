@@ -1221,6 +1221,9 @@ func (s *Server) portalShow(r *http.Request, id *Ident) (any, error) {
 		add("There is no mail server, so nobody gets a code by email.", "/mail-server")
 	}
 	_, smsErr := s.smsFrom(ctx, id.Company, 0)
+	if s.rcsFor(ctx, id.Company, false) != 0 {
+		smsErr = nil
+	}
 	if smsErr != nil && slices.Contains(p.Ways, "sms") {
 		add("There is no SMS service, so nobody gets a code on the phone.", "/sms-services")
 	}

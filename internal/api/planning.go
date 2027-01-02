@@ -237,6 +237,11 @@ func (s *Server) tellPlan(ctx context.Context, company, user int64, text string)
 
 // tellPeople shows a notice, and writes an email to those who are not signed in and want it.
 func (s *Server) tellPeople(ctx context.Context, company int64, users []int64, pref, text, button, path string) {
+	s.tellMore(ctx, company, users, pref, text, "", button, path)
+}
+
+// tellMore tells people, with some more words in the email. It goes out over the mail server of the company.
+func (s *Server) tellMore(ctx context.Context, company int64, users []int64, pref, text, more, button, path string) {
 	for _, u := range users {
 		if pref != "talk" { // the message itself was one
 			s.Hub.ToUser(u, "notice", M{"text": text, "path": path})
@@ -249,7 +254,7 @@ func (s *Server) tellPeople(ctx context.Context, company int64, users []int64, p
 		if s.DB.Sys.QueryRow(ctx, "SELECT email FROM users WHERE id=$1 AND company_id=$2 AND status='active' AND coalesce(prefs->'notify'->>$3,'true')='true'", u, company, pref).Scan(&to) != nil {
 			continue
 		}
-		if err := s.mail(ctx, outMail{Company: company, Kind: pref, To: to, User: u, Subject: cutRunes(text, 150), Text: strings.TrimSuffix(text, ".") + ".", Button: button, Link: s.Cfg.PublicURL + path}); err != nil && !errors.Is(err, errNoMail) {
+		if err := s.mail(ctx, outMail{Company: company, Kind: pref, To: to, User: u, Subject: cutRunes(text, 150), Text: strings.TrimSpace(strings.TrimSuffix(text, ".") + ".\n\n" + more), Button: button, Link: s.Cfg.PublicURL + path}); err != nil && !errors.Is(err, errNoMail) {
 			slog.Warn("email about the plan", "err", err)
 		}
 	}

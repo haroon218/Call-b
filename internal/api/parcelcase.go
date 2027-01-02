@@ -370,11 +370,11 @@ func (s *Server) casePerson(ctx context.Context, u *caseSetup, c *parcelCase, wh
 		s.Hub.ToPerm(c.Company, "parcels.view", "notice", M{"text": say, "link": path})
 		return
 	}
-	s.tellOne(ctx, c.Company, *u.TaskUser, say, "", "Open it", path)
 	var mods []string
 	if s.DB.Sys.QueryRow(ctx, "SELECT modules FROM companies WHERE id=$1", c.Company).Scan(&mods); slices.Contains(mods, "crm") {
 		s.DB.Sys.Exec(ctx, "INSERT INTO tasks(company_id,title,kind,due_at,contact_id,assignee_id,notes) VALUES($1,$2,'call',now(),$3,$4,$5)", c.Company, cutRunes(say, 200), c.Contact, *u.TaskUser, c.Words)
 	}
+	s.tellPeople(ctx, c.Company, []int64{*u.TaskUser}, "parcels", say, "Open it", path)
 }
 
 type caseAnswer struct {
