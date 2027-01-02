@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Practice with an AI customer: cases, chats, points, tasks with reminders, results, rights, the report, and a real call.
    python3 tests/practice.py [case…]   (the case "call" needs Asterisk)"""
-import json, sys, time
+import os, json, sys, time
 import live
 from live import sql
 from mail import SRV
@@ -104,6 +104,23 @@ def t_stuck():
     t = done("ayesha", i, 80); assert t["ended"] == "broken" and t["state"] == "done", t
     sql(f"update practice_talks set state='failed',error='x',score=null where id={i}"); api("ayesha", "POST", f"/practice/{i}/points"); assert done("ayesha", i)["score"] > 0
     assert api("ayesha", "POST", f"/practice/{i}/points", ok=True)[0] == 409
+def t_call():
+    "On the phone: the own phone rings, the customer speaks first or is called, points and recording afterwards; nothing counts as a call of a customer"
+    import phoneai as A; os.makedirs(A.HEARD, exist_ok=True); A.t_setup() if not sql("select hear_id from ai_platform") else None
+    def spoke(i, w, s=40):
+        try: wait(lambda: any(w.lower() in x["text"].lower() and x["who"] == "customer" for x in talk("bilal", i)["lines"]), s)
+        except AssertionError: raise AssertionError(f"the customer did not say {w}: {talk('bilal', i)['lines']}") from None
+    def ring(c):
+        k = A.Caller.__new__(A.Caller); k.old = {l.split("!")[0] for l in A.world("core show channels concise").splitlines()}; i = start("bilal", c, "call"); assert talk("bilal", i)["state"] == "ready"
+        api("bilal", "POST", f"/practice/{i}/call"); k.find(); k.go("guided"); wait(lambda: talk("bilal", i)["state"] == "talking", 30, "talking"); return k, i
+    live.setup(); was = sql("select count(*) from call_texts"); h = api("bilal", "GET", "/practice")[1]; assert h["phone"] and not h.get("no_phone"), h.get("no_phone")
+    c = case(starts="us", opening=""); k, i = ring(c); spoke(i, "Hello?"); k.say("Good morning. What is your order number?"); spoke(i, "2208"); k.say("I am sorry. I send a new one tomorrow. Anything else?"); spoke(i, "No, thank you")
+    t = done("bilal", i, 60); assert t["state"] == "done" and t["ended"] == "customer" and t["happy"] and t["sound"] and t["seconds"] > 5 and [x["who"] for x in t["lines"]].count("agent") == 2, t
+    f, b = live.http_("GET", f"/api/practice/{i}/sound", None, {"Authorization": "Bearer " + live.tokens["bilal"][0]}); assert f == 200 and len(b) > 50000, (f, len(b)); assert live.http_("GET", f"/api/practice/{i}/sound", None, {"Authorization": "Bearer " + (api("hamza", "GET", "/practice") and live.tokens["hamza"][0])})[0] == 404
+    n = int(sql(f"select call_id from practice_talks where id={i}")); assert sql("select count(*) from call_texts") == was; assert not any(x["id"] == n for x in api("admin", "GET", "/calls")[1]["rows"]) and any(x["id"] == n for x in api("admin", "GET", "/calls?source=practice")[1]["rows"])
+    r = api("admin", "GET", "/reports/calls?range=today")[1]; assert sum(x["n"] for x in r["results"]) == int(sql("select count(*) from calls where company_id=1 and ended_at is not null and source<>'practice' and started_at>=(date_trunc('day',now() at time zone 'Asia/Karachi') at time zone 'Asia/Karachi')")), r["results"]
+    c = case(); k, i = ring(c); k.say("Northwind, good morning."); spoke(i, "My lamp is broken"); k.hangup(); t = done("bilal", i, 60); assert t["ended"] == "agent" and t["happy"] is None, t
+    c = case(); k, i = ring(c); live.wait("the customer leaves when nobody speaks", lambda: talk("bilal", i)["state"] in ("left", "done"), 90); print("   silence:", talk("bilal", i)["state"], talk("bilal", i)["ended"])
 CASES = {k[2:]: v for k, v in globals().items() if k.startswith("t_")}
 if __name__ == "__main__":
     bad = 0; live.api("super", "POST", "/r/platform_mail_accounts", {"name": "T practice", "from_email": "hello@switchyard.test", **SRV})

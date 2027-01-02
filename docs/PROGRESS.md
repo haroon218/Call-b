@@ -177,7 +177,7 @@ Round 14, from the market research in [MARKET.md](MARKET.md), one after the othe
 - [x] 115 Chat flows: conversations without an AI that ask, book, sell and hand over, with a chat window to try them, order, report and ready ones
 - [x] 116 Failed deliveries and returns: the customer chooses by link, chat, AI or phone call, the courier hears it by request, email or list; returns with rules, photos, money, credit and exchange; two reports, API, events
 - [x] 117 Ask your data: questions in plain words with charts, how each was counted, keeping them as reports, words of the company, remarks on answers, from the search, in emails and through the API
-- [x] 118 Practice with an AI customer: calls and chats, cases by hand, ready, from a sentence or a real call, tasks with reminders, points with reasons, remarks, results, report (chat tested end to end; the phone call is tested with the next start of the main server)
+- [x] 118 Practice with an AI customer: calls and chats, cases by hand, ready, from a sentence or a real call, tasks with reminders, points with reasons, remarks, results, report
 - [ ] 119 The whole way of a customer
 - [ ] 120 Numbers that rest
 - [ ] 121 Areas, visits and projects

@@ -588,7 +588,7 @@ func (s *Server) reportData(r *http.Request, id *Ident) (any, error) {
 		return nil, forbidden()
 	}
 	out := M{"from": sp.from, "to": sp.to, "step": sp.step}
-	const window = " c.started_at>=$1 AND c.started_at<$2 "
+	const window = " c.source<>'practice' AND c.started_at>=$1 AND c.started_at<$2 "
 	fm := sp.form()
 	series := func(cols string) string {
 		return `SELECT to_char(g,'` + fm + `') AS t,` + cols + ` FROM generate_series($1::timestamptz AT TIME ZONE $3,($2::timestamptz AT TIME ZONE $3)-interval '1 minute',interval '1 ` + sp.step + `') g LEFT JOIN calls c ON c.started_at>=(g AT TIME ZONE $3) AND c.started_at<((g+interval '1 ` + sp.step + `') AT TIME ZONE $3) AND c.started_at<$2 GROUP BY g ORDER BY g`
@@ -678,7 +678,7 @@ func (s *Server) home(r *http.Request, id *Ident) (any, error) {
 			return
 		}
 		if id.Can("reports.view") {
-			if out["team"], err = db.One(ctx, tx, "SELECT count(*) AS calls,count(connected_at) AS answered,count(*) FILTER (WHERE result='abandoned') AS abandoned,coalesce(avg(wait_seconds) FILTER (WHERE connected_at IS NOT NULL AND queued_at IS NOT NULL),0)::int AS avg_wait FROM calls WHERE started_at>=$1", day); err != nil {
+			if out["team"], err = db.One(ctx, tx, "SELECT count(*) AS calls,count(connected_at) AS answered,count(*) FILTER (WHERE result='abandoned') AS abandoned,coalesce(avg(wait_seconds) FILTER (WHERE connected_at IS NOT NULL AND queued_at IS NOT NULL),0)::int AS avg_wait FROM calls WHERE source<>'practice' AND started_at>=$1", day); err != nil {
 				return
 			}
 			if out["hours"], err = db.List(ctx, tx, "SELECT h AS hour,count(c.id) FILTER (WHERE c.direction='inbound') AS inbound,count(c.id) FILTER (WHERE c.direction='outbound') AS outbound FROM generate_series(0,23) h LEFT JOIN calls c ON c.started_at>=$1 AND extract(hour FROM c.started_at AT TIME ZONE $2)=h GROUP BY h ORDER BY h", day, sp.tz); err != nil {

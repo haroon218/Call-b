@@ -433,6 +433,9 @@ func (s *Server) callList(r *http.Request, id *Ident) (any, error) {
 			w = append(w, col+"="+arg(v))
 		}
 	}
+	if q.Get("source") == "" { // practices have their own page
+		w = append(w, "c.source<>'practice'")
+	}
 	if v := q.Get("q"); v != "" {
 		p := arg("%" + strings.NewReplacer("%", "", "_", "").Replace(v) + "%")
 		w = append(w, "(c.from_number ILIKE "+p+" OR c.to_number ILIKE "+p+" OR k.name ILIKE "+p+" OR c.via='web' AND EXISTS (SELECT 1 FROM web_calls w WHERE w.call_id=c.id AND w.name ILIKE "+p+"))")
